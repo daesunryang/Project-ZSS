@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="LootTable" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/containers/loot_table.gd" id="1_loot"]
+
+[resource]
+script = ExtResource("1_loot")
+table_id = "gen_factory"
+rolls_min = 1
+rolls_max = 3
+nothing_weight = 3.0
+item_definition_ids = PackedStringArray("dev_nails", "dev_wood", "melee_wrench", "melee_hammer", "melee_crowbar", "dev_melee_pipe", "melee_sledgehammer", "energy_drink", "dev_water_bottle")
+weights = PackedFloat32Array(5, 3, 3, 3, 2, 2, 1, 1, 1)
+quantities_min = PackedInt32Array(4, 2, 1, 1, 1, 1, 1, 1, 1)
+quantities_max = PackedInt32Array(12, 6, 1, 1, 1, 1, 1, 1, 2)

@@ -268,6 +268,9 @@ func pick_target(world: ServerWorld, npcs: NpcService, npc: NpcState, without: D
 			var center: Vector3 = building[KEY_CENTER]
 			if building_id == home.building_id or without.has(building_id) or _flat_distance(center, home_center) > _settings.radius_m:
 				continue
+			# F-34: never a building across a river (an NPC looks for no bridge).
+			if not generator.same_bank(home_center, center):
+				continue
 			var result: String = trip.result_of(building_id)
 			if result == NpcScavengeState.RESULT_EMPTY or (result == NpcScavengeState.RESULT_LEFT and not wants_more) or (result == NpcScavengeState.RESULT_BLOCKED and day - trip.day_of(building_id) < _settings.blocked_forget_days):
 				continue

@@ -2,7 +2,8 @@ class_name ProceduralMapSettings
 extends Resource
 ## The generated part of the map (F-33, docs/09 §15.3.1, docs/15 §F-33):
 ## towns of different sizes, roads between them, farms along the roads, all
-## made from one world seed. Defaults in
+## made from one world seed. F-34 (docs/09 §15.3.2) adds rivers, bridges,
+## forests and buildings of many kinds (the archetypes' F-34 values). Defaults in
 ## `res://data/tuning/procedural_map_settings.tres`. Every value is
 ## PROVISIONAL (docs/15 F33-001..) until play-tested.
 ##
@@ -16,6 +17,8 @@ const DEFAULT_PATH: String = "res://data/tuning/procedural_map_settings.tres"
 const MAX_WORLD_SEED: int = 9007199254740991
 const PERCENT_MAX: int = 100
 const PER_10000_MAX: int = 10000
+## A forest denser than this could wall a walker in.
+const MAX_TREE_PERCENT: int = 30
 
 @export_group("World")
 ## The seed of a NEW world's layout. 0 = a random seed per world. A world
@@ -70,6 +73,50 @@ const PER_10000_MAX: int = 10000
 ## containers only).
 @export var place_floors: bool = false
 
+@export_group("Rivers")
+## How many rivers cross the map (each from one map edge to the other). A
+## map too small to keep a river clear of the starting town has fewer.
+@export_range(0, 8) var river_count: int = 2
+## Water on each side of the middle of a river, tiles (width = 2 x + 1).
+@export_range(1, 64) var river_half_width_tiles: int = 5
+## How far a river swings to each side of its line, metres.
+@export_range(0.0, 2000.0) var river_meander_m: float = 160.0
+## Free land between a river and the reserved square, and between a river
+## and the map edge, metres.
+@export_range(0.0, 2000.0) var river_margin_m: float = 60.0
+## A footbridge crosses every river about every this many metres along it
+## (0 = none: a river is then crossed on road bridges only).
+@export_range(0.0, 100000.0) var footbridge_spacing_m: float = 400.0
+@export_range(1, 16) var footbridge_width_tiles: int = 3
+
+@export_group("Forests")
+## How many forests are tried. One whose middle would lie in the reserved
+## square is left out. Forests may overlap each other and towns (a town
+## cell gets no forest).
+@export_range(0, 1000) var forest_count: int = 18
+@export_range(1.0, 100000.0) var forest_min_radius_m: float = 150.0
+@export_range(1.0, 100000.0) var forest_max_radius_m: float = 480.0
+## Share of the tiles of a forest cell that hold a tree (percent), in the
+## middle of a forest and at its edge. A tree takes one tile and nobody
+## walks or looks through it.
+@export_range(0, 60) var forest_center_tree_percent: int = 16
+@export_range(0, 60) var forest_edge_tree_percent: int = 6
+## The edge of a forest is moved in and out by up to this share of its
+## radius, cell by cell (percent), so it is no circle.
+@export_range(0, 90) var forest_edge_jitter_percent: int = 20
+## Open land (a cell outside towns and forests) gets up to this many lone
+## trees.
+@export_range(0, 200) var field_trees_per_cell_max: int = 3
+## Chance (percent) that a town block nobody built on is a park, and how
+## many trees a park gets.
+@export_range(0, 100) var park_percent: int = 40
+@export_range(0, 400) var park_trees_min: int = 6
+@export_range(0, 400) var park_trees_max: int = 18
+## A built town block gets up to this many trees between its buildings.
+@export_range(0, 100) var block_trees_max: int = 3
+## Free tiles between a tree and a building.
+@export_range(1, 16) var tree_building_margin_tiles: int = 2
+
 @export_group("Zombies")
 ## A town cell gets up to this many zombies when it is generated, each with
 ## this chance (percent). They stand in the streets.
@@ -114,6 +161,24 @@ func validate() -> PackedStringArray:
 		errors.append("procedural map town_zombies_per_cell_max must be >= 0")
 	if max_pieces_per_tick < 1:
 		errors.append("procedural map max_pieces_per_tick must be >= 1")
+	for value: float in [river_meander_m, river_margin_m, footbridge_spacing_m]:
+		if not is_finite(value) or value < 0.0:
+			errors.append("procedural map river distances must be finite and >= 0")
+			break
+	if river_count < 0 or river_half_width_tiles < 1 or footbridge_width_tiles < 1:
+		errors.append("procedural map river_count must be >= 0, river_half_width_tiles and footbridge_width_tiles >= 1")
+	if forest_count < 0 or not is_finite(forest_min_radius_m) or not is_finite(forest_max_radius_m) or forest_min_radius_m <= 0.0 or forest_max_radius_m < forest_min_radius_m:
+		errors.append("procedural map forests need forest_count >= 0 and radii 0 < min <= max")
+	for percent: int in [forest_center_tree_percent, forest_edge_tree_percent]:
+		if percent < 0 or percent > MAX_TREE_PERCENT:
+			errors.append("procedural map forest tree percentages must be within [0, %d] (a forest stays walkable)" % MAX_TREE_PERCENT)
+			break
+	if forest_edge_jitter_percent < 0 or forest_edge_jitter_percent >= PERCENT_MAX or park_percent < 0 or park_percent > PERCENT_MAX:
+		errors.append("procedural map forest_edge_jitter_percent must be within [0, 100) and park_percent within [0, 100]")
+	if field_trees_per_cell_max < 0 or block_trees_max < 0 or park_trees_min < 0 or park_trees_max < park_trees_min:
+		errors.append("procedural map tree counts must be >= 0 and park_trees_min <= park_trees_max")
+	if tree_building_margin_tiles < 1:
+		errors.append("procedural map tree_building_margin_tiles must be >= 1 (a door is never behind a tree)")
 	var seen: Dictionary[String, bool] = {}
 	var zones: Dictionary[int, bool] = {}
 	for archetype: ProceduralBuildingArchetype in archetypes:
@@ -124,7 +189,10 @@ func validate() -> PackedStringArray:
 		if seen.has(archetype.archetype_id):
 			errors.append("procedural map: duplicate archetype_id %s" % archetype.archetype_id)
 		seen[archetype.archetype_id] = true
-		zones[archetype.zone] = true
+		if archetype.is_zone_placed() and archetype.since_version <= ProceduralMapGenerator.FIRST_VERSION:
+			zones[archetype.zone] = true
+		elif not archetype.is_zone_placed() and archetype.since_version < ProceduralMapGenerator.FIRST_TERRAIN_VERSION:
+			errors.append("procedural map: archetype %s has a place of its own and so needs since_version >= %d" % [archetype.archetype_id, ProceduralMapGenerator.FIRST_TERRAIN_VERSION])
 	for zone: int in [ProceduralBuildingArchetype.Zone.RESIDENTIAL, ProceduralBuildingArchetype.Zone.COMMERCIAL, ProceduralBuildingArchetype.Zone.RURAL]:
 		if not zones.has(zone):
 			errors.append("procedural map: every zone (residential, commercial, rural) needs an archetype")
@@ -156,6 +224,8 @@ func validate_against(structures: StructureCatalog, container_definitions: Conta
 				errors.append("%s: unknown container %s" % [label, definition_id])
 		if not archetype.loot_table_id.is_empty() and not loot_tables.has(archetype.loot_table_id):
 			errors.append("%s: unknown loot table %s" % [label, archetype.loot_table_id])
+		if not archetype.special_loot_table_id.is_empty() and not loot_tables.has(archetype.special_loot_table_id):
+			errors.append("%s: unknown loot table %s" % [label, archetype.special_loot_table_id])
 	var tiles_per_cell: float = cell_size_m / grid.module_m
 	if absf(tiles_per_cell - roundf(tiles_per_cell)) > ProceduralMapGenerator.TILE_EPSILON:
 		errors.append("procedural map: the cell size (%s m) must be a whole number of building tiles" % str(cell_size_m))
@@ -172,13 +242,48 @@ func validate_against(structures: StructureCatalog, container_definitions: Conta
 	return errors
 
 
-## Archetypes of one zone, in the order of the settings.
-func archetypes_of(zone: int) -> Array[ProceduralBuildingArchetype]:
+## Archetypes of one zone that are drawn by weight for its lots, in the
+## order of the settings. "generator_version": only those a generator of
+## that version knew (a cell of an older world is planned as it was).
+func archetypes_of(zone: int, generator_version: int = ProceduralMapGenerator.GENERATOR_VERSION) -> Array[ProceduralBuildingArchetype]:
 	var found: Array[ProceduralBuildingArchetype] = []
 	for archetype: ProceduralBuildingArchetype in archetypes:
-		if archetype != null and archetype.zone == zone:
+		if archetype != null and archetype.zone == zone and archetype.is_zone_placed() and archetype.since_version <= generator_version:
 			found.append(archetype)
 	return found
+
+
+## The archetypes that get places of their own (F-34), in the order of the
+## settings.
+func landmark_archetypes() -> Array[ProceduralBuildingArchetype]:
+	var found: Array[ProceduralBuildingArchetype] = []
+	for archetype: ProceduralBuildingArchetype in archetypes:
+		if archetype != null and not archetype.is_zone_placed():
+			found.append(archetype)
+	return found
+
+
+## The numbers that decide rivers, forests and trees (the generator's
+## layout fingerprint: a client with other numbers draws another map).
+func terrain_numbers() -> Array:
+	return [reserved_half_extent_m, road_half_width_m, yard_margin_tiles, river_count, river_half_width_tiles, river_meander_m, river_margin_m, footbridge_spacing_m, footbridge_width_tiles, forest_count, forest_min_radius_m, forest_max_radius_m, forest_center_tree_percent, forest_edge_tree_percent, forest_edge_jitter_percent, field_trees_per_cell_max, park_percent, park_trees_min, park_trees_max, block_trees_max, tree_building_margin_tiles, town_center_block_percent, town_edge_block_percent, town_center_lot_percent, town_edge_lot_percent, commercial_core_percent, commercial_block_percent, roadside_farm_percent, wild_building_per_10000, farm_extra_building_percent, town_zombies_per_cell_max, town_zombie_percent, roadside_zombie_percent, wild_zombie_per_10000]
+
+
+## The numbers of the archetypes that decide where buildings stand and how
+## large they are (the generator's layout fingerprint).
+func archetype_numbers() -> Array:
+	var rows: Array = []
+	for archetype: ProceduralBuildingArchetype in archetypes:
+		if archetype != null:
+			rows.append([archetype.archetype_id, archetype.zone, archetype.weight, archetype.min_size_tiles.x, archetype.min_size_tiles.y, archetype.max_size_tiles.x, archetype.max_size_tiles.y, archetype.since_version, archetype.layout, archetype.placement, archetype.landmark_min_town_radius_m, archetype.landmark_extra_per_radius_m, archetype.landmark_depth_min_permille, archetype.landmark_depth_max_permille, archetype.roadside_per_10000, archetype.landmark_lot_grid.x, archetype.landmark_lot_grid.y])
+	return rows
+
+
+func archetype_by_id(archetype_id: String) -> ProceduralBuildingArchetype:
+	for archetype: ProceduralBuildingArchetype in archetypes:
+		if archetype != null and archetype.archetype_id == archetype_id:
+			return archetype
+	return null
 
 
 ## The settings at `path`, or null (logged) when there are none: the world

@@ -146,7 +146,13 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    talker only. The join snapshot has an empty "NpcDialogueNet" fragment.
 ##    A gift or a swap in a conversation reaches the talker through the
 ##    existing owner-only InventoryNet messages.
-const PROTOCOL_VERSION: int = 21
+## 22: F-34: join fragment TerrainNet (world seed for client-side terrain).
+##    New module TerrainNet without any RPC: its join fragment is the world
+##    seed as text, the generator version, the legacy cells, the size of
+##    the play area and of a building tile and the generator's layout
+##    fingerprint ({} on a server without a generated map). No existing
+##    message changed.
+const PROTOCOL_VERSION: int = 22
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

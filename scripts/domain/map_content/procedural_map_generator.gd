@@ -25,10 +25,45 @@ extends RefCounted
 ##
 ## Whole-map work here is only the town list and the road cells (a few
 ## thousand dictionary entries); buildings are made per cell, on demand.
+##
+## F-34 (docs/09 §15.3.2), generator version 2, adds without moving a town
+## or a road:
+##   - Rivers (ProceduralRivers): each crosses the whole map; its water
+##     cannot be walked through. Where a street or a road between towns
+##     crosses it there is a bridge as wide as the street, and a footbridge
+##     every few hundred metres. A building that would touch a river is
+##     left out.
+##   - Forests: discs with a rough edge outside the towns; a share of the
+##     tiles of a forest cell holds a tree (a tile nobody walks or looks
+##     through). Open land has a few lone trees, a town block nobody built
+##     on can be a park.
+##   - Buildings of many kinds: archetypes with a place of their own
+##     (ProceduralBuildingArchetype.Placement). A town gets a set number of
+##     each by its size, each on a block of its own; cells beside the roads
+##     between towns can hold one instead of a farm. Their rooms come from
+##     ProceduralBuildingLayout.
+## The terrain of a cell (terrain_of) is worked out, never saved.
+##
+## Worlds made by generator version 1: the cells that had a saved document
+## when the world was first started with version 2 are "legacy cells"
+## (ProceduralMapService finds them once and keeps the list in the world
+## document). A legacy cell is planned exactly as version 1 planned it (the
+## same buildings with the same ids, none of the new kinds) and has no
+## river and no tree, so what stands there and what this generator says
+## stands there stay the same thing. Towns and roads are the same in both
+## versions, so old and new cells fit together; a river simply stops at a
+## legacy cell and goes on behind it.
 
-## Raised when the same seed would give another layout. A cell that was
+## Raised when the same seed would give another map. A cell that was
 ## generated keeps what it got (ProceduralMapService records it).
-const GENERATOR_VERSION: int = 1
+const GENERATOR_VERSION: int = 2
+const FIRST_VERSION: int = 1
+## The first version with rivers, trees and buildings with a place of
+## their own.
+const FIRST_TERRAIN_VERSION: int = 2
+## The version in the seeds of towns, roads and cells. It stays what it
+## was, so every version puts the towns and the roads in the same places.
+const LAYOUT_SEED_VERSION: int = 1
 ## The map id in the source keys of generated containers.
 const MAP_ID: String = "procedural"
 const BUILDING_ID_PREFIX: String = "gen"
@@ -44,6 +79,18 @@ const KEY_TOWN_HOME: String = "home"
 ## Keys of a road segment (roads()): two cell corners on one line.
 const KEY_ROAD_FROM: String = "from"
 const KEY_ROAD_TO: String = "to"
+## Keys of a forest row (forests()): the middle (a cell corner) and the
+## radius.
+const KEY_FOREST_CORNER: String = "corner"
+const KEY_FOREST_RADIUS_M: String = "radius_m"
+## Keys of terrain_summary().
+const KEY_TERRAIN_FOREST_CELLS: String = "forest_cells"
+const KEY_TERRAIN_RIVER_CELLS: String = "river_cells"
+const KEY_TERRAIN_TREES: String = "trees"
+const KEY_TERRAIN_WATER_TILES: String = "water_tiles"
+const KEY_TERRAIN_BRIDGE_TILES: String = "bridge_tiles"
+const KEY_TERRAIN_BLOCKED_EDGES: String = "blocked_edges"
+const KEY_TERRAIN_MAX_TREES_PER_CELL: String = "max_trees_per_cell"
 ## Keys of count_summary().
 const KEY_COUNT_CELLS: String = "cells"
 const KEY_COUNT_TOWN_CELLS: String = "town_cells"
@@ -55,6 +102,8 @@ const KEY_COUNT_PIECES: String = "structure_pieces"
 const KEY_COUNT_MAX_PIECES_PER_CELL: String = "max_pieces_per_cell"
 const KEY_COUNT_CONTAINERS: String = "containers"
 const KEY_COUNT_ZOMBIES: String = "zombies"
+const KEY_COUNT_BY_ARCHETYPE: String = "buildings_by_archetype"
+const KEY_COUNT_LANDMARK_CELLS: String = "landmark_cells"
 ## Keys of parse_building_id().
 const KEY_PARSED_CELL: String = "cell"
 const KEY_PARSED_INDEX: String = "index"
@@ -70,6 +119,17 @@ const RESIDENTIAL_LOT_GRIDS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), 
 const COMMERCIAL_LOT_GRIDS: Array[Vector2i] = [Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]
 const FARM_LOT_GRID: Vector2i = Vector2i(2, 2)
 const LONE_LOT_GRID: Vector2i = Vector2i(1, 1)
+## River masks kept (a cell and its four neighbours ask for the same one).
+const RIVER_CACHE_CELLS: int = 256
+## Blind draws for the block of a landmark before every block is looked at.
+const LANDMARK_DRAWS: int = 24
+## Numbers of the cell hash that moves the edge of a forest.
+const HASH_MODULUS: int = 2147483647
+const HASH_MULTIPLIER: int = 48271
+const HASH_OFFSET: int = 100000
+const HASH_PRIME_X: int = 7919
+const HASH_PRIME_Z: int = 104729
+const JITTER_STEPS: int = 2001
 
 var world_seed: int = 0
 
@@ -87,9 +147,21 @@ var _max_cell: Vector2i = Vector2i(-1, -1)
 var _towns: Array[Dictionary] = []
 var _roads: Array[Dictionary] = []
 var _roadside: Dictionary[Vector2i, bool] = {}
+## Cell borders a road between towns runs along: (x, z, 0) = the low-z
+## border of cell (x, z), (x, z, 1) = its low-x border.
+var _road_borders: Dictionary[Vector3i, bool] = {}
+## Cells planned as generator version 1 planned them (see the header).
+var _legacy: Dictionary[Vector2i, bool] = {}
+var _rivers: ProceduralRivers = null
+var _forests: Array[Dictionary] = []
+## Cells that hold a building with a place of its own.
+var _landmarks: Dictionary[Vector2i, ProceduralBuildingArchetype] = {}
+var _river_cache: Dictionary[Vector2i, PackedByteArray] = {}
 
 
-func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float, bounds_min_m: Vector2, bounds_max_m: Vector2, world_half_extent_m: float, grid_module_m: float) -> void:
+## `legacy_cells`: {Vector2i: anything}, the cells of a world made by
+## generator version 1 that keep its plan (see the header).
+func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float, bounds_min_m: Vector2, bounds_max_m: Vector2, world_half_extent_m: float, grid_module_m: float, legacy_cells: Dictionary = {}) -> void:
 	_settings = settings
 	world_seed = seed_value
 	_cell_size_m = cell_size_m
@@ -104,8 +176,18 @@ func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float,
 	var high: Vector2 = Vector2(minf(bounds_max_m.x, world_half_extent_m), minf(bounds_max_m.y, world_half_extent_m))
 	_min_cell = Vector2i(ceili(low.x / cell_size_m - TILE_EPSILON), ceili(low.y / cell_size_m - TILE_EPSILON))
 	_max_cell = Vector2i(floori(high.x / cell_size_m + TILE_EPSILON) - 1, floori(high.y / cell_size_m + TILE_EPSILON) - 1)
+	for cell: Variant in legacy_cells:
+		if typeof(cell) == TYPE_VECTOR2I:
+			_legacy[cell as Vector2i] = true
 	_build_towns()
 	_build_roads()
+	if not is_usable():
+		return
+	var river_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	river_rng.seed = _seed_of("rivers")
+	_rivers = ProceduralRivers.new(settings, river_rng, grid_module_m, _tiles_per_cell, minf(minf(-low.x, -low.y), minf(high.x, high.y)))
+	_build_forests()
+	_build_landmarks()
 
 
 # ------------------------------------------------------------ public API
@@ -159,32 +241,273 @@ func town_of(cell: Vector2i) -> int:
 	return -1
 
 
+## The generator version a cell is planned with: FIRST_VERSION for a legacy
+## cell (see the header), otherwise GENERATOR_VERSION.
+func generator_version_of(cell: Vector2i) -> int:
+	return FIRST_VERSION if _legacy.has(cell) else GENERATOR_VERSION
+
+
+func is_legacy_cell(cell: Vector2i) -> bool:
+	return _legacy.has(cell)
+
+
+## The legacy cells, sorted (x, then z).
+func legacy_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	for cell: Vector2i in _legacy:
+		cells.append(cell)
+	cells.sort()
+	return cells
+
+
 ## What the generated map puts in one cell. Never null; empty for a cell
-## that gets nothing.
+## that gets nothing. (Its trees are not in it: terrain_of().)
 func plan_cell(cell: Vector2i) -> ProceduralCellPlan:
 	var plan: ProceduralCellPlan = ProceduralCellPlan.new()
 	plan.cell = cell
 	plan.kind = cell_kind(cell)
 	if plan.kind == CellKind.OUTSIDE or plan.kind == CellKind.RESERVED:
 		return plan
+	plan.generator_version = generator_version_of(cell)
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = _seed_of("cell|%d|%d" % [cell.x, cell.y])
+	var landmark: ProceduralBuildingArchetype = null
+	if plan.generator_version >= FIRST_TERRAIN_VERSION:
+		plan.river = river_mask(cell)
+		landmark = _landmarks.get(cell, null)
 	match plan.kind:
 		CellKind.TOWN:
 			plan.town_index = town_of(cell)
-			_plan_town_block(plan, rng)
+			if landmark != null:
+				_plan_landmark(plan, rng, landmark)
+			else:
+				_plan_town_block(plan, rng)
 		CellKind.ROADSIDE:
-			_plan_farm(plan, rng)
+			if landmark != null:
+				_plan_landmark(plan, rng, landmark)
+			else:
+				_plan_farm(plan, rng)
 		_:
 			_plan_wild(plan, rng)
+	if not plan.river.is_empty():
+		_drop_zombies_on_river(plan)
 	return plan
+
+
+# ------------------------------------------------------------ terrain (F-34)
+
+## The forests ({corner, radius_m}), in the order they were made.
+func forests() -> Array[Dictionary]:
+	return _forests.duplicate(true)
+
+
+## The rivers (never null for a usable generator; it may hold none).
+func rivers() -> ProceduralRivers:
+	return _rivers
+
+
+## The cells that hold a building with a place of its own:
+## {Vector2i: archetype_id}. (A legacy cell among them holds none.)
+func landmark_cells() -> Dictionary:
+	var cells: Dictionary = {}
+	for cell: Vector2i in _landmarks:
+		cells[cell] = _landmarks[cell].archetype_id
+	return cells
+
+
+## The river and bridge tiles of a cell: [] when it has none, otherwise one
+## byte per tile (x + z * tiles per cell): ProceduralRivers.LAND, WATER or
+## BRIDGE (a footbridge, or a street or a road that crosses the river).
+func river_mask(cell: Vector2i) -> PackedByteArray:
+	if _rivers == null or _rivers.count() == 0 or not _rivers.may_touch_cell(cell) or not _has_terrain(cell):
+		return PackedByteArray()
+	if _river_cache.has(cell):
+		return _river_cache[cell]
+	var mask: PackedByteArray = _rivers.cell_mask(cell)
+	if not mask.is_empty():
+		var size: int = _tiles_per_cell
+		for side: int in range(StructureGrid.ROTATION_COUNT):
+			if not _has_road(cell, side):
+				continue
+			for strip: int in range(_road_tiles):
+				for along: int in range(size):
+					var index: int = _strip_index(side, strip, along)
+					if mask[index] == ProceduralRivers.WATER:
+						mask[index] = ProceduralRivers.BRIDGE
+	if _river_cache.size() >= RIVER_CACHE_CELLS:
+		_river_cache.clear()
+	_river_cache[cell] = mask
+	return mask
+
+
+## ProceduralRivers.LAND, WATER or BRIDGE for one tile of the world (trees
+## are not looked at: terrain_of()).
+func river_kind_at(tile: Vector2i) -> int:
+	if _rivers == null or _rivers.count() == 0 or _tiles_per_cell <= 0:
+		return ProceduralRivers.LAND
+	var cell: Vector2i = Vector2i(floori(float(tile.x) / float(_tiles_per_cell)), floori(float(tile.y) / float(_tiles_per_cell)))
+	var mask: PackedByteArray = river_mask(cell)
+	if mask.is_empty():
+		return ProceduralRivers.LAND
+	var local: Vector2i = tile - cell * _tiles_per_cell
+	return mask[local.x + local.y * _tiles_per_cell]
+
+
+## The tile of a world position.
+func tile_at(position: Vector3) -> Vector2i:
+	return Vector2i(floori(position.x / _module_m), floori(position.z / _module_m))
+
+
+## True when a position is on water (not on a bridge).
+func is_water_at(position: Vector3) -> bool:
+	return river_kind_at(tile_at(position)) == ProceduralRivers.WATER
+
+
+## True when no river lies between two positions: one can be walked to from
+## the other without a bridge. (A river is not looked at where it is
+## interrupted by legacy cells: the answer is then false, never wrongly
+## true.)
+func same_bank(from: Vector3, to: Vector3) -> bool:
+	return _rivers == null or _rivers.same_bank(tile_at(from), tile_at(to))
+
+
+## True when the border of a cell on side `side` (an edge rotation) is a
+## street of a town or a road between towns.
+func has_road(cell: Vector2i, side: int) -> bool:
+	return _has_road(cell, side)
+
+
+## The land of one cell (never null). `plan`: the plan of the same cell
+## when the caller has it (it is made otherwise).
+@warning_ignore("integer_division")
+func terrain_of(cell: Vector2i, plan: ProceduralCellPlan = null) -> ProceduralCellTerrain:
+	var terrain: ProceduralCellTerrain = ProceduralCellTerrain.new()
+	terrain.cell = cell
+	terrain.tiles_per_cell = _tiles_per_cell
+	terrain.road_tiles = _road_tiles
+	var kind: int = cell_kind(cell)
+	if kind == CellKind.OUTSIDE:
+		return terrain
+	for side: int in range(StructureGrid.ROTATION_COUNT):
+		if _has_road(cell, side):
+			terrain.road_sides |= 1 << side
+		terrain.neighbour_rivers[side] = river_mask(cell + StructureGrid.SIDE_DIRECTIONS[side])
+	terrain.ground = ProceduralCellTerrain.Ground.TOWN if kind == CellKind.TOWN or kind == CellKind.RESERVED else ProceduralCellTerrain.Ground.GRASS
+	if not _has_terrain(cell):
+		return terrain
+	if plan == null:
+		plan = plan_cell(cell)
+	terrain.river = plan.river
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = _seed_of("terrain|%d|%d" % [cell.x, cell.y])
+	var size: int = _tiles_per_cell
+	# Streets stay clear: trees keep to the block where the cell has streets.
+	var low: int = 0 if kind == CellKind.WILD else _road_tiles
+	var high: int = size - low
+	var wanted: int = 0
+	if kind == CellKind.TOWN:
+		if not plan.buildings.is_empty():
+			wanted = rng.randi_range(0, _settings.block_trees_max)
+		elif _roll_percent(rng) <= _settings.park_percent:
+			wanted = rng.randi_range(_settings.park_trees_min, _settings.park_trees_max)
+	else:
+		var percent: int = _forest_percent(cell)
+		if percent > 0:
+			terrain.ground = ProceduralCellTerrain.Ground.FOREST
+			wanted = (high - low) * (high - low) * percent / PERCENT_MAX
+		else:
+			if kind == CellKind.ROADSIDE and not plan.buildings.is_empty():
+				terrain.ground = ProceduralCellTerrain.Ground.FIELD
+			wanted = rng.randi_range(0, _settings.field_trees_per_cell_max)
+	if wanted <= 0 or high <= low:
+		return terrain
+	# Tiles no tree stands on: the river, the buildings and a strip around
+	# them (their doors stay free), where the first zombies stand.
+	var taken: PackedByteArray = []
+	taken.resize(size * size)
+	if not plan.river.is_empty():
+		for kind_on_river: int in [ProceduralRivers.WATER, ProceduralRivers.BRIDGE]:
+			var wet: int = plan.river.find(kind_on_river)
+			while wet >= 0:
+				taken[wet] = 1
+				wet = plan.river.find(kind_on_river, wet + 1)
+	var first: Vector2i = cell * size
+	var margin: int = _settings.tree_building_margin_tiles
+	for building: ProceduralBuilding in plan.buildings:
+		var footprint: Rect2i = building.footprint().grow(margin)
+		for x: int in range(maxi(footprint.position.x - first.x, 0), mini(footprint.end.x - first.x, size)):
+			for z: int in range(maxi(footprint.position.y - first.y, 0), mini(footprint.end.y - first.y, size)):
+				taken[x + z * size] = 1
+	for position: Vector3 in plan.zombie_positions:
+		var local: Vector2i = tile_at(position) - first
+		if local.x >= 0 and local.y >= 0 and local.x < size and local.y < size:
+			taken[local.x + local.y * size] = 1
+	if kind == CellKind.WILD:
+		# A wild cell beside a town: its half of that street stays clear.
+		for side: int in range(StructureGrid.ROTATION_COUNT):
+			if terrain.road_sides & (1 << side) == 0:
+				continue
+			for strip: int in range(_road_tiles):
+				for along: int in range(size):
+					taken[_strip_index(side, strip, along)] = 1
+	for _tree: int in range(wanted):
+		var index: int = rng.randi_range(low, high - 1) + rng.randi_range(low, high - 1) * size
+		if taken[index] == 0:
+			taken[index] = 1
+			terrain.trees.append(index)
+	return terrain
+
+
+## Counts of the terrain of the whole map (tests, tools). It makes the
+## terrain of every cell, so it is not for a server tick.
+func terrain_summary() -> Dictionary:
+	var summary: Dictionary = {KEY_TERRAIN_FOREST_CELLS: 0, KEY_TERRAIN_RIVER_CELLS: 0, KEY_TERRAIN_TREES: 0, KEY_TERRAIN_WATER_TILES: 0, KEY_TERRAIN_BRIDGE_TILES: 0, KEY_TERRAIN_BLOCKED_EDGES: 0, KEY_TERRAIN_MAX_TREES_PER_CELL: 0}
+	if not is_usable():
+		return summary
+	for x: int in range(_min_cell.x, _max_cell.x + 1):
+		for z: int in range(_min_cell.y, _max_cell.y + 1):
+			var terrain: ProceduralCellTerrain = terrain_of(Vector2i(x, z))
+			if terrain.ground == ProceduralCellTerrain.Ground.FOREST:
+				summary[KEY_TERRAIN_FOREST_CELLS] = int(summary[KEY_TERRAIN_FOREST_CELLS]) + 1
+			if terrain.has_river():
+				summary[KEY_TERRAIN_RIVER_CELLS] = int(summary[KEY_TERRAIN_RIVER_CELLS]) + 1
+			summary[KEY_TERRAIN_TREES] = int(summary[KEY_TERRAIN_TREES]) + terrain.trees.size()
+			summary[KEY_TERRAIN_MAX_TREES_PER_CELL] = maxi(int(summary[KEY_TERRAIN_MAX_TREES_PER_CELL]), terrain.trees.size())
+			summary[KEY_TERRAIN_WATER_TILES] = int(summary[KEY_TERRAIN_WATER_TILES]) + terrain.water_tile_count()
+			summary[KEY_TERRAIN_BRIDGE_TILES] = int(summary[KEY_TERRAIN_BRIDGE_TILES]) + terrain.bridge_tile_count()
+			summary[KEY_TERRAIN_BLOCKED_EDGES] = int(summary[KEY_TERRAIN_BLOCKED_EDGES]) + terrain.blocked_edge_keys().size()
+	return summary
+
+
+## One text for everything that decides the map besides the cells
+## themselves: the version, the seed, the world size, the towns, roads,
+## rivers, forests, the places of the landmarks and the legacy cells. A
+## server and a client whose texts are equal draw the same map.
+func layout_fingerprint() -> String:
+	var forest_rows: Array = []
+	for forest: Dictionary in _forests:
+		var corner: Vector2i = forest[KEY_FOREST_CORNER]
+		forest_rows.append([corner.x, corner.y, float(forest[KEY_FOREST_RADIUS_M])])
+	var town_rows: Array = []
+	for town: Dictionary in _towns:
+		var corner: Vector2i = town[KEY_TOWN_CORNER]
+		town_rows.append([corner.x, corner.y, float(town[KEY_TOWN_RADIUS_M])])
+	var landmark_rows: Array = []
+	for cell: Vector2i in _landmarks:
+		landmark_rows.append([cell.x, cell.y, _landmarks[cell].archetype_id])
+	var legacy_rows: Array = []
+	for cell: Vector2i in legacy_cells():
+		legacy_rows.append([cell.x, cell.y])
+	var parts: Array = [GENERATOR_VERSION, world_seed, _tiles_per_cell, _road_tiles, [_min_cell.x, _min_cell.y, _max_cell.x, _max_cell.y], _reserved_m, town_rows, _roads.size(), _rivers.summary() if _rivers != null else [], forest_rows, landmark_rows, legacy_rows, _settings.terrain_numbers(), _settings.archetype_numbers()]
+	return JSON.stringify(parts).sha256_text()
 
 
 ## Counts of the whole map (tests, tools, the log line of a new world). It
 ## plans every cell, so it is not for a server tick.
 func count_summary() -> Dictionary:
 	var by_type: Dictionary = {}
-	var summary: Dictionary = {KEY_COUNT_CELLS: 0, KEY_COUNT_TOWN_CELLS: 0, KEY_COUNT_ROADSIDE_CELLS: 0, KEY_COUNT_CELLS_WITH_BUILDINGS: 0, KEY_COUNT_BUILDINGS: 0, KEY_COUNT_BY_TYPE: by_type, KEY_COUNT_PIECES: 0, KEY_COUNT_MAX_PIECES_PER_CELL: 0, KEY_COUNT_CONTAINERS: 0, KEY_COUNT_ZOMBIES: 0}
+	var by_archetype: Dictionary = {}
+	var summary: Dictionary = {KEY_COUNT_BY_ARCHETYPE: by_archetype, KEY_COUNT_LANDMARK_CELLS: 0, KEY_COUNT_CELLS: 0, KEY_COUNT_TOWN_CELLS: 0, KEY_COUNT_ROADSIDE_CELLS: 0, KEY_COUNT_CELLS_WITH_BUILDINGS: 0, KEY_COUNT_BUILDINGS: 0, KEY_COUNT_BY_TYPE: by_type, KEY_COUNT_PIECES: 0, KEY_COUNT_MAX_PIECES_PER_CELL: 0, KEY_COUNT_CONTAINERS: 0, KEY_COUNT_ZOMBIES: 0}
 	if not is_usable():
 		return summary
 	for x: int in range(_min_cell.x, _max_cell.x + 1):
@@ -203,8 +526,11 @@ func count_summary() -> Dictionary:
 			summary[KEY_COUNT_MAX_PIECES_PER_CELL] = maxi(int(summary[KEY_COUNT_MAX_PIECES_PER_CELL]), pieces)
 			summary[KEY_COUNT_CONTAINERS] = int(summary[KEY_COUNT_CONTAINERS]) + plan.container_count()
 			summary[KEY_COUNT_ZOMBIES] = int(summary[KEY_COUNT_ZOMBIES]) + plan.zombie_positions.size()
+			if not plan.landmark_archetype_id.is_empty():
+				summary[KEY_COUNT_LANDMARK_CELLS] = int(summary[KEY_COUNT_LANDMARK_CELLS]) + 1
 			for building: ProceduralBuilding in plan.buildings:
 				by_type[building.definition.building_type] = int(by_type.get(building.definition.building_type, 0)) + 1
+				by_archetype[building.archetype_id] = int(by_archetype.get(building.archetype_id, 0)) + 1
 	return summary
 
 
@@ -303,10 +629,12 @@ func _add_road(from: Vector2i, to: Vector2i) -> void:
 		for x: int in range(mini(from.x, to.x), maxi(from.x, to.x)):
 			_roadside[Vector2i(x, from.y - 1)] = true
 			_roadside[Vector2i(x, from.y)] = true
+			_road_borders[Vector3i(x, from.y, 0)] = true
 	else:
 		for z: int in range(mini(from.y, to.y), maxi(from.y, to.y)):
 			_roadside[Vector2i(from.x - 1, z)] = true
 			_roadside[Vector2i(from.x, z)] = true
+			_road_borders[Vector3i(from.x, z, 1)] = true
 
 
 ## True when the cell touches the reserved square around the origin.
@@ -318,7 +646,200 @@ func _is_reserved(cell: Vector2i) -> bool:
 	return low.x < _reserved_m - TILE_EPSILON and high.x > -_reserved_m + TILE_EPSILON and low.y < _reserved_m - TILE_EPSILON and high.y > -_reserved_m + TILE_EPSILON
 
 
+# ------------------------------------------------------------ forests, landmarks (F-34)
+
+func _build_forests() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = _seed_of("forests")
+	for _forest: int in range(_settings.forest_count):
+		var radius_m: float = lerpf(_settings.forest_min_radius_m, _settings.forest_max_radius_m, float(rng.randi_range(0, PERMILLE)) / float(PERMILLE))
+		var corner: Vector2i = Vector2i(rng.randi_range(_min_cell.x, _max_cell.x + 1), rng.randi_range(_min_cell.y, _max_cell.y + 1))
+		if absf(float(corner.x) * _cell_size_m) < _reserved_m and absf(float(corner.y) * _cell_size_m) < _reserved_m:
+			continue
+		_forests.append({KEY_FOREST_CORNER: corner, KEY_FOREST_RADIUS_M: radius_m})
+
+
+## Share of the tiles of a cell that hold a tree because of the forests
+## (percent; 0 = the cell is in no forest). Town cells are not asked.
+func _forest_percent(cell: Vector2i) -> int:
+	var best: int = 0
+	var center: Vector2 = Vector2(float(cell.x) + 0.5, float(cell.y) + 0.5)
+	var jitter: float = -1.0
+	var widest: float = 1.0 + float(_settings.forest_edge_jitter_percent) / float(PERCENT_MAX)
+	for forest: Dictionary in _forests:
+		var radius_m: float = forest[KEY_FOREST_RADIUS_M]
+		var distance_m: float = (center - Vector2(forest[KEY_FOREST_CORNER] as Vector2i)).length() * _cell_size_m
+		if distance_m >= radius_m * widest:
+			continue
+		if jitter < 0.0:
+			jitter = float(_cell_hash(cell) % JITTER_STEPS) / float(JITTER_STEPS - 1)
+		# The edge of the forest in this cell: its radius, moved in or out.
+		var edge_m: float = radius_m * (1.0 + (2.0 * jitter - 1.0) * float(_settings.forest_edge_jitter_percent) / float(PERCENT_MAX))
+		if distance_m >= edge_m:
+			continue
+		best = maxi(best, _between(_settings.forest_center_tree_percent, _settings.forest_edge_tree_percent, clampi(int(distance_m * float(PERMILLE) / edge_m), 0, PERMILLE)))
+	return best
+
+
+## A number for a cell from the world seed, without a hash of text (it is
+## asked for every cell near a forest). Whole numbers below 2^47 only.
+func _cell_hash(cell: Vector2i) -> int:
+	var value: int = ((cell.x + HASH_OFFSET) * HASH_PRIME_X + (cell.y + HASH_OFFSET) * HASH_PRIME_Z + world_seed % HASH_MODULUS) % HASH_MODULUS
+	value = (value * HASH_MULTIPLIER + 1) % HASH_MODULUS
+	return (value * HASH_MULTIPLIER + 1) % HASH_MODULUS
+
+
+## Gives the buildings with a place of their own their cells: for every
+## town a set number of each kind by the size of the town, on free blocks
+## at the right depth of the town; for the cells beside the roads between
+## towns one roll each. A cell a river runs through gets none.
+func _build_landmarks() -> void:
+	var kinds: Array[ProceduralBuildingArchetype] = _settings.landmark_archetypes()
+	if kinds.is_empty():
+		return
+	for town: Dictionary in _towns:
+		var index: int = int(town[KEY_TOWN_INDEX])
+		var corner: Vector2i = town[KEY_TOWN_CORNER]
+		var radius_m: float = town[KEY_TOWN_RADIUS_M]
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = _seed_of("landmarks|%d" % index)
+		var cells: Array[Vector2i] = []
+		var depths: PackedInt32Array = []
+		var reach: int = ceili(radius_m / _cell_size_m)
+		for x: int in range(corner.x - reach, corner.x + reach):
+			for z: int in range(corner.y - reach, corner.y + reach):
+				var cell: Vector2i = Vector2i(x, z)
+				# Towns never overlap: a cell in this town's disc is its cell.
+				var distance_m: float = (Vector2(float(x) + 0.5, float(z) + 0.5) - Vector2(corner)).length() * _cell_size_m
+				if distance_m > radius_m or x < _min_cell.x or z < _min_cell.y or x > _max_cell.x or z > _max_cell.y or _is_reserved(cell) or _landmarks.has(cell) or _cell_has_river(cell):
+					continue
+				cells.append(cell)
+				depths.append(clampi(int(distance_m * float(PERMILLE) / radius_m), 0, PERMILLE))
+		# Indices of the cells that are still free.
+		var free: PackedInt32Array = []
+		for at: int in range(cells.size()):
+			free.append(at)
+		for archetype: ProceduralBuildingArchetype in kinds:
+			for _one: int in range(archetype.landmark_count(radius_m)):
+				if free.is_empty():
+					break
+				# A few blind draws find a block at the right depth nearly
+				# always; only then is every free block looked at.
+				var chosen: int = -1
+				for _attempt: int in range(LANDMARK_DRAWS):
+					var drawn: int = rng.randi_range(0, free.size() - 1)
+					if depths[free[drawn]] >= archetype.landmark_depth_min_permille and depths[free[drawn]] <= archetype.landmark_depth_max_permille:
+						chosen = drawn
+						break
+				if chosen < 0:
+					var wanted: PackedInt32Array = []
+					for at: int in range(free.size()):
+						if depths[free[at]] >= archetype.landmark_depth_min_permille and depths[free[at]] <= archetype.landmark_depth_max_permille:
+							wanted.append(at)
+					chosen = wanted[rng.randi_range(0, wanted.size() - 1)] if not wanted.is_empty() else rng.randi_range(0, free.size() - 1)
+				_landmarks[cells[free[chosen]]] = archetype
+				free[chosen] = free[free.size() - 1]
+				free.resize(free.size() - 1)
+	var roadside_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	roadside_rng.seed = _seed_of("roadside_landmarks")
+	for cell: Vector2i in _roadside:
+		# Every cell draws its number, whatever it then gets.
+		var roll: int = roadside_rng.randi_range(1, PER_10000_MAX)
+		if cell_kind(cell) != CellKind.ROADSIDE or _cell_has_river(cell):
+			continue
+		var reached: int = 0
+		for archetype: ProceduralBuildingArchetype in kinds:
+			if not archetype.is_roadside_landmark():
+				continue
+			reached += archetype.roadside_per_10000
+			if roll <= reached:
+				_landmarks[cell] = archetype
+				break
+
+
+## 0 at the centre of the town, 1000 at its edge.
+func _depth_in_town(cell: Vector2i, town: Dictionary) -> int:
+	var center: Vector2 = Vector2(float(cell.x) + 0.5, float(cell.y) + 0.5)
+	var distance_m: float = (center - Vector2(town[KEY_TOWN_CORNER] as Vector2i)).length() * _cell_size_m
+	return clampi(int(distance_m * float(PERMILLE) / float(town[KEY_TOWN_RADIUS_M])), 0, PERMILLE)
+
+
+## True when a river (water or bridge) lies in the cell, whether or not the
+## cell is a legacy cell.
+func _cell_has_river(cell: Vector2i) -> bool:
+	return _rivers != null and _rivers.count() > 0 and _rivers.touches_cell(cell)
+
+
+## True when a cell has rivers and trees at all: inside the map, outside
+## the reserved square, and no legacy cell.
+func _has_terrain(cell: Vector2i) -> bool:
+	if _legacy.has(cell) or not is_usable() or cell.x < _min_cell.x or cell.y < _min_cell.y or cell.x > _max_cell.x or cell.y > _max_cell.y:
+		return false
+	return not _is_reserved(cell)
+
+
+## The tile index (x + z * tiles per cell) of a tile of the street strip
+## along one side of a cell: row "strip" from the border, tile "along".
+func _strip_index(side: int, strip: int, along: int) -> int:
+	match side:
+		MapBuildingPlan.SIDE_HIGH_Z:
+			return along + (_tiles_per_cell - 1 - strip) * _tiles_per_cell
+		MapBuildingPlan.SIDE_LOW_X:
+			return strip + along * _tiles_per_cell
+		MapBuildingPlan.SIDE_HIGH_X:
+			return _tiles_per_cell - 1 - strip + along * _tiles_per_cell
+	return along + strip * _tiles_per_cell
+
+
+func _has_road(cell: Vector2i, side: int) -> bool:
+	var border: Vector3i = Vector3i(cell.x, cell.y, 0)
+	match side:
+		MapBuildingPlan.SIDE_HIGH_Z:
+			border = Vector3i(cell.x, cell.y + 1, 0)
+		MapBuildingPlan.SIDE_LOW_X:
+			border = Vector3i(cell.x, cell.y, 1)
+		MapBuildingPlan.SIDE_HIGH_X:
+			border = Vector3i(cell.x + 1, cell.y, 1)
+	if _road_borders.has(border):
+		return true
+	return cell_kind(cell) == CellKind.TOWN or cell_kind(cell + StructureGrid.SIDE_DIRECTIONS[side]) == CellKind.TOWN
+
+
 # ------------------------------------------------------------ cells
+
+## A block that holds a building with a place of its own (F-34): it takes
+## one lot of the block's grid; the other lots get what the place gives
+## otherwise (shops in a town, farm buildings beside a road).
+func _plan_landmark(plan: ProceduralCellPlan, rng: RandomNumberGenerator, archetype: ProceduralBuildingArchetype) -> void:
+	plan.landmark_archetype_id = archetype.archetype_id
+	var lots: Array[Dictionary] = _lots(archetype.landmark_lot_grid)
+	var main_lot: int = rng.randi_range(0, lots.size() - 1)
+	var in_town: bool = plan.kind == CellKind.TOWN
+	var lot_percent: int = _settings.farm_extra_building_percent
+	if in_town:
+		lot_percent = _between(_settings.town_center_lot_percent, _settings.town_edge_lot_percent, _depth_in_town(plan.cell, _towns[plan.town_index]))
+	_build(plan, rng, archetype, lots[main_lot])
+	for index: int in range(lots.size()):
+		if index != main_lot and _roll_percent(rng) <= lot_percent:
+			_add_building(plan, rng, ProceduralBuildingArchetype.Zone.COMMERCIAL if in_town else ProceduralBuildingArchetype.Zone.RURAL, lots[index])
+	if in_town:
+		for _zombie: int in range(_settings.town_zombies_per_cell_max):
+			if _roll_percent(rng) <= _settings.town_zombie_percent:
+				plan.zombie_positions.append(_street_position(plan.cell, rng))
+	elif _roll_percent(rng) <= _settings.roadside_zombie_percent:
+		plan.zombie_positions.append(_street_position(plan.cell, rng))
+
+
+## The first zombies of a cell never stand in a river or on a bridge.
+func _drop_zombies_on_river(plan: ProceduralCellPlan) -> void:
+	var kept: PackedVector3Array = []
+	var first: Vector2i = plan.cell * _tiles_per_cell
+	for position: Vector3 in plan.zombie_positions:
+		var local: Vector2i = tile_at(position) - first
+		if plan.river[local.x + local.y * _tiles_per_cell] == ProceduralRivers.LAND:
+			kept.append(position)
+	plan.zombie_positions = kept
+
 
 @warning_ignore("integer_division")
 func _plan_town_block(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
@@ -392,7 +913,7 @@ func _add_building(plan: ProceduralCellPlan, rng: RandomNumberGenerator, zone: i
 	var room: Vector2i = rect.size - Vector2i(2 * _settings.yard_margin_tiles, 2 * _settings.yard_margin_tiles)
 	var fitting: Array[ProceduralBuildingArchetype] = []
 	var total_weight: int = 0
-	for archetype: ProceduralBuildingArchetype in _settings.archetypes_of(zone):
+	for archetype: ProceduralBuildingArchetype in _settings.archetypes_of(zone, plan.generator_version):
 		if _fits(archetype, room, true) or _fits(archetype, room, false):
 			fitting.append(archetype)
 			total_weight += archetype.weight
@@ -405,6 +926,16 @@ func _add_building(plan: ProceduralCellPlan, rng: RandomNumberGenerator, zone: i
 		if pick <= 0:
 			chosen = archetype
 			break
+	_build(plan, rng, chosen, lot)
+
+
+## Puts one building of the archetype `chosen` into a lot (nothing when it
+## does not fit, or when it would touch a river).
+func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: ProceduralBuildingArchetype, lot: Dictionary) -> void:
+	var rect: Rect2i = lot["rect"]
+	var room: Vector2i = rect.size - Vector2i(2 * _settings.yard_margin_tiles, 2 * _settings.yard_margin_tiles)
+	if not _fits(chosen, room, true) and not _fits(chosen, room, false):
+		return
 	var along_x: bool = _fits(chosen, room, true)
 	if along_x and _fits(chosen, room, false):
 		along_x = rng.randi_range(0, 1) == 0
@@ -415,6 +946,16 @@ func _add_building(plan: ProceduralCellPlan, rng: RandomNumberGenerator, zone: i
 	var size: Vector2i = Vector2i(long_side, short_side) if along_x else Vector2i(short_side, long_side)
 	var local: Vector2i = rect.position + Vector2i(_settings.yard_margin_tiles + rng.randi_range(0, room.x - size.x), _settings.yard_margin_tiles + rng.randi_range(0, room.y - size.y))
 	var sides: Array[int] = lot["sides"]
+	if not plan.river.is_empty() and _touches_river(plan.river, Rect2i(local, size).grow(1)):
+		return
+	if chosen.layout == ProceduralBuildingArchetype.Layout.MARKET or chosen.layout == ProceduralBuildingArchetype.Layout.BAYS:
+		# Its front is a long side, when the lot has a street on one.
+		var fronts: Array[int] = []
+		for side: int in sides:
+			if (side == MapBuildingPlan.SIDE_LOW_Z or side == MapBuildingPlan.SIDE_HIGH_Z) == along_x:
+				fronts.append(side)
+		if not fronts.is_empty():
+			sides = fronts
 	var definition: MapBuildingDefinition = MapBuildingDefinition.new()
 	definition.building_id = building_id_of(plan.cell, plan.buildings.size())
 	definition.building_type = chosen.building_type
@@ -432,9 +973,82 @@ func _add_building(plan: ProceduralCellPlan, rng: RandomNumberGenerator, zone: i
 	building.cell = plan.cell
 	building.archetype_id = chosen.archetype_id
 	building.definition = definition
-	building.interior_pieces = _interior(rng, chosen, definition, along_x)
-	definition.containers = _containers(rng, chosen, definition)
+	if chosen.layout == ProceduralBuildingArchetype.Layout.ROOMS:
+		building.interior_pieces = _interior(rng, chosen, definition, along_x)
+		definition.containers = _containers(rng, chosen, definition)
+	else:
+		var layout: ProceduralBuildingLayout = ProceduralBuildingLayout.make(rng, chosen, definition, along_x)
+		building.interior_pieces = layout.interior
+		building.extra_doors = layout.extra_doors
+		definition.containers = _layout_containers(rng, chosen, definition, layout)
 	plan.buildings.append(building)
+
+
+## True when a rectangle of tiles of a cell (it may reach beyond the cell)
+## holds a river or bridge tile of the cell.
+func _touches_river(mask: PackedByteArray, rect: Rect2i) -> bool:
+	for x: int in range(maxi(rect.position.x, 0), mini(rect.end.x, _tiles_per_cell)):
+		for z: int in range(maxi(rect.position.y, 0), mini(rect.end.y, _tiles_per_cell)):
+			if mask[x + z * _tiles_per_cell] != ProceduralRivers.LAND:
+				return true
+	return false
+
+
+## The containers of a building with a layout of its own (F-34): the first
+## `special_containers` in its locked-away room with the special loot
+## table, the others evenly along its rows of shelves, or (without shelves)
+## on tiles along the outer wall. Never on the tile behind an outer door.
+@warning_ignore("integer_division")
+func _layout_containers(rng: RandomNumberGenerator, archetype: ProceduralBuildingArchetype, definition: MapBuildingDefinition, layout: ProceduralBuildingLayout) -> Array[MapContainerPlacement]:
+	var placements: Array[MapContainerPlacement] = []
+	var count: int = rng.randi_range(archetype.min_containers, archetype.max_containers)
+	if count <= 0 or archetype.container_definition_ids.is_empty():
+		return placements
+	var used: Dictionary[Vector2i, bool] = {}
+	used[(MapBuildingPlan.door_piece(definition)[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile] = true
+	for door: Dictionary in layout.extra_doors:
+		used[(door[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile] = true
+	var secure: Array[Vector2i] = []
+	for offset: Vector2i in layout.secure_offsets:
+		if not used.has(offset):
+			secure.append(offset)
+	for _special: int in range(mini(archetype.special_containers, mini(count, secure.size()))):
+		var at: int = rng.randi_range(0, secure.size() - 1)
+		placements.append(_container_at(rng, archetype, secure[at], archetype.special_loot_table_id))
+		used[secure[at]] = true
+		secure.remove_at(at)
+	var shelves: Array[Vector2i] = []
+	for offset: Vector2i in layout.shelf_offsets:
+		if not used.has(offset):
+			shelves.append(offset)
+	var rest: int = count - placements.size()
+	if not shelves.is_empty():
+		rest = mini(rest, shelves.size())
+		if rest > 0:
+			var stride: int = maxi(shelves.size() / rest, 1)
+			var start: int = rng.randi_range(0, stride - 1)
+			for index: int in range(rest):
+				placements.append(_container_at(rng, archetype, shelves[start + index * stride], ""))
+		return placements
+	var free: Array[Vector2i] = []
+	for x: int in range(definition.size_tiles.x):
+		for z: int in range(definition.size_tiles.y):
+			var offset: Vector2i = Vector2i(x, z)
+			if (x == 0 or z == 0 or x == definition.size_tiles.x - 1 or z == definition.size_tiles.y - 1) and not used.has(offset):
+				free.append(offset)
+	for _container: int in range(mini(rest, free.size())):
+		var at: int = rng.randi_range(0, free.size() - 1)
+		placements.append(_container_at(rng, archetype, free[at], ""))
+		free.remove_at(at)
+	return placements
+
+
+func _container_at(rng: RandomNumberGenerator, archetype: ProceduralBuildingArchetype, offset: Vector2i, loot_table_id: String) -> MapContainerPlacement:
+	var placement: MapContainerPlacement = MapContainerPlacement.new()
+	placement.definition_id = archetype.container_definition_ids[rng.randi_range(0, archetype.container_definition_ids.size() - 1)]
+	placement.tile_offset = offset
+	placement.loot_table_id = loot_table_id
+	return placement
 
 
 func _fits(archetype: ProceduralBuildingArchetype, room: Vector2i, along_x: bool) -> bool:
@@ -506,10 +1120,10 @@ func _street_position(cell: Vector2i, rng: RandomNumberGenerator) -> Vector3:
 
 # ------------------------------------------------------------ numbers
 
-## A seed for one part of the map: a hash of the generator version, the
+## A seed for one part of the map: a hash of the layout seed version, the
 ## world seed and a label. Always the same for the same input.
 func _seed_of(label: String) -> int:
-	return ("f33|%d|%d|%s" % [GENERATOR_VERSION, world_seed, label]).sha256_text().substr(0, SEED_HEX_DIGITS).hex_to_int()
+	return ("f33|%d|%d|%s" % [LAYOUT_SEED_VERSION, world_seed, label]).sha256_text().substr(0, SEED_HEX_DIGITS).hex_to_int()
 
 
 static func _roll_percent(rng: RandomNumberGenerator) -> int:

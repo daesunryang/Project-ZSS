@@ -17,6 +17,7 @@ const KEY_DOOR_OFFSET: String = "door_offset"
 const KEY_LOOT_TABLE_ID: String = "loot_table_id"
 const KEY_CONTAINERS: String = "containers"
 const KEY_INTERIOR: String = "interior"
+const KEY_EXTRA_DOORS: String = "extra_doors"
 
 ## The cell the whole building lies in.
 var cell: Vector2i = Vector2i.ZERO
@@ -26,6 +27,9 @@ var definition: MapBuildingDefinition = null
 ## Interior edge pieces ({definition_id, tile, rotation}, MapBuildingPlan
 ## keys): walls and one door per interior wall.
 var interior_pieces: Array[Dictionary] = []
+## Outer edges that hold a door instead of a wall, besides the first outer
+## door (F-34: back doors, loading doors, garage doors); the same keys.
+var extra_doors: Array[Dictionary] = []
 
 
 func building_id() -> String:
@@ -43,9 +47,25 @@ func pieces(place_floors: bool = true) -> Array[Dictionary]:
 	var all: Array[Dictionary] = []
 	for piece: Dictionary in MapBuildingPlan.structure_pieces(definition):
 		if place_floors or str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != definition.floor_definition_id:
-			all.append(piece)
+			all.append(_extra_door_at(piece) if not extra_doors.is_empty() else piece)
 	all.append_array(interior_pieces)
 	return all
+
+
+## The extra door that stands where this outer wall piece would, or the
+## piece itself.
+func _extra_door_at(piece: Dictionary) -> Dictionary:
+	if str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != definition.wall_definition_id:
+		return piece
+	for door: Dictionary in extra_doors:
+		if door[MapBuildingPlan.KEY_TILE] == piece[MapBuildingPlan.KEY_TILE] and int(door[MapBuildingPlan.KEY_ROTATION]) == int(piece[MapBuildingPlan.KEY_ROTATION]):
+			return door
+	return piece
+
+
+## Number of outer doors: the first one and the extra ones.
+func outer_door_count() -> int:
+	return 1 + extra_doors.size()
 
 
 ## Number of interior doors.
@@ -62,12 +82,15 @@ func interior_door_count() -> int:
 func summary() -> Dictionary:
 	var containers: Array = []
 	for placement: MapContainerPlacement in definition.containers:
-		containers.append([placement.definition_id, placement.tile_offset.x, placement.tile_offset.y])
+		var row: Array = [placement.definition_id, placement.tile_offset.x, placement.tile_offset.y]
+		if not placement.loot_table_id.is_empty():
+			row.append(placement.loot_table_id)
+		containers.append(row)
 	var interior: Array = []
 	for piece: Dictionary in interior_pieces:
 		var tile: Vector2i = piece[MapBuildingPlan.KEY_TILE]
 		interior.append([str(piece[MapBuildingPlan.KEY_DEFINITION_ID]), tile.x, tile.y, int(piece[MapBuildingPlan.KEY_ROTATION])])
-	return {
+	var all: Dictionary = {
 		KEY_BUILDING_ID: definition.building_id,
 		KEY_ARCHETYPE_ID: archetype_id,
 		KEY_BUILDING_TYPE: definition.building_type,
@@ -79,3 +102,11 @@ func summary() -> Dictionary:
 		KEY_CONTAINERS: containers,
 		KEY_INTERIOR: interior,
 	}
+	# A building without them keeps the summary generator version 1 gave.
+	if not extra_doors.is_empty():
+		var doors: Array = []
+		for piece: Dictionary in extra_doors:
+			var tile: Vector2i = piece[MapBuildingPlan.KEY_TILE]
+			doors.append([tile.x, tile.y, int(piece[MapBuildingPlan.KEY_ROTATION])])
+		all[KEY_EXTRA_DOORS] = doors
+	return all

@@ -33,6 +33,26 @@ extends ServerSystem
 ## before it had a generated map takes the configured seed the first time it
 ## is started and keeps it from then on.
 ##
+## The land (F-34, docs/09 §15.3.2): rivers and trees are no entities. When
+## a cell comes into memory this system asks the generator for its terrain
+## and gives the edges nobody crosses (river banks, trees) and the tiles
+## nothing is built on to BuildingService.set_static_blockers, under the
+## cell's id; when the cell leaves memory it takes them back. Nothing of the
+## land is saved or sent: the server and every client work it out from the
+## world seed (TerrainNetModule sends the seed). A player who stands in
+## water or in a tree when the land of a cell arrives (a world made before
+## the land existed) is moved to the nearest free tile.
+##
+## Worlds made by generator version 1 (F-33): the first time such a world
+## is started with this version, the cells that have a saved document
+## become its "legacy cells" (the world document keeps the list). The
+## generator plans a legacy cell as version 1 did and gives it no river and
+## no tree, so nothing that stands there changes and a half-built cell is
+## finished as it was begun. Every other cell is planned by the current
+## version. A cell whose record names an older version and that is not in
+## the list (a save that was put together by hand) joins it when it is
+## loaded.
+##
 ## Everything is placed through the server rules of the systems that own
 ## the entities: BuildingService.place_completed_structure,
 ## ContainerService.create_container (with a source key, so one placement is
@@ -49,6 +69,16 @@ const KEY_BUILDINGS_DONE: String = "buildings_done"
 ## Structure pieces placed of the building that is being placed.
 const KEY_PIECES_DONE: String = "pieces_done"
 const KEY_COMPLETE: String = "complete"
+## World document: the ids of the legacy cells (see the header), sorted.
+const KEY_LEGACY_CELLS: String = "legacy_cells"
+## describe_for_clients(): the play area, the size of a building tile and
+## the generator's layout fingerprint.
+const KEY_HALF_EXTENT: String = "world_half_extent_m"
+const KEY_GRID_MODULE: String = "grid_module_m"
+const KEY_FINGERPRINT: String = "fingerprint"
+## A player in water or in a tree is moved to a free tile at most this many
+## tiles away.
+const FREE_TILE_SEARCH_RINGS: int = 12
 ## A cell that becomes ACTIVE with an online player this many cells away or
 ## closer is finished at once.
 const FINISH_NOW_RADIUS_CELLS: int = 1
@@ -71,6 +101,12 @@ var skipped_zombies: int = 0
 ## Wall-clock microseconds spent placing, and the longest single step().
 var placing_usec: int = 0
 var max_step_usec: int = 0
+## Cells whose land was given to BuildingService, the time that took and
+## the slowest cell (microseconds); players moved out of water or a tree.
+var terrain_cells_installed: int = 0
+var terrain_usec: int = 0
+var max_terrain_usec: int = 0
+var players_moved_off_terrain: int = 0
 
 var _settings: ProceduralMapSettings
 var _grid_module_m: float = 1.0
@@ -86,6 +122,11 @@ var _plans: Dictionary[String, ProceduralCellPlan] = {}
 var _queue: Array[String] = []
 ## cell_id -> the structure pieces of the building that is being placed.
 var _pieces: Dictionary[String, Array] = {}
+## The legacy cells of this world (see the header).
+var _legacy_cells: Dictionary[Vector2i, bool] = {}
+## False until this world knows its legacy cells: a new world has none, a
+## saved one has them in its document or finds them once in its cell store.
+var _legacy_known: bool = false
 
 
 ## `settings` null = this world gets no generated map (tests, tools).
@@ -119,11 +160,33 @@ func generator() -> ProceduralMapGenerator:
 		return null
 	if _generator == null:
 		_ensure_seed()
+		if not _legacy_known:
+			_find_legacy_cells(world)
 		var signature: Dictionary = world.cell_grid.signature()
 		var low: Array = signature[WorldCellGrid.KEY_BOUNDS_MIN]
 		var high: Array = signature[WorldCellGrid.KEY_BOUNDS_MAX]
-		_generator = ProceduralMapGenerator.new(_settings, _seed, world.cell_grid.cell_size_m, Vector2(float(low[0]), float(low[1])), Vector2(float(high[0]), float(high[1])), world.gameplay.world_half_extent_m, _grid_module_m)
+		_generator = ProceduralMapGenerator.new(_settings, _seed, world.cell_grid.cell_size_m, Vector2(float(low[0]), float(low[1])), Vector2(float(high[0]), float(high[1])), world.gameplay.world_half_extent_m, _grid_module_m, _legacy_cells)
 	return _generator
+
+
+## The ids of the legacy cells of this world, sorted (see the header).
+func legacy_cell_ids() -> PackedStringArray:
+	var ids: PackedStringArray = []
+	for cell: Vector2i in _legacy_cells:
+		ids.append(WorldCellGrid.id_of(cell))
+	ids.sort()
+	return ids
+
+
+## What a client needs to work out the same map (TerrainNetModule): the
+## seed as text, the legacy cells, the size of the play area and of a
+## building tile, and the generator's fingerprint. {} without a map.
+func describe_for_clients() -> Dictionary:
+	var maker: ProceduralMapGenerator = generator()
+	var world: ServerWorld = _world()
+	if maker == null or world == null:
+		return {}
+	return {KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: legacy_cell_ids(), KEY_HALF_EXTENT: world.gameplay.world_half_extent_m, KEY_GRID_MODULE: _grid_module_m, KEY_FINGERPRINT: maker.layout_fingerprint()}
 
 
 ## Number of cells that are in memory and still being built.
@@ -174,6 +237,8 @@ func seed_new_world(world: ServerWorld) -> Error:
 	if _settings == null:
 		return OK
 	_ensure_seed()
+	# A new world has no cell of an older generator.
+	_legacy_known = true
 	GameLogger.info("map", "generated map: seed decided", {"world_id": world.world_id, "world_seed": str(_seed), "generator_version": ProceduralMapGenerator.GENERATOR_VERSION})
 	return OK
 
@@ -189,6 +254,18 @@ func step(world: ServerWorld, _action_delta: float, _world_delta: float) -> void
 			break
 		budget -= _advance(world, cell_id, budget)
 	max_step_usec = maxi(max_step_usec, Time.get_ticks_usec() - started_usec)
+
+
+## A player who comes into the world in water or in a tree (its cell was
+## in memory already) is moved to free ground.
+func on_player_online(world: ServerWorld, player_id: String) -> void:
+	var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	if _settings != null and building != null:
+		_move_off_terrain(world, building, player_id)
+
+
+func on_character_started(world: ServerWorld, player_id: String) -> void:
+	on_player_online(world, player_id)
 
 
 func on_cell_activated(world: ServerWorld, cell_id: String) -> void:
@@ -222,7 +299,10 @@ func restore_cell_document(_world_arg: ServerWorld, cell_id: String, document: D
 	return errors
 
 
-func release_cell(_world_arg: ServerWorld, cell_id: String) -> void:
+func release_cell(world_arg: ServerWorld, cell_id: String) -> void:
+	var building: BuildingService = world_arg.get_system(BuildingService.SYSTEM_ID) as BuildingService if world_arg != null else null
+	if building != null:
+		building.clear_static_blockers(cell_id)
 	_records.erase(cell_id)
 	_pieces.erase(cell_id)
 	if _plans.erase(cell_id):
@@ -235,7 +315,9 @@ func to_world_document() -> Dictionary:
 		if _settings == null:
 			return {}
 		_ensure_seed()
-	return {"schema_version": SCHEMA_VERSION, KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION}
+	if not _legacy_known and _world() != null:
+		_find_legacy_cells(_world())
+	return {"schema_version": SCHEMA_VERSION, KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: Array(legacy_cell_ids())}
 
 
 func restore_world_document(document: Dictionary) -> PackedStringArray:
@@ -247,7 +329,24 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 	if typeof(seed_text) != TYPE_STRING or not (seed_text as String).is_valid_int() or (seed_text as String).to_int() < 1 or (seed_text as String).to_int() > ProceduralMapSettings.MAX_WORLD_SEED:
 		errors.append("procedural_map: world_seed must be a whole number as text")
 		return errors
+	# The legacy cells: a document of this version names them (maybe none); a
+	# document of generator version 1 does not, and they are found in the
+	# cell store the first time the generator is asked for.
+	var legacy: Variant = document.get(KEY_LEGACY_CELLS, null)
+	var cells: Dictionary[Vector2i, bool] = {}
+	if legacy != null:
+		if typeof(legacy) != TYPE_ARRAY:
+			errors.append("procedural_map: legacy_cells must be a list of cell ids")
+			return errors
+		for cell_id: Variant in (legacy as Array):
+			var cell: Variant = WorldCellGrid.parse_id(str(cell_id)) if typeof(cell_id) == TYPE_STRING else null
+			if cell == null:
+				errors.append("procedural_map: legacy_cells holds something that is no cell id")
+				return errors
+			cells[cell as Vector2i] = true
 	_seed = (seed_text as String).to_int()
+	_legacy_cells = cells
+	_legacy_known = legacy != null
 	_generator = null
 	return errors
 
@@ -279,23 +378,79 @@ func _on_cell_state_changed(cell_id: String, from: int, to: int) -> void:
 	if world == null or _plans.has(cell_id):
 		return
 	var record: Dictionary = _records.get(cell_id, {})
-	if bool(record.get(KEY_COMPLETE, false)):
-		return
 	var cell: Variant = WorldCellGrid.parse_id(cell_id)
 	var maker: ProceduralMapGenerator = generator()
 	if cell == null or maker == null:
 		return
-	if not record.is_empty() and int(record[KEY_GENERATOR_VERSION]) != ProceduralMapGenerator.GENERATOR_VERSION:
+	if not record.is_empty() and int(record[KEY_GENERATOR_VERSION]) < ProceduralMapGenerator.GENERATOR_VERSION and not maker.is_legacy_cell(cell as Vector2i):
+		# A cell of an older generator the list did not name: it joins it.
+		_legacy_cells[cell as Vector2i] = true
+		_generator = null
+		maker = generator()
+		GameLogger.info("map", "a cell of an older generator version joined the legacy cells", {"world_id": world.world_id, "cell_id": cell_id, "generator_version": int(record[KEY_GENERATOR_VERSION]), "operation": "generate_cell"})
+	var plan: ProceduralCellPlan = maker.plan_cell(cell as Vector2i)
+	_install_terrain(world, cell_id, maker.terrain_of(cell as Vector2i, plan))
+	if bool(record.get(KEY_COMPLETE, false)):
+		return
+	if not record.is_empty() and int(record[KEY_GENERATOR_VERSION]) != plan.generator_version:
 		# Half-built by another generator: its plan is gone. It keeps what it has.
 		GameLogger.warning("map", "a cell half-built by another generator version keeps what it has", {"world_id": world.world_id, "cell_id": cell_id, "generator_version": int(record[KEY_GENERATOR_VERSION]), "operation": "generate_cell"})
 		record[KEY_COMPLETE] = true
 		mark_cell_save_dirty(cell_id)
 		return
-	var plan: ProceduralCellPlan = maker.plan_cell(cell as Vector2i)
 	if plan.is_empty():
 		return
 	_plans[cell_id] = plan
 	_queue.append(cell_id)
+
+
+## Gives the land of a cell that came into memory to BuildingService (see
+## the header) and moves players out of its water and trees.
+func _install_terrain(world: ServerWorld, cell_id: String, terrain: ProceduralCellTerrain) -> void:
+	var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	if building == null:
+		return
+	var started_usec: int = Time.get_ticks_usec()
+	var edges: PackedInt64Array = terrain.blocked_edge_keys()
+	if edges.is_empty() and terrain.is_plain():
+		building.clear_static_blockers(cell_id)
+		return
+	building.set_static_blockers(cell_id, edges, terrain.blocked_tile_keys())
+	terrain_cells_installed += 1
+	for player_id: String in world.online_player_ids():
+		if world.get_player(player_id) != null and world.cell_id_at(world.get_player(player_id).position) == cell_id:
+			_move_off_terrain(world, building, player_id)
+	var spent: int = Time.get_ticks_usec() - started_usec
+	terrain_usec += spent
+	max_terrain_usec = maxi(max_terrain_usec, spent)
+
+
+## Moves a player who stands in water or in a tree to the nearest free tile.
+func _move_off_terrain(world: ServerWorld, building: BuildingService, player_id: String) -> void:
+	var player: PlayerState = world.get_player(player_id)
+	if player == null or not building.is_static_tile(building.grid.tile_of(player.position)):
+		return
+	GameLogger.info("map", "a player stood in water or in a tree and was moved to free ground", {"world_id": world.world_id, "player_id": player_id, "operation": "install_terrain"})
+	player.position = building.nearest_free_position(player.position, FREE_TILE_SEARCH_RINGS)
+	players_moved_off_terrain += 1
+
+
+## Finds the legacy cells of a world that does not know them yet (a world
+## saved by generator version 1, or before there was a generated map): every
+## cell its cell store has a document for. A world without such a store has
+## none (its cells join the list as they are restored, by their records).
+func _find_legacy_cells(world: ServerWorld) -> void:
+	_legacy_known = true
+	var cells: WorldCellService = world.get_system(WorldCellService.SYSTEM_ID) as WorldCellService
+	var store: WorldCellStore = cells.get_store() if cells != null else null
+	if store == null:
+		return
+	for cell_id: String in store.saved_cell_ids():
+		var cell: Variant = WorldCellGrid.parse_id(cell_id)
+		if cell != null:
+			_legacy_cells[cell as Vector2i] = true
+	if not _legacy_cells.is_empty():
+		GameLogger.info("map", "a world of an older generator version keeps its saved cells as they are", {"world_id": world.world_id, "legacy_cells": _legacy_cells.size(), "generator_version": ProceduralMapGenerator.GENERATOR_VERSION, "operation": "find_legacy_cells"})
 
 
 ## The first queued cell that may be built now ("" = none). A cell that is
@@ -325,7 +480,7 @@ func _advance(world: ServerWorld, cell_id: String, budget: int) -> int:
 		return 1
 	var started_usec: int = Time.get_ticks_usec()
 	if not _records.has(cell_id):
-		_records[cell_id] = {KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_BUILDINGS_DONE: 0, KEY_PIECES_DONE: 0, KEY_COMPLETE: false}
+		_records[cell_id] = {KEY_GENERATOR_VERSION: plan.generator_version, KEY_BUILDINGS_DONE: 0, KEY_PIECES_DONE: 0, KEY_COMPLETE: false}
 	var record: Dictionary = _records[cell_id]
 	var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
 	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService

@@ -1,0 +1,30 @@
+[gd_resource type="Resource" script_class="TerrainPresentationSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/terrain_presentation_settings.gd" id="1_terrain"]
+
+[resource]
+script = ExtResource("1_terrain")
+radius_cells = 3
+keep_margin_cells = 1
+cells_built_per_frame = 2
+ground_tint_height_m = 0.02
+road_height_m = 0.04
+water_height_m = 0.06
+bridge_height_m = 0.14
+water_color = Color(0.14, 0.34, 0.62, 1)
+bridge_color = Color(0.46, 0.37, 0.27, 1)
+road_color = Color(0.23, 0.23, 0.24, 1)
+forest_ground_color = Color(0.17, 0.3, 0.15, 1)
+field_ground_color = Color(0.56, 0.5, 0.26, 1)
+town_ground_color = Color(0.37, 0.37, 0.35, 1)
+tree_trunk_color = Color(0.33, 0.23, 0.14, 1)
+tree_crown_color = Color(0.13, 0.36, 0.16, 1)
+tree_trunk_radius_m = 0.18
+tree_trunk_height_m = 2.2
+tree_crown_base_m = 1.5
+tree_crown_radius_m = 1.3
+tree_crown_height_m = 4.2
+tree_sides = 6
+tree_scale_min = 0.8
+tree_scale_max = 1.25
+trees_cast_shadows = false

@@ -18,6 +18,7 @@ const REASONS: Dictionary[String, String] = {
 	"cell_not_loaded": "아직 불러오지 않은 지역입니다",
 	"slot_occupied": "이미 다른 구조물이 차지한 자리입니다",
 	"blocked_by_entity": "사람이나 좀비가 자리를 막고 있습니다",
+	"blocked_by_terrain": "물이나 나무가 있는 자리에는 지을 수 없습니다",
 	"structure_limit": "이 지역의 구조물 한도에 도달했습니다",
 	"structure_id_failed": "구조물 ID를 만들지 못했습니다",
 	"unknown_structure": "이미 없거나 알 수 없는 구조물입니다",

@@ -185,6 +185,8 @@ const REASON_TOO_FAR: String = "too_far"
 const REASON_CELL_NOT_LOADED: String = "cell_not_loaded"
 const REASON_SLOT_OCCUPIED: String = "slot_occupied"
 const REASON_BLOCKED_BY_ENTITY: String = "blocked_by_entity"
+## The slot is water, a tree, or an edge of one (F-34: set_static_blockers).
+const REASON_TERRAIN: String = "blocked_by_terrain"
 const REASON_LIMIT: String = "structure_limit"
 const REASON_ID_FAILED: String = "structure_id_failed"
 const REASON_UNKNOWN_STRUCTURE: String = "unknown_structure"
@@ -259,8 +261,17 @@ var _world_ref: WeakRef = null
 var _structures: Dictionary[String, StructureInstance] = {}
 ## Occupancy: StructureGrid.slot_key -> structure id (every state).
 var _slots: Dictionary[int, String] = {}
-## Edge slots that cannot be crossed now: slot_key -> true.
+## Edge slots that cannot be crossed now: slot_key -> true. The blocking
+## structures and the static blockers (below) together: one set, so a mover
+## is stopped and slides the same way whatever is in its way.
 var _blocking: Dictionary[int, bool] = {}
+## Static blockers (F-34: the land itself, docs/09 §15.3.2): edges nobody
+## crosses and tiles nothing is built on, that are no structure. By owner
+## (a world cell): owner -> [edge keys, tile keys]; and how many owners
+## name each key (a cell border belongs to two cells).
+var _static_owners: Dictionary[String, Array] = {}
+var _static_edges: Dictionary[int, int] = {}
+var _static_tiles: Dictionary[int, int] = {}
 ## Mover kinds that slide along a blocking edge (from the settings).
 var _sliding_kinds: Dictionary[String, bool] = {}
 var _events: Array[Dictionary] = []
@@ -612,6 +623,88 @@ func blocking_edge_count() -> int:
 	return _blocking.size()
 
 
+## Makes edges uncrossable and tiles unbuildable without a structure (F-34:
+## river banks and trees of one world cell). `owner_id` names who they
+## belong to; what the same owner set before is replaced. Keys are
+## StructureGrid.slot_key of edge slots and of tile slots. Everything that
+## asks this system about movement (resolve_movement_step, is_edge_blocked,
+## path searches, lines of sight) sees these edges like walls; nothing here
+## is saved or sent.
+func set_static_blockers(owner_id: String, edge_keys: PackedInt64Array, tile_keys: PackedInt64Array) -> void:
+	clear_static_blockers(owner_id)
+	if edge_keys.is_empty() and tile_keys.is_empty():
+		return
+	var edges: Dictionary[int, bool] = {}
+	for key: int in edge_keys:
+		edges[key] = true
+	var tiles: Dictionary[int, bool] = {}
+	for key: int in tile_keys:
+		tiles[key] = true
+	for key: int in edges:
+		_static_edges[key] = int(_static_edges.get(key, 0)) + 1
+		_blocking[key] = true
+	for key: int in tiles:
+		_static_tiles[key] = int(_static_tiles.get(key, 0)) + 1
+	_static_owners[owner_id] = [PackedInt64Array(edges.keys()), PackedInt64Array(tiles.keys())]
+
+
+## Takes back what set_static_blockers() gave for this owner.
+func clear_static_blockers(owner_id: String) -> void:
+	if not _static_owners.has(owner_id):
+		return
+	var owned: Array = _static_owners[owner_id]
+	_static_owners.erase(owner_id)
+	for key: int in (owned[0] as PackedInt64Array):
+		var left: int = int(_static_edges.get(key, 0)) - 1
+		if left > 0:
+			_static_edges[key] = left
+			continue
+		_static_edges.erase(key)
+		if not _structure_blocks(key):
+			_blocking.erase(key)
+	for key: int in (owned[1] as PackedInt64Array):
+		var left: int = int(_static_tiles.get(key, 0)) - 1
+		if left > 0:
+			_static_tiles[key] = left
+		else:
+			_static_tiles.erase(key)
+
+
+## True when an edge slot is blocked without a structure (water, a tree).
+func is_static_edge(slot: Vector3i) -> bool:
+	return _static_edges.has(StructureGrid.slot_key(slot))
+
+
+## True when nobody can stand on a tile and nothing can be built on it
+## (water, a tree).
+func is_static_tile(tile: Vector2i) -> bool:
+	return _static_tiles.has(StructureGrid.slot_key(Vector3i(tile.x, tile.y, StructureGrid.Layer.TILE)))
+
+
+func static_edge_count() -> int:
+	return _static_edges.size()
+
+
+## The free tile nearest to a position (its own tile when that is free),
+## looked for in rings up to `max_ring_tiles` tiles away; the position
+## itself when there is none. For whoever must not stand in water or in a
+## tree (a player that comes back to a place the map changed).
+func nearest_free_position(position: Vector3, max_ring_tiles: int) -> Vector3:
+	var start: Vector2i = grid.tile_of(position)
+	if not is_static_tile(start):
+		return position
+	for ring: int in range(1, max_ring_tiles + 1):
+		for x: int in range(-ring, ring + 1):
+			for z: int in range(-ring, ring + 1):
+				if maxi(absi(x), absi(z)) != ring:
+					continue
+				var tile: Vector2i = start + Vector2i(x, z)
+				if not is_static_tile(tile):
+					var center: Vector3 = grid.tile_center(tile)
+					return Vector3(center.x, position.y, center.z)
+	return position
+
+
 ## The slot a structure takes (its definition decides tile or edge).
 func slot_of_structure(structure_id: String) -> Vector3i:
 	var structure: StructureInstance = _structures.get(structure_id, null)
@@ -867,6 +960,8 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 		return ActionResult.failure(REASON_CELL_NOT_LOADED)
 	if _slots.has(StructureGrid.slot_key(slot)):
 		return ActionResult.failure(REASON_SLOT_OCCUPIED)
+	if not _static_owners.is_empty() and _is_on_static(slot):
+		return ActionResult.failure(REASON_TERRAIN)
 	var door_open: bool = definition.is_door and _settings.door_starts_open
 	var will_block: bool = instant and definition.blocks_movement and not door_open
 	if will_block and _is_entity_in_the_way(world, slot):
@@ -977,7 +1072,8 @@ func _forget(structure: StructureInstance) -> void:
 	var key: int = StructureGrid.slot_key(_slot_of(structure))
 	if _slots.get(key, "") == structure.structure_id:
 		_slots.erase(key)
-		_blocking.erase(key)
+		if not _static_edges.has(key):
+			_blocking.erase(key)
 	_structures.erase(structure.structure_id)
 	_announced.erase(structure.structure_id)
 	_awaiting.erase(structure.structure_id)
@@ -1000,8 +1096,27 @@ func _refresh_blocking(structure: StructureInstance, definition: StructureDefini
 	var key: int = StructureGrid.slot_key(StructureGrid.slot_of(definition.placement, structure.tile, structure.rotation))
 	if definition.blocks_movement and structure.is_standing() and not (definition.is_door and structure.door_open):
 		_blocking[key] = true
-	else:
+	elif not _static_edges.has(key):
 		_blocking.erase(key)
+
+
+## True when the structure in an edge slot (if any) blocks movement now.
+func _structure_blocks(key: int) -> bool:
+	var structure: StructureInstance = _structures.get(_slots.get(key, ""), null)
+	if structure == null:
+		return false
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	return definition != null and definition.is_edge() and definition.blocks_movement and structure.is_standing() and not (definition.is_door and structure.door_open)
+
+
+## True when a slot is water or a tree, or an edge of one (F-34).
+func _is_on_static(slot: Vector3i) -> bool:
+	if slot.z == StructureGrid.Layer.TILE:
+		return _static_tiles.has(StructureGrid.slot_key(slot))
+	if _static_edges.has(StructureGrid.slot_key(slot)):
+		return true
+	var other: Vector2i = Vector2i(slot.x - 1, slot.y) if slot.z == StructureGrid.Layer.EDGE_LOW_X else Vector2i(slot.x, slot.y - 1)
+	return is_static_tile(Vector2i(slot.x, slot.y)) or is_static_tile(other)
 
 
 ## True when a living player or a living zombie is closer than

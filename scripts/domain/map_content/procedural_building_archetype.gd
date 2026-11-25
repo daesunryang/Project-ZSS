@@ -7,11 +7,31 @@ extends Resource
 
 ## Where an archetype is used.
 enum Zone { RESIDENTIAL = 0, COMMERCIAL = 1, RURAL = 2 }
+## How a building is cut into rooms (F-34, ProceduralBuildingLayout).
+## ROOMS is the F-33 layout: walls across the long side, a door in each.
+enum Layout { ROOMS = 0, BACKROOM = 1, MARKET = 2, CORRIDOR = 3, BAYS = 4, HALL_OFFICES = 5, OPEN_AISLES = 6 }
+## How its buildings get their place (F-34). ZONE: drawn by weight for the
+## lots of a block of its zone (F-33). TOWN_LANDMARK: a set number per town,
+## by the size of the town, each on a block of its own. ROADSIDE_LANDMARK:
+## in cells beside the roads between towns. TOWN_AND_ROADSIDE: both.
+enum Placement { ZONE = 0, TOWN_LANDMARK = 1, ROADSIDE_LANDMARK = 2, TOWN_AND_ROADSIDE = 3 }
 
 ## Smallest side of a building: a tile in the middle and one on each side.
 const MIN_SIDE_TILES: int = 3
 ## Smallest room an interior wall may leave.
 const MIN_ROOM_SPAN_TILES: int = 2
+const PERMILLE: int = 1000
+const PER_10000_MAX: int = 10000
+## Smallest (long side, short side) a layout can be cut into.
+const LAYOUT_MIN_SIZES: Dictionary[int, Vector2i] = {
+	Layout.ROOMS: Vector2i(3, 3),
+	Layout.BACKROOM: Vector2i(6, 3),
+	Layout.MARKET: Vector2i(12, 9),
+	Layout.CORRIDOR: Vector2i(8, 8),
+	Layout.BAYS: Vector2i(10, 6),
+	Layout.HALL_OFFICES: Vector2i(12, 6),
+	Layout.OPEN_AISLES: Vector2i(6, 6),
+}
 
 ## Stable snake_case id, unique in the settings.
 @export var archetype_id: String = ""
@@ -38,6 +58,36 @@ const MIN_ROOM_SPAN_TILES: int = 2
 @export var floor_definition_id: String = "dev_floor"
 @export var wall_definition_id: String = "dev_wall"
 @export var door_definition_id: String = "dev_door"
+
+@export_group("F-34")
+## The generator version that knows this archetype. A cell that was planned
+## by an older generator (a world made before it) is planned without it, so
+## its buildings stay the ones that stand there.
+@export_range(1, 1000) var since_version: int = 1
+@export_enum("rooms", "backroom", "market", "corridor", "bays", "hall_offices", "open_aisles") var layout: int = Layout.ROOMS
+@export_enum("zone", "town_landmark", "roadside_landmark", "town_and_roadside") var placement: int = Placement.ZONE
+## A town with at least this radius gets one (metres).
+@export_range(0.0, 100000.0) var landmark_min_town_radius_m: float = 0.0
+## One more for each this many metres of town radius above the smallest
+## (0 = one per town).
+@export_range(0.0, 100000.0) var landmark_extra_per_radius_m: float = 0.0
+## Where in its town it stands: 0 = the centre, 1000 = the edge.
+@export_range(0, 1000) var landmark_depth_min_permille: int = 0
+@export_range(0, 1000) var landmark_depth_max_permille: int = 1000
+## Chance (per ten thousand) that a cell beside a road between towns holds
+## one (roadside placements).
+@export_range(0, 10000) var roadside_per_10000: int = 0
+## The lot grid of a landmark block. The landmark takes the first lot; the
+## other lots get buildings of the commercial zone.
+@export var landmark_lot_grid: Vector2i = Vector2i.ONE
+## The first containers of a building stand in its locked-away room
+## (back room, office, armoury) and roll this table ("" = none). The hook
+## for later loot: F-17 adds guns and ammunition to such a table and every
+## container of this kind that nobody searched yet gets them.
+@export var special_loot_table_id: String = ""
+@export_range(0, 64) var special_containers: int = 0
+## Outer doors besides the first one (back door, loading door, bay doors).
+@export_range(0, 8) var extra_doors: int = 0
 
 
 func validate() -> PackedStringArray:
@@ -71,7 +121,51 @@ func validate() -> PackedStringArray:
 		if not ItemInstance.is_valid_definition_id(definition_id):
 			errors.append("%s: floor, wall and door must name structure definitions" % label)
 			break
+	if since_version < 1:
+		errors.append("%s: since_version must be >= 1" % label)
+	if not LAYOUT_MIN_SIZES.has(layout):
+		errors.append("%s: unknown layout" % label)
+	elif min_size_tiles.x < LAYOUT_MIN_SIZES[layout].x or min_size_tiles.y < LAYOUT_MIN_SIZES[layout].y:
+		errors.append("%s: min_size_tiles is too small for its layout (%s)" % [label, str(LAYOUT_MIN_SIZES[layout])])
+	if placement < Placement.ZONE or placement > Placement.TOWN_AND_ROADSIDE:
+		errors.append("%s: unknown placement" % label)
+	if not is_finite(landmark_min_town_radius_m) or landmark_min_town_radius_m < 0.0 or not is_finite(landmark_extra_per_radius_m) or landmark_extra_per_radius_m < 0.0:
+		errors.append("%s: landmark radii must be finite and >= 0" % label)
+	if landmark_depth_min_permille < 0 or landmark_depth_max_permille > PERMILLE or landmark_depth_max_permille < landmark_depth_min_permille:
+		errors.append("%s: landmark depth must be 0 <= min <= max <= 1000" % label)
+	if roadside_per_10000 < 0 or roadside_per_10000 > PER_10000_MAX:
+		errors.append("%s: roadside_per_10000 must be within [0, 10000]" % label)
+	if landmark_lot_grid.x < 1 or landmark_lot_grid.y < 1:
+		errors.append("%s: landmark_lot_grid must be at least 1 x 1" % label)
+	if special_containers < 0 or special_containers > max_containers:
+		errors.append("%s: special_containers must be within its containers" % label)
+	if special_containers > 0 and not ItemInstance.is_valid_definition_id(special_loot_table_id):
+		errors.append("%s: special containers need special_loot_table_id" % label)
+	if extra_doors < 0:
+		errors.append("%s: extra_doors must be >= 0" % label)
 	return errors
+
+
+## True when its buildings are drawn by weight for the lots of its zone.
+func is_zone_placed() -> bool:
+	return placement == Placement.ZONE
+
+
+func is_town_landmark() -> bool:
+	return placement == Placement.TOWN_LANDMARK or placement == Placement.TOWN_AND_ROADSIDE
+
+
+func is_roadside_landmark() -> bool:
+	return placement == Placement.ROADSIDE_LANDMARK or placement == Placement.TOWN_AND_ROADSIDE
+
+
+## How many of it a town of this radius gets.
+func landmark_count(town_radius_m: float) -> int:
+	if not is_town_landmark() or town_radius_m < landmark_min_town_radius_m:
+		return 0
+	if landmark_extra_per_radius_m <= 0.0:
+		return 1
+	return 1 + floori((town_radius_m - landmark_min_town_radius_m) / landmark_extra_per_radius_m)
 
 
 ## Number of tiles of a building that touch its outer wall.

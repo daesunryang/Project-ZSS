@@ -791,7 +791,7 @@ func test_a_gift_moves_the_item_the_mirror_follows_and_it_is_saved_at_once() -> 
 # ------------------------------------------------------------ 5. the wire
 
 func test_the_rpcs_are_reliable_on_channel_zero_and_the_protocol_is_twenty_one() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 21, "the reaction field, npc_reaction_changed and the NpcDialogueNet RPCs are protocol 21 (F-31)")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 22, "the reaction field, npc_reaction_changed and the NpcDialogueNet RPCs are protocol 21 (F-31)")
 	assert_true(_start())
 	var module: NpcDialogueNetModule = _module(_cluster.server)
 	assert_not_null(module, "the module is installed on servers and clients")

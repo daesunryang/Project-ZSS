@@ -76,6 +76,9 @@ signal npc_relocated(npc_id: String, from_building_id: String, to_building_id: S
 const FAIL_NO_REASON: String = "no_reason"
 ## The move is over without a destination.
 const FAIL_NO_DESTINATION: String = "no_destination"
+## The end of a leg that falls on water or a tree is moved to a free tile
+## at most this many tiles away (F-34).
+const FREE_TILE_SEARCH_RINGS: int = 6
 ## A leg cannot begin yet (a cell on its way is not in memory or not built).
 const FAIL_NOT_READY: String = "not_ready"
 ## What a step tells NpcBehaviours.
@@ -515,7 +518,12 @@ func choose_destination(world: ServerWorld, npcs: NpcService, npc: NpcState, wit
 	query.prospect_bonus_m = settings.prospect_bonus_m
 	query.prospect_cap = settings.prospect_cap
 	var cells: Array[Vector2i] = _cells_in_reach(world, home.building_id, query.anchor)
-	var chosen: String = _picker.choose(cells, func(cell: Vector2i) -> Array: return _scavenging.buildings_of(generator, cell, true), Callable(self, "_is_livable"), query)
+	# F-34: never a building across a river from where the way begins (an
+	# NPC looks for no bridge).
+	var origin: Vector3 = query.origin
+	var same_bank: Callable = func(cell: Vector2i) -> Array:
+		return _scavenging.buildings_of(generator, cell, true).filter(func(entry: Dictionary) -> bool: return generator.same_bank(origin, entry[NpcScavenging.KEY_CENTER] as Vector3))
+	var chosen: String = _picker.choose(cells, same_bank, Callable(self, "_is_livable"), query)
 	last_choose_usec = Time.get_ticks_usec() - started_usec
 	max_choose_usec = maxi(max_choose_usec, last_choose_usec)
 	return chosen
@@ -646,6 +654,10 @@ func leg_goal(world: ServerWorld, from: Vector3, destination: Vector3, failures:
 		direction = direction.rotated(Vector3.UP, deg_to_rad(DETOUR_DEGREES[failures % DETOUR_DEGREES.size()]))
 	var point: Vector3 = world.clamp_to_world(Vector3(from.x + direction.x * length, from.y, from.z + direction.z * length))
 	var center: Vector3 = _grid.tile_center(_grid.tile_of(point))
+	# F-34: the end of a leg is never a tile of water or a tree.
+	var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	if building != null:
+		center = building.nearest_free_position(center, FREE_TILE_SEARCH_RINGS)
 	return world.clamp_to_world(Vector3(center.x, from.y, center.z))
 
 

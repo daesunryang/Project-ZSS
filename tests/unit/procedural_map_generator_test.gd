@@ -219,8 +219,8 @@ func test_every_building_fits_its_cell_and_the_shipped_definitions() -> void:
 						fail("%s: a piece lies outside its cell or its building" % definition.building_id)
 					if piece_definition.is_door:
 						doors += 1
-				if doors != 1 + building.interior_door_count():
-					fail("%s: one outer door and one door per interior wall" % definition.building_id)
+				if doors != building.outer_door_count() + building.interior_door_count():
+					fail("%s: its doors are its outer doors and its interior doors" % definition.building_id)
 				if building.interior_door_count() > 0:
 					with_rooms += 1
 			for position: Vector3 in plan.zombie_positions:

@@ -286,6 +286,14 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 	if error != OK:
 		world_cell_net.free()
 		return error
+	# F-34 (docs/09 §15.3.2): what a client needs to work out the rivers,
+	# trees and streets of the generated map by itself. After the world cell
+	# module, whose map layout the client combines it with. No RPC.
+	var terrain_net: TerrainNetModule = TerrainNetModule.new()
+	error = service.register_module(terrain_net)
+	if error != OK:
+		terrain_net.free()
+		return error
 	# P3-4a (docs/09 §15.4): placement / demolish / door intents and
 	# replication of structures.
 	var structure_net: StructureNetModule = StructureNetModule.new(config.structure_net, config.structures)

@@ -1233,6 +1233,11 @@ func test_a_destination_it_finds_no_way_to_is_given_up_and_it_chooses_again() ->
 	var destination: Vector3 = grid.tile_center(move.target_tile)
 	var from: Vector3 = npc.position
 	var far: Vector3 = from + Vector3(1000.0, 0.0, 0.0)
+	# F-34: the end of a leg that falls on water or a tree is moved to free
+	# ground beside it; this looks at a leg that ends on free ground.
+	var ground: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	if ground.is_static_tile(grid.tile_of(from + Vector3(settings.leg_length_m, 0.0, 0.0))):
+		far = from - Vector3(1000.0, 0.0, 0.0)
 	var straight: Vector3 = relocation.leg_goal(world, from, far, 0)
 	_near(_flat(from, straight), settings.leg_length_m, 1.0, "a leg is as long as the setting")
 	assert_true(absf(straight.z - from.z) <= 1.0, "straight towards the destination")

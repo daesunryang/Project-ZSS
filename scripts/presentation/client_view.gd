@@ -116,6 +116,8 @@ var _appearance_catalog: AppearanceCatalog = AppearanceCatalog.new()
 ## map built from it: ground, edges and the cell overlay.
 var _map: ClientWorldMap = null
 var _world_map: WorldMapVisuals = null
+## F-34: rivers, bridges, trees and streets around the local player.
+var _terrain_visuals: TerrainVisuals = null
 ## The cell the local player is in, as last shown in the HUD ("" = not
 ## known) and what that HUD line was built from.
 var _current_cell_id: String = ""
@@ -187,6 +189,7 @@ func _ready() -> void:
 	_item_catalog = ItemCatalog.load_directory()
 	_world_item_markers = WorldItemMarkers.new(_world_items_root, _item_catalog, _presentation)
 	_world_map = WorldMapVisuals.new(_world_map_root, _presentation)
+	_terrain_visuals = TerrainVisuals.new(self, TerrainPresentationSettings.load_or_default())
 	_npc_visuals = NpcVisuals.new(_npcs_root, _presentation)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
 	_talk_policy = AttackIntentPolicy.new(_presentation.npc_talk_min_interval_sec)
@@ -472,6 +475,9 @@ func _bind_network() -> void:
 		_map = cell_module.client_map
 		if not _map.changed.is_connected(_on_map_changed):
 			_map.changed.connect(_on_map_changed)
+	var terrain_module: TerrainNetModule = _network.get_module(TerrainNetModule.MODULE_NAME) as TerrainNetModule
+	if terrain_module != null:
+		_terrain_visuals.bind(terrain_module.client_terrain)
 	_container_module = _network.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule
 	if _container_module != null:
 		_container_state = _container_module.client_state
@@ -608,6 +614,7 @@ func _update_map_hud() -> void:
 	_current_cell_id = _map.cell_id_at(position) if in_world else ""
 	if in_world:
 		_world_map.update_overlay(_map, position)
+	_terrain_visuals.update(position, in_world)
 	var lines: PackedStringArray = ClientPresentationFormatter.build_map_lines(_current_cell_id, position, is_cell_overlay_visible(), _presentation)
 	var key: String = "\n".join(lines)
 	if key == _map_hud_key and _map_label.visible == not lines.is_empty():

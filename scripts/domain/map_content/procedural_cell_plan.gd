@@ -13,6 +13,17 @@ var town_index: int = -1
 var buildings: Array[ProceduralBuilding] = []
 ## Street positions of the zombies the cell is given once.
 var zombie_positions: PackedVector3Array = []
+## The generator version this plan was made as (F-34): 1 for a legacy cell
+## of a world made before version 2, otherwise the generator's version.
+## 0 = a cell nothing is generated in.
+var generator_version: int = 0
+## The archetype of the building with a place of its own this cell holds
+## ("" = none; F-34).
+var landmark_archetype_id: String = ""
+## The river and bridge tiles of the cell (F-34): [] = none, otherwise one
+## byte per tile (ProceduralMapGenerator.river_mask). Not part of what is
+## placed; the generator keeps buildings and zombies off it.
+var river: PackedByteArray = []
 
 
 ## True when nothing is placed in the cell.
@@ -43,4 +54,9 @@ func summary() -> Dictionary:
 	var zombies: Array = []
 	for position: Vector3 in zombie_positions:
 		zombies.append([position.x, position.z])
-	return {"cell": [cell.x, cell.y], "kind": kind, "town_index": town_index, "buildings": rows, "zombies": zombies}
+	var all: Dictionary = {"cell": [cell.x, cell.y], "kind": kind, "town_index": town_index, "buildings": rows, "zombies": zombies}
+	# A plan made as version 1 keeps the summary version 1 gave.
+	if generator_version > ProceduralMapGenerator.FIRST_VERSION:
+		all["generator_version"] = generator_version
+		all["landmark"] = landmark_archetype_id
+	return all

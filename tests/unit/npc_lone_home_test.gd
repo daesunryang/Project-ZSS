@@ -642,7 +642,9 @@ func test_a_lone_npc_eats_drinks_and_sleeps_in_its_house_and_nothing_sends_it_to
 			if str(rejected[NpcUtilityDecider.KEY_ACTION_ID]) == NpcBehaviours.ACTION_WORK:
 				work_rejections[str(rejected[NpcUtilityDecider.KEY_CODE])] = true)
 	var farthest: float = 0.0
-	var reach: float = maxf(NpcBehaviourSettings.load_or_default().wander_radius_m, Vector2(layout.size_tiles).length() * MODULE_M) + MODULE_M
+	# F-34: a place to wander to is within wander_radius_m of the home tile,
+	# but the way there can lead out of the door and around the house.
+	var reach: float = NpcBehaviourSettings.load_or_default().wander_radius_m + Vector2(layout.size_tiles).length() * MODULE_M + MODULE_M
 	var busy_usec: int = 0
 	for hour: int in range(26):
 		for tick: int in range(TICKS_PER_HOUR):
