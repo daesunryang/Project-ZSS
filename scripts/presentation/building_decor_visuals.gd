@@ -1,36 +1,54 @@
 class_name BuildingDecorVisuals
 extends RefCounted
-## Streams presentation-only buildings near the local player. One roof can
-## be switched off independently; floors and furniture batch by asset and cell.
+## Streams cosmetic roofs and nearby facades and interiors in cell-local MultiMeshes.
+## All roof pieces of the focused building can be hidden independently.
 
 const INTERIOR_RADIUS_CELLS: int = 1
 const ASSETS_PER_FRAME: int = 4
-const ROOF_ASSET_COUNT: int = 3
 const DETAIL_STEPS_PER_FRAME: int = 2
 const WORK_BUDGET_USEC: int = 2000
 const ROOF_INSIDE_CEILING_M: float = BuildingDecorLayout.ROOF_EAVE_M
 const MODEL_PREFIX: String = "buildings/"
+const HIDDEN_ROOF_SCALE: Vector3 = Vector3.ZERO
+
+
+class RoofSlot:
+	var batch: MultiMesh
+	var index: int
+	var pose: Transform3D
 
 
 class Lot:
 	var definition: MapBuildingDefinition
 	var procedural: ProceduralBuilding
 	var footprint: Rect2
-	var roof: MeshInstance3D
+	var parts: Array[Rect2i]
+	var roof_slots: Array[RoofSlot] = []
+	var floor_pending: bool = false
 	var floor_drawn: bool = false
 
 	func _init(building: MapBuildingDefinition, module_m: float, plan: ProceduralBuilding = null) -> void:
 		definition = building
 		procedural = plan
 		footprint = BuildingDecorLayout.footprint_of(definition, module_m)
+		parts = BuildingDecorLayout.footprint_parts(definition)
+
+	func covers(position: Vector2, module_m: float) -> bool:
+		if not footprint.has_point(position):
+			return false
+		return definition.has_tile(Vector2i((position - footprint.position) / module_m))
 
 
 class Cell:
-	var roof_root: Node3D
+	var shell_root: Node3D
 	var detail_root: Node3D
 	var lots: Array[Lot] = []
 	var detail_cursor: int = 0
 	var poses: Dictionary[String, Array] = {}
+	var roofs: int = 0
+	var roof_parts: int = 0
+	var roof_batches: int = 0
+	var exterior: int = 0
 	var floors: int = 0
 	var props: int = 0
 
@@ -43,6 +61,7 @@ var _starter: MapContentDefinition
 var _starter_module_m: float
 var _terrain_settings: TerrainPresentationSettings
 var _assets: Array[String] = BuildingDecorLayout.asset_names()
+var _roof_asset_count: int = BuildingDecorLayout.ROOF_ASSETS.size()
 var _bounds: Dictionary[String, AABB] = {}
 var _meshes: Dictionary[String, Mesh] = {}
 var _model_loader: Callable
@@ -53,7 +72,7 @@ var _detail_queue: Array[Vector2i] = []
 var _hand_by_cell: Dictionary[Vector2i, Array] = {}
 var _confirmed_hand: Dictionary[String, bool] = {}
 var _center: Vector2i = Vector2i.MAX
-var _hidden_roof: MeshInstance3D
+var _hidden_lot: Lot
 var _focus_lots: Array[Lot] = []
 var _wanted_dirty: bool = true
 
@@ -88,7 +107,7 @@ func clear() -> void:
 	_confirmed_hand.clear()
 	_focus_lots.clear()
 	_center = Vector2i.MAX
-	_hidden_roof = null
+	_hidden_lot = null
 	_wanted_dirty = true
 
 
@@ -116,7 +135,7 @@ func update(focus: Vector3, active: bool = true) -> bool:
 		assets_loaded += 1
 		if _budget_used(started):
 			break
-	var roof_assets_ready: bool = _asset_cursor >= ROOF_ASSET_COUNT
+	var roof_assets_ready: bool = _asset_cursor >= _roof_asset_count
 	var detail_steps: int = 0
 	# Prioritize the local cell's interior ahead of more distant roofs.
 	if (_asset_cursor == _assets.size() and not _detail_queue.is_empty()
@@ -147,7 +166,7 @@ func floor_height_at(at: Vector3) -> float:
 	var cell: Cell = _cells.get(TerrainPresentation.cell_of(at, _map.cell_size_m))
 	if cell != null:
 		for lot: Lot in cell.lots:
-			if lot.floor_drawn and lot.footprint.has_point(Vector2(at.x, at.z)):
+			if lot.floor_drawn and lot.covers(Vector2(at.x, at.z), _module_of(lot)):
 				return BuildingDecorLayout.FLOOR_TOP_M
 	return 0.0
 
@@ -159,9 +178,13 @@ func pending_count() -> int:
 
 ## Counts currently allocated meshes and batches, for headless diagnostics.
 func counts() -> Dictionary[String, int]:
-	var totals: Dictionary[String, int] = {"cells": _cells.size(), "roofs": 0, "floors": 0, "props": 0, "batches": 0}
+	var totals: Dictionary[String, int] = {"cells": _cells.size(), "roofs": 0, "roof_parts": 0,
+		"roof_batches": 0, "exterior": 0, "floors": 0, "props": 0, "batches": 0}
 	for cell: Cell in _cells.values():
-		totals["roofs"] += cell.roof_root.get_child_count() if cell.roof_root != null else 0
+		totals["roofs"] += cell.roofs
+		totals["roof_parts"] += cell.roof_parts
+		totals["roof_batches"] += cell.roof_batches
+		totals["exterior"] += cell.exterior
 		totals["batches"] += cell.detail_root.get_child_count() if cell.detail_root != null else 0
 		totals["floors"] += cell.floors
 		totals["props"] += cell.props
@@ -170,7 +193,7 @@ func counts() -> Dictionary[String, int]:
 
 ## The building id whose roof is currently cut away, if any.
 func hidden_roof_id() -> String:
-	return String(_hidden_roof.name) if is_instance_valid(_hidden_roof) else ""
+	return _hidden_lot.definition.building_id if _hidden_lot != null else ""
 
 
 func _load_asset(asset: String) -> void:
@@ -249,20 +272,54 @@ func _build_cell(cell: Vector2i, generator: ProceduralMapGenerator) -> Cell:
 			visual.lots.append(Lot.new(building.definition, _terrain.grid_module_m(), building))
 	for definition: MapBuildingDefinition in _hand_by_cell.get(cell, []):
 		visual.lots.append(Lot.new(definition, _starter_module_m))
+	var by_asset: Dictionary[String, Array] = {}
+	var owners: Dictionary[String, Array] = {}
 	for lot: Lot in visual.lots:
-		var prop: BuildingDecorLayout.Prop = BuildingDecorLayout.roof_for(
-			lot.definition, _profile(lot), _module_of(lot), seed_value)
-		if not _meshes.has(prop.asset):
-			continue
-		if visual.roof_root == null:
-			visual.roof_root = _child_root("Roofs_" + WorldCellGrid.id_of(cell))
-		lot.roof = MeshInstance3D.new()
-		lot.roof.name = lot.definition.building_id
-		lot.roof.mesh = _meshes[prop.asset]
-		lot.roof.transform = prop.pose
-		lot.roof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		visual.roof_root.add_child(lot.roof)
+		var profile: String = _profile(lot)
+		var roof_profile: String = profile
+		if not _meshes.has(BuildingDecorLayout.roof_asset_for(lot.definition, profile, seed_value)):
+			roof_profile = BuildingDecorLayout.fallback_profile(profile)
+		var module_m: float = _module_of(lot)
+		var roofs: Array[BuildingDecorLayout.Prop] = BuildingDecorLayout.roofs_for(
+			lot.definition, roof_profile, module_m, seed_value, lot.parts, _meshes.has("villa_parapet"))
+		var has_roof: bool = false
+		for prop: BuildingDecorLayout.Prop in roofs:
+			if _meshes.has(prop.asset):
+				_add_shell(by_asset, owners, prop, lot)
+				visual.roof_parts += 1
+				has_roof = true
+		visual.roofs += int(has_roof)
+	if not by_asset.is_empty():
+		visual.shell_root = _child_root("Shells_" + WorldCellGrid.id_of(cell))
+	for asset: String in by_asset:
+		var poses: Array[Transform3D] = []
+		var tints: PackedColorArray = []
+		for prop: BuildingDecorLayout.Prop in by_asset[asset]:
+			poses.append(prop.pose)
+			tints.append(prop.tint)
+		var batch: MultiMesh = StyleAModels.make_batch(_meshes[asset], poses, tints)
+		var node: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		node.name = asset
+		node.multimesh = batch
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual.shell_root.add_child(node)
+		visual.roof_batches += 1
+		for index: int in range(poses.size()):
+			var slot: RoofSlot = RoofSlot.new()
+			slot.batch = batch
+			slot.index = index
+			slot.pose = poses[index]
+			(owners[asset][index] as Lot).roof_slots.append(slot)
 	return visual
+
+
+func _add_shell(by_asset: Dictionary[String, Array], owners: Dictionary[String, Array],
+		prop: BuildingDecorLayout.Prop, lot: Lot) -> void:
+	if not by_asset.has(prop.asset):
+		by_asset[prop.asset] = []
+		owners[prop.asset] = []
+	by_asset[prop.asset].append(prop)
+	owners[prop.asset].append(lot)
 
 
 func _detail_step(generator: ProceduralMapGenerator) -> bool:
@@ -285,14 +342,18 @@ func _detail_step(generator: ProceduralMapGenerator) -> bool:
 		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		batch.name = asset
 		var poses: Array[Transform3D] = []
-		poses.assign(visual.poses[asset])
-		batch.multimesh = StyleAModels.make_batch(_meshes[asset], poses)
+		var colors: PackedColorArray = []
+		var tinted: bool = false
+		for prop: BuildingDecorLayout.Prop in visual.poses[asset]:
+			poses.append(prop.pose)
+			colors.append(prop.tint)
+			tinted = tinted or prop.tint != Color.WHITE
+		batch.multimesh = StyleAModels.make_batch(_meshes[asset], poses, colors if tinted else PackedColorArray())
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		visual.detail_root.add_child(batch)
 	visual.poses.clear()
 	for lot: Lot in visual.lots:
-		lot.floor_drawn = lot.procedural != null and _meshes.has(
-			BuildingDecorLayout.floor_for(lot.definition, _profile(lot), _module_of(lot)).asset)
+		lot.floor_drawn = lot.floor_pending
 	return visual.floors > 0
 
 
@@ -305,16 +366,23 @@ func _collect_details(lot: Lot, visual: Cell, generator: ProceduralMapGenerator)
 	if lot.procedural != null:
 		interior = lot.procedural.interior_pieces
 		doors = lot.procedural.extra_doors
-		var floor_prop: BuildingDecorLayout.Prop = BuildingDecorLayout.floor_for(lot.definition, profile, module_m)
-		if _meshes.has(floor_prop.asset):
-			_add_pose(visual, floor_prop)
+		for prop: BuildingDecorLayout.Prop in BuildingDecorLayout.exterior_for(lot.definition, profile, module_m, doors, _bounds):
+			_add_pose(visual, prop)
+			visual.exterior += 1
+		var floor_asset: String = BuildingDecorLayout.floor_asset_for(profile)
+		if not _meshes.has(floor_asset):
+			floor_asset = BuildingDecorLayout.floor_asset_for(BuildingDecorLayout.fallback_profile(profile))
+		if _meshes.has(floor_asset):
+			for floor_prop: BuildingDecorLayout.Prop in BuildingDecorLayout.floors_for(lot.definition, floor_asset, module_m, lot.parts):
+				_add_pose(visual, floor_prop)
+			lot.floor_pending = true
 			visual.floors += 1
 			height = BuildingDecorLayout.FLOOR_TOP_M
 	else:
 		var hand_floor: Mesh = StyleAModels.mesh_for(lot.definition.floor_definition_id)
 		height = hand_floor.get_aabb().end.y if hand_floor != null else 0.0
 	var seed_value: int = generator.world_seed if generator != null else 0
-	var layout: BuildingDecorLayout = BuildingDecorLayout.new(lot.definition, interior, doors, module_m, height, seed_value)
+	var layout: BuildingDecorLayout = BuildingDecorLayout.new(lot.definition, interior, doors, module_m, height, seed_value, profile)
 	for prop: BuildingDecorLayout.Prop in layout.props_for(profile, _bounds):
 		_add_pose(visual, prop)
 		visual.props += 1
@@ -323,7 +391,7 @@ func _collect_details(lot: Lot, visual: Cell, generator: ProceduralMapGenerator)
 func _add_pose(visual: Cell, prop: BuildingDecorLayout.Prop) -> void:
 	if not visual.poses.has(prop.asset):
 		visual.poses[prop.asset] = []
-	visual.poses[prop.asset].append(prop.pose)
+	visual.poses[prop.asset].append(prop)
 
 
 func _module_of(lot: Lot) -> float:
@@ -347,18 +415,30 @@ func _update_focus_lots() -> void:
 
 
 func _update_roof(focus: Vector3) -> void:
-	var hidden: MeshInstance3D = null
+	var hidden: Lot = null
 	if focus.y < ROOF_INSIDE_CEILING_M:
 		var position: Vector2 = Vector2(focus.x, focus.z)
 		for lot: Lot in _focus_lots:
-			if lot.roof != null and lot.footprint.has_point(position):
-				hidden = lot.roof
+			if not lot.roof_slots.is_empty() and lot.covers(position, _module_of(lot)):
+				hidden = lot
 				break
-	if is_instance_valid(_hidden_roof) and _hidden_roof != hidden:
-		_hidden_roof.show()
+	if hidden == _hidden_lot:
+		return
+	if _hidden_lot != null:
+		_set_roof_visible(_hidden_lot, true)
 	if hidden != null:
-		hidden.hide()
-	_hidden_roof = hidden
+		_set_roof_visible(hidden, false)
+	_hidden_lot = hidden
+
+
+func _set_roof_visible(lot: Lot, visible: bool) -> void:
+	# Collapse only these instances at their centres. The cell AABB stays
+	# near its visible geometry and no neighbouring roofs need a rebuild.
+	for slot: RoofSlot in lot.roof_slots:
+		var pose: Transform3D = slot.pose
+		if not visible:
+			pose.basis = Basis.from_scale(HIDDEN_ROOF_SCALE)
+		slot.batch.set_instance_transform(slot.index, pose)
 
 
 func _child_root(label: String) -> Node3D:
@@ -374,15 +454,19 @@ func _free_details(cell: Cell) -> void:
 		cell.detail_root = null
 	cell.detail_cursor = 0
 	cell.poses.clear()
+	cell.exterior = 0
 	cell.floors = 0
 	cell.props = 0
 	for lot: Lot in cell.lots:
+		lot.floor_pending = false
 		lot.floor_drawn = false
 
 
 func _free_cell(cell: Cell) -> void:
-	if cell.roof_root != null:
-		cell.roof_root.free()
+	if _hidden_lot in cell.lots:
+		_hidden_lot = null
+	if cell.shell_root != null:
+		cell.shell_root.free()
 	_free_details(cell)
 
 

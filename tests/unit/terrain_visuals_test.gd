@@ -318,7 +318,7 @@ func test_the_cells_around_the_focus_are_built_a_few_per_update() -> void:
 			# (tested above): a headless MultiMesh keeps no instance transforms.
 			nodes += 1
 		if visual.flat != null:
-			var surfaces: int = int(visual.tinted) + int(visual.road_tiles > 0) + int(visual.water_tiles > 0) + int(visual.bridge_tiles > 0)
+			var surfaces: int = int(visual.tinted) + int(visual.gravel_lane) + int(visual.road_tiles > 0) + int(visual.water_tiles > 0) + int(visual.bridge_tiles > 0)
 			assert_eq(visual.flat.mesh.get_surface_count(), surfaces, what)
 			assert_eq(visual.flat.position, TerrainPresentation.cell_origin(cell, CELL_M), what)
 			nodes += 1
@@ -333,6 +333,41 @@ func test_the_cells_around_the_focus_are_built_a_few_per_update() -> void:
 	assert_eq(visuals.tree_instance_count(), trees, "one instance per tree")
 	assert_eq(visuals.node_count(), nodes, "at most two nodes per cell, none for nothing")
 	assert_true(visuals.quad_count() > 0 and visuals.quad_count() < water + bridges + 25 * 5, "%d rectangles for %d water and %d bridge tiles" % [visuals.quad_count(), water, bridges])
+
+
+func test_a_trailer_park_has_a_centered_gravel_strip_clear_of_trailers() -> void:
+	var terrain: ClientTerrain = _known_terrain()
+	var generator: ProceduralMapGenerator = terrain.generator()
+	var lanes: Dictionary[bool, bool] = {}
+	for z: int in range(generator.min_cell().y, generator.max_cell().y + 1):
+		for x: int in range(generator.min_cell().x, generator.max_cell().x + 1):
+			var cell: Vector2i = Vector2i(x, z)
+			if generator.district_of(cell) != ProceduralMapGenerator.District.TRAILER:
+				continue
+			var plan: ProceduralCellPlan = generator.plan_cell(cell)
+			if plan.buildings.is_empty():
+				continue
+			var land: ProceduralCellTerrain = generator.terrain_of(cell, plan)
+			var lane: Rect2i = TerrainVisuals.trailer_gravel_rect(plan, land.tiles_per_cell, land.road_tiles)
+			var wider_x: bool = lane.size.x > lane.size.y
+			if lanes.has(wider_x):
+				continue
+			lanes[wider_x] = true
+			assert_eq(mini(lane.size.x, lane.size.y), ProceduralMapGenerator.TRAILER_LANE_TILES)
+			assert_eq(Rect2(lane).get_center(), Vector2.ONE * land.tiles_per_cell * 0.5)
+			for lot: ProceduralBuilding in plan.buildings:
+				var local: Rect2i = lot.footprint()
+				local.position -= cell * land.tiles_per_cell
+				assert_false(local.intersects(lane), lot.building_id())
+			var visuals: TerrainVisuals = TerrainVisuals.new(_parent, _looks(0, 0, 1))
+			visuals.bind(terrain)
+			assert_eq(visuals.update(_middle(cell)), 1)
+			assert_true(visuals.visual_of(cell).gravel_lane)
+			var mesh: Mesh = visuals.visual_of(cell).flat.mesh
+			assert_eq((mesh.surface_get_material(1) as StandardMaterial3D).albedo_color, TerrainVisuals.TRAILER_GRAVEL_COLOR)
+			if lanes.size() == 2:
+				return
+	assert_eq(lanes.size(), 2)
 
 
 func test_a_cell_with_nothing_to_draw_gets_no_node() -> void:

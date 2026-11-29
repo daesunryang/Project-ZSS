@@ -29,6 +29,14 @@ const ROOT_NODE: String = "Terrain"
 const FLAT_PREFIX: String = "TerrainFlat_"
 const TREES_PREFIX: String = "TerrainTrees_"
 const TREE_RINGS: int = 0
+const DISTRICT_TINTS: Dictionary = {
+	ProceduralMapGenerator.District.CENTER: Color(1.0, 0.98, 0.96),
+	ProceduralMapGenerator.District.VILLA: Color(0.98, 1.06, 0.87),
+	ProceduralMapGenerator.District.DETACHED: Color(0.94, 1.02, 0.86),
+	ProceduralMapGenerator.District.TRAILER: Color(1.06, 1.03, 0.93),
+	ProceduralMapGenerator.District.INDUSTRIAL: Color(0.94, 0.97, 1.04),
+}
+const TRAILER_GRAVEL_COLOR: Color = Color(0.45, 0.42, 0.37)
 
 
 ## What was built for one cell (the nodes are null when it has nothing of
@@ -42,6 +50,7 @@ class CellVisual:
 	var bridge_tiles: int = 0
 	var road_tiles: int = 0
 	var tinted: bool = false
+	var gravel_lane: bool = false
 	## Rectangles of all flat surfaces together.
 	var quad_count: int = 0
 
@@ -68,6 +77,8 @@ var _water_material: StandardMaterial3D = StandardMaterial3D.new()
 var _bridge_material: StandardMaterial3D = StandardMaterial3D.new()
 var _road_material: StandardMaterial3D = StandardMaterial3D.new()
 var _ground_materials: Dictionary[int, StandardMaterial3D] = {}
+var _district_materials: Dictionary[int, StandardMaterial3D] = {}
+var _trailer_gravel_material: StandardMaterial3D = StandardMaterial3D.new()
 
 
 ## The terrain gets a node of its own under `parent`, which must outlive
@@ -89,9 +100,15 @@ func _init(parent: Node, settings: TerrainPresentationSettings) -> void:
 		var material: StandardMaterial3D = StandardMaterial3D.new()
 		material.albedo_color = ground_colors[ground]
 		_ground_materials[ground] = material
+	for district: int in DISTRICT_TINTS:
+		var material: StandardMaterial3D = StandardMaterial3D.new()
+		material.albedo_color = settings.town_ground_color * DISTRICT_TINTS[district]
+		_district_materials[district] = material
+	_trailer_gravel_material.albedo_color = TRAILER_GRAVEL_COLOR
 	# Seen from above only, but a rectangle must never vanish because of the
 	# side it is looked at from.
-	for material: StandardMaterial3D in [_water_material, _bridge_material, _road_material] + _ground_materials.values():
+	for material: StandardMaterial3D in ([_water_material, _bridge_material, _road_material, _trailer_gravel_material]
+			+ _ground_materials.values() + _district_materials.values()):
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_broadleaf_mesh = StyleAModels.mesh_for("tree_broadleaf")
 	_conifer_mesh = StyleAModels.mesh_for("tree_conifer")
@@ -241,7 +258,9 @@ func quad_count() -> int:
 
 func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	var visual: CellVisual = CellVisual.new()
-	var terrain: ProceduralCellTerrain = _terrain.terrain_of(cell)
+	var generator: ProceduralMapGenerator = _terrain.generator()
+	var plan: ProceduralCellPlan = generator.plan_cell(cell) if generator.district_of(cell) != ProceduralMapGenerator.District.NONE else null
+	var terrain: ProceduralCellTerrain = generator.terrain_of(cell, plan)
 	if not TerrainPresentation.has_anything(terrain):
 		return visual
 	var size: int = terrain.tiles_per_cell
@@ -252,7 +271,16 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	if _ground_materials.has(terrain.ground):
 		visual.tinted = true
 		var whole: Array[Rect2i] = [Rect2i(0, 0, size, size)]
-		visual.quad_count += _add_surface(mesh, whole, module_m, _settings.ground_tint_height_m, _ground_materials[terrain.ground])
+		var district: int = plan.district if plan != null and terrain.ground == ProceduralCellTerrain.Ground.TOWN else 0
+		var ground: StandardMaterial3D = _district_materials.get(district, _ground_materials[terrain.ground])
+		visual.quad_count += _add_surface(mesh, whole, module_m, _settings.ground_tint_height_m, ground)
+		if district == ProceduralMapGenerator.District.TRAILER:
+			var lane: Rect2i = trailer_gravel_rect(plan, size, terrain.road_tiles)
+			if lane.has_area():
+				visual.gravel_lane = true
+				var strip: Array[Rect2i] = [lane]
+				var height: float = lerpf(_settings.ground_tint_height_m, _settings.road_height_m, 0.5)
+				visual.quad_count += _add_surface(mesh, strip, module_m, height, _trailer_gravel_material)
 	var roads: Array[Rect2i] = TerrainPresentation.road_rects(terrain.road_sides, terrain.road_tiles, size)
 	visual.road_tiles = TerrainPresentation.rects_area(roads)
 	visual.quad_count += _add_surface(mesh, roads, module_m, _settings.road_height_m, _road_material)
@@ -286,6 +314,24 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 		visual.trees.position = origin
 		_root.add_child(visual.trees)
 	return visual
+
+
+## The long axis of a generated trailer runs across the park's lane.
+@warning_ignore("integer_division")
+static func trailer_gravel_rect(plan: ProceduralCellPlan, size: int, road_tiles: int) -> Rect2i:
+	var inner: int = size - 2 * road_tiles
+	var width: int = ProceduralMapGenerator.TRAILER_LANE_TILES
+	if inner <= width:
+		return Rect2i()
+	for building: ProceduralBuilding in plan.buildings:
+		var definition: MapBuildingDefinition = building.definition
+		if definition.building_type != "trailer":
+			continue
+		var center: int = road_tiles + (inner - width) / 2
+		if definition.size_tiles.x > definition.size_tiles.y:
+			return Rect2i(center, road_tiles, width, inner)
+		return Rect2i(road_tiles, center, inner, width)
+	return Rect2i()
 
 
 ## Adds the rectangles as one surface; returns how many there were.

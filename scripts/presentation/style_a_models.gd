@@ -55,11 +55,14 @@ static func body_transform(mesh: Mesh, at: Vector3, yaw: float = 0.0) -> Transfo
 	return Transform3D(Basis(Vector3.UP, yaw), at - Vector3.UP * mesh.get_aabb().position.y)
 
 
-static func make_batch(mesh: Mesh, poses: Array[Transform3D]) -> MultiMesh:
+static func make_batch(mesh: Mesh, poses: Array[Transform3D], tints: PackedColorArray = PackedColorArray()) -> MultiMesh:
 	var batch: MultiMesh = MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = mesh
+	batch.use_colors = not tints.is_empty()
 	batch.instance_count = poses.size()
 	for index: int in range(poses.size()):
 		batch.set_instance_transform(index, poses[index])
+		if batch.use_colors:
+			batch.set_instance_color(index, tints[index])
 	return batch

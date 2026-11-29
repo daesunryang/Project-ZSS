@@ -8,8 +8,26 @@ const FLOOR_TOP_M: float = FLOOR_BASE_M + 0.046
 const ROOF_EAVE_M: float = 2.60
 const EAVE_OVERHANG_M: float = 0.19
 const PROP_PADDING_M: float = 0.12
-const GABLE_TYPES: Array[String] = ["house", "farmhouse", "barn", "shed", "church"]
-const TILED_TYPES: Array[String] = ["clinic", "hospital", "pharmacy", "supermarket", "store"]
+const GABLE_TYPES: Array[String] = ["house", "duplex", "farmhouse", "barn", "shed", "church", "cabin"]
+const TILED_TYPES: Array[String] = ["clinic", "hospital", "pharmacy", "supermarket", "store", "villa"]
+const UNIT_TYPES: Array[String] = ["duplex", "villa", "apartment"]
+const CORRIDOR_TYPES: Array[String] = ["police_station", "school", "hospital", "apartment"]
+const ROOF_ASSETS: Array[String] = ["roof_gable", "roof_gable_slate", "roof_flat",
+	"roof_trailer", "roof_villa", "roof_apartment", "villa_parapet"]
+const FACADES: Dictionary = {
+	"house": "house_siding", "duplex": "house_siding", "villa": "villa_brick",
+	"apartment": "apartment_panel", "trailer": "trailer_metal", "cabin": "cabin_logs",
+	"workshop": "workshop_metal", "repair_garage": "workshop_metal",
+}
+const EXTERIOR_ASSETS: Array[String] = ["trailer_running_gear", "trailer_step", "repair_roller_door"]
+const FURNITURE_FALLBACKS: Dictionary = {
+	"trailer_bed": "bed", "trailer_kitchen": "kitchen", "trailer_table": "table",
+	"tool_rack": "shelf", "workbench": "table",
+}
+const WALL_TINTS: Array[Color] = [Color.WHITE, Color(0.86, 0.94, 1.0), Color(1.0, 0.87, 0.76)]
+const ROOF_TINTS: Array[Color] = [Color.WHITE, Color(0.88, 0.95, 1.0), Color(0.83, 0.78, 0.72)]
+const WINDOW_SPACING_TILES: int = 3
+const GARAGE_PANEL_TILES: int = 3
 
 enum Placement { WALL, ROOM, ROW, NEAR_PREVIOUS }
 
@@ -18,6 +36,13 @@ enum Placement { WALL, ROOM, ROW, NEAR_PREVIOUS }
 const FURNITURE: Dictionary = {
 	"house": [["kitchen", Placement.WALL, 1], ["bed", Placement.WALL, 1], ["sofa", Placement.WALL, 1],
 		["table", Placement.ROOM, 1], ["chair", Placement.NEAR_PREVIOUS, 2]],
+	"trailer": [["trailer_bed", Placement.WALL, 1], ["trailer_kitchen", Placement.WALL, 1],
+		["trailer_table", Placement.WALL, 1]],
+	"cabin": [["cabin_stove", Placement.WALL, 1], ["bed", Placement.WALL, 1],
+		["kitchen", Placement.WALL, 1], ["table", Placement.ROOM, 1], ["chair", Placement.NEAR_PREVIOUS, 2]],
+	"workshop": [["workbench", Placement.WALL, 2], ["tool_rack", Placement.WALL, 2]],
+	"repair_garage": [["repair_car", Placement.ROOM, 1], ["workbench", Placement.WALL, 1],
+		["tool_rack", Placement.WALL, 1], ["drums", Placement.WALL, 2]],
 	"farmhouse": [["kitchen", Placement.WALL, 1], ["bed", Placement.WALL, 1],
 		["table", Placement.ROOM, 1], ["chair", Placement.NEAR_PREVIOUS, 2],
 		["hay_bales", Placement.WALL, 2], ["pen", Placement.WALL, 1]],
@@ -51,13 +76,23 @@ const FURNITURE: Dictionary = {
 class Prop:
 	var asset: String
 	var pose: Transform3D
+	var tint: Color
 	## World tiles covered by the padded footprint, for interior props.
 	var tiles: Rect2i
 
-	func _init(model: String, transform: Transform3D, footprint: Rect2i = Rect2i()) -> void:
+	func _init(model: String, transform: Transform3D, footprint: Rect2i = Rect2i(), color: Color = Color.WHITE) -> void:
 		asset = model
 		pose = transform
+		tint = color
 		tiles = footprint
+
+
+class Household:
+	var bounds: Rect2i
+	var wall_starts: Array[Vector3i] = []
+
+	func _init(tile: Vector2i) -> void:
+		bounds = Rect2i(tile, Vector2i.ONE)
 
 
 var _building: MapBuildingDefinition
@@ -70,61 +105,246 @@ var _edges: PackedByteArray
 var _reserved: PackedByteArray
 var _occupied: PackedByteArray
 var _entries: Array[Vector2i] = []
+var _outer_entries: Array[Vector2i] = []
+var _corridor: PackedByteArray
+var _units: PackedInt32Array
+var _households: Array[Household] = []
 var _containers: Array[Vector2i] = []
 var _wall_starts: Array[Vector3i] = []
 
 
-## Resolves farm and barn archetypes whose base building types are shared.
+## Resolves archetypes that share a gameplay building type.
 static func profile_of(building: MapBuildingDefinition, archetype: String = "") -> String:
-	if archetype in ["farmhouse", "barn"]:
+	if archetype in ["farmhouse", "barn", "duplex", "repair_garage"]:
 		return archetype
-	# F-35 homes without art of their own yet are drawn as houses.
-	if building.building_type in ["villa", "trailer", "apartment", "cabin"]:
-		return "house"
-	if building.building_type == "workshop":
-		return "garage"
 	return building.building_type
 
 
-## Horizontal footprint in metres, with the same half-open boundary as the grid.
+## Horizontal bounds in metres, with the same half-open boundary as the grid.
 static func footprint_of(building: MapBuildingDefinition, module_m: float) -> Rect2:
 	return Rect2(Vector2(building.origin_tile) * module_m, Vector2(building.size_tiles) * module_m)
 
 
-## A roof's ridge follows the long axis. The hash varies the residential palette.
-static func roof_for(building: MapBuildingDefinition, profile: String, module_m: float, seed_value: int) -> Prop:
-	var plot: Rect2 = footprint_of(building, module_m)
-	var span: Vector2 = plot.size + Vector2.ONE * (EAVE_OVERHANG_M * 2.0)
+## Disjoint local rectangles that cover the footprint exactly.
+static func footprint_parts(building: MapBuildingDefinition) -> Array[Rect2i]:
+	var parts: Array[Rect2i] = [Rect2i(Vector2i.ZERO, building.size_tiles)]
+	for cut: Rect2i in building.cut_rects:
+		var remaining: Array[Rect2i] = []
+		for part: Rect2i in parts:
+			var hole: Rect2i = part.intersection(cut)
+			if not hole.has_area():
+				remaining.append(part)
+				continue
+			# Take the full-width strips first so the main roof can run past
+			# the ends of an L, T or U wing without an extra transverse seam.
+			if building.size_tiles.y > building.size_tiles.x:
+				_append_rect(remaining, part.position, Vector2i(hole.position.x, part.end.y))
+				_append_rect(remaining, Vector2i(hole.end.x, part.position.y), part.end)
+				_append_rect(remaining, Vector2i(hole.position.x, part.position.y), Vector2i(hole.end.x, hole.position.y))
+				_append_rect(remaining, Vector2i(hole.position.x, hole.end.y), Vector2i(hole.end.x, part.end.y))
+			else:
+				_append_rect(remaining, part.position, Vector2i(part.end.x, hole.position.y))
+				_append_rect(remaining, Vector2i(part.position.x, hole.end.y), part.end)
+				_append_rect(remaining, Vector2i(part.position.x, hole.position.y), Vector2i(hole.position.x, hole.end.y))
+				_append_rect(remaining, Vector2i(hole.end.x, hole.position.y), Vector2i(part.end.x, hole.end.y))
+		parts = remaining
+	return parts
+
+
+static func _append_rect(parts: Array[Rect2i], low: Vector2i, high: Vector2i) -> void:
+	var rect: Rect2i = Rect2i(low, high - low)
+	if rect.has_area():
+		parts.append(rect)
+
+
+## The legacy kit is also used when an archetype-specific model is unavailable.
+static func fallback_profile(profile: String) -> String:
+	if profile in ["villa", "apartment", "trailer", "cabin", "duplex"]:
+		return "house"
+	if profile in ["workshop", "repair_garage"]:
+		return "garage"
+	return profile
+
+
+static func roof_asset_for(building: MapBuildingDefinition, profile: String, seed_value: int) -> String:
+	match profile:
+		"villa": return "roof_villa"
+		"apartment": return "roof_apartment"
+		"trailer": return "roof_trailer"
+	if profile in GABLE_TYPES:
+		return "roof_gable_slate" if (seed_value ^ building.building_id.hash()) & 3 == 0 else "roof_gable"
+	return "roof_flat"
+
+
+## Parts share an eave level and pitch. Cut footprints have flush edges at
+## their joins and courtyards, so roof pieces never overlap on those edges.
+static func roofs_for(building: MapBuildingDefinition, profile: String, module_m: float,
+		seed_value: int, parts: Array[Rect2i], use_parapet: bool = true) -> Array[Prop]:
+	var asset: String = roof_asset_for(building, profile, seed_value)
 	var gable: bool = profile in GABLE_TYPES
-	var crosswise: bool = gable and span.y > span.x
-	var width: float = span.y if crosswise else span.x
-	var depth: float = span.x if crosswise else span.y
-	var rise: float = clampf(depth * 0.21, 0.75, 2.45) if gable else 1.0
-	var asset: String = "roof_flat"
-	if gable:
-		asset = "roof_gable_slate" if (seed_value ^ building.building_id.hash()) & 3 == 0 else "roof_gable"
-	var center: Vector2 = plot.get_center()
-	var basis: Basis = Basis(Vector3.UP, PI * 0.5 if crosswise else 0.0).scaled_local(Vector3(width, rise, depth))
-	return Prop.new(asset, Transform3D(basis, Vector3(center.x, ROOF_EAVE_M, center.y)))
+	var roofs: Array[Prop] = []
+	var overhang: float = EAVE_OVERHANG_M if building.cut_rects.is_empty() and profile != "villa" else 0.0
+	var tint: Color = ROOF_TINTS[building.building_id.hash() % ROOF_TINTS.size()] if FACADES.has(profile) else Color.WHITE
+	for part: Rect2i in parts:
+		var span: Vector2 = Vector2(part.size) * module_m + Vector2.ONE * (overhang * 2.0)
+		var crosswise: bool = (gable or profile == "trailer") and building.size_tiles.y > building.size_tiles.x
+		var width: float = span.y if crosswise else span.x
+		var depth: float = span.x if crosswise else span.y
+		var rise: float = clampf(depth * 0.21, 0.75, 2.45) if gable else 1.0
+		var basis: Basis = Basis(Vector3.UP, PI * 0.5 if crosswise else 0.0).scaled_local(Vector3(width, rise, depth))
+		roofs.append(Prop.new(asset, Transform3D(basis, _part_center(building, part, module_m, ROOF_EAVE_M)), Rect2i(), tint))
+	if profile == "villa" and use_parapet:
+		for edge: EdgeRun in _boundary_runs(building):
+			roofs.append(_edge_prop("villa_parapet", edge, building, module_m, ROOF_EAVE_M, tint))
+	return roofs
 
 
-## One slab per generated building, overlapping the inner face of the walls.
-static func floor_for(building: MapBuildingDefinition, profile: String, module_m: float) -> Prop:
+## Slabs use the same disjoint partition as the roofs.
+static func floor_asset_for(profile: String) -> String:
+	if profile in ["house", "farmhouse", "church", "barn", "cabin", "duplex", "trailer", "apartment"]:
+		return "floor_wood"
+	return "floor_tile" if profile in TILED_TYPES else "floor_concrete"
+
+
+static func floors_for(building: MapBuildingDefinition, asset: String, module_m: float, parts: Array[Rect2i]) -> Array[Prop]:
+	var floors: Array[Prop] = []
+	for part: Rect2i in parts:
+		var span: Vector2 = Vector2(part.size) * module_m
+		var basis: Basis = Basis.from_scale(Vector3(span.x, 1, span.y))
+		floors.append(Prop.new(asset, Transform3D(basis, _part_center(building, part, module_m, FLOOR_BASE_M))))
+	return floors
+
+
+static func _part_center(building: MapBuildingDefinition, part: Rect2i, module_m: float, height: float) -> Vector3:
+	var center: Vector2 = (Rect2(part).get_center() + Vector2(building.origin_tile)) * module_m
+	return Vector3(center.x, height, center.y)
+
+
+class EdgeRun:
+	var tile: Vector2i
+	var side: int
+	var length: int
+
+	func _init(start: Vector2i, facing: int, tiles: int) -> void:
+		tile = start
+		side = facing
+		length = tiles
+
+
+## Extracts perimeter runs, including the walls along an inset courtyard.
+## Pass the outer door slots when the pieces must leave those slots open.
+static func _boundary_runs(building: MapBuildingDefinition, doors: Dictionary[Vector3i, bool] = {}) -> Array[EdgeRun]:
+	var runs: Array[EdgeRun] = []
+	for side: int in range(StructureGrid.ROTATION_COUNT):
+		var horizontal: bool = side % 2 == 0
+		var along: Vector2i = Vector2i.RIGHT if horizontal else Vector2i.DOWN
+		var across: Vector2i = Vector2i.DOWN if horizontal else Vector2i.RIGHT
+		var length: int = building.size_tiles.x if horizontal else building.size_tiles.y
+		var depth: int = building.size_tiles.y if horizontal else building.size_tiles.x
+		var direction: Vector2i = StructureGrid.SIDE_DIRECTIONS[side]
+		var rows: Array[int] = [0 if side in [0, 3] else depth - 1]
+		if not building.cut_rects.is_empty():
+			rows.assign(range(depth))
+		for row: int in rows:
+			var start: int = -1
+			for step: int in range(length + 1):
+				var tile: Vector2i = along * step + across * row
+				var edge: bool = (step < length and building.has_tile(tile) and not building.has_tile(tile + direction)
+					and not doors.has(Vector3i(tile.x, tile.y, side)))
+				if edge and start < 0:
+					start = step
+				elif not edge and start >= 0:
+					runs.append(EdgeRun.new(along * start + across * row, side, step - start))
+					start = -1
+	return runs
+
+
+static func _edge_prop(asset: String, edge: EdgeRun, building: MapBuildingDefinition,
+		module_m: float, height: float = 0.0, tint: Color = Color.WHITE, stretch: bool = true) -> Prop:
+	var normal: Vector2 = Vector2(StructureGrid.SIDE_DIRECTIONS[edge.side])
+	var along: Vector2 = Vector2(normal.y, normal.x).abs()
+	var at: Vector2 = (Vector2(building.origin_tile + edge.tile) + Vector2(0.5, 0.5)
+		+ normal * 0.5 + along * (float(edge.length - 1) * 0.5)) * module_m
+	var basis: Basis = Basis(Vector3.UP, float(2 - edge.side) * PI * 0.5)
+	if stretch:
+		basis = basis.scaled_local(Vector3(edge.length * module_m, 1.0, 1.0))
+	return Prop.new(asset, Transform3D(basis, Vector3(at.x, height, at.y)), Rect2i(), tint)
+
+
+## Plan-aligned cladding and exterior fixtures, with every real door left open.
+static func exterior_for(building: MapBuildingDefinition, profile: String, module_m: float,
+		extra_doors: Array[Dictionary], available: Dictionary[String, AABB]) -> Array[Prop]:
+	var props: Array[Prop] = []
+	if not FACADES.has(profile):
+		return props
+	var asset: String = FACADES[profile]
+	var tint: Color = WALL_TINTS[(building.building_id.hash() >> 3) % WALL_TINTS.size()]
+	var outer_doors: Array[Dictionary] = [MapBuildingPlan.door_piece(building)]
+	outer_doors.append_array(extra_doors)
+	var door_slots: Dictionary[Vector3i, bool] = {}
+	for door: Dictionary in outer_doors:
+		var tile: Vector2i = (door[MapBuildingPlan.KEY_TILE] as Vector2i) - building.origin_tile
+		var side: int = door[MapBuildingPlan.KEY_ROTATION]
+		door_slots[Vector3i(tile.x, tile.y, side)] = true
+		if profile == "trailer" and available.has("trailer_step"):
+			props.append(_edge_prop("trailer_step", EdgeRun.new(tile, side, 1), building, module_m, 0.0, Color.WHITE, false))
+	var runs: Array[EdgeRun] = _boundary_runs(building, door_slots) if available.has(asset) else []
+	var bay: EdgeRun = null
+	if profile == "repair_garage" and available.has("repair_roller_door"):
+		for edge: EdgeRun in runs:
+			if edge.side == building.door_side and edge.length >= GARAGE_PANEL_TILES and (bay == null or edge.length > bay.length):
+				bay = edge
+	for edge: EdgeRun in runs:
+		var along: Vector2i = Vector2i.RIGHT if edge.side % 2 == 0 else Vector2i.DOWN
+		var start: int = 0
+		if edge == bay:
+			var panel: EdgeRun = EdgeRun.new(edge.tile, edge.side, GARAGE_PANEL_TILES)
+			props.append(_edge_prop("repair_roller_door", panel, building, module_m))
+			start = GARAGE_PANEL_TILES
+		var window_asset: String = asset + "_window"
+		if available.has(window_asset):
+			for at: int in range(start + 1, edge.length, WINDOW_SPACING_TILES):
+				var blank: EdgeRun = EdgeRun.new(edge.tile + along * start, edge.side, at - start)
+				props.append(_edge_prop(asset, blank, building, module_m, 0.0, tint))
+				var window: EdgeRun = EdgeRun.new(edge.tile + along * at, edge.side, 1)
+				props.append(_edge_prop(window_asset, window, building, module_m, 0.0, tint))
+				start = at + 1
+		if start < edge.length:
+			var blank: EdgeRun = EdgeRun.new(edge.tile + along * start, edge.side, edge.length - start)
+			props.append(_edge_prop(asset, blank, building, module_m, 0.0, tint))
+	if profile == "trailer" and available.has("trailer_running_gear"):
+		_add_running_gear(props, building, module_m)
+	return props
+
+
+static func _add_running_gear(props: Array[Prop], building: MapBuildingDefinition, module_m: float) -> void:
+	var along_x: bool = building.size_tiles.x >= building.size_tiles.y
 	var plot: Rect2 = footprint_of(building, module_m)
-	var asset: String = "floor_concrete"
-	if profile in ["house", "farmhouse", "church", "barn"]:
-		asset = "floor_wood"
-	elif profile in TILED_TYPES:
-		asset = "floor_tile"
+	var across: Vector2 = Vector2.DOWN if along_x else Vector2.RIGHT
 	var center: Vector2 = plot.get_center()
-	var basis: Basis = Basis.from_scale(Vector3(plot.size.x, 1.0, plot.size.y))
-	return Prop.new(asset, Transform3D(basis, Vector3(center.x, FLOOR_BASE_M, center.y)))
+	var half_depth: float = 0.5 * plot.size.dot(across)
+	for side: float in [-1.0, 1.0]:
+		var yaw: float = (0.0 if along_x else PI * 0.5) + (PI if side < 0.0 else 0.0)
+		var at: Vector2 = center + across * side * half_depth
+		props.append(Prop.new("trailer_running_gear",
+			Transform3D(Basis(Vector3.UP, yaw), Vector3(at.x, 0, at.y))))
 
 
-## Asset names needed by the streamer, with slab and roof meshes first.
+## The roofs load first, followed by the other shell modules.
+static func shell_asset_names() -> Array[String]:
+	var names: Array[String] = ROOF_ASSETS.duplicate()
+	for asset: String in FACADES.values():
+		if asset not in names:
+			names.append(asset)
+			names.append(asset + "_window")
+	names.append_array(EXTERIOR_ASSETS)
+	return names
+
+
+## All models used by the streamer.
 static func asset_names() -> Array[String]:
-	var names: Array[String] = ["roof_gable", "roof_gable_slate", "roof_flat",
-		"floor_wood", "floor_tile", "floor_concrete", "pump", "canopy"]
+	var names: Array[String] = shell_asset_names()
+	names.append_array(["floor_wood", "floor_tile", "floor_concrete", "pump", "canopy"])
 	for profile: String in FURNITURE:
 		for spec: Array in FURNITURE[profile]:
 			var asset: String = spec[0]
@@ -134,7 +354,7 @@ static func asset_names() -> Array[String]:
 
 
 func _init(building: MapBuildingDefinition, interior: Array[Dictionary], extra_doors: Array[Dictionary],
-		module_m: float, floor_m: float, seed_value: int) -> void:
+		module_m: float, floor_m: float, seed_value: int, profile: String = "") -> void:
 	_building = building
 	_size = building.size_tiles
 	_module_m = module_m
@@ -145,15 +365,18 @@ func _init(building: MapBuildingDefinition, interior: Array[Dictionary], extra_d
 	_edges.resize(area)
 	_reserved.resize(area)
 	_occupied.resize(area)
-	for side: int in range(StructureGrid.ROTATION_COUNT):
-		var horizontal: bool = side % 2 == 0
-		for along: int in range(_size.x if horizontal else _size.y):
-			var tile: Vector2i = Vector2i(along, 0 if side == 0 else _size.y - 1) if horizontal else Vector2i(0 if side == 3 else _size.x - 1, along)
-			_edges[_index(tile)] |= 1 << side
-			_walls[_index(tile)] |= 1 << side
-	_mark_piece(MapBuildingPlan.door_piece(building))
+	for edge: EdgeRun in _boundary_runs(building):
+		var along: Vector2i = Vector2i.RIGHT if edge.side % 2 == 0 else Vector2i.DOWN
+		for step: int in range(edge.length):
+			var index: int = _index(edge.tile + along * step)
+			_edges[index] |= 1 << edge.side
+			_walls[index] |= 1 << edge.side
+	var entry: Dictionary = MapBuildingPlan.door_piece(building)
+	_mark_piece(entry)
+	_outer_entries.append((entry[MapBuildingPlan.KEY_TILE] as Vector2i) - building.origin_tile)
 	for piece: Dictionary in extra_doors:
 		_mark_piece(piece)
+		_outer_entries.append((piece[MapBuildingPlan.KEY_TILE] as Vector2i) - building.origin_tile)
 	for piece: Dictionary in interior:
 		_mark_piece(piece)
 	# F-35: no furniture on the tiles a footprint leaves out (cut_rects).
@@ -166,25 +389,61 @@ func _init(building: MapBuildingDefinition, interior: Array[Dictionary], extra_d
 		if placement != null and _inside(placement.tile_offset):
 			_containers.append(placement.tile_offset)
 			_occupied[_index(placement.tile_offset)] = 1
-	_reserve_routes()
-	if building.building_type in ["police_station", "school", "hospital"]:
+	if profile.is_empty():
+		profile = profile_of(building)
+	_reserve_routes(profile == "villa" or profile == "duplex")
+	if profile in UNIT_TYPES or profile in CORRIDOR_TYPES:
+		_corridor.resize(area)
+	if profile in CORRIDOR_TYPES:
 		_reserve_corridor()
+	if profile in UNIT_TYPES:
+		_label_units()
 	for z: int in range(_size.y):
 		for x: int in range(_size.x):
 			var tile: Vector2i = Vector2i(x, z)
-			var walls: int = _walls[_index(tile)]
+			var index: int = _index(tile)
+			var walls: int = _walls[index]
+			var starts: Array[Vector3i] = _wall_starts
+			if not _households.is_empty() and _units[index] > 0:
+				starts = _households[_units[index] - 1].wall_starts
 			for side: int in range(StructureGrid.ROTATION_COUNT):
 				if walls & (1 << side):
-					_wall_starts.append(Vector3i(x, z, side))
+					starts.append(Vector3i(x, z, side))
 
 
-## Builds deterministic, non-intersecting props in the remaining floor area.
-## Missing models leave their space empty.
+## Builds deterministic props while keeping the access routes clear.
 func props_for(profile: String, bounds: Dictionary[String, AABB]) -> Array[Prop]:
 	var props: Array[Prop] = []
+	if profile in UNIT_TYPES:
+		for unit: int in range(1, _households.size() + 1):
+			_place_set(props, FURNITURE["house"], bounds, unit)
+	else:
+		_place_set(props, _furniture_for(profile, bounds), bounds, 0)
+	if profile == "gas_station":
+		_add_forecourt(props, bounds)
+	return props
+
+
+func _furniture_for(profile: String, bounds: Dictionary[String, AABB]) -> Array:
+	match profile:
+		"cabin":
+			if not bounds.has("cabin_stove"):
+				profile = "house"
+		"trailer":
+			if not bounds.has("trailer_bed") and not bounds.has("trailer_kitchen") and not bounds.has("trailer_table"):
+				profile = "house"
+		"workshop", "repair_garage":
+			if not bounds.has("workbench") and not bounds.has("tool_rack") and not bounds.has("repair_car"):
+				profile = "garage"
+	return FURNITURE.get(profile, [])
+
+
+func _place_set(props: Array[Prop], specs: Array, bounds: Dictionary[String, AABB], unit: int) -> void:
 	var previous: Rect2i = Rect2i()
-	for spec: Array in FURNITURE.get(profile, []):
+	for spec: Array in specs:
 		var asset: String = spec[0]
+		if not bounds.has(asset):
+			asset = FURNITURE_FALLBACKS.get(asset, "")
 		if not bounds.has(asset):
 			previous = Rect2i()
 			continue
@@ -193,14 +452,38 @@ func props_for(profile: String, bounds: Dictionary[String, AABB]) -> Array[Prop]
 		var neighbor: Rect2i = previous
 		previous = Rect2i()
 		for index: int in range(repeat):
-			var prop: Prop = _place(asset, bounds[asset], placement, index, neighbor)
+			var prop: Prop = _place(asset, bounds[asset], placement, index, neighbor, unit)
 			if prop == null:
 				break
 			props.append(prop)
 			previous = prop.tiles
-	if profile == "gas_station":
-		_add_forecourt(props, bounds)
-	return props
+
+
+## Finds households from walls and walkable doors. The corridor's tiles
+## separate apartment units while interior doors connect rooms in a villa.
+func _label_units() -> void:
+	_units.resize(_reserved.size())
+	for start: int in range(_units.size()):
+		if _units[start] != 0 or _corridor[start] != 0 or not _building.has_tile(_tile(start)):
+			continue
+		var household: Household = Household.new(_tile(start))
+		_households.append(household)
+		var unit: int = _households.size()
+		_units[start] = unit
+		var queue: PackedInt32Array = [start]
+		var cursor: int = 0
+		while cursor < queue.size():
+			var index: int = queue[cursor]
+			cursor += 1
+			for side: int in range(StructureGrid.ROTATION_COUNT):
+				var next: Vector2i = _tile(index) + StructureGrid.SIDE_DIRECTIONS[side]
+				if _walls[index] & (1 << side) != 0 or not _building.has_tile(next):
+					continue
+				var step: int = _index(next)
+				if _units[step] == 0 and _corridor[step] == 0:
+					_units[step] = unit
+					household.bounds = household.bounds.merge(Rect2i(next, Vector2i.ONE))
+					queue.append(step)
 
 
 ## Floor tiles kept open by the access paths, in world tile coordinates.
@@ -222,7 +505,7 @@ func _mark_piece(piece: Dictionary) -> void:
 
 
 func _mark_edge(tile: Vector2i, side: int, door: bool) -> void:
-	if not _inside(tile):
+	if not _building.has_tile(tile):
 		return
 	var index: int = _index(tile)
 	_edges[index] |= 1 << side
@@ -231,15 +514,15 @@ func _mark_edge(tile: Vector2i, side: int, door: bool) -> void:
 		_entries.append(tile)
 		_reserved[index] = 1
 		var approach: Vector2i = tile - StructureGrid.SIDE_DIRECTIONS[side]
-		if _inside(approach) and _walls[index] & (1 << ((side + 2) % 4)) == 0:
+		if _building.has_tile(approach) and _walls[index] & (1 << ((side + 2) % 4)) == 0:
 			_reserved[_index(approach)] = 1
 	else:
 		_walls[index] |= 1 << side
 
 
-func _reserve_routes() -> void:
-	# A single breadth-first tree through open edges, rooted at the front
-	# door. Trace back from each door and the nearest side of each container.
+func _reserve_routes(separate_entries: bool) -> void:
+	# Trace paths through open edges back to the front door, or to each
+	# household's own entrance when the building has independent units.
 	if _entries.is_empty():
 		return
 	var parents: PackedInt32Array = []
@@ -247,9 +530,15 @@ func _reserve_routes() -> void:
 	parents.fill(-1)
 	var distance: PackedInt32Array = []
 	distance.resize(parents.size())
-	var root: int = _index(_entries[0])
-	var queue: PackedInt32Array = [root]
-	parents[root] = root
+	var starts: Array[Vector2i] = [_entries[0]]
+	if separate_entries:
+		starts = _outer_entries
+	var queue: PackedInt32Array = []
+	for entry: Vector2i in starts:
+		var root: int = _index(entry)
+		if parents[root] < 0:
+			parents[root] = root
+			queue.append(root)
 	var visited: int = 0
 	while visited < queue.size():
 		var index: int = queue[visited]
@@ -303,6 +592,8 @@ func _reserve_corridor() -> void:
 		if _inside(other) and _edges[_index(other)] & (1 << high_side) != 0:
 			_reserved[index] = 1
 			_reserved[_index(other)] = 1
+			_corridor[index] = 1
+			_corridor[_index(other)] = 1
 
 
 func _reserve_path(index: int, parents: PackedInt32Array, connected: PackedByteArray) -> void:
@@ -312,10 +603,13 @@ func _reserve_path(index: int, parents: PackedInt32Array, connected: PackedByteA
 		index = parents[index]
 
 
-func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: Rect2i) -> Prop:
+func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: Rect2i,
+		unit: int, alternate_axis: bool = false) -> Prop:
 	var preferred_side: int = 0 if _size.x >= _size.y else 3
 	if asset == "fire_engine":
 		preferred_side = (_building.door_side + 2) % 4
+	if alternate_axis:
+		preferred_side = 3 if preferred_side == 0 else 0
 	var local_size: Vector2 = Vector2(bounds.size.x, bounds.size.z) + Vector2.ONE * PROP_PADDING_M
 	var tile_size: Vector2i = Vector2i(ceilf(local_size.x / _module_m), ceilf(local_size.y / _module_m))
 	var chosen: Vector3i = Vector3i(-1, -1, preferred_side)
@@ -323,8 +617,9 @@ func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: 
 	var start_index: int = (_seed ^ asset.hash()) + repeat * 83
 	var twice_near: Vector2i = (neighbor.position - _building.origin_tile) * 2 + neighbor.size
 	if placement == Placement.WALL:
-		for offset: int in range(_wall_starts.size()):
-			var edge: Vector3i = _wall_starts[posmod(start_index + offset, _wall_starts.size())]
+		var wall_starts: Array[Vector3i] = _households[unit - 1].wall_starts if unit > 0 else _wall_starts
+		for offset: int in range(wall_starts.size()):
+			var edge: Vector3i = wall_starts[posmod(start_index + offset, wall_starts.size())]
 			var side: int = edge.z
 			var turned: Vector2i = tile_size if side % 2 == 0 else Vector2i(tile_size.y, tile_size.x)
 			var tile: Vector2i = Vector2i(edge.x, edge.y)
@@ -334,15 +629,16 @@ func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: 
 				start.x -= turned.x - 1
 			elif side == 2:
 				start.y -= turned.y - 1
-			if _fits(Rect2i(start, turned)) and _wall_run(tile, turned, side):
+			if _fits(Rect2i(start, turned), unit) and _wall_run(tile, turned, side):
 				chosen = Vector3i(start.x, start.y, side)
 				fit = Rect2i(start, turned)
 				break
 		if not fit.has_area():
-			return _place(asset, bounds, Placement.ROOM, repeat, neighbor)
+			return _place(asset, bounds, Placement.ROOM, repeat, neighbor, unit)
 	else:
 		var turned: Vector2i = tile_size if preferred_side % 2 == 0 else Vector2i(tile_size.y, tile_size.x)
-		var room: Vector2i = _size - turned + Vector2i.ONE
+		var search: Rect2i = _households[unit - 1].bounds if unit > 0 else Rect2i(Vector2i.ZERO, _size)
+		var room: Vector2i = search.size - turned + Vector2i.ONE
 		if room.x <= 0 or room.y <= 0:
 			return null
 		var area: int = room.x * room.y
@@ -350,7 +646,7 @@ func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: 
 		for offset: int in range(area):
 			var index: int = posmod(start_index + offset, area)
 			@warning_ignore("integer_division")
-			var at: Vector2i = Vector2i(index % room.x, index / room.x)
+			var at: Vector2i = search.position + Vector2i(index % room.x, index / room.x)
 			if placement == Placement.ROW:
 				# Keep repeated fixtures in lanes with a full tile between rows.
 				var lane: int = at.y if preferred_side % 2 == 0 else at.x
@@ -358,7 +654,7 @@ func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: 
 				if posmod(lane - _seed, depth + 1) != 0:
 					continue
 			var candidate: Rect2i = Rect2i(at, turned)
-			if not _fits(candidate):
+			if not _fits(candidate, unit):
 				continue
 			if placement != Placement.NEAR_PREVIOUS or not neighbor.has_area():
 				fit = candidate
@@ -369,8 +665,10 @@ func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: 
 				best = distance
 				fit = candidate
 		if placement == Placement.ROW and not fit.has_area() and repeat == 0:
-			return _place(asset, bounds, Placement.ROOM, repeat, neighbor)
+			return _place(asset, bounds, Placement.ROOM, repeat, neighbor, unit)
 	if not fit.has_area():
+		if asset == "repair_car" and not alternate_axis:
+			return _place(asset, bounds, placement, repeat, neighbor, unit, true)
 		return null
 	for z: int in range(fit.position.y, fit.end.y):
 		for x: int in range(fit.position.x, fit.end.x):
@@ -386,13 +684,13 @@ func _place(asset: String, bounds: AABB, placement: int, repeat: int, neighbor: 
 	return Prop.new(asset, Transform3D(basis, origin), fit)
 
 
-func _fits(rect: Rect2i) -> bool:
+func _fits(rect: Rect2i, unit: int) -> bool:
 	if not _inside(rect.position) or not _inside(rect.end - Vector2i.ONE):
 		return false
 	for z: int in range(rect.position.y, rect.end.y):
 		for x: int in range(rect.position.x, rect.end.x):
 			var index: int = _index(Vector2i(x, z))
-			if _reserved[index] != 0 or _occupied[index] != 0:
+			if _reserved[index] != 0 or _occupied[index] != 0 or (unit != 0 and _units[index] != unit):
 				return false
 			if x + 1 < rect.end.x and _edges[index] & (1 << 1) != 0:
 				return false
