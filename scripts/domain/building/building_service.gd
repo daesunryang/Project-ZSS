@@ -165,6 +165,10 @@ const CELL_SCHEMA_VERSION: int = 2
 const SCHEMA_VERSION_P3_4A: int = 1
 const ENTITY_KIND_STRUCTURE: String = StructureInstance.ENTITY_KIND
 const KEY_STRUCTURES: String = "structures"
+## Keys of what decode_structures() returns.
+const DECODED_ERRORS: String = "errors"
+const DECODED_STRUCTURES: String = "structures"
+const DECODED_KEYS: String = "keys"
 
 const EVENT_PLACED: String = "structure_placed"
 const EVENT_CHANGED: String = "structure_changed"
@@ -908,6 +912,24 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 	return errors
 
 
+## F-36: reading and checking the saved structures is most of what loading a
+## town cell costs, and none of it looks at the world.
+func cell_document_decoder(cell_id: String) -> Callable:
+	return Callable(BuildingService, "decode_structures").bind(_catalog, CELL_SCHEMA_VERSION, "building: cell %s" % cell_id)
+
+
+func restore_cell_decoded(world: ServerWorld, cell_id: String, document: Dictionary, decoded: Variant) -> PackedStringArray:
+	if typeof(decoded) != TYPE_DICTIONARY:
+		return restore_cell_document(world, cell_id, document)
+	var errors: PackedStringArray = []
+	var restored: Array[StructureInstance] = _take_decoded(decoded as Dictionary, "building: cell %s" % cell_id, false, errors)
+	if not errors.is_empty():
+		return errors
+	for structure: StructureInstance in restored:
+		_adopt(world, structure)
+	return errors
+
+
 ## Forgets the structures of a cell (it was saved). Their ids are released,
 ## not retired: they still exist. Whoever worked on one of them stops.
 func release_cell(world: ServerWorld, cell_id: String) -> void:
@@ -1152,19 +1174,29 @@ func _is_entity_in_the_way(world: ServerWorld, slot: Vector3i) -> bool:
 ## Otherwise (a cell document) such a structure, and one whose slot is taken
 ## by a structure in memory, is skipped and logged.
 func _read_structures(document: Dictionary, expected_version: int, context: String, strict: bool, errors: PackedStringArray) -> Array[StructureInstance]:
-	var restored: Array[StructureInstance] = []
+	return _take_decoded(decode_structures(document, _catalog, expected_version, context), context, strict, errors)
+
+
+## The half of _read_structures that looks only at the document and the
+## definitions (F-36: it can run on a worker thread, see
+## cell_document_decoder). Returns {"errors": PackedStringArray,
+## "structures": Array[StructureInstance], "keys": PackedInt64Array (the
+## slot key of each structure)}; with errors the rest must not be used.
+static func decode_structures(document: Dictionary, catalog: StructureCatalog, expected_version: int, context: String) -> Dictionary:
+	var errors: PackedStringArray = []
+	var structures: Array[StructureInstance] = []
+	var keys: PackedInt64Array = []
 	var version: Variant = document.get("schema_version", null)
 	if not ItemInstance.is_integer_value(version) or (int(version) != expected_version and int(version) != SCHEMA_VERSION_P3_4A):
 		errors.append("%s: unsupported schema_version" % context)
-		return restored
+		return {DECODED_ERRORS: errors, DECODED_STRUCTURES: structures, DECODED_KEYS: keys}
 	var from_p3_4a: bool = int(version) == SCHEMA_VERSION_P3_4A
 	var entries: Variant = document.get(KEY_STRUCTURES, null)
 	if typeof(entries) != TYPE_ARRAY:
 		errors.append("%s: structures must be an array" % context)
-		return restored
+		return {DECODED_ERRORS: errors, DECODED_STRUCTURES: structures, DECODED_KEYS: keys}
 	var seen_ids: Dictionary[String, bool] = {}
 	var seen_slots: Dictionary[int, bool] = {}
-	var skipped: PackedStringArray = []
 	for entry: Variant in (entries as Array):
 		var data: Variant = entry
 		if from_p3_4a and typeof(entry) == TYPE_DICTIONARY:
@@ -1173,7 +1205,7 @@ func _read_structures(document: Dictionary, expected_version: int, context: Stri
 		if structure == null:
 			errors.append("%s: invalid structure entry" % context)
 			continue
-		var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+		var definition: StructureDefinition = catalog.get_definition(structure.definition_id)
 		if definition == null:
 			errors.append("%s: unknown definition %s for %s" % [context, structure.definition_id, structure.structure_id])
 			continue
@@ -1189,6 +1221,23 @@ func _read_structures(document: Dictionary, expected_version: int, context: Stri
 			continue
 		seen_ids[structure.structure_id] = true
 		seen_slots[key] = true
+		structures.append(structure)
+		keys.append(key)
+	return {DECODED_ERRORS: errors, DECODED_STRUCTURES: structures, DECODED_KEYS: keys}
+
+
+## The half of _read_structures that looks at the world (server thread):
+## which of the decoded structures are new to it. Adds the decoder's errors
+## and, when `strict`, one for every structure that is known already.
+func _take_decoded(decoded: Dictionary, context: String, strict: bool, errors: PackedStringArray) -> Array[StructureInstance]:
+	var restored: Array[StructureInstance] = []
+	errors.append_array(decoded[DECODED_ERRORS] as PackedStringArray)
+	var structures: Array[StructureInstance] = decoded[DECODED_STRUCTURES]
+	var keys: PackedInt64Array = decoded[DECODED_KEYS]
+	var skipped: PackedStringArray = []
+	for index: int in range(structures.size()):
+		var structure: StructureInstance = structures[index]
+		var key: int = keys[index]
 		var known: bool = _structures.has(structure.structure_id) or _registry.has(structure.structure_id) or _registry.is_tombstoned(structure.structure_id)
 		if known or _slots.has(key):
 			if strict:
@@ -1240,7 +1289,7 @@ func _blocks_when_standing(structure: StructureInstance, definition: StructureDe
 
 ## The state, the progress and the materials of a saved structure agree
 ## with each other.
-func _is_construction_consistent(structure: StructureInstance) -> bool:
+static func _is_construction_consistent(structure: StructureInstance) -> bool:
 	var progress: float = structure.construction_progress
 	if structure.is_standing():
 		return progress >= StructureInstance.FULL_PROGRESS

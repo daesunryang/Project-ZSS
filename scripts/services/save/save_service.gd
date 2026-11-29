@@ -27,6 +27,14 @@ extends RefCounted
 ## Backups: the newest `backup_keep` generations are kept whole; of older
 ## generations only the copies that are still the newest backup of their
 ## file are kept (a cell file that is rarely rewritten keeps its one copy).
+##
+## Threads (PERF-1, F-36): a save is written on a worker thread
+## (write_snapshot) and a cell is read on another one (worker_reader) while
+## the server thread may read a cell as well. `_io_mutex` makes the moment a
+## save swaps its files in and the moment a reader looks at the manifest and
+## a cell file exclude each other, so a reader never sees a manifest or a
+## cell file that is between "removed" and "renamed" (a rename over an
+## existing file is not one step on every OS).
 
 const MANIFEST_FILE: String = "manifest.json"
 const WORLD_STATE_FILE: String = "world_state.json"
@@ -42,8 +50,14 @@ const CATEGORY_CELL: String = "cell"
 const JSON_INDENT: String = "\t"
 const DEFAULT_BACKUP_KEEP: int = 3
 
+## Guards the files of every save in this process (see "Threads" above).
+static var _io_mutex: Mutex = Mutex.new()
+
 var _root: String
 var _backup_keep: int
+## False for a reader on a worker thread: it logs nothing (GameLogger is for
+## the server thread) and returns its problems as warnings.
+var _log_enabled: bool = true
 var _migrators: Dictionary[String, SaveMigrator] = {}
 
 
@@ -195,6 +209,28 @@ func _write_snapshot(snapshot: Dictionary) -> Dictionary:
 			return _write_failure("temp file verification failed: " + rel_path, ERR_FILE_CANT_WRITE)
 		written.append(rel_path + TMP_SUFFIX)
 
+	# 4-5. swap the new files in. No reader looks at the save meanwhile.
+	var manifest: Dictionary = {
+		"schema_version": MANIFEST_SCHEMA_VERSION,
+		"world_id": world_id,
+		"generation": new_generation,
+		"saved_at_utc": int(snapshot["saved_at_utc"]),
+		"game_version": str(snapshot["game_version"]),
+	}
+	_io_mutex.lock()
+	var swap_failure: String = _swap_in(base, old_generation, old_files, documents, texts, removed, written, manifest)
+	_io_mutex.unlock()
+	if not swap_failure.is_empty():
+		return _write_failure(swap_failure, ERR_FILE_CANT_WRITE)
+	_prune_backups(base, new_generation)
+	return {"error": OK, "message": "", "generation": new_generation, "documents": documents.size(), "written": texts.size(), "validation_msec": validation_msec}
+
+
+## Steps 4 and 5 of a save (docs/10 §4), called with `_io_mutex` held:
+## backs up what this save replaces or removes, renames the verified temp
+## files over the old ones and writes the manifest last. Returns "" or what
+## failed.
+func _swap_in(base: String, old_generation: int, old_files: PackedStringArray, documents: Dictionary, texts: Dictionary[String, String], removed: PackedStringArray, written: PackedStringArray, manifest: Dictionary) -> String:
 	# 4. back up what this save replaces or removes (and the manifest), then
 	# swap the new files in. Files this save does not touch need no new copy.
 	if old_generation > 0:
@@ -207,10 +243,10 @@ func _write_snapshot(snapshot: Dictionary) -> Dictionary:
 				DirAccess.make_dir_recursive_absolute(backup_dir.path_join(rel_path).get_base_dir())
 				if DirAccess.copy_absolute(source, backup_dir.path_join(rel_path)) != OK:
 					_remove_files(base, written)
-					return _write_failure("backup failed: " + rel_path, ERR_FILE_CANT_WRITE)
+					return "backup failed: " + rel_path
 	for rel_path: String in texts:
 		if DirAccess.rename_absolute(base.path_join(rel_path + TMP_SUFFIX), base.path_join(rel_path)) != OK:
-			return _write_failure("rename failed (previous generation is in backups): " + rel_path, ERR_FILE_CANT_WRITE)
+			return "rename failed (previous generation is in backups): " + rel_path
 
 	# 5. manifest last. Files of players and of cells that are not in this
 	# save stay listed; removed cell files leave the list and are deleted
@@ -223,21 +259,13 @@ func _write_snapshot(snapshot: Dictionary) -> Dictionary:
 		if not files.has(rel_path):
 			files.append(rel_path)
 	files.sort()
-	var manifest: Dictionary = {
-		"schema_version": MANIFEST_SCHEMA_VERSION,
-		"world_id": world_id,
-		"generation": new_generation,
-		"saved_at_utc": int(snapshot["saved_at_utc"]),
-		"game_version": str(snapshot["game_version"]),
-		"files": Array(files),
-	}
+	manifest["files"] = Array(files)
 	var manifest_text: String = JSON.stringify(manifest, JSON_INDENT, true, true)
 	var manifest_tmp: String = base.path_join(MANIFEST_FILE + TMP_SUFFIX)
 	if not _write_text(manifest_tmp, manifest_text) or DirAccess.rename_absolute(manifest_tmp, base.path_join(MANIFEST_FILE)) != OK:
-		return _write_failure("manifest write failed", ERR_FILE_CANT_WRITE)
+		return "manifest write failed"
 	_remove_files(base, removed)
-	_prune_backups(base, new_generation)
-	return {"error": OK, "message": "", "generation": new_generation, "documents": documents.size(), "written": texts.size(), "validation_msec": validation_msec}
+	return ""
 
 
 static func _write_failure(message: String, code: Error) -> Dictionary:
@@ -278,16 +306,41 @@ func load_cell(world_id: String, cell_id: String) -> Dictionary:
 		result["error"] = ERR_INVALID_PARAMETER
 		return result
 	var rel_path: String = cell_file(cell_id)
-	if not _manifest_files(world_id).has(rel_path):
+	var base: String = world_dir(world_id)
+	# One look at the manifest and the file that no save is swapping under
+	# (see "Threads" in the header). Parsing happens outside the lock.
+	_io_mutex.lock()
+	var manifest_text: String = _read_text(base.path_join(MANIFEST_FILE))
+	var cell_text: String = _read_text(base.path_join(rel_path))
+	_io_mutex.unlock()
+	if not _files_of(_parse_json(manifest_text)).has(rel_path):
 		return result
 	var warnings: PackedStringArray = []
-	var document: Dictionary = _load_document(world_dir(world_id), rel_path, CATEGORY_CELL, warnings, "load_cell")
+	var parsed: Dictionary = _parse_json(cell_text)
+	var document: Dictionary = {} if parsed.is_empty() else _migrators[CATEGORY_CELL].migrate(parsed)
+	if document.is_empty():
+		# Unreadable or not migratable: the slow way, with the backup copies.
+		_io_mutex.lock()
+		document = _load_document(base, rel_path, CATEGORY_CELL, warnings, "load_cell")
+		_io_mutex.unlock()
 	result["warnings"] = warnings
 	if document.is_empty():
 		result["error"] = ERR_FILE_CORRUPT
 		return result
 	result["document"] = document
 	return result
+
+
+## A private reader of this save for ONE worker thread (F-36): the same
+## root and the same cell migration steps, nothing shared that changes, and
+## it does not log (its load_cell() returns every problem as a warning for
+## the server thread to log). Create it on the server thread; whoever runs
+## the task keeps it alive.
+func worker_reader() -> SaveService:
+	var migrators: Dictionary[String, SaveMigrator] = {CATEGORY_CELL: _migrators[CATEGORY_CELL].copy()}
+	var reader: SaveService = SaveService.new(_root, _backup_keep, migrators)
+	reader._log_enabled = false
+	return reader
 
 
 ## Loads a world. Returns {"error": Error, "world_state": Dictionary,
@@ -366,14 +419,25 @@ func _load_document(base: String, rel_path: String, category: String, warnings: 
 			continue
 		if path != candidates[0]:
 			warnings.append("restored %s from backup %s" % [rel_path, path])
-			GameLogger.warning("save", "file restored from backup", {"file": rel_path, "backup": path, "operation": operation})
+			if _log_enabled:
+				GameLogger.warning("save", "file restored from backup", {"file": rel_path, "backup": path, "operation": operation})
 		return migrated
-	GameLogger.error("save", "no readable copy of save file", {"file": rel_path, "operation": operation})
+	if _log_enabled:
+		GameLogger.error("save", "no readable copy of save file", {"file": rel_path, "operation": operation})
+	else:
+		warnings.append("no readable copy of save file: " + rel_path)
 	return {}
 
 
 func _manifest_files(world_id: String) -> PackedStringArray:
-	var manifest: Dictionary = _read_json(world_dir(world_id).path_join(MANIFEST_FILE))
+	_io_mutex.lock()
+	var text: String = _read_text(world_dir(world_id).path_join(MANIFEST_FILE))
+	_io_mutex.unlock()
+	return _files_of(_parse_json(text))
+
+
+## The file list of a parsed manifest.
+static func _files_of(manifest: Dictionary) -> PackedStringArray:
 	var files: PackedStringArray = []
 	for entry: Variant in manifest.get("files", []):
 		files.append(str(entry))
@@ -477,7 +541,11 @@ func _read_text(path: String) -> String:
 
 
 func _read_json(path: String) -> Dictionary:
-	var text: String = _read_text(path)
+	return _parse_json(_read_text(path))
+
+
+## The object a JSON text holds; {} when it is empty or anything else.
+static func _parse_json(text: String) -> Dictionary:
 	if text.is_empty():
 		return {}
 	var json: JSON = JSON.new()

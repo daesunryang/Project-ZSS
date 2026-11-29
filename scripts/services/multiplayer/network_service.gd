@@ -245,6 +245,11 @@ func stop() -> void:
 		for peer_id: int in _peer_players.keys():
 			_world.leave(_peer_players[peer_id])
 		_peer_players.clear()
+		# F-36: no cell read survives the server. What a worker read is
+		# dropped; those cells stay as they are in the save.
+		var cells: WorldCellService = _world.get_system(WorldCellService.SYSTEM_ID) as WorldCellService
+		if cells != null:
+			cells.cancel_pending_loads()
 		persist("shutdown", true)
 		_remove_performance_monitors()
 		multiplayer.peer_connected.disconnect(_on_peer_connected)

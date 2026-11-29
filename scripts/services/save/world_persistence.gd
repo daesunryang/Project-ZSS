@@ -15,6 +15,8 @@ signal save_completed(request_id: int, error: Error)
 var _save: SaveService
 var _config: CompositionConfig
 var _background_saving: bool = true
+## F-36: the worlds made here read their outer preload cells on a worker.
+var _background_cell_loads: bool = false
 var _writer: Callable
 var _next_request_id: int = 0
 var _next_task_token: int = 0
@@ -41,10 +43,13 @@ var saves_coalesced: int = 0
 ## `background_saving` defaults false for direct test/tool constructions that
 ## historically require immediate disk state. Production passes AppSettings'
 ## default-on value explicitly; background tests opt in explicitly as well.
-func _init(save_service: SaveService, config: CompositionConfig, background_saving: bool = false, writer: Callable = Callable()) -> void:
+## `background_cell_loads` (F-36) is off by default for the same reason: a
+## test or a tool gets every cell loaded on its own thread, at once.
+func _init(save_service: SaveService, config: CompositionConfig, background_saving: bool = false, writer: Callable = Callable(), background_cell_loads: bool = false) -> void:
 	_save = save_service
 	_config = config
 	_background_saving = background_saving
+	_background_cell_loads = background_cell_loads
 	_writer = writer if writer.is_valid() else SaveService.write_snapshot
 
 
@@ -58,6 +63,7 @@ func load_or_create(world_id: String) -> ServerWorld:
 	var store: SaveWorldCellStore = SaveWorldCellStore.new(_save, self, world_id)
 	if cells != null:
 		cells.set_store(store)
+		cells.set_background_loading(_background_cell_loads)
 	if not _save.has_save(world_id):
 		if world.seed_new_world(_config.dev_seed) != OK:
 			return null

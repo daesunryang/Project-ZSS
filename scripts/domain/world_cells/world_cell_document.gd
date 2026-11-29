@@ -37,6 +37,24 @@ static func is_empty(document: Dictionary) -> bool:
 	return no_items and no_systems
 
 
+## The worker-thread half of restoring a cell document (F-36): runs every
+## system's decoder ({system_id: Callable(system_document) -> Variant},
+## ServerSystem.cell_document_decoder) on that system's part and returns
+## {system_id: what the decoder returned}. Pure: it reads only `document`.
+## A document without a usable frame decodes to nothing; validate() reports
+## it on the server thread.
+static func decode_systems(document: Dictionary, decoders: Dictionary) -> Dictionary:
+	var decoded: Dictionary = {}
+	var systems: Variant = document.get(KEY_SYSTEMS, null)
+	if typeof(systems) != TYPE_DICTIONARY:
+		return decoded
+	for system_id: Variant in decoders:
+		var system_document: Variant = (systems as Dictionary).get(system_id, null)
+		if typeof(system_document) == TYPE_DICTIONARY:
+			decoded[system_id] = (decoders[system_id] as Callable).call(system_document)
+	return decoded
+
+
 ## Errors of the document's own frame (version, cell id, shape). The content
 ## is checked by whoever restores it.
 static func validate(document: Dictionary, cell_id: String) -> PackedStringArray:

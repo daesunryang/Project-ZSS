@@ -39,6 +39,25 @@ extends ServerSystem
 ##     player entering the world is looked at at once.
 ## Players are not unloaded with a cell.
 ##
+## Background loading (F-36, docs/09 §15.1.2; set_background_loading, on on
+## a dedicated server, off in tests and tools): a cell of the OUTER preload
+## ring is read, parsed and decoded on a worker thread (WorldCellLoadJob)
+## and stays LOADING meanwhile: not in memory, nothing in it, nothing may
+## enter it. Its entities come into the world in one step of one tick
+## (never half of them), at most `max_load_applies_per_tick` cells a tick.
+##   - Loads are applied in the order they were asked for, whatever the
+##     workers finish first, and a load on this thread waits for every load
+##     asked for before it. So the cells come into memory in the same order
+##     as without background loading; only the tick differs.
+##   - A cell that is needed while it is LOADING (a player came within the
+##     needed ring, load_cell_now, an entity turned up in it, a save found
+##     a stray in it) is finished at once: this thread waits for the worker.
+##   - A LOADING cell is never saved or released; its file stays as it is.
+##   - A read that failed on the worker is reported exactly like a failed
+##     load on this thread (logged with the cell id, UNLOADED, retried).
+##   - cancel_pending_loads() (shutdown) waits for every worker and drops
+##     what it read; nothing of those cells was in memory yet.
+##
 ## The systems are told through ServerWorld: on_cell_activated /
 ## on_cell_deactivated, restore_cell_document, to_cell_document,
 ## release_cell (ServerSystem). Network code listens to `cell_loaded` and
@@ -71,6 +90,14 @@ var failed_save_count: int = 0
 var refresh_count: int = 0
 var last_save_cells_built: int = 0
 var last_save_cells_reused: int = 0
+## F-36: loads that were given to a worker thread, and how many of them had
+## to be waited for because their cell was needed before they were applied.
+var background_load_count: int = 0
+var forced_load_count: int = 0
+## What the last load cost THIS thread, microseconds (real time; profiling
+## only): the whole load when it ran here, else taking the worker's result
+## (waiting for it when it was forced) and bringing it into the world.
+var last_load_main_usec: int = 0
 
 var _settings: WorldCellSettings
 var _store: WorldCellStore = null
@@ -98,6 +125,10 @@ var _saved_cell_documents: Dictionary[String, Dictionary] = {}
 var _saved_cell_revisions: Dictionary[String, int] = {}
 var _save_cache_updates: Dictionary[String, Dictionary] = {}
 var _save_document_cache_enabled: bool = true
+## F-36: see "Background loading" in the header.
+var _background_loading: bool = false
+## The loads that are on a worker or wait to be applied, oldest first.
+var _load_jobs: Array[WorldCellLoadJob] = []
 
 
 func _init(settings: WorldCellSettings) -> void:
@@ -118,6 +149,49 @@ func set_store(store: WorldCellStore) -> void:
 
 func get_store() -> WorldCellStore:
 	return _store
+
+
+## Turns background loading on or off (see the header). Loads that are on a
+## worker already are still applied.
+func set_background_loading(enabled: bool) -> void:
+	_background_loading = enabled
+
+
+func is_background_loading() -> bool:
+	return _background_loading
+
+
+## Cells that are LOADING on a worker or wait for their turn to be applied.
+func pending_load_count() -> int:
+	return _load_jobs.size()
+
+
+## How many of them the next ticks can apply without waiting: the oldest
+## loads whose workers are done (the order is kept, so a load behind one
+## that still runs does not count).
+func ready_load_count() -> int:
+	var ready: int = 0
+	for job: WorldCellLoadJob in _load_jobs:
+		if not job.is_done():
+			break
+		ready += 1
+	return ready
+
+
+## Brings every cell that is LOADING into memory now (this thread waits
+## for the workers). For tools and tests that must see a settled world.
+func finish_pending_loads(world: ServerWorld) -> void:
+	_finish_load_jobs(world, world.clock.action_time_sec, _load_jobs.size())
+
+
+## Waits for every worker and forgets what it read: the cells are UNLOADED
+## again, as they are in the save (shutdown; nothing of them was in memory).
+func cancel_pending_loads() -> void:
+	var jobs: Array[WorldCellLoadJob] = _load_jobs
+	_load_jobs = []
+	for job: WorldCellLoadJob in jobs:
+		job.take_result()
+		_set_state(job.cell_id, WorldCellLifecycle.State.UNLOADED)
 
 
 func set_save_document_cache_enabled(enabled: bool) -> void:
@@ -224,6 +298,7 @@ func load_all_saved_cells(world: ServerWorld) -> PackedStringArray:
 	if _store == null:
 		return failed
 	var now: float = world.clock.action_time_sec
+	_finish_load_jobs(world, now, _load_jobs.size())
 	for cell_id: String in _store.saved_cell_ids():
 		if state_of(cell_id) == WorldCellLifecycle.State.UNLOADED and not _load(world, cell_id, now):
 			failed.append(cell_id)
@@ -238,6 +313,8 @@ func load_all_saved_cells(world: ServerWorld) -> PackedStringArray:
 func load_cell_now(world: ServerWorld, cell_id: String) -> bool:
 	if is_loaded(cell_id):
 		return true
+	if _finish_load_of(world, cell_id, world.clock.action_time_sec):
+		return is_loaded(cell_id)
 	if state_of(cell_id) != WorldCellLifecycle.State.UNLOADED or not world.cell_grid.is_valid_cell_id(cell_id):
 		return false
 	return _load(world, cell_id, world.clock.action_time_sec)
@@ -271,7 +348,10 @@ func release_cells_now(world: ServerWorld, cell_ids: PackedStringArray) -> Error
 func adopt_strays(world: ServerWorld) -> void:
 	var now: float = world.clock.action_time_sec
 	for cell_id: String in world.cell_index.occupied_cell_ids():
-		if state_of(cell_id) == WorldCellLifecycle.State.UNLOADED and _may_try(cell_id, now):
+		if state_of(cell_id) == WorldCellLifecycle.State.LOADING:
+			# What was saved for it is on its way: it is merged in now.
+			_finish_load_of(world, cell_id, now)
+		elif state_of(cell_id) == WorldCellLifecycle.State.UNLOADED and _may_try(cell_id, now):
 			_load(world, cell_id, now)
 
 
@@ -399,6 +479,7 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 	if action_delta <= 0.0:
 		return
+	_apply_finished_loads(world)
 	_since_refresh += action_delta
 	if _since_refresh + TIME_EPSILON_SEC < _settings.refresh_period_sec:
 		return
@@ -468,33 +549,121 @@ func _load_wanted(world: ServerWorld, now: float, wanted_loaded: Dictionary[Stri
 	adopt_strays(world)
 	var needed: PackedStringArray = []
 	var outer: Array[Array] = []  # [rank, cell_id]
+	# Loads on a worker whose cell is needed now: finished at once, with
+	# every load asked for before them.
+	var forced: int = 0
 	for cell_id: String in wanted_loaded:
+		if wanted_loaded[cell_id] == 0 and state_of(cell_id) == WorldCellLifecycle.State.LOADING:
+			forced = maxi(forced, _load_job_index(cell_id) + 1)
+			continue
 		if state_of(cell_id) != WorldCellLifecycle.State.UNLOADED or not _may_try(cell_id, now):
 			continue
 		if wanted_loaded[cell_id] == 0:
 			needed.append(cell_id)
 		else:
 			outer.append([wanted_loaded[cell_id], cell_id])
+	_finish_load_jobs(world, now, forced)
 	needed.sort()
 	for cell_id: String in needed:
 		_load(world, cell_id, now)
 	outer.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]) if a[0] != b[0] else str(a[1]) < str(b[1]))
 	for index: int in range(mini(outer.size(), _settings.max_preload_loads_per_refresh)):
-		_load(world, str(outer[index][1]), now)
+		var cell_id: String = str(outer[index][1])
+		if not _background_loading or _store == null:
+			_load(world, cell_id, now)
+		elif _load_jobs.size() < _settings.max_loads_in_flight:
+			_request_load(world, cell_id)
 
 
 ## UNLOADED -> LOADING -> PRELOADED, or back to UNLOADED when the cell
-## cannot be loaded (logged with the cell id; retried later).
+## cannot be loaded (logged with the cell id; retried later). On this
+## thread, now; the loads that are on a worker are finished first, so cells
+## always come into memory in the order they were asked for.
 func _load(world: ServerWorld, cell_id: String, now: float) -> bool:
+	_finish_load_jobs(world, now, _load_jobs.size())
+	if is_loaded(cell_id):
+		return true
 	if not _set_state(cell_id, WorldCellLifecycle.State.LOADING):
 		return false
-	var errors: PackedStringArray = []
+	var started_usec: int = Time.get_ticks_usec()
+	var loaded: Dictionary = {WorldCellStore.KEY_ERROR: OK, WorldCellStore.KEY_DOCUMENT: {}}
 	if _store != null:
-		var loaded: Dictionary = _store.load_cell(cell_id)
-		if int(loaded.get(WorldCellStore.KEY_ERROR, FAILED)) != OK:
-			errors.append("store error: " + error_string(int(loaded.get(WorldCellStore.KEY_ERROR, FAILED))))
-		else:
-			errors = world.restore_cell_document(cell_id, loaded.get(WorldCellStore.KEY_DOCUMENT, {}) as Dictionary)
+		loaded = _store.load_cell(cell_id)
+	var ok: bool = _finish_load(world, cell_id, loaded, {}, now)
+	last_load_main_usec = Time.get_ticks_usec() - started_usec
+	return ok
+
+
+## UNLOADED -> LOADING, and a worker thread reads and decodes what was
+## saved for the cell (F-36). It becomes PRELOADED in _apply_finished_loads
+## or, when it is needed before that, in _finish_load_jobs.
+func _request_load(world: ServerWorld, cell_id: String) -> void:
+	if not _set_state(cell_id, WorldCellLifecycle.State.LOADING):
+		return
+	var job: WorldCellLoadJob = WorldCellLoadJob.new(cell_id, _store.load_cell_reader(cell_id), world.cell_document_decoders(cell_id))
+	_load_jobs.append(job)
+	background_load_count += 1
+	job.start()
+
+
+## Brings the cells whose worker is done into the world, oldest first, at
+## most `max_load_applies_per_tick` of them. A cell whose turn it is but
+## whose worker still runs holds the later ones back (the order is kept).
+func _apply_finished_loads(world: ServerWorld) -> void:
+	var applied: int = 0
+	while applied < _settings.max_load_applies_per_tick and not _load_jobs.is_empty() and _load_jobs[0].is_done():
+		_complete_load_job(world, _load_jobs.pop_front() as WorldCellLoadJob, world.clock.action_time_sec)
+		applied += 1
+
+
+## Finishes the `count` oldest loads now: this thread waits for their
+## workers. They were needed before their turn came.
+func _finish_load_jobs(world: ServerWorld, now: float, count: int) -> void:
+	for _index: int in range(count):
+		if _load_jobs.is_empty():
+			return
+		forced_load_count += 1
+		_complete_load_job(world, _load_jobs.pop_front() as WorldCellLoadJob, now)
+
+
+## Finishes the load of this cell now, with every load asked for before
+## it. False when the cell is not on a worker.
+func _finish_load_of(world: ServerWorld, cell_id: String, now: float) -> bool:
+	var index: int = _load_job_index(cell_id)
+	if index < 0:
+		return false
+	_finish_load_jobs(world, now, index + 1)
+	return true
+
+
+## Place of a cell in `_load_jobs`, -1 when it is not there.
+func _load_job_index(cell_id: String) -> int:
+	for index: int in range(_load_jobs.size()):
+		if _load_jobs[index].cell_id == cell_id:
+			return index
+	return -1
+
+
+func _complete_load_job(world: ServerWorld, job: WorldCellLoadJob, now: float) -> bool:
+	var started_usec: int = Time.get_ticks_usec()
+	var result: Dictionary = job.take_result()
+	if _store != null:
+		_store.log_load_warnings(job.cell_id, result.get(WorldCellStore.KEY_WARNINGS, PackedStringArray()) as PackedStringArray)
+	var ok: bool = _finish_load(world, job.cell_id, result, result.get(WorldCellLoadJob.KEY_DECODED, {}) as Dictionary, now)
+	last_load_main_usec = Time.get_ticks_usec() - started_usec
+	return ok
+
+
+## The end of a load, on this thread: LOADING -> PRELOADED with what was
+## read for the cell (`loaded`: {"error", "document"} of the store;
+## `decoded`: what a worker made of the document ahead, {} = nothing), or
+## back to UNLOADED when it cannot be loaded.
+func _finish_load(world: ServerWorld, cell_id: String, loaded: Dictionary, decoded: Dictionary, now: float) -> bool:
+	var errors: PackedStringArray = []
+	if int(loaded.get(WorldCellStore.KEY_ERROR, FAILED)) != OK:
+		errors.append("store error: " + error_string(int(loaded.get(WorldCellStore.KEY_ERROR, FAILED))))
+	else:
+		errors = world.restore_cell_document(cell_id, loaded.get(WorldCellStore.KEY_DOCUMENT, {}) as Dictionary, decoded)
 	if not errors.is_empty():
 		failed_load_count += 1
 		_retry_at[cell_id] = now + _settings.retry_delay_sec
@@ -631,6 +800,14 @@ static func _grid_numbers(signature: Dictionary) -> Array:
 		if typeof(value) != TYPE_FLOAT and typeof(value) != TYPE_INT:
 			return []
 	return numbers
+
+
+## A world that goes away with loads on workers waits for them: every
+## WorkerThreadPool task is waited for, here or when its cell is applied.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for job: WorldCellLoadJob in _load_jobs:
+			job.take_result()
 
 
 func _may_try(cell_id: String, now: float) -> bool:

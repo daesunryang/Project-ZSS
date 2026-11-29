@@ -18,6 +18,12 @@ func _init(version: int, migrations: Dictionary[int, Callable] = {}) -> void:
 	_migrations = migrations
 
 
+## A migrator with the same steps and a `last_error` of its own, for a
+## reader on a worker thread (F-36). The steps themselves must be pure.
+func copy() -> SaveMigrator:
+	return SaveMigrator.new(current_version, _migrations)
+
+
 ## Returns the migrated document, or {} on failure (see `last_error`).
 ## The input dictionary is never modified.
 func migrate(document: Dictionary) -> Dictionary:

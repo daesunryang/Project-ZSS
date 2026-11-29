@@ -914,7 +914,10 @@ func _add_document_build_usec(key: String, elapsed_usec: int) -> void:
 ## Each part (world items, each system) validates before it changes
 ## anything; a part restored before another part failed stays in memory and
 ## is skipped when the cell is loaded again, so nothing is lost or doubled.
-func restore_cell_document(cell_id: String, document: Dictionary) -> PackedStringArray:
+## `decoded` (F-36): what WorldCellDocument.decode_systems() made of this
+## document on a worker thread with cell_document_decoders(); a system that
+## is in it restores from that instead of decoding again.
+func restore_cell_document(cell_id: String, document: Dictionary, decoded: Dictionary = {}) -> PackedStringArray:
 	if document.is_empty():
 		return PackedStringArray()
 	var errors: PackedStringArray = WorldCellDocument.validate(document, cell_id)
@@ -936,10 +939,24 @@ func restore_cell_document(cell_id: String, document: Dictionary) -> PackedStrin
 		if typeof(system_doc) != TYPE_DICTIONARY:
 			errors.append("cell %s: system document %s is not an object" % [cell_id, system.get_system_id()])
 			return errors
-		errors = system.restore_cell_document(self, cell_id, system_doc as Dictionary)
+		if decoded.has(system.get_system_id()):
+			errors = system.restore_cell_decoded(self, cell_id, system_doc as Dictionary, decoded[system.get_system_id()])
+		else:
+			errors = system.restore_cell_document(self, cell_id, system_doc as Dictionary)
 		if not errors.is_empty():
 			return errors
 	return errors
+
+
+## The decoders of every system that has one, for one cell
+## ({system_id: Callable}; ServerSystem.cell_document_decoder).
+func cell_document_decoders(cell_id: String) -> Dictionary:
+	var decoders: Dictionary = {}
+	for system: ServerSystem in _system_order:
+		var decoder: Callable = system.cell_document_decoder(cell_id)
+		if decoder.is_valid():
+			decoders[system.get_system_id()] = decoder
+	return decoders
 
 
 ## Takes the entities of a cell out of memory. Only WorldCellService calls

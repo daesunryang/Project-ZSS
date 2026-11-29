@@ -3690,3 +3690,35 @@ NPC가 살 수 있는 종류(`NpcHomeSettings.home_building_types`)는 `house`·
 **셀 올리기**: `max_preload_loads_per_refresh`가 2에서 1이 됐다(탐험한 마을 셀 하나를 파일에서 올리는 데 약 30ms: docs/15 F35-014).
 
 **테스트**: `tests/unit/procedural_map_housing_test.gd`(순수 데이터: 결정론, 버전 2 해시, 옛 사각형 유지, 구역, 종류별 수와 분포, 모든 집 걷기, 이웃 집 다양성), `tests/unit/procedural_map_wide_world_test.gd`(월드 안: 먼 곳의 플레이어, 버전 2 월드 불러오기, NPC 집), `tests/unit/procedural_housing_measure_test.gd`(측정).
+
+### 15.1.2 셀을 워커 스레드에서 읽기(F-36, `WorldCellLoadJob`)
+
+탐험한 마을 셀 하나를 파일에서 올리는 데 한 틱이 넘게 걸렸다(docs/15 F35-014). 그 가운데 월드를 보지 않는 부분(파일 읽기, JSON 풀기, 마이그레이션, 구조물 문서를 `StructureInstance`로 바꾸고 정의와 맞춰 보기)을 `WorkerThreadPool` 스레드로 옮겼다. 서버 스레드에는 "이미 메모리에 있는 것과 겹치는지 보고 등록하기"만 남는다. 저장 포맷, 프로토콜, 셀 상태 종류(`WorldCellLifecycle`)는 바꾸지 않았다.
+
+**켜고 끄기**: `AppSettings.background_cell_loads`(기본 켬) → `WorldPersistence`(다섯째 인자, 기본 끔) → `WorldCellService.set_background_loading`. 전용 서버만 켠다. 테스트와 도구가 직접 만든 `WorldPersistence`·`ServerComposition` 월드는 꺼져 있어서 모든 셀을 그 자리에서 서버 스레드로 올린다(전과 같은 경로, PERF-1의 `background_world_saves`와 같은 방식).
+
+**무엇이 워커로 가는가**: 바깥 사전 로딩 고리의 셀만이다(`_load_wanted`의 `outer`: 지금 설정에서는 진행 방향 앞쪽 줄). 지금 필요한 셀(활성 영역과 그 옆 고리), `load_cell_now`, 떠돌이 엔티티의 셀, 저장소가 없는 월드는 전처럼 서버 스레드에서 바로 올린다. 한 번 볼 때 `max_preload_loads_per_refresh`개까지 시작하고, 워커에 있는 셀이 `max_loads_in_flight`개면 더 시작하지 않는다.
+
+**흐름**:
+1. 서버 스레드: 셀을 `LOADING`으로 바꾸고 `WorldCellLoadJob`을 만든다. 이때 저장소가 읽개(`WorldCellStore.Reader`, `load_cell_reader`)를, 각 시스템이 풀개(`ServerSystem.cell_document_decoder` → `ServerWorld.cell_document_decoders`)를 준다.
+2. 워커: `Reader.read()` → `WorldCellDocument.decode_systems()`. 결과를 뮤텍스 아래에 둔다. 워커는 월드·엔티티·로거를 건드리지 않고, 문제는 경고 목록으로 돌려준다.
+3. 서버 스레드: `WorldCellService.step`이 틱마다 끝난 작업을 **요청한 순서대로**, 틱당 `max_load_applies_per_tick`개까지 적용한다(`ServerWorld.restore_cell_document(cell_id, document, decoded)` → `ServerSystem.restore_cell_decoded`). 셀 하나는 한 틱의 한 단계에서 통째로 들어온다. 그 뒤가 전과 같은 `LOADING → PRELOADED`, `cell_loaded`다.
+
+**지키는 것**:
+- **절반만 들어온 셀은 없다.** `LOADING`인 셀은 메모리에 아무것도 없고(`is_cell_loaded` 거짓) 아무것도 들어갈 수 없다(건축·이동·스폰 규칙은 전부터 "로드된 셀"만 허용한다). 적용은 셀 단위로 한 번에 한다. 셀 하나의 적용을 여러 틱에 나누지는 않았다(나누면 반쯤 지어진 집이 보이는 틱이 생기고, 재 보니 한 번에 해도 한 틱 안이다: docs/15 §31).
+- **순서는 서버 스레드에서 올릴 때와 같다.** 워커가 끝나는 순서와 상관없이 요청 순서로 적용한다. 서버 스레드에서 바로 올리는 셀은 먼저 요청된 워커 작업을 전부 기다렸다가 올린다. 달라지는 것은 "어느 틱에 들어오는가"뿐이다.
+- **필요해지면 바로 끝낸다.** `LOADING`인 셀이 지금 필요한 고리에 들어오거나, `load_cell_now`가 부르거나, 그 셀에 떠돌이 엔티티가 생기면(저장 직전 `adopt_strays` 포함) 서버 스레드가 그 작업(과 그 앞의 작업들)을 기다려서 적용한다. 그래서 "활성 셀은 메모리에 없는 셀과 맞닿지 않는다"가 그대로다. 플레이어가 아직 올라오는 중인 셀로 걸어 들어갈 수 없다.
+- **다시 요청하지 않는다.** `LOADING`인 셀은 `UNLOADED`가 아니므로 다음에 볼 때 건너뛴다. 읽기는 셀마다 한 번이다.
+- **`LOADING`인 셀은 저장도 해제도 되지 않는다.** 아무도 원하지 않게 돼도 끝까지 올라온 뒤에 보통 규칙(`unload_delay_sec`)으로 나간다. 월드 저장은 메모리에 있는 셀만 쓰므로 `LOADING`인 셀의 파일은 그대로 남는다.
+- **실패는 서버 스레드에서 같은 방식으로 보고한다.** 워커가 읽지 못했거나(파일 손상 등) 풀개가 문서를 거부하면 적용할 때 `failed_load_count`가 오르고, 셀 id와 함께 로그를 남기고, `UNLOADED`로 돌아가 `retry_delay_sec` 뒤에 다시 시도한다(로그 문장은 서버 스레드 경로와 같다).
+- **종료**: `NetworkService.stop()`이 마지막 저장 전에 `cancel_pending_loads()`를 부른다. 워커를 전부 기다리고 읽은 것을 버린다(그 셀들은 메모리에 들어온 적이 없고 저장에 그대로 있다). 월드가 그냥 사라질 때도 `WorldCellService`가 남은 작업을 기다린다. 모든 `WorkerThreadPool` 작업은 정확히 한 번 기다린다.
+
+**저장 파일 동시 접근**(`SaveService._io_mutex`): 저장은 한 워커에서 쓰고 셀은 다른 워커(또는 서버 스레드)에서 읽는다. 저장이 새 파일을 바꿔 넣는 구간(백업 복사 → 이름 바꾸기 → manifest)과 읽는 쪽이 manifest·셀 파일의 글자를 읽는 순간이 서로 겹치지 않게 프로세스 하나에 뮤텍스 하나를 뒀다. Windows에서 이미 있는 파일 위로 이름을 바꾸면 "지우고 옮기기"라서, 그 틈에 읽으면 manifest가 없는 것처럼 보여 셀이 비어 있다고 올리거나 셀 파일 대신 백업 사본을 올릴 수 있었다(서버 스레드에서 읽던 전에도 있던 틈이다). JSON 풀기와 마이그레이션은 잠금 밖에서 한다.
+
+**풀개를 가진 시스템**: 지금은 `BuildingService`뿐이다(`decode_structures`: `_read_structures`에서 월드를 보지 않는 절반. 나머지 절반 `_take_decoded`가 서버 스레드에서 id·슬롯 겹침을 본다). 서버 스레드 경로도 같은 두 함수를 차례로 부르므로 결과가 같다. 보관함·좀비·NPC·바닥 아이템은 전처럼 적용할 때 서버 스레드에서 푼다(마을 셀에서 합쳐 1ms 미만).
+
+**설정**(`world_cell_settings.tres`, PROVISIONAL): `max_preload_loads_per_refresh` 1 → 2(F-33 때 값으로. 이제 "한 번 볼 때 시작하는 읽기 수"다), `max_load_applies_per_tick` 1, `max_loads_in_flight` 4.
+
+**진단**: `WorldCellService.background_load_count`, `forced_load_count`(필요해져서 기다린 횟수), `pending_load_count()`, `ready_load_count()`, `last_load_main_usec`(마지막 셀 하나가 서버 스레드에서 쓴 시간).
+
+**테스트**: `tests/unit/world_cell_background_load_test.gd`(P0: 서버 스레드 경로와 같은 월드인지 — 메모리 저장소와 실제 파일, 전체 저장 문서 글자 비교 / 틱당 적용 수와 순서 / 다시 요청·필요해짐·원하지 않게 됨 / 저장 중과 떠돌이 / 백그라운드 저장과 동시에 12번 돌려 읽기 / 워커 실패와 손상된 파일 / 취소와 월드 소멸), `tests/unit/world_cell_background_load_measure_test.gd`(측정).

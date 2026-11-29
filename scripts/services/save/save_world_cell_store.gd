@@ -10,6 +10,22 @@ extends WorldCellStore
 ## zombie that walked from one cell into another would be in both files or
 ## in neither), so there is no way to write just one.
 
+## Reads one cell file on a worker thread, with a SaveService of its own.
+class FileReader extends WorldCellStore.Reader:
+	var _reader: SaveService
+	var _world_id: String
+	var _cell_id: String
+
+	func _init(reader: SaveService, world_id: String, cell_id: String) -> void:
+		_reader = reader
+		_world_id = world_id
+		_cell_id = cell_id
+
+	func read() -> Dictionary:
+		var loaded: Dictionary = _reader.load_cell(_world_id, _cell_id)
+		return {WorldCellStore.KEY_ERROR: loaded["error"], WorldCellStore.KEY_DOCUMENT: loaded["document"], WorldCellStore.KEY_WARNINGS: loaded["warnings"]}
+
+
 var _save: SaveService
 var _persistence: WorldPersistence
 var _world_id: String
@@ -32,9 +48,21 @@ func load_cell(cell_id: String) -> Dictionary:
 	if _discard_saved:
 		return {KEY_ERROR: OK, KEY_DOCUMENT: {}}
 	var loaded: Dictionary = _save.load_cell(_world_id, cell_id)
-	for warning: String in (loaded["warnings"] as PackedStringArray):
-		GameLogger.warning("save", "cell file problem", {"world_id": _world_id, "cell_id": cell_id, "detail": warning, "operation": "load_cell"})
+	log_load_warnings(cell_id, loaded["warnings"] as PackedStringArray)
 	return {KEY_ERROR: loaded["error"], KEY_DOCUMENT: loaded["document"]}
+
+
+## The file is read and parsed on the worker (F-36). Whether the cell files
+## count at all is decided now, on the server thread.
+func load_cell_reader(cell_id: String) -> WorldCellStore.Reader:
+	if _discard_saved:
+		return WorldCellStore.Reader.new({KEY_ERROR: OK, KEY_DOCUMENT: {}})
+	return FileReader.new(_save.worker_reader(), _world_id, cell_id)
+
+
+func log_load_warnings(cell_id: String, warnings: PackedStringArray) -> void:
+	for warning: String in warnings:
+		GameLogger.warning("save", "cell file problem", {"world_id": _world_id, "cell_id": cell_id, "detail": warning, "operation": "load_cell"})
 
 
 ## Saves the whole world (see the header); the cells in `_cell_ids` are in

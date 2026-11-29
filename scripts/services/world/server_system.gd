@@ -211,6 +211,24 @@ func restore_cell_document(_world: ServerWorld, _cell_id: String, _document: Dic
 	return PackedStringArray()
 
 
+## The part of restore_cell_document() that may run on a worker thread
+## (F-36, docs/09 §15.1.2): a Callable(system_document: Dictionary) ->
+## Variant that turns the saved data into plain objects. It must be pure:
+## it reads only its argument and definitions that never change, and
+## touches no entity, no world and no logger. Called on the server thread;
+## the Callable itself runs on a worker. An invalid Callable (the default)
+## = this system has nothing to decode ahead.
+func cell_document_decoder(_cell_id: String) -> Callable:
+	return Callable()
+
+
+## restore_cell_document() for a document whose decoder already ran:
+## `decoded` is what the Callable of cell_document_decoder() returned for
+## `_document`. Must leave exactly the state restore_cell_document() would.
+func restore_cell_decoded(world: ServerWorld, cell_id: String, document: Dictionary, _decoded: Variant) -> PackedStringArray:
+	return restore_cell_document(world, cell_id, document)
+
+
 ## Forgets this system's entities of a cell. Called only after the cell was
 ## saved (CLAUDE.md §6). Ids are released (EntityRegistry.release), never
 ## retired: the entities still exist.

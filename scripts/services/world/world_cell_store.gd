@@ -15,6 +15,25 @@ extends RefCounted
 
 const KEY_ERROR: String = "error"
 const KEY_DOCUMENT: String = "document"
+## Problems a read met and survived (a file restored from its backup), for
+## the server thread to log (log_load_warnings).
+const KEY_WARNINGS: String = "warnings"
+
+
+## The half of load_cell() that may run on a worker thread (F-36): made on
+## the server thread by load_cell_reader(), then read() is called once on a
+## worker. A reader holds everything it needs itself and touches nothing
+## that the server thread changes.
+class Reader extends RefCounted:
+	var _loaded: Dictionary = {}
+
+	func _init(loaded: Dictionary = {}) -> void:
+		_loaded = loaded
+
+	## {"error": Error, "document": Dictionary, "warnings": PackedStringArray}.
+	func read() -> Dictionary:
+		return _loaded
+
 
 ## cell_id -> saved document (cells that hold nothing are not kept).
 var _documents: Dictionary[String, Dictionary] = {}
@@ -35,6 +54,20 @@ func saves_loaded_cells() -> bool:
 func load_cell(cell_id: String) -> Dictionary:
 	var document: Dictionary = _documents.get(cell_id, {})
 	return {KEY_ERROR: OK, KEY_DOCUMENT: document.duplicate(true)}
+
+
+## What a worker thread needs to read the saved document of a cell (F-36).
+## This default asks load_cell() now, on the server thread, and hands the
+## answer over: right for every store whose load_cell() is cheap or cannot
+## run on another thread. The store of a saved world reads the file on the
+## worker instead.
+func load_cell_reader(cell_id: String) -> Reader:
+	return Reader.new(load_cell(cell_id))
+
+
+## Logs the warnings a Reader returned (server thread).
+func log_load_warnings(_cell_id: String, _warnings: PackedStringArray) -> void:
+	return
 
 
 ## A JSON round trip of `document`, as a save file would give it back, with

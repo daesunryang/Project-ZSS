@@ -52,10 +52,18 @@ const DEFAULT_PATH: String = "res://data/tuning/world_cell_settings.tres"
 ## Seconds between two looks at the players' cells (0 = every server tick).
 @export_range(0.0, 60.0) var refresh_period_sec: float = 0.25
 ## Cells of the outer preload ring loaded per look. Cells a player needs now
-## (the active area and the ring next to it) are never held back. 1 since
-## F-35: an explored town cell takes about 30 ms to load from its file
-## (docs/15 F35-014), so one look never loads two of them.
-@export_range(1, 10000) var max_preload_loads_per_refresh: int = 1
+## (the active area and the ring next to it) are never held back. On a
+## server these loads are read on a worker thread (F-36), so this is how
+## many are STARTED per look; without background loading every one of them
+## is a whole load on the server thread (about 30 ms for an explored town
+## cell, docs/15 F35-014).
+@export_range(1, 10000) var max_preload_loads_per_refresh: int = 2
+## F-36: cells read on a worker thread that are brought into the world per
+## server tick (the part that stays on the server thread, docs/15 §31).
+@export_range(1, 10000) var max_load_applies_per_tick: int = 1
+## F-36: cells that may be on worker threads at once; a look starts no new
+## read beyond it.
+@export_range(1, 10000) var max_loads_in_flight: int = 4
 ## A cell whose load or save failed is tried again after this long.
 @export_range(0.0, 3600.0) var retry_delay_sec: float = 5.0
 
@@ -76,6 +84,8 @@ func validate() -> PackedStringArray:
 			break
 	if max_preload_loads_per_refresh < 1:
 		errors.append("world cells max_preload_loads_per_refresh must be >= 1")
+	if max_load_applies_per_tick < 1 or max_loads_in_flight < 1:
+		errors.append("world cells max_load_applies_per_tick and max_loads_in_flight must be >= 1")
 	return errors
 
 
