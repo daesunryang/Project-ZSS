@@ -14,6 +14,42 @@ const LIE: StringName = &"lie"
 const PRONE: StringName = &"prone"
 const SWING: StringName = &"swing"
 const ATTACK: StringName = &"attack"
+const ZOMBIE_VARIANTS: PackedStringArray = ["workwear", "suit", "patient", "police", "firefighter", "student", "delivery"]
+const CASUAL_TOPS: PackedStringArray = ["jacket", "tee", "hoodie", "vest"]
+const BOTTOMS: PackedStringArray = ["pants", "shorts", "skirt"]
+const SHOES: PackedStringArray = ["boots", "sneakers", "work_shoes"]
+const HATS: PackedStringArray = ["", "", "", "cap", "beanie"]
+const HAT_HAIR: PackedStringArray = ["short", "buzz", "bald"]
+const JOB_OUTFITS: Dictionary[String, PackedStringArray] = {
+	"scrubs": ["scrubs", "pants", "work_shoes", ""],
+	"coveralls": ["coveralls", "pants", "boots", ""],
+	"security": ["security", "pants", "boots", "cap"],
+	"apron": ["apron", "pants", "boots", ""],
+}
+const RIGHT_HAND_BONE: String = "b_hand_r"
+const GRIP_DIRECTION: Vector3 = Vector3(0.0, 0.26, 1.0)
+const GRIP_INSET_M: float = 0.085
+const WEAPON_ATTACHMENT_NAME: String = "RightHandAttachment"
+const WEAPON_MODEL_NAME: String = "HeldWeapon"
+const REPRESENTATIVES: Dictionary[String, String] = {
+	"dev_melee_pipe": "item_pipe", "melee_baton": "item_pipe",
+	"melee_stun_baton": "item_pipe", "melee_crowbar": "item_pipe",
+	"melee_wrench": "item_pipe", "melee_spear": "item_pipe",
+	"melee_chainsaw": "item_blade", "melee_hunting_knife": "item_blade",
+	"melee_kitchen_knife": "item_blade", "melee_katana": "item_blade",
+	"melee_machete": "item_blade", "melee_sickle": "item_blade",
+	"melee_fire_axe": "item_axe", "melee_hatchet": "item_axe",
+	"melee_hammer": "item_axe", "melee_pickaxe": "item_axe",
+	"melee_shovel": "item_axe", "melee_sledgehammer": "item_axe",
+	"melee_wooden_bat": "item_bat", "melee_metal_bat": "item_bat",
+	"melee_nail_bat": "item_bat", "melee_barbed_wire_bat": "item_bat",
+}
+# Legacy floor models point along +X and have an elevated handle.
+const FLOOR_GRIP_HEIGHT_M: Dictionary[String, float] = {
+	"item_bat": 0.045, "item_blade": 0.025, "item_axe": 0.035, "item_pipe": 0.038,
+}
+
+static var _weapons: MeleeWeaponCatalog
 
 var _animation: AnimationPlayer
 var _parts: Array[MeshInstance3D] = []
@@ -24,9 +60,29 @@ var _last_position: Vector3 = Vector3.ZERO
 var _yaw: float = 0.0
 var _movement_left: float = 0.0
 var _posture: StringName = &""
+var _outfit: Dictionary[String, String] = {}
+var _skeleton: Skeleton3D
+var _weapon_attachment: BoneAttachment3D
+var _weapon_pivot: Node3D
+var _weapon: Node3D
+var _weapon_id: String = ""
 
 
-static func create(asset: String) -> StyleAActor:
+## Select client art from an entity ID and retain the legacy GLB as a fallback.
+static func create(asset: String, entity_id: String = "", job_outfit: String = "") -> StyleAActor:
+	var variant: String = asset
+	if asset == "zombie":
+		variant = ZOMBIE_VARIANTS[CharacterCapsuleLook.cosmetic_index(entity_id, "zombie", ZOMBIE_VARIANTS.size())]
+	var actor: StyleAActor = _instantiate("actors/" + variant, asset == "zombie")
+	if actor == null:
+		actor = _instantiate(asset, asset == "zombie")
+	if actor != null and asset == "person":
+		actor._select_outfit(entity_id, job_outfit)
+		actor._show_parts("short")
+	return actor
+
+
+static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 	var scene: PackedScene = StyleAModels.actor_scene_for(asset)
 	if scene == null:
 		return null
@@ -39,7 +95,7 @@ static func create(asset: String) -> StyleAActor:
 		actor.free()
 		return null
 	actor._animation = players[0] as AnimationPlayer
-	var expected: Array = [IDLE, WALK, LIE, ATTACK] if asset == "zombie" else [IDLE, WALK, RUN, LIE, PRONE, SWING]
+	var expected: Array = [IDLE, WALK, LIE, ATTACK] if zombie else [IDLE, WALK, RUN, LIE, PRONE, SWING]
 	for clip: StringName in expected:
 		if not actor._animation.has_animation(clip):
 			actor.free()
@@ -50,9 +106,16 @@ static func create(asset: String) -> StyleAActor:
 	actor.set_process(false)
 	for node: Node in model.find_children("*", "MeshInstance3D", true, false):
 		var part: MeshInstance3D = node as MeshInstance3D
-		if str(part.name).begins_with("hair_"):
-			part.visible = part.name == &"hair_short"
-		actor._parts.append(part)
+		if part.mesh != null:
+			actor._parts.append(part)
+	if zombie and asset.begins_with("actors/") and not actor._parts.is_empty():
+		var palette: StandardMaterial3D = actor._parts[0].mesh.surface_get_material(0) as StandardMaterial3D
+		if palette != null:
+			palette.vertex_color_use_as_albedo = true
+	elif not zombie:
+		var skeletons: Array[Node] = model.find_children("*", "Skeleton3D", true, false)
+		if not skeletons.is_empty():
+			actor._skeleton = skeletons[0] as Skeleton3D
 	if actor._parts.is_empty():
 		actor.free()
 		return null
@@ -83,6 +146,7 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 	_posture = posture
 	if posture != &"":
 		_one_shot = &""
+		_clear_weapon()
 		rotation.y = _yaw + PI
 		_play(posture)
 	elif _one_shot == &"":
@@ -99,10 +163,12 @@ func _process(delta: float) -> void:
 			_play(IDLE)
 
 
-func play_attack(clip: StringName, yaw: float) -> void:
+## Display a weapon only for a swing with a server-confirmed weapon ID.
+func play_attack(clip: StringName, yaw: float, weapon_id: String = "") -> void:
 	if _posture != &"" or not _animation.has_animation(clip):
 		return
 	_one_shot = clip
+	_show_weapon(weapon_id if clip == SWING else "")
 	rotation.y = yaw + PI
 	if _animation.current_animation == clip:
 		_animation.seek(0.0, true)
@@ -113,8 +179,71 @@ func play_attack(clip: StringName, yaw: float) -> void:
 func _on_animation_finished(clip: StringName) -> void:
 	if clip == _one_shot:
 		_one_shot = &""
+		_clear_weapon()
 		rotation.y = _yaw + PI
 		_play(_locomotion)
+
+
+func _show_weapon(weapon_id: String) -> void:
+	if weapon_id == _weapon_id:
+		return
+	_clear_weapon()
+	if weapon_id.is_empty() or _skeleton == null:
+		return
+	var hand: int = _skeleton.find_bone(RIGHT_HAND_BONE)
+	if hand < 0:
+		return
+	if _weapons == null:
+		_weapons = MeleeWeaponCatalog.load_directory()
+	var definition: MeleeWeaponDefinition = _weapons.get_definition(weapon_id)
+	if definition == null or definition.item_definition_id.is_empty():
+		return
+	var model: Node3D = _weapon_model(definition.item_definition_id)
+	if model == null:
+		return
+	if _weapon_attachment == null:
+		_weapon_attachment = BoneAttachment3D.new()
+		_weapon_attachment.name = WEAPON_ATTACHMENT_NAME
+		_weapon_attachment.bone_name = RIGHT_HAND_BONE
+		_skeleton.add_child(_weapon_attachment)
+		var up: Vector3 = GRIP_DIRECTION.normalized()
+		var socket_basis := Basis(Vector3.RIGHT, up, Vector3.RIGHT.cross(up))
+		var rest_inverse: Basis = _skeleton.get_bone_global_rest(hand).basis.inverse()
+		_weapon_pivot = Node3D.new()
+		_weapon_pivot.transform = Transform3D(rest_inverse * socket_basis, rest_inverse * (-up * GRIP_INSET_M))
+		_weapon_attachment.add_child(_weapon_pivot)
+	model.name = WEAPON_MODEL_NAME
+	_weapon_pivot.add_child(model)
+	_weapon_id = weapon_id
+	_weapon = model
+
+
+static func _weapon_model(definition_id: String) -> Node3D:
+	var scene: PackedScene = StyleAModels.actor_scene_for("items/" + definition_id)
+	if scene != null:
+		var instance: Node = scene.instantiate()
+		if instance is Node3D and (instance is MeshInstance3D or not instance.find_children("*", "MeshInstance3D", true, false).is_empty()):
+			return instance as Node3D
+		instance.free()
+	var representative: String = REPRESENTATIVES.get(definition_id, "")
+	if representative.is_empty():
+		return null
+	var mesh: Mesh = StyleAModels.mesh_for(representative)
+	if mesh == null:
+		return null
+	var fallback := MeshInstance3D.new()
+	fallback.mesh = mesh
+	var grip_end := Vector3(mesh.get_aabb().position.x, FLOOR_GRIP_HEIGHT_M[representative], 0.0)
+	fallback.basis = Basis(Vector3.BACK, PI * 0.5)
+	fallback.position = -(fallback.basis * grip_end)
+	return fallback
+
+
+func _clear_weapon() -> void:
+	if _weapon != null:
+		_weapon.free()
+		_weapon = null
+	_weapon_id = ""
 
 
 func _play(clip: StringName) -> void:
@@ -142,6 +271,29 @@ func _notification(what: int) -> void:
 				part.set_surface_override_material(surface, null)
 
 
+func _select_outfit(entity_id: String, job_outfit: String) -> void:
+	var uniform: PackedStringArray = JOB_OUTFITS.get(job_outfit, PackedStringArray())
+	if not uniform.is_empty():
+		_outfit = {"top": uniform[0], "bottom": uniform[1], "shoes": uniform[2], "hat": uniform[3]}
+		return
+	_outfit = {
+		"top": CASUAL_TOPS[CharacterCapsuleLook.cosmetic_index(entity_id, "top", CASUAL_TOPS.size())],
+		"bottom": BOTTOMS[CharacterCapsuleLook.cosmetic_index(entity_id, "bottom", BOTTOMS.size())],
+		"shoes": SHOES[CharacterCapsuleLook.cosmetic_index(entity_id, "shoes", SHOES.size())],
+		"hat": HATS[CharacterCapsuleLook.cosmetic_index(entity_id, "hat", HATS.size())],
+	}
+
+
+func _show_parts(hairstyle: String) -> void:
+	for part: MeshInstance3D in _parts:
+		var part_name: String = str(part.name)
+		var slot: String = part_name.get_slice("_", 0)
+		if slot == "hair":
+			part.visible = part_name == "hair_" + hairstyle
+		elif _outfit.has(slot):
+			part.visible = part_name == slot + "_" + _outfit[slot] and (slot != "hat" or HAT_HAIR.has(hairstyle))
+
+
 ## Appearance changes infrequently. Instance-only overrides preserve shared GLBs.
 func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_m: float, alpha: float = 1.0, dead: bool = false) -> void:
 	var build: AppearanceOption = _option(catalog, selection, "body_type")
@@ -155,24 +307,29 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 		var option: AppearanceOption = _option(catalog, selection, slot_id)
 		if option != null:
 			colors[slot_id] = option.color
+	_show_parts(hairstyle)
+	var materials: Dictionary[Material, Material] = {}
 	for part: MeshInstance3D in _parts:
-		if str(part.name).begins_with("hair_"):
-			part.visible = str(part.name) == "hair_" + hairstyle
 		for surface: int in range(part.mesh.get_surface_count()):
 			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
 			if source == null:
+				continue
+			if materials.has(source):
+				part.set_surface_override_material(surface, materials[source])
 				continue
 			var tint: Color = _tint(source, colors)
 			if dead:
 				tint = tint.darkened(0.35)
 			tint.a *= alpha
 			if tint.is_equal_approx(source.albedo_color):
+				materials[source] = null
 				part.set_surface_override_material(surface, null)
 				continue
 			var material: StandardMaterial3D = source.duplicate() as StandardMaterial3D
 			material.albedo_color = tint
 			if tint.a < 1.0:
 				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			materials[source] = material
 			part.set_surface_override_material(surface, material)
 
 

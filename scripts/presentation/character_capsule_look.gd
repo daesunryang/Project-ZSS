@@ -31,6 +31,11 @@ static func build(catalog: AppearanceCatalog, selection: Dictionary, base_radius
 	return {KEY_RADIUS: radius, KEY_HEIGHT: height, KEY_COLOR: color}
 
 
+## Stable client-only selection for cosmetic slots absent from the appearance catalog.
+static func cosmetic_index(entity_id: String, slot: String, option_count: int) -> int:
+	return ("%s|%s" % [slot, entity_id]).sha256_text().left(8).hex_to_int() % option_count
+
+
 ## The option `selection` holds for the slot with `role`, or null.
 static func _chosen(catalog: AppearanceCatalog, selection: Dictionary, role: String) -> AppearanceOption:
 	var slot: AppearanceSlot = catalog.slot_with_role(role)

@@ -24,11 +24,18 @@ var _swings_shown: Dictionary[String, int] = {}
 var _actors: Dictionary[String, StyleAActor] = {}
 var _look_keys: Dictionary[String, int] = {}
 var _run_threshold_mps: float
+var _definitions_by_name: Dictionary[String, Array] = {}
 
 
 func _init(root: Node3D, settings: ClientPresentationSettings) -> void:
 	_root = root
 	_settings = settings
+	var definitions: NpcCatalog = NpcCatalog.load_directory()
+	for definition_id: String in definitions.definition_ids():
+		var definition: NpcDefinition = definitions.get_definition(definition_id)
+		if not _definitions_by_name.has(definition.display_name):
+			_definitions_by_name[definition.display_name] = []
+		_definitions_by_name[definition.display_name].append(definition)
 	var tuning: NpcExecutorSettings = NpcExecutorSettings.load_or_default()
 	_run_threshold_mps = (tuning.walk_speed_mps + tuning.run_speed_mps) * 0.5
 	_mesh.radius = settings.npc_capsule_radius_m
@@ -67,7 +74,7 @@ func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -
 		_transforms[npc_id] = transform
 		var actor: StyleAActor = _actors.get(npc_id, null)
 		if not _actors.has(npc_id):
-			actor = StyleAActor.create("person")
+			actor = StyleAActor.create("person", npc_id, _job_outfit(entry))
 			_actors[npc_id] = actor
 			if actor != null:
 				actor.name = "NpcBody_" + npc_id
@@ -95,6 +102,31 @@ func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -
 	if not fallback.is_empty() or (_batch.multimesh != null and _batch.multimesh.instance_count > 0):
 		_batch.multimesh = StyleAModels.make_batch(_mesh, fallback)
 	_sync_labels()
+
+
+## Resolve jobs only for an unambiguous match of the public name and appearance.
+func _job_outfit(entry: Dictionary) -> String:
+	var name_text: String = str(entry[NpcNetProtocol.KEY_NAME])
+	var selection: Dictionary = entry.get(NpcNetProtocol.KEY_APPEARANCE, {})
+	var matched: NpcDefinition = null
+	for candidate: NpcDefinition in _definitions_by_name.get(name_text, []):
+		if candidate.appearance != selection:
+			continue
+		if matched != null:
+			return ""
+		matched = candidate
+	if matched == null:
+		return ""
+	var tags: PackedStringArray = matched.background_tags
+	if tags.has("nurse") or matched.job_role == "medical":
+		return "scrubs"
+	if tags.has("mechanic") or matched.job_role in ["maintenance", "construction", "cleaning"]:
+		return "coveralls"
+	if tags.has("security_guard") or matched.job_role == "guard":
+		return "security"
+	if tags.has("gardener") or matched.job_role in ["farming", "cooking", "animal_care"]:
+		return "apron"
+	return ""
 
 
 func visual_count() -> int:
