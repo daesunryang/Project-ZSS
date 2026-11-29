@@ -290,6 +290,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
+	var in_world: bool = _state != null and _state.players.has(_state.local_player_id)
+	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
+		_item_surfaces_stale = true
 	if _item_surfaces_stale:
 		_sync_world_item_markers()
 	if _container_bodies_stale:
@@ -505,7 +508,9 @@ func _bind_network() -> void:
 			_container_module.container_result.connect(_on_container_result)
 	var structure_module: StructureNetModule = _network.get_module(StructureNetModule.MODULE_NAME) as StructureNetModule
 	if structure_module != null:
-		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, BuildingSettings.load_or_default(), StructureCatalog.load_directory(), _item_catalog, structure_module, _state)
+		var building: BuildingSettings = BuildingSettings.load_or_default()
+		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, StructureCatalog.load_directory(), _item_catalog, structure_module, _state)
+		_terrain_visuals.enable_building_decor(_map, structure_module.client_state, building.grid_module_m)
 		structure_module.client_state.changed.connect(_on_visual_surfaces_changed)
 	_dialogue_module = _network.get_module(NpcDialogueNetModule.MODULE_NAME) as NpcDialogueNetModule
 	if _dialogue_module != null:
