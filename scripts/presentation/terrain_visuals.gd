@@ -54,6 +54,7 @@ var freed_cell_total: int = 0
 var _root: Node3D
 var _settings: TerrainPresentationSettings
 var _terrain: ClientTerrain = null
+var _building_decor: BuildingDecorVisuals
 ## Every cell that was worked out and is still within reach.
 var _cells: Dictionary[Vector2i, CellVisual] = {}
 ## Wanted cells that are not worked out yet, the nearest first.
@@ -109,6 +110,18 @@ func bind(terrain: ClientTerrain) -> void:
 	if _terrain != null:
 		_terrain.changed.connect(clear)
 	clear()
+
+
+## Attaches the decoration streamer to the same map and terrain as the client.
+func enable_building_decor(map: ClientWorldMap, structures: ClientStructureState, module_m: float) -> void:
+	if map != null:
+		_building_decor = BuildingDecorVisuals.new(_root.get_parent(), _settings, map, _terrain,
+			structures, MapContentDefinition.load_or_null(), module_m)
+
+
+## Called from the display update, independently of physics and HUD signals.
+func update_building_decor(focus: Vector3, active: bool) -> bool:
+	return _building_decor != null and _building_decor.update(focus, active)
 
 
 ## Frees everything that was drawn; update() starts again from nothing.
@@ -171,7 +184,8 @@ func surface_height_at(position: Vector3, cache: Dictionary[Vector2i, Procedural
 	for road: Rect2i in TerrainPresentation.road_rects(land.road_sides, land.road_tiles, land.tiles_per_cell):
 		if road.has_point(tile):
 			return _settings.road_height_m
-	return _settings.ground_tint_height_m if _ground_materials.has(land.ground) else 0.0
+	var height: float = _settings.ground_tint_height_m if _ground_materials.has(land.ground) else 0.0
+	return maxf(height, _building_decor.floor_height_at(position)) if _building_decor != null else height
 
 
 # ------------------------------------------------------------ reading (HUD, tests)
