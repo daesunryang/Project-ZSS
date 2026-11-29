@@ -1,0 +1,44 @@
+[gd_resource type="Resource" script_class="CombatFeelSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/combat_feel_settings.gd" id="1_feel"]
+
+[resource]
+script = ExtResource("1_feel")
+flash_sec = 0.12
+flash_color = Color(1.0, 0.74, 0.67, 0.85)
+recoil_sec = 0.10
+recoil_m = 0.20
+hitstop_sec = 0.06
+swing_contact_sec = 0.33333333
+fall_sec = 0.26
+shake_enabled = true
+shake_sec = 0.20
+shake_hit_m = 0.035
+shake_hurt_m = 0.075
+shake_kill_m = 0.10
+shake_hz = 12.0
+shake_vertical_ratio = 0.65
+burst_pool_size = 8
+shard_count = 7
+lethal_shard_count = 12
+shard_lifetime_sec = 0.32
+shard_color = Color(0.32, 0.09, 0.065, 1.0)
+shard_size_m = Vector3(0.055, 0.033, 0.043)
+lethal_shard_scale = 1.35
+impact_height_m = 1.12
+impact_surface_offset_m = 0.32
+shard_lift = 0.65
+shard_spread_deg = 55.0
+shard_speed_min_mps = 1.0
+shard_speed_max_mps = 2.7
+shard_gravity_mps2 = 7.0
+damage_numbers_enabled = false
+damage_number_pool_size = 8
+damage_number_sec = 0.65
+damage_number_height_m = 1.92
+damage_number_rise_m = 0.32
+damage_number_color = Color(1.0, 0.84, 0.62, 1.0)
+damage_number_outline_color = Color(0.17, 0.07, 0.05, 1.0)
+damage_number_font_size = 44
+damage_number_outline_size = 7
+damage_number_pixel_size = 0.005

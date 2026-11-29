@@ -46,6 +46,7 @@ var _npc_debug_module: NpcDebugNetModule = null
 var _npc_debug_presentation: NpcDebugPresentation = null
 var _survival_state: ClientSurvivalState = null
 var _combat_module: CombatNetModule = null
+var _combat_feel: CombatFeel
 var _intent_sender: MoveIntentSender = null
 var _attack_policy: AttackIntentPolicy = null
 var _yaw: float = 0.0
@@ -200,6 +201,8 @@ func _ready() -> void:
 	_world_map = WorldMapVisuals.new(_world_map_root, _presentation)
 	_terrain_visuals = TerrainVisuals.new(self, TerrainPresentationSettings.load_or_default())
 	_npc_visuals = NpcVisuals.new(_npcs_root, _presentation)
+	_combat_feel = CombatFeel.new(CombatFeelSettings.load_or_default(), _camera, _combat_actor, _combat_position)
+	add_child(_combat_feel)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
 	_talk_policy = AttackIntentPolicy.new(_presentation.npc_talk_min_interval_sec)
 	_container_catalog = ContainerCatalog.load_directory()
@@ -677,6 +680,7 @@ func _on_zombie_event(event: Dictionary) -> void:
 		var actor: StyleAActor = _zombie_actors.get(id, null)
 		if actor != null:
 			actor.play_attack(StyleAActor.ATTACK, float(_zombie_state.get_zombie(id).get("yaw", 0.0)))
+	_combat_feel.on_zombie_event(event, local_player_id)
 	_append_event_line(ClientPresentationFormatter.format_zombie_event(event, local_player_id))
 
 
@@ -689,7 +693,26 @@ func _on_combat_event(event: Dictionary) -> void:
 		var actor: StyleAActor = _player_actors.get(str(event[ClientCombatState.KEY_ATTACKER_ID]), null)
 		if actor != null:
 			actor.play_attack(StyleAActor.SWING, float(event[ClientCombatState.KEY_AIM_YAW]), str(event[ClientCombatState.KEY_WEAPON_ID]))
+	_combat_feel.on_melee_event(event, _state.local_player_id if _state != null else "")
 	_append_event_line(ClientPresentationFormatter.format_combat_event(event))
+
+
+## Resolve the presentation body independently of the position in the mirror.
+func _combat_actor(id: String) -> StyleAActor:
+	if _player_actors.has(id):
+		return _player_actors[id]
+	if _zombie_actors.has(id):
+		return _zombie_actors[id]
+	return _npcs_root.get_node_or_null(NodePath("NpcBody_" + id)) as StyleAActor if NpcState.is_valid_npc_id(id) else null
+
+
+## Return null when a position has not been replicated to this view.
+func _combat_position(id: String) -> Variant:
+	if _state != null and _state.players.has(id):
+		return _state.position_of(id)
+	if _npc_state != null and _npc_state.npcs.has(id):
+		return _npc_state.npcs[id].get(NpcNetProtocol.KEY_POSITION)
+	return _zombie_state.get_zombie(id).get("position") if _zombie_state != null else null
 
 
 func _on_melee_result(_request_id: int, ok: bool, reason: String) -> void:
@@ -715,6 +738,7 @@ func _on_posture_result(_request_id: int, ok: bool, reason: String) -> void:
 ## A survival event that deserves a notice (P2-T10: why the local player
 ## woke) is shown where the use results are shown.
 func _on_survival_event(event: Dictionary) -> void:
+	_combat_feel.on_survival_event(event, _state.local_player_id if _state != null else "")
 	var notice: String = ClientPresentationFormatter.format_survival_notice(event)
 	if not notice.is_empty():
 		_show_consume_text(notice)
@@ -887,6 +911,8 @@ func _sync_zombie_visuals() -> void:
 				fallback.append(transform)
 				continue
 			actor.position = entry.get("position", Vector3.ZERO) as Vector3
+			if dead:
+				_combat_feel.show_fall(actor)
 			actor.sync_pose(actor.position, float(entry.get("yaw", 0.0)), _zombie_state.last_snapshot_tick, float(Engine.physics_ticks_per_second), INF, StyleAActor.LIE if dead else &"")
 		var batch: MultiMeshInstance3D = _zombie_batches[state_name]
 		if not fallback.is_empty() or (batch.multimesh != null and batch.multimesh.instance_count > 0):

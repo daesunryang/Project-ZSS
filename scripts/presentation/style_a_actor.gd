@@ -52,6 +52,13 @@ const FLOOR_GRIP_HEIGHT_M: Dictionary[String, float] = {
 static var _weapons: MeleeWeaponCatalog
 
 var _animation: AnimationPlayer
+var _combat_model: Node3D
+var _combat_origin: Vector3
+var _combat_overlays: Dictionary[MeshInstance3D, Material] = {}
+var _combat_stopped: bool = false
+var _combat_speed: float = 1.0
+var _combat_falling: bool = false
+var _combat_process_mode: AnimationMixer.AnimationCallbackModeProcess
 var _parts: Array[MeshInstance3D] = []
 var _locomotion: StringName = IDLE
 var _one_shot: StringName = &""
@@ -90,6 +97,10 @@ static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 	actor.name = "StyleAActor"
 	var model: Node = scene.instantiate()
 	actor.add_child(model)
+	# The imported scene root sits above the animated skeleton.
+	actor._combat_model = model as Node3D
+	if actor._combat_model != null:
+		actor._combat_origin = actor._combat_model.position
 	var players: Array[Node] = model.find_children("*", "AnimationPlayer", true, false)
 	if players.is_empty():
 		actor.free()
@@ -143,7 +154,11 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 		_last_tick = tick
 		_last_position = at
 	_yaw = yaw
+	if _combat_falling:
+		return
 	_posture = posture
+	if _combat_stopped:
+		return
 	if posture != &"":
 		_one_shot = &""
 		_clear_weapon()
@@ -159,7 +174,7 @@ func _process(delta: float) -> void:
 	if _movement_left <= 0.0:
 		set_process(false)
 		_locomotion = IDLE
-		if _posture == &"" and _one_shot == &"":
+		if _posture == &"" and _one_shot == &"" and not _combat_stopped:
 			_play(IDLE)
 
 
@@ -174,6 +189,80 @@ func play_attack(clip: StringName, yaw: float, weapon_id: String = "") -> void:
 		_animation.seek(0.0, true)
 	else:
 		_play(clip)
+
+
+## Flash overlays leave the instance-specific skin and outfit materials in place.
+func set_combat_flash(material: Material) -> void:
+	if material == null:
+		for part: MeshInstance3D in _combat_overlays:
+			if is_instance_valid(part):
+				part.material_overlay = _combat_overlays[part]
+		_combat_overlays.clear()
+		return
+	for part: MeshInstance3D in _parts:
+		if not _combat_overlays.has(part):
+			_combat_overlays[part] = part.material_overlay
+		part.material_overlay = material
+
+
+## Displace only the imported model. Snapshots still own the actor root position.
+func set_combat_offset(world_offset: Vector3) -> void:
+	if _combat_model != null:
+		var local_offset: Vector3 = global_basis.inverse() * world_offset if is_inside_tree() else Vector3.ZERO
+		_combat_model.position = _combat_origin + local_offset
+
+
+## A confirmed local hit starts at the contact key of the swing that just played.
+func seek_swing_contact(seconds: float) -> void:
+	if _one_shot != SWING:
+		return
+	_animation.stop(true)
+	_animation.play(SWING, 0.0)
+	_animation.seek(minf(seconds, _animation.current_animation_length), true)
+
+
+## Pause this AnimationPlayer and restore its previous speed once released.
+func set_combat_hitstop(active: bool) -> void:
+	if _animation == null or active == _combat_stopped:
+		return
+	_combat_stopped = active
+	if active:
+		_combat_speed = _animation.speed_scale
+		_animation.speed_scale = 0.0
+	else:
+		_animation.speed_scale = _combat_speed
+
+
+## Blend to the imported lying pose only for an actor that was already visible.
+func begin_combat_fall(duration: float) -> bool:
+	if _animation == null or _last_tick < 0 or _combat_falling or _animation.assigned_animation == LIE:
+		return false
+	_combat_falling = true
+	_posture = LIE
+	_one_shot = &""
+	_clear_weapon()
+	_combat_process_mode = _animation.callback_mode_process
+	_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	# Keep the short pose clip at its first key while the cross-fade advances.
+	_animation.play(LIE, duration, 0.0)
+	return true
+
+
+## The client effect clock gives the fall only time outside hitstop.
+func advance_combat_fall(delta: float) -> void:
+	_animation.advance(delta)
+
+
+## Hold the full lying pose after the transition and restore normal processing.
+func finish_combat_fall() -> void:
+	if not _combat_falling:
+		return
+	_combat_falling = false
+	_animation.stop(true)
+	_animation.play(LIE, 0.0)
+	_animation.advance(0.0)
+	_animation.stop(true)
+	_animation.callback_mode_process = _combat_process_mode
 
 
 func _on_animation_finished(clip: StringName) -> void:
@@ -262,6 +351,7 @@ func _play(clip: StringName) -> void:
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_PREDELETE:
 		return
+	set_combat_flash(null)
 	for part: MeshInstance3D in _parts:
 		if not is_instance_valid(part):
 			continue
