@@ -8,7 +8,9 @@ extends TestCase
 
 const SEED: int = 20261123
 const CELL_M: float = 50.0
-const HALF_M: float = 2000.0
+## The shipped world: 8 km x 8 km (F-35).
+const HALF_M: float = 4000.0
+const VERSION_2: int = ProceduralMapGenerator.FIRST_TERRAIN_VERSION
 const MODULE_M: float = 1.0
 const WORLD: String = "terrain_net_world"
 const NEVER: float = 1.0e9
@@ -31,7 +33,8 @@ func _settings() -> ProceduralMapSettings:
 	return ProceduralMapSettings.load_or_null()
 
 
-## The generator a server of the shipped 4 km world would have.
+## The generator a server of the shipped 8 km world would have. `legacy`:
+## {cell: generator version}; a value that is no version means version 1.
 func _server_generator(legacy: Dictionary = {}) -> ProceduralMapGenerator:
 	return ProceduralMapGenerator.new(_settings(), SEED, CELL_M, Vector2(-HALF_M, -HALF_M), Vector2(HALF_M, HALF_M), HALF_M, MODULE_M, legacy)
 
@@ -40,12 +43,17 @@ func _server_generator(legacy: Dictionary = {}) -> ProceduralMapGenerator:
 ## as the join fragment.
 func _fragment(generator: ProceduralMapGenerator) -> Dictionary:
 	var ids: PackedStringArray = []
+	var ids_2: PackedStringArray = []
 	for cell: Vector2i in generator.legacy_cells():
-		ids.append(WorldCellGrid.id_of(cell))
+		if generator.generator_version_of(cell) == VERSION_2:
+			ids_2.append(WorldCellGrid.id_of(cell))
+		else:
+			ids.append(WorldCellGrid.id_of(cell))
 	return ClientTerrain.describe({
 		ProceduralMapService.KEY_WORLD_SEED: str(generator.world_seed),
 		ProceduralMapService.KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION,
 		ProceduralMapService.KEY_LEGACY_CELLS: ids,
+		ProceduralMapService.KEY_LEGACY_CELLS_2: ids_2,
 		"world_half_extent_m": HALF_M,
 		"grid_module_m": MODULE_M,
 		"fingerprint": generator.layout_fingerprint(),
@@ -112,13 +120,16 @@ func _assert_same_land(mine: ProceduralCellTerrain, theirs: ProceduralCellTerrai
 
 # ------------------------------------------------------------ the fragment
 
-func test_the_fragment_is_the_servers_description_with_the_legacy_cells_as_a_plain_list() -> void:
+func test_the_fragment_is_the_servers_description_with_the_legacy_cells_as_plain_lists() -> void:
 	assert_eq(ClientTerrain.describe({}), {}, "no generated map, nothing to describe")
-	var fragment: Dictionary = _fragment(_server_generator({Vector2i(3, -4): true}))
+	var fragment: Dictionary = _fragment(_server_generator({Vector2i(3, -4): true, Vector2i(-7, 12): VERSION_2, Vector2i(60, -70): VERSION_2}))
 	assert_eq(fragment.size(), ClientTerrain.FRAGMENT_KEY_COUNT)
+	assert_eq(ClientTerrain.FRAGMENT_KEY_COUNT, 7, "F-35: the cells of generator version 2 have a list of their own")
 	assert_eq(fragment[ClientTerrain.KEY_WORLD_SEED], "20261123", "the seed travels as text: it does not fit a wire float")
 	assert_eq(typeof(fragment[ClientTerrain.KEY_LEGACY_CELLS]), TYPE_ARRAY)
-	assert_eq(fragment[ClientTerrain.KEY_LEGACY_CELLS], ["cell_3_-4"])
+	assert_eq(fragment[ClientTerrain.KEY_LEGACY_CELLS], ["cell_3_-4"], "the cells that keep the plan of version 1")
+	assert_eq(typeof(fragment[ClientTerrain.KEY_LEGACY_CELLS_2]), TYPE_ARRAY)
+	assert_eq(fragment[ClientTerrain.KEY_LEGACY_CELLS_2], ["cell_-7_12", "cell_60_-70"], "the cells that keep the plan of version 2")
 	assert_eq(ClientTerrain.fragment_error(fragment), "")
 	# What the wire does to it changes nothing.
 	assert_eq(ClientTerrain.fragment_error(bytes_to_var(var_to_bytes(fragment))), "")
@@ -155,12 +166,26 @@ func test_a_client_works_out_the_same_land_as_the_server() -> void:
 	assert_false(terrain.terrain_of(rivers[1]).has_river(), "a legacy cell has none")
 	assert_true(terrain.generator().is_legacy_cell(rivers[1]))
 	_assert_same_land(terrain.terrain_of(rivers[1]), server.terrain_of(rivers[1]), "a legacy cell")
-	for cell: Vector2i in [Vector2i(0, 0), Vector2i(-40, -40), Vector2i(12, 7), rivers[0] + Vector2i(1, 0), Vector2i(500, 500)]:
+	for cell: Vector2i in [Vector2i(0, 0), Vector2i(-40, -40), Vector2i(-80, -80), Vector2i(79, 79), Vector2i(12, 7), Vector2i(-63, 55), rivers[0] + Vector2i(1, 0), Vector2i(500, 500)]:
 		_assert_same_land(terrain.terrain_of(cell), server.terrain_of(cell), "cell %s" % str(cell))
 	# The same description again: nothing is worked out twice.
 	assert_eq(terrain.apply(_fragment(server)), "")
 	assert_eq(terrain.generator_build_count, 1)
 	assert_eq(changes[0], 1)
+	# A world made by generator version 2: its cells keep the land of version 2
+	# (F-35), and the client learns which cells they are.
+	var old_cells: Dictionary = {rivers[0]: VERSION_2, forest: VERSION_2, Vector2i(12, 7): VERSION_2, rivers[1]: true}
+	var old_server: ProceduralMapGenerator = _server_generator(old_cells)
+	var old_terrain: ClientTerrain = _terrain()
+	assert_eq(old_terrain.apply(_fragment(old_server)), "")
+	assert_true(old_terrain.is_known(), "reason: %s" % old_terrain.reason())
+	assert_eq(old_terrain.fingerprint(), old_server.layout_fingerprint())
+	assert_ne(old_server.layout_fingerprint(), server.layout_fingerprint(), "other legacy cells, another map")
+	for cell: Vector2i in old_cells:
+		var made_by: int = VERSION_2 if typeof(old_cells[cell]) == TYPE_INT else ProceduralMapGenerator.FIRST_VERSION
+		assert_eq(old_terrain.generator().generator_version_of(cell), made_by, "cell %s keeps its version" % str(cell))
+		_assert_same_land(old_terrain.terrain_of(cell), old_server.terrain_of(cell), "legacy cell %s" % str(cell))
+	assert_eq(old_terrain.generator().generator_version_of(Vector2i(-63, 55)), ProceduralMapGenerator.GENERATOR_VERSION, "every other cell is of this version")
 
 
 func test_an_empty_fragment_means_no_generated_map_and_is_no_error() -> void:
@@ -183,8 +208,11 @@ func test_a_fragment_that_is_not_a_description_is_refused() -> void:
 	var good: Dictionary = _fragment(_server_generator())
 	var missing: Dictionary = good.duplicate(true)
 	missing.erase(ClientTerrain.KEY_FINGERPRINT)
+	# What a server of protocol 23 sent: one list of legacy cells.
+	var one_list: Dictionary = good.duplicate(true)
+	one_list.erase(ClientTerrain.KEY_LEGACY_CELLS_2)
 	var cases: Dictionary[String, Array] = {
-		ClientTerrain.REASON_BAD_FRAGMENT: [missing, _with(good, "extra", 1), {"world_seed": "5"}],
+		ClientTerrain.REASON_BAD_FRAGMENT: [missing, one_list, _with(good, "extra", 1), {"world_seed": "5"}],
 		ClientTerrain.REASON_BAD_SEED: [
 			_with(good, ClientTerrain.KEY_WORLD_SEED, SEED),
 			_with(good, ClientTerrain.KEY_WORLD_SEED, float(SEED)),
@@ -233,6 +261,14 @@ func test_a_fragment_that_is_not_a_description_is_refused() -> void:
 			_with(good, ClientTerrain.KEY_LEGACY_CELLS, ["cell_1"]),
 			_with(good, ClientTerrain.KEY_LEGACY_CELLS, ["cell_1_2", "cell_1_2"]),
 			_with(good, ClientTerrain.KEY_LEGACY_CELLS, null),
+			_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, "cell_0_0"),
+			_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, PackedStringArray(["cell_0_0"])),
+			_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, [7]),
+			_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, ["cell_1"]),
+			_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, ["cell_1_2", "cell_1_2"]),
+			_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, null),
+			# A cell is made by one version: not in both lists.
+			_with(_with(good, ClientTerrain.KEY_LEGACY_CELLS, ["cell_1_2", "cell_3_4"]), ClientTerrain.KEY_LEGACY_CELLS_2, ["cell_5_6", "cell_1_2"]),
 		],
 	}
 	assert_eq(ClientTerrain.fragment_error("not a dictionary"), ClientTerrain.REASON_BAD_FRAGMENT)
@@ -261,6 +297,20 @@ func test_too_many_legacy_cells_are_refused_before_any_is_read() -> void:
 	many.resize(ClientTerrain.MAX_LEGACY_CELLS + 1)
 	many.fill("cell_0_0")
 	assert_eq(ClientTerrain.fragment_error(_with(good, ClientTerrain.KEY_LEGACY_CELLS, many)), ClientTerrain.REASON_BAD_LEGACY_CELLS)
+	assert_eq(ClientTerrain.fragment_error(_with(good, ClientTerrain.KEY_LEGACY_CELLS_2, many)), ClientTerrain.REASON_BAD_LEGACY_CELLS)
+	# The limit is for both lists together.
+	var side: int = ceili(sqrt(float(ClientTerrain.MAX_LEGACY_CELLS)))
+	var most: Array = []
+	for index: int in range(ClientTerrain.MAX_LEGACY_CELLS - 1):
+		@warning_ignore("integer_division")
+		most.append(WorldCellGrid.id_of(Vector2i(index % side, index / side)))
+	# (Not _with(): it would copy the long list.)
+	var full: Dictionary = good.duplicate()
+	full[ClientTerrain.KEY_LEGACY_CELLS] = most
+	full[ClientTerrain.KEY_LEGACY_CELLS_2] = ["cell_-1_-1"]
+	assert_eq(ClientTerrain.fragment_error(full), "", "as many as the limit, in two lists")
+	full[ClientTerrain.KEY_LEGACY_CELLS_2] = ["cell_-1_-1", "cell_-1_-2"]
+	assert_eq(ClientTerrain.fragment_error(full), ClientTerrain.REASON_BAD_LEGACY_CELLS, "one more than the limit, counted over both lists")
 
 
 # ------------------------------------------------------------ a map that may be wrong is not drawn
@@ -295,11 +345,18 @@ func test_another_settings_file_or_another_build_means_no_terrain() -> void:
 	assert_eq(same.reason(), ClientTerrain.REASON_VERSION_MISMATCH)
 	assert_eq(same.generator_build_count, 1)
 	# Another seed, another size of the play area, other legacy cells.
-	for changed: Dictionary in [_with(fragment, ClientTerrain.KEY_WORLD_SEED, str(SEED + 1)), _with(fragment, ClientTerrain.KEY_HALF_EXTENT, HALF_M - CELL_M), _with(fragment, ClientTerrain.KEY_LEGACY_CELLS, ["cell_5_5"])]:
+	for changed: Dictionary in [_with(fragment, ClientTerrain.KEY_WORLD_SEED, str(SEED + 1)), _with(fragment, ClientTerrain.KEY_HALF_EXTENT, HALF_M - CELL_M), _with(fragment, ClientTerrain.KEY_LEGACY_CELLS, ["cell_5_5"]), _with(fragment, ClientTerrain.KEY_LEGACY_CELLS_2, ["cell_5_5"])]:
 		assert_eq(same.apply(changed), "")
 		assert_eq(same.reason(), ClientTerrain.REASON_FINGERPRINT_MISMATCH)
 	assert_eq(same.apply(fragment), "")
 	assert_true(same.is_known(), "and the right description is taken afterwards")
+	# The same legacy cell said to be of another version: another map.
+	var as_version_1: Dictionary = _fragment(_server_generator({Vector2i(5, 5): true}))
+	assert_eq(same.apply(as_version_1), "")
+	assert_true(same.is_known())
+	var moved: Dictionary = _with(_with(as_version_1, ClientTerrain.KEY_LEGACY_CELLS, []), ClientTerrain.KEY_LEGACY_CELLS_2, ["cell_5_5"])
+	assert_eq(same.apply(moved), "")
+	assert_eq(same.reason(), ClientTerrain.REASON_FINGERPRINT_MISMATCH)
 
 
 func test_a_description_the_client_could_not_afford_is_not_worked_out() -> void:
@@ -320,6 +377,12 @@ func test_a_description_the_client_could_not_afford_is_not_worked_out() -> void:
 	small.bind_map(_map(CELL_M, CELL_M))
 	assert_eq(small.apply(_with(fragment, ClientTerrain.KEY_LEGACY_CELLS, ["cell_0_0", "cell_0_1", "cell_1_0", "cell_1_1", "cell_2_2"])), "")
 	assert_eq(small.reason(), ClientTerrain.REASON_TOO_MANY_LEGACY_CELLS)
+	# The two lists are counted together.
+	var both: ClientTerrain = ClientTerrain.new()
+	both.bind_map(_map(CELL_M, CELL_M))
+	assert_eq(both.apply(_with(_with(fragment, ClientTerrain.KEY_LEGACY_CELLS, ["cell_0_0", "cell_0_1", "cell_1_0"]), ClientTerrain.KEY_LEGACY_CELLS_2, ["cell_1_1", "cell_2_2"])), "")
+	assert_eq(both.reason(), ClientTerrain.REASON_TOO_MANY_LEGACY_CELLS)
+	assert_eq(both.generator_build_count, 0)
 	# A cell size that is no whole number of tiles: the generator places nothing.
 	var odd: ClientTerrain = ClientTerrain.new()
 	odd.bind_map(_map(12.5, 100.0))
@@ -446,7 +509,8 @@ func test_a_client_that_joins_works_out_the_servers_land() -> void:
 	assert_true((client.get_module(WorldCellNetModule.MODULE_NAME) as WorldCellNetModule).client_map.is_known())
 	var rivers: Array[Vector2i] = _river_cells(server, 1)
 	assert_eq(rivers.size(), 1)
-	for cell: Vector2i in rivers + [Vector2i(0, 0), Vector2i(20, -13)]:
+	assert_eq(server.max_cell(), Vector2i(79, 79), "the shipped world is 8 km wide")
+	for cell: Vector2i in rivers + [Vector2i(0, 0), Vector2i(20, -13), Vector2i(-72, 66)]:
 		_assert_same_land(terrain.terrain_of(cell), server.terrain_of(cell), "cell %s" % str(cell))
 	# The server's own module never works anything out.
 	assert_false((_cluster.server.get_module(TerrainNetModule.MODULE_NAME) as TerrainNetModule).client_terrain.is_known())

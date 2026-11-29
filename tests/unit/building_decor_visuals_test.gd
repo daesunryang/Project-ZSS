@@ -3,6 +3,8 @@ extends TestCase
 
 const SEED: int = 777
 const CELL_M: float = 50.0
+## A 4 km world: the old middle square of the shipped 8 km world (F-35),
+## with nothing around it. Its largest town has farms beside its roads.
 const HALF_M: float = 2000.0
 const MODULE_M: float = 1.0
 const MAX_UPDATES: int = 200
@@ -28,6 +30,7 @@ func before_each() -> void:
 		ClientTerrain.KEY_WORLD_SEED: str(SEED),
 		ClientTerrain.KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION,
 		ClientTerrain.KEY_LEGACY_CELLS: PackedStringArray(),
+		ClientTerrain.KEY_LEGACY_CELLS_2: PackedStringArray(),
 		ClientTerrain.KEY_HALF_EXTENT: HALF_M,
 		ClientTerrain.KEY_MODULE: MODULE_M,
 		ClientTerrain.KEY_FINGERPRINT: source.layout_fingerprint(),
@@ -148,6 +151,13 @@ func test_real_plans_keep_entries_and_routes_clear_and_cover_the_kit() -> void:
 	# contribute farms, and later towns give alternate plan orientations.
 	var cells: Array[Vector2i] = TerrainPresentation.wanted_cells(Vector2i.ZERO, 16, generator.min_cell(), generator.max_cell())
 	cells.append_array(TerrainPresentation.wanted_cells(_town_center(generator), 3, generator.min_cell(), generator.max_cell()))
+	# F-35: the farms nearest to the start no longer include a barn. Every
+	# cell beside a road between towns is looked at (a farm, or nothing).
+	for x: int in range(generator.min_cell().x, generator.max_cell().x + 1):
+		for z: int in range(generator.min_cell().y, generator.max_cell().y + 1):
+			var roadside: Vector2i = Vector2i(x, z)
+			if generator.cell_kind(roadside) == ProceduralMapGenerator.CellKind.ROADSIDE and TerrainPresentation.cell_distance(roadside, Vector2i.ZERO) > 16:
+				cells.append(roadside)
 	for cell: Vector2i in cells:
 		for building: ProceduralBuilding in generator.plan_cell(cell).buildings:
 			var definition: MapBuildingDefinition = building.definition

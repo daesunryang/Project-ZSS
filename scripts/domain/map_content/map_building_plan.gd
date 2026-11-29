@@ -28,6 +28,8 @@ const SOURCE_SEPARATOR: String = "/"
 ## z), then the outer edges side by side (-Z, +Z, -X, +X; each from its low
 ## end). Each piece is {definition_id: String, tile: Vector2i, rotation: int}.
 static func structure_pieces(building: MapBuildingDefinition) -> Array[Dictionary]:
+	if not building.cut_rects.is_empty():
+		return _shaped_pieces(building)
 	var pieces: Array[Dictionary] = []
 	var origin: Vector2i = building.origin_tile
 	var size: Vector2i = building.size_tiles
@@ -45,7 +47,34 @@ static func structure_pieces(building: MapBuildingDefinition) -> Array[Dictionar
 	return pieces
 
 
-## Number of pieces structure_pieces() gives for a building of this size.
+## The pieces of a building whose footprint has cut-outs (F-35): the floors
+## of its tiles (x, then z), then an edge piece on every side of a tile
+## whose neighbour is no tile of the building (tile by tile, x, then z; the
+## sides -Z, +X, +Z, -X).
+static func _shaped_pieces(building: MapBuildingDefinition) -> Array[Dictionary]:
+	var pieces: Array[Dictionary] = []
+	var origin: Vector2i = building.origin_tile
+	var size: Vector2i = building.size_tiles
+	var door: Dictionary = door_piece(building)
+	for x: int in range(size.x):
+		for z: int in range(size.y):
+			if building.has_tile(Vector2i(x, z)):
+				pieces.append(_piece(building.floor_definition_id, origin + Vector2i(x, z), FLOOR_ROTATION))
+	for x: int in range(size.x):
+		for z: int in range(size.y):
+			var offset: Vector2i = Vector2i(x, z)
+			if not building.has_tile(offset):
+				continue
+			for side: int in range(StructureGrid.ROTATION_COUNT):
+				if building.has_tile(offset + StructureGrid.SIDE_DIRECTIONS[side]):
+					continue
+				var is_door: bool = origin + offset == door[KEY_TILE] and side == int(door[KEY_ROTATION])
+				pieces.append(_piece(building.door_definition_id if is_door else building.wall_definition_id, origin + offset, side))
+	return pieces
+
+
+## Number of pieces structure_pieces() gives for a rectangular building of
+## this size.
 static func piece_count(size_tiles: Vector2i) -> int:
 	return size_tiles.x * size_tiles.y + 2 * (size_tiles.x + size_tiles.y)
 

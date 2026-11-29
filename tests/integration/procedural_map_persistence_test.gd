@@ -4,9 +4,15 @@ extends TestCase
 ## object from disk) -> restore.
 ##   - a generated cell comes back exactly as it was left, with what was
 ##     changed in it, and is not generated again; the world keeps its seed;
-##   - a world that was saved as the 500 m test map loads under the 4 km
-##     settings with its starting town untouched, and gets the generated map
-##     in the cells beyond its old edge when they are first loaded.
+##   - a world that was saved as the 500 m test map loads under the shipped
+##     settings (8 km since F-35) with its starting town untouched, and gets
+##     the generated map in the cells beyond its old edge when they are
+##     first loaded;
+##   - F-35: a world that generator version 2 saved as the 4 km map loads
+##     under the 8 km settings: its cell grid grows, its explored cells stay
+##     exactly as they are and are remembered as cells of version 2 (also
+##     after the saved cells were sorted into the wider grid), and the land
+##     beyond its old edge is generated when somebody goes there.
 
 const WORLD: String = "procedural_persist_world"
 const TICK: float = 0.1
@@ -15,6 +21,12 @@ const SEED: int = 20261123
 const OTHER_SEED: int = 99
 const CELL_M: float = 50.0
 const OLD_HALF_EXTENT_M: float = 250.0
+## The world generator versions 1 and 2 made: 4 km x 4 km, cells -40..39.
+const V2_HALF_EXTENT_M: float = 2000.0
+const V2_MAX_CELL: int = 39
+const VERSION_2: int = ProceduralMapGenerator.FIRST_TERRAIN_VERSION
+## The shipped world: 8 km x 8 km (F-35).
+const HALF_EXTENT_M: float = 4000.0
 const KIND_STRUCTURE: String = BuildingService.ENTITY_KIND_STRUCTURE
 const KIND_CONTAINER: String = ContainerService.ENTITY_KIND_CONTAINER
 const DRAIN_TICKS: int = 5000
@@ -70,6 +82,16 @@ func _old_config() -> CompositionConfig:
 	config.world_cells.bounds_min_m = Vector2(-OLD_HALF_EXTENT_M, -OLD_HALF_EXTENT_M)
 	config.world_cells.bounds_max_m = Vector2(OLD_HALF_EXTENT_M, OLD_HALF_EXTENT_M)
 	config.procedural_map = null
+	return config
+
+
+## The same server as it was with F-34 (generator version 2): a 4 km world.
+func _version_2_config() -> CompositionConfig:
+	var config: CompositionConfig = _config()
+	config.gameplay = GameplaySettings.new()
+	config.gameplay.world_half_extent_m = V2_HALF_EXTENT_M
+	config.world_cells.bounds_min_m = Vector2(-V2_HALF_EXTENT_M, -V2_HALF_EXTENT_M)
+	config.world_cells.bounds_max_m = Vector2(V2_HALF_EXTENT_M, V2_HALF_EXTENT_M)
 	return config
 
 
@@ -200,7 +222,7 @@ func test_a_restarted_server_keeps_generated_cells_and_the_seed() -> void:
 	var fresh_cell: Vector2i = _built_cell(restarted, far_town)
 	_move(restarted, again_id, _corner_position(far_town))
 	_drain(restarted)
-	var expected: ProceduralMapGenerator = ProceduralMapGenerator.new(ProceduralMapSettings.load_or_null(), SEED, CELL_M, Vector2(-2000.0, -2000.0), Vector2(2000.0, 2000.0), 2000.0, 1.0)
+	var expected: ProceduralMapGenerator = ProceduralMapGenerator.new(ProceduralMapSettings.load_or_null(), SEED, CELL_M, Vector2(-HALF_EXTENT_M, -HALF_EXTENT_M), Vector2(HALF_EXTENT_M, HALF_EXTENT_M), HALF_EXTENT_M, 1.0)
 	assert_eq(restarted.cell_index.count_in_cell(WorldCellGrid.id_of(fresh_cell), KIND_STRUCTURE), expected.plan_cell(fresh_cell).piece_count(FLOORS), "new cells follow the world's own seed")
 	assert_true(_map(restarted).structures_placed > 0)
 
@@ -226,12 +248,13 @@ func test_a_world_saved_as_the_500_m_map_loads_and_grows() -> void:
 	assert_eq(town_before.size(), content.piece_count() + 1, "the starting town and the player's wall")
 	var containers_before: int = (old_world.get_system(ContainerService.SYSTEM_ID) as ContainerService).container_count()
 	old_world = null
-	# The same save under the shipped 4 km settings.
+	# The same save under the shipped 8 km settings.
 	var config: CompositionConfig = _config()
 	var world: ServerWorld = _start(config)
 	if world == null:
 		return
-	assert_eq(world.gameplay.world_half_extent_m, 2000.0)
+	assert_eq(world.gameplay.world_half_extent_m, HALF_EXTENT_M)
+	assert_eq(world.cell_grid.cell_count(), 160 * 160, "the cell grid reaches the new edge")
 	assert_true((world.get_system(MapContentService.SYSTEM_ID) as MapContentService).is_seeded(), "the test map is not seeded again")
 	assert_eq(_map(world).world_seed(), SEED, "the old world takes the configured seed at its first start")
 	assert_eq(_cells(world).load_all_saved_cells(world).size(), 0, "every old cell loads")
@@ -255,3 +278,131 @@ func test_a_world_saved_as_the_500_m_map_loads_and_grows() -> void:
 	assert_eq(_cells(grown).load_all_saved_cells(grown).size(), 0)
 	assert_eq(_all_structures(grown).size(), town_before.size() + _map(world).structures_placed, "the starting town plus what was generated")
 	assert_eq(_map(grown).structures_placed, 0)
+
+
+func test_a_world_saved_by_generator_version_2_as_the_4_km_map_loads_and_grows() -> void:
+	var old_config: CompositionConfig = _version_2_config()
+	assert_eq(old_config.validate().size(), 0, "; ".join(old_config.validate()))
+	var old_world: ServerWorld = _start(old_config)
+	if old_world == null:
+		return
+	assert_eq(old_world.cell_grid.cell_count(), 80 * 80)
+	# Its cells around the first town are planned as generator version 2
+	# planned them (the service has no switch for an older generator; naming
+	# cells as legacy cells is how it plans as one).
+	var crossing: Vector2i = _town_crossing(old_world)
+	var old_area: Rect2i = Rect2i(crossing - Vector2i(8, 8), Vector2i(16, 16))
+	var declared: Dictionary = _map(old_world).to_world_document()
+	var declared_ids: Array = []
+	for x: int in range(old_area.position.x, old_area.end.x):
+		for z: int in range(old_area.position.y, old_area.end.y):
+			declared_ids.append(WorldCellGrid.id_of(Vector2i(x, z)))
+	declared[ProceduralMapService.KEY_LEGACY_CELLS_2] = declared_ids
+	assert_eq(_map(old_world).restore_world_document(declared).size(), 0)
+	var reference: ProceduralMapGenerator = ProceduralMapGenerator.new(old_config.procedural_map, SEED, CELL_M, Vector2(-V2_HALF_EXTENT_M, -V2_HALF_EXTENT_M), Vector2(V2_HALF_EXTENT_M, V2_HALF_EXTENT_M), V2_HALF_EXTENT_M, 1.0, {}, VERSION_2)
+	var cell: Vector2i = _built_cell(old_world, crossing)
+	var cell_id: String = WorldCellGrid.id_of(cell)
+	var player_id: String = old_world.join("alice").player_id
+	_move(old_world, player_id, _corner_position(crossing))
+	_drain(old_world)
+	# One wall is gone before the server is updated: it must stay gone.
+	for structure_id: String in old_world.cell_index.entities_in_cell(cell_id, KIND_STRUCTURE):
+		if _building(old_world).get_structure(structure_id).definition_id == "dev_wall":
+			assert_true(_building(old_world).remove_structure(old_world, structure_id).ok)
+			break
+	var before: PackedStringArray = _structures_in_cell(old_world, cell_id)
+	var containers_before: int = old_world.cell_index.count_in_cell(cell_id, KIND_CONTAINER)
+	assert_eq(before.size(), reference.plan_cell(cell).piece_count(FLOORS) - 1, "the cell holds what generator version 2 planned, less one wall")
+	assert_true(containers_before > 0)
+	_save(old_world)
+	var save: SaveService = SaveService.new(_root)
+	var saved: PackedStringArray = save.saved_cell_ids(WORLD)
+	assert_true(saved.has(cell_id) and saved.size() >= 9, "the explored cells have files: %d" % saved.size())
+	for saved_id: String in saved:
+		var saved_cell: Vector2i = WorldCellGrid.parse_id(saved_id)
+		assert_true(old_area.has_point(saved_cell) or reference.cell_kind(saved_cell) == ProceduralMapGenerator.CellKind.RESERVED, "test setup: %s is the starting town or was planned as version 2" % saved_id)
+	old_world = null
+	# What generator version 2 wrote into the world file: its version and
+	# the list of the cells of version 1 (this world never had any).
+	var loaded: Dictionary = save.load_world(WORLD)
+	assert_eq(int(loaded["error"]), OK)
+	var world_state: Dictionary = loaded["world_state"]
+	var old_document: Dictionary = (world_state[ServerWorld.KEY_SYSTEMS] as Dictionary)[ProceduralMapService.SYSTEM_ID]
+	old_document[ProceduralMapService.KEY_GENERATOR_VERSION] = VERSION_2
+	old_document[ProceduralMapService.KEY_LEGACY_CELLS] = []
+	old_document.erase(ProceduralMapService.KEY_LEGACY_CELLS_2)
+	assert_eq(save.save_world(WORLD, world_state, loaded["players"] as Dictionary), OK)
+	assert_eq(save.saved_cell_ids(WORLD), saved, "test setup: the cell files are untouched")
+	# The same save under the shipped 8 km settings: the cell grid grows.
+	var world: ServerWorld = _start(_config())
+	if world == null:
+		return
+	var map: ProceduralMapService = _map(world)
+	assert_eq(world.gameplay.world_half_extent_m, HALF_EXTENT_M)
+	assert_eq(world.cell_grid.cell_count(), 160 * 160)
+	assert_false(_cells(world).needs_repartition(), "the saved cells were sorted into the wider grid")
+	assert_eq(map.world_seed(), SEED)
+	assert_eq(map.legacy_cell_ids(VERSION_2), saved, "every cell the old world had saved keeps the plan of version 2, also after the cells were sorted into the new grid")
+	assert_true(map.legacy_cell_ids().is_empty(), "none is taken for a cell of version 1")
+	assert_eq(save.saved_cell_ids(WORLD), saved, "the cells keep their ids: the cell size did not change")
+	# The world file that was written for the new grid names them.
+	var rewritten: Dictionary = ((save.load_world(WORLD)["world_state"] as Dictionary)[ServerWorld.KEY_SYSTEMS] as Dictionary)[ProceduralMapService.SYSTEM_ID]
+	assert_eq(int(rewritten[ProceduralMapService.KEY_GENERATOR_VERSION]), ProceduralMapGenerator.GENERATOR_VERSION)
+	assert_eq(Array(rewritten[ProceduralMapService.KEY_LEGACY_CELLS_2]), Array(saved), "the world file remembers the cells of version 2")
+	assert_eq(Array(rewritten[ProceduralMapService.KEY_LEGACY_CELLS]), [])
+	var generator: ProceduralMapGenerator = map.generator()
+	assert_eq(generator.max_cell(), Vector2i(79, 79))
+	for saved_id: String in saved:
+		var saved_cell: Vector2i = WorldCellGrid.parse_id(saved_id)
+		assert_eq(generator.generator_version_of(saved_cell), VERSION_2, "%s is planned as version 2" % saved_id)
+		assert_eq(JSON.stringify(generator.plan_cell(saved_cell).summary()), JSON.stringify(reference.plan_cell(saved_cell).summary()), "%s: the plan generator version 2 gave" % saved_id)
+	# The player comes back to the town: the explored cells are as they were.
+	var again_id: String = world.join("alice").player_id
+	_move(world, again_id, _corner_position(crossing))
+	_drain(world)
+	assert_eq(_structures_in_cell(world, cell_id), before, "an explored cell came back as it was left: ids, tiles, the missing wall")
+	assert_eq(world.cell_index.count_in_cell(cell_id, KIND_CONTAINER), containers_before)
+	# Only cells the old world had nothing in get something from this version.
+	var expected_new: int = 0
+	for loaded_id: String in _cells(world).loaded_cell_ids():
+		if not saved.has(loaded_id):
+			expected_new += generator.plan_cell(WorldCellGrid.parse_id(loaded_id) as Vector2i).piece_count(FLOORS)
+	assert_eq(map.structures_placed, expected_new, "explored cells are not generated again")
+	assert_eq(map.skipped_structures + map.refused_structures, 0, "nothing was placed twice or refused")
+	# Beyond the old edge the new land is generated.
+	var outer: Vector2i = Vector2i.ZERO
+	for town: Dictionary in generator.towns():
+		var corner: Vector2i = town[ProceduralMapGenerator.KEY_TOWN_CORNER]
+		if maxi(absi(corner.x), absi(corner.y)) > V2_MAX_CELL + 7:
+			outer = corner
+			break
+	assert_ne(outer, Vector2i.ZERO, "a town outside the old world")
+	var outer_cell: Vector2i = _built_cell(world, outer)
+	var outer_id: String = WorldCellGrid.id_of(outer_cell)
+	assert_true(maxi(absi(outer_cell.x), absi(outer_cell.y)) > V2_MAX_CELL + 1, "cell %s did not exist in the old world" % outer_id)
+	_move(world, again_id, _corner_position(outer))
+	_drain(world)
+	assert_true(world.is_cell_loaded(outer_id))
+	assert_true(generator.plan_cell(outer_cell).piece_count(FLOORS) > 0)
+	assert_eq(world.cell_index.count_in_cell(outer_id, KIND_STRUCTURE), generator.plan_cell(outer_cell).piece_count(FLOORS), "a cell beyond the old edge is generated")
+	assert_eq(int(map.to_cell_document(outer_id)[ProceduralMapService.KEY_GENERATOR_VERSION]), ProceduralMapGenerator.GENERATOR_VERSION)
+	assert_eq(map.skipped_structures + map.refused_structures, 0)
+	var outer_before: PackedStringArray = _structures_in_cell(world, outer_id)
+	_save(world)
+	world = null
+	# And the grown world restarts like any other.
+	var restarted: ServerWorld = _start(_config())
+	if restarted == null:
+		return
+	assert_false(_cells(restarted).needs_repartition())
+	assert_eq(_cells(restarted).loaded_cell_ids().size(), 0, "a start brings no cell into memory")
+	assert_eq(_map(restarted).legacy_cell_ids(VERSION_2), saved, "the cells of version 2 are still known, and no cell of this version joined them")
+	assert_eq(_map(restarted).generator().layout_fingerprint(), generator.layout_fingerprint())
+	var third_id: String = restarted.join("alice").player_id
+	_move(restarted, third_id, _corner_position(crossing))
+	_drain(restarted)
+	assert_eq(_structures_in_cell(restarted, cell_id), before)
+	_move(restarted, third_id, _corner_position(outer))
+	_drain(restarted)
+	assert_eq(_structures_in_cell(restarted, outer_id), outer_before)
+	assert_eq(_map(restarted).structures_placed, 0, "nothing is generated again")

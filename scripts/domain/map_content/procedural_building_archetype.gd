@@ -6,10 +6,24 @@ extends Resource
 ## buildings. Part of ProceduralMapSettings.
 
 ## Where an archetype is used.
-enum Zone { RESIDENTIAL = 0, COMMERCIAL = 1, RURAL = 2 }
+## F-35 adds the pools of the districts of a town (their archetypes need
+## since_version >= 3): VILLA (dense multi-unit blocks), DETACHED (single
+## houses on lots of their own), TRAILER (a trailer park), INDUSTRIAL (the
+## industrial edge), OUTBUILDING (a garage or shed beside a detached house),
+## APARTMENT (large multi-unit blocks near the centre), CABIN (lone cabins
+## in a forest).
+enum Zone { RESIDENTIAL = 0, COMMERCIAL = 1, RURAL = 2, VILLA = 3, DETACHED = 4, TRAILER = 5, INDUSTRIAL = 6, OUTBUILDING = 7, APARTMENT = 8, CABIN = 9 }
 ## How a building is cut into rooms (F-34, ProceduralBuildingLayout).
 ## ROOMS is the F-33 layout: walls across the long side, a door in each.
-enum Layout { ROOMS = 0, BACKROOM = 1, MARKET = 2, CORRIDOR = 3, BAYS = 4, HALL_OFFICES = 5, OPEN_AISLES = 6 }
+## F-35 (ProceduralHouseLayout): HOUSE cuts the footprint into rooms again
+## and again (any number of rooms, any footprint shape); UNITS puts
+## households side by side, each with an outer door of its own.
+enum Layout { ROOMS = 0, BACKROOM = 1, MARKET = 2, CORRIDOR = 3, BAYS = 4, HALL_OFFICES = 5, OPEN_AISLES = 6, HOUSE = 7, UNITS = 8 }
+## The footprint of its buildings (F-35): the whole rectangle, or the
+## rectangle without one or two rectangles cut out of it (HOUSE only).
+## L: one corner. T: both corners of one long side. U: the middle of one
+## long side (a court). Z: two opposite corners.
+enum Shape { RECTANGLE = 0, L = 1, T = 2, U = 3, Z = 4 }
 ## How its buildings get their place (F-34). ZONE: drawn by weight for the
 ## lots of a block of its zone (F-33). TOWN_LANDMARK: a set number per town,
 ## by the size of the town, each on a block of its own. ROADSIDE_LANDMARK:
@@ -31,13 +45,25 @@ const LAYOUT_MIN_SIZES: Dictionary[int, Vector2i] = {
 	Layout.BAYS: Vector2i(10, 6),
 	Layout.HALL_OFFICES: Vector2i(12, 6),
 	Layout.OPEN_AISLES: Vector2i(6, 6),
+	Layout.HOUSE: Vector2i(3, 3),
+	Layout.UNITS: Vector2i(6, 3),
+}
+## Every arm a cut-out leaves is at least this wide.
+const MIN_ARM_TILES: int = 3
+## Smallest (long side, short side) of a footprint with a cut-out.
+const SHAPE_MIN_SIZES: Dictionary[int, Vector2i] = {
+	Shape.RECTANGLE: Vector2i(3, 3),
+	Shape.L: Vector2i(7, 6),
+	Shape.T: Vector2i(9, 6),
+	Shape.U: Vector2i(9, 7),
+	Shape.Z: Vector2i(8, 7),
 }
 
 ## Stable snake_case id, unique in the settings.
 @export var archetype_id: String = ""
 ## MapBuildingDefinition.building_type of the buildings it makes.
 @export var building_type: String = "house"
-@export_enum("residential", "commercial", "rural") var zone: int = Zone.RESIDENTIAL
+@export_enum("residential", "commercial", "rural", "villa", "detached", "trailer", "industrial", "outbuilding", "apartment", "cabin") var zone: int = Zone.RESIDENTIAL
 ## How often it is chosen among the archetypes of its zone that fit a lot.
 @export_range(1, 1000) var weight: int = 10
 ## Smallest and largest size in tiles: x = the long side, y = the short side.
@@ -64,7 +90,7 @@ const LAYOUT_MIN_SIZES: Dictionary[int, Vector2i] = {
 ## by an older generator (a world made before it) is planned without it, so
 ## its buildings stay the ones that stand there.
 @export_range(1, 1000) var since_version: int = 1
-@export_enum("rooms", "backroom", "market", "corridor", "bays", "hall_offices", "open_aisles") var layout: int = Layout.ROOMS
+@export_enum("rooms", "backroom", "market", "corridor", "bays", "hall_offices", "open_aisles", "house", "units") var layout: int = Layout.ROOMS
 @export_enum("zone", "town_landmark", "roadside_landmark", "town_and_roadside") var placement: int = Placement.ZONE
 ## A town with at least this radius gets one (metres).
 @export_range(0.0, 100000.0) var landmark_min_town_radius_m: float = 0.0
@@ -89,6 +115,16 @@ const LAYOUT_MIN_SIZES: Dictionary[int, Vector2i] = {
 ## Outer doors besides the first one (back door, loading door, bay doors).
 @export_range(0, 8) var extra_doors: int = 0
 
+@export_group("F-35")
+@export_enum("rectangle", "l", "t", "u", "z") var shape: int = Shape.RECTANGLE
+## HOUSE: the smallest side of a room. UNITS: the width of one household
+## along the long side.
+@export_range(2, 64) var unit_span_tiles: int = 3
+## HOUSE: chance (percent) of a back door in another outer wall.
+@export_range(0, 100) var back_door_percent: int = 0
+## Its first outer door is in a long side (a trailer, a row of households).
+@export var door_on_long_side: bool = false
+
 
 func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
@@ -97,8 +133,10 @@ func validate() -> PackedStringArray:
 		errors.append("procedural archetype_id '%s' must be snake_case" % archetype_id)
 	if building_type.is_empty():
 		errors.append("%s: building_type must not be empty" % label)
-	if zone < Zone.RESIDENTIAL or zone > Zone.RURAL:
-		errors.append("%s: zone must be residential, commercial or rural" % label)
+	if zone < Zone.RESIDENTIAL or zone > Zone.CABIN:
+		errors.append("%s: unknown zone" % label)
+	elif zone > Zone.RURAL and since_version < ProceduralMapGenerator.FIRST_DISTRICT_VERSION:
+		errors.append("%s: a district zone needs since_version >= %d" % [label, ProceduralMapGenerator.FIRST_DISTRICT_VERSION])
 	if weight < 1:
 		errors.append("%s: weight must be >= 1" % label)
 	if min_size_tiles.x < MIN_SIDE_TILES or min_size_tiles.y < MIN_SIDE_TILES:
@@ -143,6 +181,21 @@ func validate() -> PackedStringArray:
 		errors.append("%s: special containers need special_loot_table_id" % label)
 	if extra_doors < 0:
 		errors.append("%s: extra_doors must be >= 0" % label)
+	if not SHAPE_MIN_SIZES.has(shape):
+		errors.append("%s: unknown shape" % label)
+	elif shape != Shape.RECTANGLE:
+		if layout != Layout.HOUSE:
+			errors.append("%s: a footprint with a cut-out needs the house layout" % label)
+		if min_size_tiles.x < SHAPE_MIN_SIZES[shape].x or min_size_tiles.y < SHAPE_MIN_SIZES[shape].y:
+			errors.append("%s: min_size_tiles is too small for its shape (%s)" % [label, str(SHAPE_MIN_SIZES[shape])])
+	if (layout == Layout.HOUSE or layout == Layout.UNITS or door_on_long_side) and since_version < ProceduralMapGenerator.FIRST_DISTRICT_VERSION:
+		errors.append("%s: the house and units layouts need since_version >= %d" % [label, ProceduralMapGenerator.FIRST_DISTRICT_VERSION])
+	if layout == Layout.UNITS and not door_on_long_side:
+		errors.append("%s: the units layout needs door_on_long_side" % label)
+	if unit_span_tiles < MIN_ROOM_SPAN_TILES:
+		errors.append("%s: unit_span_tiles must be >= %d" % [label, MIN_ROOM_SPAN_TILES])
+	if back_door_percent < 0 or back_door_percent > 100:
+		errors.append("%s: back_door_percent must be within [0, 100]" % label)
 	return errors
 
 

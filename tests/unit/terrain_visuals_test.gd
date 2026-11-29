@@ -8,7 +8,10 @@ extends TestCase
 
 const SEED: int = 20261123
 const CELL_M: float = 50.0
-const HALF_M: float = 2000.0
+## The shipped world: 8 km x 8 km (F-35), cells -80..79.
+const HALF_M: float = 4000.0
+const MIN_CELL: Vector2i = Vector2i(-80, -80)
+const MAX_CELL: Vector2i = Vector2i(79, 79)
 const MODULE_M: float = 1.0
 const TILES: int = 50
 const FLOAT_TOLERANCE: float = 0.0001
@@ -39,13 +42,14 @@ func _fragment(generator: ProceduralMapGenerator) -> Dictionary:
 		ProceduralMapService.KEY_WORLD_SEED: str(generator.world_seed),
 		ProceduralMapService.KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION,
 		ProceduralMapService.KEY_LEGACY_CELLS: PackedStringArray(),
+		ProceduralMapService.KEY_LEGACY_CELLS_2: PackedStringArray(),
 		"world_half_extent_m": HALF_M,
 		"grid_module_m": MODULE_M,
 		"fingerprint": generator.layout_fingerprint(),
 	})
 
 
-## A terrain that knows the shipped 4 km map.
+## A terrain that knows the shipped 8 km map.
 func _known_terrain() -> ClientTerrain:
 	var settings: WorldCellSettings = WorldCellSettings.new()
 	settings.cell_size_m = CELL_M
@@ -391,10 +395,10 @@ func test_cells_too_far_from_the_focus_are_freed_and_the_margin_keeps_the_near_o
 	var far: Vector2i = center + Vector2i(0, 4)
 	visuals.update(_middle(far))
 	assert_eq(visuals.cell_count(), 9)
-	for cell: Vector2i in TerrainPresentation.wanted_cells(far, 1, Vector2i(-40, -40), Vector2i(39, 39)):
+	for cell: Vector2i in TerrainPresentation.wanted_cells(far, 1, MIN_CELL, MAX_CELL):
 		assert_true(visuals.has_cell(cell))
 	var nodes: int = 0
-	for cell: Vector2i in TerrainPresentation.wanted_cells(far, 1, Vector2i(-40, -40), Vector2i(39, 39)):
+	for cell: Vector2i in TerrainPresentation.wanted_cells(far, 1, MIN_CELL, MAX_CELL):
 		nodes += int(visuals.visual_of(cell).flat != null) + int(visuals.visual_of(cell).trees != null)
 	assert_eq(visuals.node_count(), nodes, "no node of a freed cell is left")
 	# Beyond the map: nothing to build, and what is too far is freed.

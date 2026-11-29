@@ -31,6 +31,11 @@ extends Resource
 ## building type). "" = each container definition's own table.
 @export var loot_table_id: String = ""
 @export var containers: Array[MapContainerPlacement] = []
+## Rectangles of tiles (counted from origin_tile) that are NOT part of the
+## building (F-35: L, T, U and Z footprints). Empty = the whole rectangle.
+## The outer wall follows the footprint; the door and the containers stand
+## on tiles of the footprint.
+@export var cut_rects: Array[Rect2i] = []
 
 
 ## Number of tiles along the side the door is in.
@@ -42,6 +47,37 @@ func door_side_length() -> int:
 ## container definition decides).
 func loot_table_of(placement: MapContainerPlacement) -> String:
 	return placement.loot_table_id if not placement.loot_table_id.is_empty() else loot_table_id
+
+
+## True when a tile (counted from origin_tile) is part of the building.
+func has_tile(offset: Vector2i) -> bool:
+	if offset.x < 0 or offset.y < 0 or offset.x >= size_tiles.x or offset.y >= size_tiles.y:
+		return false
+	for cut: Rect2i in cut_rects:
+		if cut.has_point(offset):
+			return false
+	return true
+
+
+## True when a tile of the building touches its outer wall.
+func is_wall_tile(offset: Vector2i) -> bool:
+	if not has_tile(offset):
+		return false
+	if cut_rects.is_empty():
+		return offset.x == 0 or offset.y == 0 or offset.x == size_tiles.x - 1 or offset.y == size_tiles.y - 1
+	return not (has_tile(offset + Vector2i(1, 0)) and has_tile(offset - Vector2i(1, 0)) and has_tile(offset + Vector2i(0, 1)) and has_tile(offset - Vector2i(0, 1)))
+
+
+## Number of tiles of the building.
+func tile_count() -> int:
+	var count: int = size_tiles.x * size_tiles.y
+	if cut_rects.is_empty():
+		return count
+	for x: int in range(size_tiles.x):
+		for z: int in range(size_tiles.y):
+			if not has_tile(Vector2i(x, z)):
+				count -= 1
+	return count
 
 
 func validate() -> PackedStringArray:
@@ -59,13 +95,20 @@ func validate() -> PackedStringArray:
 		if not ItemInstance.is_valid_definition_id(definition_id):
 			errors.append("building %s: floor, wall and door must name structure definitions" % building_id)
 			break
+	for cut: Rect2i in cut_rects:
+		if cut.size.x < 1 or cut.size.y < 1 or not Rect2i(Vector2i.ZERO, size_tiles).encloses(cut):
+			errors.append("building %s: a cut-out lies outside the building" % building_id)
+	if not cut_rects.is_empty() and StructureGrid.is_valid_rotation(door_side) and door_offset >= 0 and door_offset < door_side_length():
+		var door_tile: Vector2i = Vector2i(door_offset, 0 if door_side == 0 else size_tiles.y - 1) if door_side == 0 or door_side == 2 else Vector2i(size_tiles.x - 1 if door_side == 1 else 0, door_offset)
+		if not has_tile(door_tile):
+			errors.append("building %s: the door is in a cut-out" % building_id)
 	var taken: Dictionary[Vector2i, bool] = {}
 	for placement: MapContainerPlacement in containers:
 		if placement == null or not ItemInstance.is_valid_definition_id(placement.definition_id):
 			errors.append("building %s: a container names no definition" % building_id)
 			continue
 		var offset: Vector2i = placement.tile_offset
-		if offset.x < 0 or offset.y < 0 or offset.x >= size_tiles.x or offset.y >= size_tiles.y:
+		if not has_tile(offset):
 			errors.append("building %s: container %s stands outside the building" % [building_id, placement.definition_id])
 		elif taken.has(offset):
 			errors.append("building %s: two containers on tile %s" % [building_id, str(offset)])

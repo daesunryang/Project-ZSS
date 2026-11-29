@@ -10,7 +10,11 @@ extends TestCase
 const SEED: int = 20261123
 const OTHER_SEED: int = 777
 const CELL_M: float = 50.0
+## The 4 km world F-33 shipped. Since F-35 the shipped world is 8 km wide
+## (procedural_map_housing_test.gd); a world of this size is its old middle
+## square with no land around it, and these tests go on describing it.
 const HALF_M: float = 2000.0
+const SHIPPED_HALF_M: float = 4000.0
 const MODULE_M: float = 1.0
 const TILES_PER_CELL: int = 50
 
@@ -54,7 +58,7 @@ func test_the_shipped_settings_are_valid_against_the_shipped_definitions() -> vo
 	config.map_content = MapContentDefinition.load_or_null()
 	config.procedural_map = settings
 	assert_eq(config.validate().size(), 0, "; ".join(config.validate()))
-	assert_eq(config.gameplay.world_half_extent_m, HALF_M, "the shipped world is 4 km x 4 km")
+	assert_eq(config.gameplay.world_half_extent_m, SHIPPED_HALF_M, "the shipped world is 8 km x 8 km (F-35)")
 	assert_eq(config.world_cells.cell_size_m, CELL_M, "with the 50 m cells of the test map")
 	assert_true(settings.archetypes.size() >= 8, "several kinds of buildings")
 
@@ -132,10 +136,10 @@ func test_another_seed_gives_another_map() -> void:
 
 # ------------------------------------------------------------ scale
 
-func test_the_shipped_map_has_several_towns_and_well_over_a_thousand_buildings() -> void:
+func test_the_4_km_map_has_several_towns_and_well_over_a_thousand_buildings() -> void:
 	var generator: ProceduralMapGenerator = _generator()
 	var summary: Dictionary = generator.count_summary()
-	print("[f33] shipped map: %s" % JSON.stringify(summary))
+	print("[f33] 4 km map: %s" % JSON.stringify(summary))
 	print("[f33] towns: %s" % JSON.stringify(generator.towns()))
 	assert_eq(int(summary[ProceduralMapGenerator.KEY_COUNT_CELLS]), 6400, "80 x 80 cells")
 	assert_true(generator.towns().size() >= 6, "several towns: %d" % generator.towns().size())

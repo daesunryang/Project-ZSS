@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1_npc_home")
 lone_homes = true
-home_building_types = PackedStringArray("house")
+home_building_types = PackedStringArray("house", "villa", "trailer", "apartment", "cabin")
 countryside_per_mille = 300
 cell_attempts = 64
 stock_item_id = "dev_food_ration"

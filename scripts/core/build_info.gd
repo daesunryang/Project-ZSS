@@ -153,7 +153,11 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    fingerprint ({} on a server without a generated map). No existing
 ##    message changed.
 ## 23: F-32 NPC companion and hostile stance rows and swing events.
-const PROTOCOL_VERSION: int = 23
+## 24: F-35 generator version 3 (a wider world, districts, homes of many
+##    kinds). The TerrainNet join fragment got "legacy_cells_2": the cells
+##    that keep the plan of generator version 2. A client of protocol 23
+##    would work out another map.
+const PROTOCOL_VERSION: int = 24
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

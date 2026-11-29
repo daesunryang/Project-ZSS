@@ -78,6 +78,11 @@ var _wall_starts: Array[Vector3i] = []
 static func profile_of(building: MapBuildingDefinition, archetype: String = "") -> String:
 	if archetype in ["farmhouse", "barn"]:
 		return archetype
+	# F-35 homes without art of their own yet are drawn as houses.
+	if building.building_type in ["villa", "trailer", "apartment", "cabin"]:
+		return "house"
+	if building.building_type == "workshop":
+		return "garage"
 	return building.building_type
 
 
@@ -151,6 +156,12 @@ func _init(building: MapBuildingDefinition, interior: Array[Dictionary], extra_d
 		_mark_piece(piece)
 	for piece: Dictionary in interior:
 		_mark_piece(piece)
+	# F-35: no furniture on the tiles a footprint leaves out (cut_rects).
+	for cut: Rect2i in building.cut_rects:
+		for x: int in range(cut.position.x, cut.end.x):
+			for z: int in range(cut.position.y, cut.end.y):
+				if _inside(Vector2i(x, z)):
+					_occupied[_index(Vector2i(x, z))] = 1
 	for placement: MapContainerPlacement in building.containers:
 		if placement != null and _inside(placement.tile_offset):
 			_containers.append(placement.tile_offset)

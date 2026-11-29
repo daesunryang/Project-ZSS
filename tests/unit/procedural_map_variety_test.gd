@@ -8,6 +8,13 @@ extends TestCase
 ## (a world made by generator version 1) is planned exactly as version 1
 ## planned it. No world, no nodes. In a world:
 ## procedural_terrain_service_test.gd.
+##
+## Since F-35 (generator version 3) the shipped world is 8 km wide. The
+## world of these tests is the 4 km square version 2 laid out (HALF_M): a
+## world of that size has no land around the square, so its towns, roads,
+## rivers, forests and landmarks are the ones described here. Its homes are
+## the ones of version 3 (procedural_map_housing_test.gd describes them and
+## the land outside the square).
 
 const SEED: int = 20261123
 const OTHER_SEED: int = 777
@@ -25,6 +32,8 @@ const V1_PLAN_HASHES: Dictionary[int, String] = {
 ## The kinds the user asked for (2026-11-25) and the ones added with them.
 const ASKED_TYPES: PackedStringArray = ["supermarket", "gun_store", "police_station", "fire_station", "factory", "materials_warehouse"]
 const ADDED_TYPES: PackedStringArray = ["pharmacy", "gas_station", "school", "church", "hospital"]
+## The layouts of homes (F-35): several households, several outer doors.
+const HOME_LAYOUTS: Array[int] = [ProceduralBuildingArchetype.Layout.HOUSE, ProceduralBuildingArchetype.Layout.UNITS]
 ## What the loot of a kind must be able to give, and must mostly be.
 const FOOD_AND_DRINK: PackedStringArray = ["dev_food_ration", "dev_water_bottle", "canned_beans", "canned_tuna", "canned_fruit", "instant_ramen", "snack_chips", "chocolate_bar", "bread", "rice", "flour", "raw_potato", "vegetable", "fruit", "juice", "soda", "coffee", "tea", "milk", "energy_drink", "alcohol"]
 const MATERIALS: PackedStringArray = ["dev_wood", "dev_nails"]
@@ -65,22 +74,28 @@ func _loot_share(tables: LootTableCatalog, table_id: String, wanted: PackedStrin
 
 
 ## Every tile of a building that can be walked to from outside its first
-## outer door, through doors only (walls block).
-func _reached_tiles(building: ProceduralBuilding, structures: StructureCatalog) -> int:
+## outer door (`every_door`: from any of its outer doors), through doors
+## only (walls block). Only tiles of the footprint count (F-35: a footprint
+## can have cut-outs).
+func _reached_tiles(building: ProceduralBuilding, structures: StructureCatalog, every_door: bool = false) -> int:
 	var walls: Dictionary[int, bool] = {}
 	for piece: Dictionary in building.pieces(false):
 		var definition: StructureDefinition = structures.get_definition(str(piece[MapBuildingPlan.KEY_DEFINITION_ID]))
 		if definition.is_edge() and not definition.is_door:
 			walls[StructureGrid.slot_key(StructureGrid.slot_of(definition.placement, piece[MapBuildingPlan.KEY_TILE] as Vector2i, int(piece[MapBuildingPlan.KEY_ROTATION])))] = true
-	var footprint: Rect2i = building.footprint()
+	var origin: Vector2i = building.definition.origin_tile
 	var start: Vector2i = MapBuildingPlan.door_piece(building.definition)[MapBuildingPlan.KEY_TILE]
 	var seen: Dictionary[Vector2i, bool] = {start: true}
 	var open: Array[Vector2i] = [start]
+	if every_door:
+		for door: Dictionary in building.extra_doors:
+			seen[door[MapBuildingPlan.KEY_TILE] as Vector2i] = true
+			open.append(door[MapBuildingPlan.KEY_TILE] as Vector2i)
 	while not open.is_empty():
 		var tile: Vector2i = open.pop_back()
 		for side: int in range(StructureGrid.ROTATION_COUNT):
 			var next: Vector2i = tile + StructureGrid.SIDE_DIRECTIONS[side]
-			if seen.has(next) or not footprint.has_point(next):
+			if seen.has(next) or not building.definition.has_tile(next - origin):
 				continue
 			if walls.has(StructureGrid.slot_key(StructureGrid.slot_of(StructureDefinition.Placement.EDGE, tile, side))):
 				continue
@@ -98,12 +113,17 @@ func test_the_shipped_settings_and_loot_tables_are_valid() -> void:
 	config.map_content = MapContentDefinition.load_or_null()
 	config.procedural_map = settings
 	assert_eq(config.validate().size(), 0, "; ".join(config.validate()))
-	assert_eq(ProceduralMapGenerator.GENERATOR_VERSION, 2, "F-34 is generator version 2")
+	assert_eq(ProceduralMapGenerator.FIRST_TERRAIN_VERSION, 2, "F-34 is generator version 2")
+	assert_eq(ProceduralMapGenerator.GENERATOR_VERSION, 3, "F-35 is generator version 3")
 	var types: Dictionary[String, bool] = {}
+	var of_f34: int = 0
 	for archetype: ProceduralBuildingArchetype in settings.archetypes:
 		types[archetype.building_type] = true
-		if archetype.since_version >= ProceduralMapGenerator.FIRST_TERRAIN_VERSION:
+		# The kinds F-34 added (F-35 added sheds and garages of plain rooms).
+		if archetype.since_version == ProceduralMapGenerator.FIRST_TERRAIN_VERSION:
+			of_f34 += 1
 			assert_ne(archetype.layout, ProceduralBuildingArchetype.Layout.ROOMS, "%s has a layout of its own" % archetype.archetype_id)
+	assert_eq(of_f34, ASKED_TYPES.size() + ADDED_TYPES.size(), "the kinds of F-34 are still shipped")
 	for building_type: String in ASKED_TYPES + ADDED_TYPES:
 		assert_true(types.has(building_type), "an archetype for %s" % building_type)
 
@@ -295,7 +315,12 @@ func test_every_kind_stands_on_the_map_and_is_spread_over_it() -> void:
 			assert_true((quadrants_of[building_type] as Dictionary).size() >= 3, "seed %d: %s is spread over the map" % [seed_value, building_type])
 		for building_type: String in ["factory", "materials_warehouse", "gas_station"]:
 			assert_true(int(roadside_of.get(building_type, 0)) >= 1, "seed %d: a %s stands along a road between towns" % [seed_value, building_type])
-		assert_true(int(count_of.get("house", 0)) >= 2500, "seed %d: still a great many houses: %d" % [seed_value, int(count_of.get("house", 0))])
+		# F-35: a home is a house, a villa, a trailer, an apartment block or a cabin.
+		var homes: int = 0
+		for home_type: String in NpcHomeSettings.new().home_building_types:
+			homes += int(count_of.get(home_type, 0))
+		assert_true(homes >= 2500, "seed %d: still a great many homes: %d" % [seed_value, homes])
+		assert_true(int(count_of.get("house", 0)) >= 1500, "seed %d: most of them single houses: %d" % [seed_value, int(count_of.get("house", 0))])
 		# The home town (the largest) holds every landmark kind.
 		for building_type: String in ASKED_TYPES:
 			assert_true((towns_of[building_type] as Dictionary).has(0), "seed %d: the home town has a %s" % [seed_value, building_type])
@@ -331,23 +356,29 @@ func test_every_new_building_fits_its_block_and_all_its_rooms_can_be_reached() -
 			if archetype.layout == ProceduralBuildingArchetype.Layout.ROOMS:
 				continue
 			checked[building.archetype_id] = int(checked.get(building.archetype_id, 0)) + 1
-			var reached: int = _reached_tiles(building, structures)
-			if reached != footprint.get_area():
-				fail("%s (%s): %d of %d tiles can be reached from its door" % [building.building_id(), building.archetype_id, reached, footprint.get_area()])
+			# A home (F-35) can be several households, each with a door of its
+			# own: every tile is reached from one of its outer doors.
+			var is_home: bool = HOME_LAYOUTS.has(archetype.layout)
+			var reached: int = _reached_tiles(building, structures, is_home)
+			if reached != definition.tile_count():
+				fail("%s (%s): %d of %d tiles can be reached from its door" % [building.building_id(), building.archetype_id, reached, definition.tile_count()])
+			if is_home and building.reached_tiles().size() != reached:
+				fail("%s (%s): the building says %d tiles are reached, walking gives %d" % [building.building_id(), building.archetype_id, building.reached_tiles().size(), reached])
 			# Every piece is in the building; no two pieces share a slot.
 			var slots: Dictionary[int, bool] = {}
 			var doors: int = 0
 			for piece: Dictionary in building.pieces(true):
 				var piece_definition: StructureDefinition = structures.get_definition(str(piece[MapBuildingPlan.KEY_DEFINITION_ID]))
 				var key: int = StructureGrid.slot_key(StructureGrid.slot_of(piece_definition.placement, piece[MapBuildingPlan.KEY_TILE] as Vector2i, int(piece[MapBuildingPlan.KEY_ROTATION])))
-				if slots.has(key) or not footprint.has_point(piece[MapBuildingPlan.KEY_TILE] as Vector2i):
+				if slots.has(key) or not definition.has_tile((piece[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile):
 					fail("%s: two pieces in one slot, or a piece outside the building" % building.building_id())
 				slots[key] = true
 				if piece_definition.is_door:
 					doors += 1
 			assert_eq(doors, building.outer_door_count() + building.interior_door_count(), "%s: its doors are its outer and its interior doors" % building.building_id())
-			assert_eq(building.extra_doors.size() <= archetype.extra_doors, true)
-			extra_doors += building.extra_doors.size()
+			if not is_home:
+				assert_eq(building.extra_doors.size() <= archetype.extra_doors, true)
+				extra_doors += building.extra_doors.size()
 			assert_true(definition.containers.size() >= archetype.min_containers, "%s has its containers" % building.building_id())
 			var special: int = 0
 			for placement: MapContainerPlacement in definition.containers:

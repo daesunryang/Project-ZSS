@@ -55,9 +55,9 @@ func _config() -> CompositionConfig:
 	return config
 
 
-## The same server with the map generator version 1 made: its archetypes
-## only, no river, no tree.
-func _version_1_config() -> CompositionConfig:
+## The same server on plain land: the kinds of buildings generator version
+## 1 had, no river, no tree.
+func _plain_land_config() -> CompositionConfig:
 	var config: CompositionConfig = _config()
 	var settings: ProceduralMapSettings = config.procedural_map
 	var old: Array[ProceduralBuildingArchetype] = []
@@ -83,6 +83,23 @@ func _world(config: CompositionConfig = null, store: WorldCellStore = WorldCellS
 
 func _map(world: ServerWorld) -> ProceduralMapService:
 	return world.get_system(ProceduralMapService.SYSTEM_ID) as ProceduralMapService
+
+
+## A new world whose cells of `area` are planned as generator version 1
+## planned them: what a world made by that generator holds there. (The
+## service has no switch for an older generator; naming the cells as legacy
+## cells is how it plans as one.)
+func _world_planned_as_version_1(config: CompositionConfig, store: WorldCellStore, area: Rect2i) -> ServerWorld:
+	var world: ServerWorld = _world(config, store)
+	var ids: Array = []
+	for x: int in range(area.position.x, area.end.x):
+		for z: int in range(area.position.y, area.end.y):
+			ids.append(WorldCellGrid.id_of(Vector2i(x, z)))
+	var document: Dictionary = _map(world).to_world_document()
+	document[ProceduralMapService.KEY_LEGACY_CELLS] = ids
+	if not _map(world).restore_world_document(document).is_empty():
+		fail("test setup: the world document with the legacy cells was refused")
+	return world
 
 
 func _building(world: ServerWorld) -> BuildingService:
@@ -170,7 +187,7 @@ func _no_errors() -> void:
 # ------------------------------------------------------------ BuildingService
 
 func test_static_blockers_block_like_walls_and_are_counted_by_owner() -> void:
-	var world: ServerWorld = _world(_version_1_config())
+	var world: ServerWorld = _world(_plain_land_config())
 	var building: BuildingService = _building(world)
 	var player_id: String = world.join("alice").player_id
 	_move(world, player_id, Vector3(300.5, 0.0, 300.5))
@@ -404,11 +421,12 @@ func test_a_world_of_generator_version_1_keeps_its_cells_and_gets_the_new_map_el
 	# The old world: a player explored the middle of the first town away
 	# from the start. One cell was released half-built.
 	var store: WorldCellStore = WorldCellStore.new()
-	var old_config: CompositionConfig = _version_1_config()
+	var old_config: CompositionConfig = _config()
 	old_config.procedural_map.max_pieces_per_tick = 7
-	var old_world: ServerWorld = _world(old_config, store)
-	var old_map: ProceduralMapService = _map(old_world)
 	var crossing: Vector2i = Vector2i(17, -19)
+	var old_area: Rect2i = Rect2i(crossing - Vector2i(8, 8), Vector2i(16, 16))
+	var old_world: ServerWorld = _world_planned_as_version_1(old_config, store, old_area)
+	var old_map: ProceduralMapService = _map(old_world)
 	assert_eq(old_map.generator().towns()[1][ProceduralMapGenerator.KEY_TOWN_CORNER], crossing)
 	var player_id: String = old_world.join("alice").player_id
 	_move(old_world, player_id, Vector3(float(crossing.x) * CELL_M + 0.5, 0.0, float(crossing.y) * CELL_M + 0.5))
@@ -425,21 +443,20 @@ func test_a_world_of_generator_version_1_keeps_its_cells_and_gets_the_new_map_el
 	assert_true(saved.size() >= 9, "the explored cells were saved: %d" % saved.size())
 	# What generator version 1 wrote: version 1 in every record and in the
 	# world document, and no list of legacy cells.
-	var documents: Dictionary = {}
 	var half_built: String = ""
 	for cell_id: String in saved:
+		assert_true(old_area.has_point(WorldCellGrid.parse_id(cell_id) as Vector2i), "test setup: %s was planned as version 1" % cell_id)
 		var document: Dictionary = store.document_of(cell_id)
 		var record: Variant = (document[WorldCellDocument.KEY_SYSTEMS] as Dictionary).get(ProceduralMapService.SYSTEM_ID, null)
 		if record != null:
-			(record as Dictionary)[ProceduralMapService.KEY_GENERATOR_VERSION] = 1
+			assert_eq(int((record as Dictionary)[ProceduralMapService.KEY_GENERATOR_VERSION]), 1, "the record of %s is a version 1 record" % cell_id)
 			if not bool((record as Dictionary)[ProceduralMapService.KEY_COMPLETE]) and half_built.is_empty() and old_map.generator().plan_cell(WorldCellGrid.parse_id(cell_id) as Vector2i).buildings.size() > 0:
 				half_built = cell_id
-		documents[cell_id] = document
-	store.replace_documents(documents)
 	assert_false(half_built.is_empty(), "a cell was released half-built")
 	var world_document: Dictionary = old_map.to_world_document()
 	world_document[ProceduralMapService.KEY_GENERATOR_VERSION] = 1
 	world_document.erase(ProceduralMapService.KEY_LEGACY_CELLS)
+	world_document.erase(ProceduralMapService.KEY_LEGACY_CELLS_2)
 	# What stood in the old world, had it been finished (the plan of version 1).
 	for cell_id: String in saved:
 		var rows: PackedStringArray = []
@@ -457,9 +474,12 @@ func test_a_world_of_generator_version_1_keeps_its_cells_and_gets_the_new_map_el
 	var generator: ProceduralMapGenerator = map.generator()
 	assert_eq(map.world_seed(), SEED)
 	assert_eq(map.legacy_cell_ids(), saved, "every saved cell of the old world is a legacy cell")
+	assert_true(map.legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION).is_empty(), "of version 1: none is taken for a cell of version 2")
 	assert_eq(Array(map.to_world_document()[ProceduralMapService.KEY_LEGACY_CELLS]), Array(saved), "and the world document keeps the list")
-	assert_eq(int(map.to_world_document()[ProceduralMapService.KEY_GENERATOR_VERSION]), 2)
+	assert_eq(Array(map.to_world_document()[ProceduralMapService.KEY_LEGACY_CELLS_2]), [])
+	assert_eq(int(map.to_world_document()[ProceduralMapService.KEY_GENERATOR_VERSION]), ProceduralMapGenerator.GENERATOR_VERSION)
 	assert_eq(Array(map.describe_for_clients()[ProceduralMapService.KEY_LEGACY_CELLS]), Array(saved), "clients are told")
+	assert_eq(Array(map.describe_for_clients()[ProceduralMapService.KEY_LEGACY_CELLS_2]), [])
 	player_id = world.join("alice").player_id
 	_move(world, player_id, Vector3(float(crossing.x) * CELL_M + 0.5, 0.0, float(crossing.y) * CELL_M + 0.5))
 	_drain(world)
@@ -482,13 +502,13 @@ func test_a_world_of_generator_version_1_keeps_its_cells_and_gets_the_new_map_el
 			assert_eq(_config().procedural_map.archetype_by_id(building_plan.archetype_id).since_version, 1, "no new kind of building in an old cell")
 	assert_true(map.is_cell_complete(half_built), "the half-built cell was finished as it was begun")
 	assert_eq(map.skipped_structures + map.refused_structures, 0, "nothing was placed twice or refused")
-	# New cells around them are version 2: records, and somewhere a new kind.
+	# New cells around them are of this version: records, and somewhere a new kind.
 	var new_records: int = 0
 	for cell_id: String in _cells(world).loaded_cell_ids():
 		if not saved.has(cell_id) and not map.to_cell_document(cell_id).is_empty():
-			assert_eq(int(map.to_cell_document(cell_id)[ProceduralMapService.KEY_GENERATOR_VERSION]), 2)
+			assert_eq(int(map.to_cell_document(cell_id)[ProceduralMapService.KEY_GENERATOR_VERSION]), ProceduralMapGenerator.GENERATOR_VERSION)
 			new_records += 1
-	assert_true(new_records > 0 or explored.size() >= _cells(world).loaded_cell_ids().size(), "cells beyond the explored ones were generated by version 2")
+	assert_true(new_records > 0 or explored.size() >= _cells(world).loaded_cell_ids().size(), "cells beyond the explored ones were generated by this version")
 	# A document of this version is read back as it was written.
 	var again: ServerWorld = _world(_config(), store, false)
 	assert_eq(_map(again).restore_world_document(map.to_world_document()).size(), 0)
@@ -499,6 +519,11 @@ func test_a_world_of_generator_version_1_keeps_its_cells_and_gets_the_new_map_el
 	bad[ProceduralMapService.KEY_LEGACY_CELLS] = ["not a cell"]
 	assert_true(_map(_world(_config(), WorldCellStore.new(), false)).restore_world_document(bad).size() > 0)
 	bad[ProceduralMapService.KEY_LEGACY_CELLS] = "cell_1_1"
+	assert_true(_map(_world(_config(), WorldCellStore.new(), false)).restore_world_document(bad).size() > 0)
+	bad = map.to_world_document()
+	bad[ProceduralMapService.KEY_LEGACY_CELLS_2] = ["not a cell"]
+	assert_true(_map(_world(_config(), WorldCellStore.new(), false)).restore_world_document(bad).size() > 0)
+	bad[ProceduralMapService.KEY_LEGACY_CELLS_2] = {"cell_1_1": true}
 	assert_true(_map(_world(_config(), WorldCellStore.new(), false)).restore_world_document(bad).size() > 0)
 	_no_errors()
 
@@ -511,6 +536,10 @@ func test_a_new_world_has_no_legacy_cells_and_tells_clients_its_seed() -> void:
 	assert_eq(described[ProceduralMapService.KEY_WORLD_SEED], str(SEED))
 	assert_eq(described[ProceduralMapService.KEY_FINGERPRINT], map.generator().layout_fingerprint())
 	assert_eq(Array(map.to_world_document()[ProceduralMapService.KEY_LEGACY_CELLS]), [])
+	assert_eq(Array(map.to_world_document()[ProceduralMapService.KEY_LEGACY_CELLS_2]), [])
+	assert_eq(described.size(), ClientTerrain.FRAGMENT_KEY_COUNT, "what clients are told has both lists of legacy cells")
+	assert_eq(Array(described[ProceduralMapService.KEY_LEGACY_CELLS_2]), [])
+	assert_eq(described[ProceduralMapService.KEY_HALF_EXTENT], 4000.0, "the shipped world is 8 km wide (F-35)")
 	var none: CompositionConfig = _config()
 	none.procedural_map = null
 	assert_true(_map(_world(none)).describe_for_clients().is_empty(), "a server without a generated map describes none")

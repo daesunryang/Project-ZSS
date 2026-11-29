@@ -214,8 +214,12 @@ func test_map_validation_refuses_content_that_cannot_be_placed() -> void:
 	unknown_table.loot_table_id = "no_such_table"
 	unknown_table.containers = [_container_placement("dev_crate", Vector2i(1, 1))]
 	assert_true(_config(_content([unknown_table])).validate().size() > 0)
-	var off_map: MapBuildingDefinition = _building_definition("o", Vector2i(1998, 10), Vector2i(3, 3))
+	# Its last tile lies beyond the edge of the shipped play area.
+	var edge_tile: int = int(config.gameplay.world_half_extent_m / config.building.grid_module_m)
+	var off_map: MapBuildingDefinition = _building_definition("o", Vector2i(edge_tile - 2, 10), Vector2i(3, 3))
 	assert_true(_config(_content([off_map])).validate().size() > 0, "a building lies inside the play area")
+	var on_map: MapBuildingDefinition = _building_definition("o", Vector2i(edge_tile - 3, 10), Vector2i(3, 3))
+	assert_eq(_config(_content([on_map])).validate().size(), 0, "the last tiles of the play area can be built on")
 
 
 func test_compositions_get_no_map_content_unless_they_ask_for_it() -> void:

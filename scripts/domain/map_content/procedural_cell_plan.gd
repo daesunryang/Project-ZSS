@@ -24,6 +24,12 @@ var landmark_archetype_id: String = ""
 ## byte per tile (ProceduralMapGenerator.river_mask). Not part of what is
 ## placed; the generator keeps buildings and zombies off it.
 var river: PackedByteArray = []
+## ProceduralMapGenerator.District of a town cell planned by generator
+## version 3 or later (F-35); 0 = none.
+var district: int = 0
+## Structure pieces (without floors) of the buildings so far: the
+## generator stops filling a dense block at its limit.
+var edge_pieces: int = 0
 
 
 ## True when nothing is placed in the cell.
@@ -59,4 +65,6 @@ func summary() -> Dictionary:
 	if generator_version > ProceduralMapGenerator.FIRST_VERSION:
 		all["generator_version"] = generator_version
 		all["landmark"] = landmark_archetype_id
+	if generator_version >= ProceduralMapGenerator.FIRST_DISTRICT_VERSION:
+		all["district"] = district
 	return all

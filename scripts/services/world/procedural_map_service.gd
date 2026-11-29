@@ -53,6 +53,17 @@ extends ServerSystem
 ## the list (a save that was put together by hand) joins it when it is
 ## loaded.
 ##
+## Worlds made by generator version 2 (F-34), started with version 3
+## (F-35): the same once more. The cells that have a saved document and are
+## not legacy cells of version 1 become legacy cells of version 2 (the
+## world document keeps them in a list of their own). The generator plans
+## them, and works out their rivers and trees, exactly as version 2 did.
+## The world itself grows: its cell grid now reaches as far as the
+## configured play area (WorldPersistence sorts the saved cells into the
+## wider grid once; their ids stay the same), and the land outside the old
+## 4 km square is new. Towns, roads and rivers of the old square stay where
+## they were.
+##
 ## Everything is placed through the server rules of the systems that own
 ## the entities: BuildingService.place_completed_structure,
 ## ContainerService.create_container (with a source key, so one placement is
@@ -71,6 +82,10 @@ const KEY_PIECES_DONE: String = "pieces_done"
 const KEY_COMPLETE: String = "complete"
 ## World document: the ids of the legacy cells (see the header), sorted.
 const KEY_LEGACY_CELLS: String = "legacy_cells"
+## World document: the ids of the cells that are planned as generator
+## version 2 planned them (F-35), sorted. KEY_LEGACY_CELLS names those of
+## version 1.
+const KEY_LEGACY_CELLS_2: String = "legacy_cells_2"
 ## describe_for_clients(): the play area, the size of a building tile and
 ## the generator's layout fingerprint.
 const KEY_HALF_EXTENT: String = "world_half_extent_m"
@@ -122,11 +137,15 @@ var _plans: Dictionary[String, ProceduralCellPlan] = {}
 var _queue: Array[String] = []
 ## cell_id -> the structure pieces of the building that is being placed.
 var _pieces: Dictionary[String, Array] = {}
-## The legacy cells of this world (see the header).
-var _legacy_cells: Dictionary[Vector2i, bool] = {}
+## The legacy cells of this world and the generator version each keeps
+## (see the header).
+var _legacy_cells: Dictionary[Vector2i, int] = {}
 ## False until this world knows its legacy cells: a new world has none, a
 ## saved one has them in its document or finds them once in its cell store.
 var _legacy_known: bool = false
+## The generator version the saved cells this world has not listed yet were
+## made by (the version of its world document).
+var _unlisted_cells_version: int = ProceduralMapGenerator.FIRST_VERSION
 
 
 ## `settings` null = this world gets no generated map (tests, tools).
@@ -169,11 +188,13 @@ func generator() -> ProceduralMapGenerator:
 	return _generator
 
 
-## The ids of the legacy cells of this world, sorted (see the header).
-func legacy_cell_ids() -> PackedStringArray:
+## The ids of the legacy cells of this world that keep the plan of one
+## generator version, sorted (see the header).
+func legacy_cell_ids(generator_version: int = ProceduralMapGenerator.FIRST_VERSION) -> PackedStringArray:
 	var ids: PackedStringArray = []
 	for cell: Vector2i in _legacy_cells:
-		ids.append(WorldCellGrid.id_of(cell))
+		if _legacy_cells[cell] == generator_version:
+			ids.append(WorldCellGrid.id_of(cell))
 	ids.sort()
 	return ids
 
@@ -186,7 +207,7 @@ func describe_for_clients() -> Dictionary:
 	var world: ServerWorld = _world()
 	if maker == null or world == null:
 		return {}
-	return {KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: legacy_cell_ids(), KEY_HALF_EXTENT: world.gameplay.world_half_extent_m, KEY_GRID_MODULE: _grid_module_m, KEY_FINGERPRINT: maker.layout_fingerprint()}
+	return {KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: legacy_cell_ids(), KEY_LEGACY_CELLS_2: legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION), KEY_HALF_EXTENT: world.gameplay.world_half_extent_m, KEY_GRID_MODULE: _grid_module_m, KEY_FINGERPRINT: maker.layout_fingerprint()}
 
 
 ## Number of cells that are in memory and still being built.
@@ -317,7 +338,7 @@ func to_world_document() -> Dictionary:
 		_ensure_seed()
 	if not _legacy_known and _world() != null:
 		_find_legacy_cells(_world())
-	return {"schema_version": SCHEMA_VERSION, KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: Array(legacy_cell_ids())}
+	return {"schema_version": SCHEMA_VERSION, KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: Array(legacy_cell_ids()), KEY_LEGACY_CELLS_2: Array(legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION))}
 
 
 func restore_world_document(document: Dictionary) -> PackedStringArray:
@@ -333,21 +354,38 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 	# document of generator version 1 does not, and they are found in the
 	# cell store the first time the generator is asked for.
 	var legacy: Variant = document.get(KEY_LEGACY_CELLS, null)
-	var cells: Dictionary[Vector2i, bool] = {}
-	if legacy != null:
-		if typeof(legacy) != TYPE_ARRAY:
-			errors.append("procedural_map: legacy_cells must be a list of cell ids")
+	var cells: Dictionary[Vector2i, int] = {}
+	# The lists of versions 1 and 2. A document of version 2 has only the
+	# first one: its other saved cells are found in the cell store below.
+	var lists: Dictionary[String, int] = {KEY_LEGACY_CELLS_2: ProceduralMapGenerator.FIRST_TERRAIN_VERSION, KEY_LEGACY_CELLS: ProceduralMapGenerator.FIRST_VERSION}
+	for key: String in lists:
+		var listed: Variant = document.get(key, null)
+		if listed == null:
+			continue
+		if typeof(listed) != TYPE_ARRAY:
+			errors.append("procedural_map: %s must be a list of cell ids" % key)
 			return errors
-		for cell_id: Variant in (legacy as Array):
+		for cell_id: Variant in (listed as Array):
 			var cell: Variant = WorldCellGrid.parse_id(str(cell_id)) if typeof(cell_id) == TYPE_STRING else null
 			if cell == null:
-				errors.append("procedural_map: legacy_cells holds something that is no cell id")
+				errors.append("procedural_map: %s holds something that is no cell id" % key)
 				return errors
-			cells[cell as Vector2i] = true
+			cells[cell as Vector2i] = lists[key]
+	var saved_version: Variant = document.get(KEY_GENERATOR_VERSION, null)
+	var document_version: int = int(saved_version) if ItemInstance.is_integer_value(saved_version) else ProceduralMapGenerator.FIRST_VERSION
+	if legacy == null:
+		document_version = ProceduralMapGenerator.FIRST_VERSION
 	_seed = (seed_text as String).to_int()
 	_legacy_cells = cells
-	_legacy_known = legacy != null
+	_unlisted_cells_version = clampi(document_version, ProceduralMapGenerator.FIRST_VERSION, ProceduralMapGenerator.GENERATOR_VERSION)
+	_legacy_known = document_version >= ProceduralMapGenerator.GENERATOR_VERSION
 	_generator = null
+	# Now, while the cell store still lists what the older generator saved (a
+	# world whose grid grew is sorted into the new grid right after this).
+	if not _legacy_known and _world() != null:
+		var cell_service: WorldCellService = _world().get_system(WorldCellService.SYSTEM_ID) as WorldCellService
+		if cell_service != null and cell_service.get_store() != null:
+			_find_legacy_cells(_world())
 	return errors
 
 
@@ -384,7 +422,7 @@ func _on_cell_state_changed(cell_id: String, from: int, to: int) -> void:
 		return
 	if not record.is_empty() and int(record[KEY_GENERATOR_VERSION]) < ProceduralMapGenerator.GENERATOR_VERSION and not maker.is_legacy_cell(cell as Vector2i):
 		# A cell of an older generator the list did not name: it joins it.
-		_legacy_cells[cell as Vector2i] = true
+		_legacy_cells[cell as Vector2i] = maxi(int(record[KEY_GENERATOR_VERSION]), ProceduralMapGenerator.FIRST_VERSION)
 		_generator = null
 		maker = generator()
 		GameLogger.info("map", "a cell of an older generator version joined the legacy cells", {"world_id": world.world_id, "cell_id": cell_id, "generator_version": int(record[KEY_GENERATOR_VERSION]), "operation": "generate_cell"})
@@ -447,8 +485,8 @@ func _find_legacy_cells(world: ServerWorld) -> void:
 		return
 	for cell_id: String in store.saved_cell_ids():
 		var cell: Variant = WorldCellGrid.parse_id(cell_id)
-		if cell != null:
-			_legacy_cells[cell as Vector2i] = true
+		if cell != null and not _legacy_cells.has(cell as Vector2i):
+			_legacy_cells[cell as Vector2i] = _unlisted_cells_version
 	if not _legacy_cells.is_empty():
 		GameLogger.info("map", "a world of an older generator version keeps its saved cells as they are", {"world_id": world.world_id, "legacy_cells": _legacy_cells.size(), "generator_version": ProceduralMapGenerator.GENERATOR_VERSION, "operation": "find_legacy_cells"})
 

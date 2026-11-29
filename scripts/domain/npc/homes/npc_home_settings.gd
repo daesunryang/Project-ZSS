@@ -15,7 +15,7 @@ const PER_MILLE_MAX: int = 1000
 @export var lone_homes: bool = true
 ## MapBuildingDefinition.building_type of the buildings an NPC lives in.
 ## Other buildings are only taken when no such building is found.
-@export var home_building_types: PackedStringArray = ["house"]
+@export var home_building_types: PackedStringArray = ["house", "villa", "trailer", "apartment", "cabin"]
 ## How many of a thousand NPCs live outside every town (a farm beside a
 ## road). The others are spread over the towns, the town with the fewest
 ## NPCs first.

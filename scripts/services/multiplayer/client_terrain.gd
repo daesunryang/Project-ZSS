@@ -43,7 +43,10 @@ const KEY_LEGACY_CELLS: String = ProceduralMapService.KEY_LEGACY_CELLS
 const KEY_HALF_EXTENT: String = "world_half_extent_m"
 const KEY_MODULE: String = "grid_module_m"
 const KEY_FINGERPRINT: String = "fingerprint"
-const FRAGMENT_KEY_COUNT: int = 6
+## The cells that keep the plan of generator version 2 (F-35).
+const KEY_LEGACY_CELLS_2: String = ProceduralMapService.KEY_LEGACY_CELLS_2
+const FRAGMENT_KEY_COUNT: int = 7
+const LEGACY_LISTS: Dictionary[String, int] = {KEY_LEGACY_CELLS: ProceduralMapGenerator.FIRST_VERSION, KEY_LEGACY_CELLS_2: ProceduralMapGenerator.FIRST_TERRAIN_VERSION}
 ## MAX_WORLD_SEED has 16 digits.
 const MAX_SEED_TEXT_LENGTH: int = 16
 ## A SHA-256 as hex text.
@@ -138,9 +141,10 @@ static func describe(description: Dictionary) -> Dictionary:
 	if description.is_empty():
 		return {}
 	var fragment: Dictionary = description.duplicate()
-	var legacy: Variant = description.get(KEY_LEGACY_CELLS, null)
-	if typeof(legacy) == TYPE_PACKED_STRING_ARRAY:
-		fragment[KEY_LEGACY_CELLS] = Array(legacy as PackedStringArray)
+	for key: String in LEGACY_LISTS:
+		var legacy: Variant = description.get(key, null)
+		if typeof(legacy) == TYPE_PACKED_STRING_ARRAY:
+			fragment[key] = Array(legacy as PackedStringArray)
 	return fragment
 
 
@@ -164,15 +168,16 @@ static func fragment_error(fragment: Variant) -> String:
 	var text: Variant = data.get(KEY_FINGERPRINT, null)
 	if typeof(text) != TYPE_STRING or (text as String).length() != FINGERPRINT_LENGTH or not (text as String).is_valid_hex_number():
 		return REASON_BAD_FINGERPRINT
-	var legacy: Variant = data.get(KEY_LEGACY_CELLS, null)
-	if typeof(legacy) != TYPE_ARRAY or (legacy as Array).size() > MAX_LEGACY_CELLS:
-		return REASON_BAD_LEGACY_CELLS
 	var seen: Dictionary[Vector2i, bool] = {}
-	for cell_id: Variant in (legacy as Array):
-		var cell: Variant = WorldCellGrid.parse_id(cell_id as String) if typeof(cell_id) == TYPE_STRING else null
-		if cell == null or seen.has(cell as Vector2i):
+	for key: String in LEGACY_LISTS:
+		var legacy: Variant = data.get(key, null)
+		if typeof(legacy) != TYPE_ARRAY or (legacy as Array).size() + seen.size() > MAX_LEGACY_CELLS:
 			return REASON_BAD_LEGACY_CELLS
-		seen[cell as Vector2i] = true
+		for cell_id: Variant in (legacy as Array):
+			var cell: Variant = WorldCellGrid.parse_id(cell_id as String) if typeof(cell_id) == TYPE_STRING else null
+			if cell == null or seen.has(cell as Vector2i):
+				return REASON_BAD_LEGACY_CELLS
+			seen[cell as Vector2i] = true
 	return ""
 
 
@@ -269,13 +274,13 @@ func _build() -> void:
 	if cell_count > MAX_MAP_CELLS:
 		_refuse(REASON_MAP_TOO_LARGE)
 		return
-	var ids: Array = _description[KEY_LEGACY_CELLS]
-	if ids.size() > cell_count:
+	if (_description[KEY_LEGACY_CELLS] as Array).size() + (_description[KEY_LEGACY_CELLS_2] as Array).size() > cell_count:
 		_refuse(REASON_TOO_MANY_LEGACY_CELLS)
 		return
 	var legacy: Dictionary = {}
-	for cell_id: String in ids:
-		legacy[WorldCellGrid.parse_id(cell_id) as Vector2i] = true
+	for key: String in LEGACY_LISTS:
+		for cell_id: String in (_description[key] as Array):
+			legacy[WorldCellGrid.parse_id(cell_id) as Vector2i] = LEGACY_LISTS[key]
 	var maker: ProceduralMapGenerator = ProceduralMapGenerator.new(_settings, seed_of(_description[KEY_WORLD_SEED]), _map.cell_size_m, _map.bounds_min, _map.bounds_max, float(_description[KEY_HALF_EXTENT]), module_m, legacy)
 	generator_build_count += 1
 	if not maker.is_usable():

@@ -8,7 +8,8 @@ extends TestCase
 
 const SEED: int = 20261123
 const CELL_M: float = 50.0
-const HALF_M: float = 2000.0
+## The shipped world: 8 km x 8 km (F-35).
+const HALF_M: float = 4000.0
 const MODULE_M: float = 1.0
 const USEC_PER_MSEC: float = 1000.0
 const MAX_UPDATES: int = 1000
@@ -47,6 +48,7 @@ func _fragment(generator: ProceduralMapGenerator) -> Dictionary:
 		ProceduralMapService.KEY_WORLD_SEED: str(generator.world_seed),
 		ProceduralMapService.KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION,
 		ProceduralMapService.KEY_LEGACY_CELLS: PackedStringArray(),
+		ProceduralMapService.KEY_LEGACY_CELLS_2: PackedStringArray(),
 		"world_half_extent_m": HALF_M,
 		"grid_module_m": MODULE_M,
 		"fingerprint": generator.layout_fingerprint(),
@@ -160,7 +162,7 @@ func test_measure_the_clients_terrain() -> void:
 	terrain.apply(fragment)
 	var join_ms: float = _ms_since(started)
 	assert_true(terrain.is_known())
-	print("[measure] f34 client works the terrain out at the join (settings, generator of the 4 km map, fingerprint), once: %.3f ms" % join_ms)
+	print("[measure] f34 client works the terrain out at the join (settings, generator of the 8 km map, fingerprint), once: %.3f ms" % join_ms)
 	assert_time_bound(join_ms, JOIN_BOUND_MS, "f34 terrain at the join")
 	var generator: ProceduralMapGenerator = terrain.generator()
 

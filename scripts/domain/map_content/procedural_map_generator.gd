@@ -53,14 +53,39 @@ extends RefCounted
 ## stands there stay the same thing. Towns and roads are the same in both
 ## versions, so old and new cells fit together; a river simply stops at a
 ## legacy cell and goes on behind it.
+##
+## F-35 (docs/09 §15.3.3), generator version 3: a much wider world and
+## homes of many kinds, again without moving anything that was there.
+##   - The square of ProceduralMapSettings.core_half_extent_m around the
+##     origin (the 4 km world of versions 1 and 2) is laid out exactly as
+##     version 2 laid it out: the same towns, roads, rivers, forests and
+##     places of landmarks. The land outside it gets towns, roads, rivers
+##     and forests of its own from other random streams; a river of the
+##     square runs on to the new map edge.
+##   - A town has districts (district_of): shops, villas and apartment
+##     blocks in the centre, villa blocks and blocks of single houses
+##     around it, a trailer park and an industrial edge on the outskirts.
+##     A village is single houses around a few shops, maybe with a
+##     trailer park.
+##   - Homes have footprints that are no plain rectangle (L, T, U, Z),
+##     rooms cut again and again, garages and sheds of their own,
+##     households side by side (ProceduralHouseLayout).
+## Worlds made by version 1 or 2: a legacy cell keeps the version it was
+## made by (the list now names it). A generator of version 3 holds a
+## generator that works as version 2 did, for the square alone, and asks
+## it for everything about a legacy cell: its plan, its river, its trees.
+## That generator in turn plans its own legacy cells as version 1 did.
 
 ## Raised when the same seed would give another map. A cell that was
 ## generated keeps what it got (ProceduralMapService records it).
-const GENERATOR_VERSION: int = 2
+const GENERATOR_VERSION: int = 3
 const FIRST_VERSION: int = 1
 ## The first version with rivers, trees and buildings with a place of
 ## their own.
 const FIRST_TERRAIN_VERSION: int = 2
+## The first version with districts, the homes of ProceduralHouseLayout and
+## land outside the square of versions 1 and 2.
+const FIRST_DISTRICT_VERSION: int = 3
 ## The version in the seeds of towns, roads and cells. It stays what it
 ## was, so every version puts the towns and the roads in the same places.
 const LAYOUT_SEED_VERSION: int = 1
@@ -69,6 +94,11 @@ const MAP_ID: String = "procedural"
 const BUILDING_ID_PREFIX: String = "gen"
 
 enum CellKind { OUTSIDE = 0, RESERVED = 1, TOWN = 2, ROADSIDE = 3, WILD = 4 }
+## What part of its town a town cell is (F-35, district_of). CENTER: shops,
+## villas, apartment blocks. VILLA: dense blocks of small buildings of
+## several households. DETACHED: single houses on lots of their own.
+## TRAILER: a trailer park. INDUSTRIAL: workshops and depots.
+enum District { NONE = 0, CENTER = 1, VILLA = 2, DETACHED = 3, TRAILER = 4, INDUSTRIAL = 5 }
 
 ## Keys of a town row (towns()).
 const KEY_TOWN_INDEX: String = "index"
@@ -117,6 +147,39 @@ const TILE_EPSILON: float = 0.0001
 ## Lot grids (columns, rows) a block is cut into, by zone.
 const RESIDENTIAL_LOT_GRIDS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(2, 3), Vector2i(3, 3)]
 const COMMERCIAL_LOT_GRIDS: Array[Vector2i] = [Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]
+## F-35: the lot grids of the district blocks.
+const VILLA_LOT_GRIDS: Array[Vector2i] = [Vector2i(3, 3), Vector2i(4, 3), Vector2i(3, 4), Vector2i(3, 2), Vector2i(2, 3)]
+const APARTMENT_LOT_GRIDS: Array[Vector2i] = [Vector2i(1, 2), Vector2i(2, 1), Vector2i(2, 2)]
+const DETACHED_LOT_GRIDS: Array[Vector2i] = [Vector2i(2, 2), Vector2i(3, 2), Vector2i(2, 3), Vector2i(3, 3), Vector2i(4, 2), Vector2i(2, 4), Vector2i(4, 3), Vector2i(3, 4)]
+## A lot of single houses at least this long can give a strip of this many
+## tiles to a garage or a shed.
+const OUTBUILDING_LOT_FROM: int = 16
+const OUTBUILDING_STRIP_TILES: int = 6
+const OUTBUILDING_MARGIN_TILES: int = 1
+## A trailer park: two rows of places on both sides of a lane through the
+## middle of the block. A place is this wide (a single-wide and a
+## double-wide trailer); the trailer lies across the row.
+const TRAILER_LANE_TILES: int = 4
+const TRAILER_SINGLE_PLACE_TILES: int = 6
+const TRAILER_DOUBLE_PLACE_TILES: int = 9
+## The short side of a single-wide trailer is at most this; a double-wide
+## one is wider.
+const TRAILER_SINGLE_MAX_SHORT: int = 4
+## Keys a lot can have besides "rect" and "sides": free tiles around its
+## building, and the smallest and largest short side of the archetypes
+## that may stand on it.
+const LOT_MARGIN: String = "margin"
+const LOT_SHORT_MIN: String = "short_min"
+const LOT_SHORT_MAX: String = "short_max"
+## A town is cut into this many sectors around its middle; each town turns
+## them by a number of its own (district_of).
+const SECTORS: int = 16
+## tan(22.5 degrees) as a fraction of whole numbers.
+const SECTOR_TAN_NUMERATOR: int = 29
+const SECTOR_TAN_DENOMINATOR: int = 70
+const TRAILER_SECTORS: PackedInt32Array = [0]
+const INDUSTRIAL_SECTORS: PackedInt32Array = [8, 9]
+const VILLA_SECTORS: PackedInt32Array = [3, 4, 5, 6, 11, 12, 13]
 const FARM_LOT_GRID: Vector2i = Vector2i(2, 2)
 const LONE_LOT_GRID: Vector2i = Vector2i(1, 1)
 ## River masks kept (a cell and its four neighbours ask for the same one).
@@ -150,8 +213,32 @@ var _roadside: Dictionary[Vector2i, bool] = {}
 ## Cell borders a road between towns runs along: (x, z, 0) = the low-z
 ## border of cell (x, z), (x, z, 1) = its low-x border.
 var _road_borders: Dictionary[Vector3i, bool] = {}
-## Cells planned as generator version 1 planned them (see the header).
-var _legacy: Dictionary[Vector2i, bool] = {}
+## The legacy cells and the generator version each is planned as (see the
+## header).
+var _legacy: Dictionary[Vector2i, int] = {}
+## The version this generator works as (GENERATOR_VERSION, or 2 for the
+## generator a version 3 generator keeps for its legacy cells).
+var _version: int = GENERATOR_VERSION
+## The cells of the square versions 1 and 2 laid out (all cells for a
+## generator that works as one of them, or in a world no larger).
+var _core_min: Vector2i = Vector2i.ZERO
+var _core_max: Vector2i = Vector2i(-1, -1)
+var _core_low_m: Vector2 = Vector2.ZERO
+var _core_high_m: Vector2 = Vector2.ZERO
+var _core_half_m: float = 0.0
+## Towns of that square (the first rows of _towns).
+var _core_town_count: int = 0
+## The generator that works as version 2 (made when a legacy cell is asked
+## for).
+var _older: ProceduralMapGenerator = null
+## cell -> index of its town.
+var _town_cells: Dictionary[Vector2i, int] = {}
+## Per town: how far its sectors are turned, and whether it (a village) has
+## a trailer park.
+var _town_sector_turn: PackedInt32Array = []
+var _town_trailer_park: PackedByteArray = []
+## (zone, generator version) -> the archetypes drawn for its lots.
+var _pools: Dictionary[Vector2i, Array] = {}
 var _rivers: ProceduralRivers = null
 var _forests: Array[Dictionary] = []
 ## Cells that hold a building with a place of its own.
@@ -159,10 +246,14 @@ var _landmarks: Dictionary[Vector2i, ProceduralBuildingArchetype] = {}
 var _river_cache: Dictionary[Vector2i, PackedByteArray] = {}
 
 
-## `legacy_cells`: {Vector2i: anything}, the cells of a world made by
-## generator version 1 that keep its plan (see the header).
-func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float, bounds_min_m: Vector2, bounds_max_m: Vector2, world_half_extent_m: float, grid_module_m: float, legacy_cells: Dictionary = {}) -> void:
+## `legacy_cells`: {Vector2i: generator version}, the cells of a world made
+## by an older generator that keep its plan (see the header); a value that
+## is no older version counts as version 1. `as_version`: the version this
+## generator works as (2 = as version 2 did; the bounds are then the square
+## that version laid out).
+func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float, bounds_min_m: Vector2, bounds_max_m: Vector2, world_half_extent_m: float, grid_module_m: float, legacy_cells: Dictionary = {}, as_version: int = GENERATOR_VERSION) -> void:
 	_settings = settings
+	_version = clampi(as_version, FIRST_TERRAIN_VERSION, GENERATOR_VERSION)
 	world_seed = seed_value
 	_cell_size_m = cell_size_m
 	_module_m = grid_module_m
@@ -176,16 +267,27 @@ func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float,
 	var high: Vector2 = Vector2(minf(bounds_max_m.x, world_half_extent_m), minf(bounds_max_m.y, world_half_extent_m))
 	_min_cell = Vector2i(ceili(low.x / cell_size_m - TILE_EPSILON), ceili(low.y / cell_size_m - TILE_EPSILON))
 	_max_cell = Vector2i(floori(high.x / cell_size_m + TILE_EPSILON) - 1, floori(high.y / cell_size_m + TILE_EPSILON) - 1)
+	_core_half_m = world_half_extent_m if _version < FIRST_DISTRICT_VERSION else minf(world_half_extent_m, settings.core_half_extent_m)
+	_core_low_m = Vector2(maxf(low.x, -_core_half_m), maxf(low.y, -_core_half_m))
+	_core_high_m = Vector2(minf(high.x, _core_half_m), minf(high.y, _core_half_m))
+	_core_min = Vector2i(ceili(_core_low_m.x / cell_size_m - TILE_EPSILON), ceili(_core_low_m.y / cell_size_m - TILE_EPSILON))
+	_core_max = Vector2i(floori(_core_high_m.x / cell_size_m + TILE_EPSILON) - 1, floori(_core_high_m.y / cell_size_m + TILE_EPSILON) - 1)
 	for cell: Variant in legacy_cells:
 		if typeof(cell) == TYPE_VECTOR2I:
-			_legacy[cell as Vector2i] = true
+			var made_by: Variant = legacy_cells[cell]
+			_legacy[cell as Vector2i] = int(made_by) if typeof(made_by) == TYPE_INT and int(made_by) > FIRST_VERSION and int(made_by) < _version else FIRST_VERSION
 	_build_towns()
 	_build_roads()
 	if not is_usable():
 		return
 	var river_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	river_rng.seed = _seed_of("rivers")
-	_rivers = ProceduralRivers.new(settings, river_rng, grid_module_m, _tiles_per_cell, minf(minf(-low.x, -low.y), minf(high.x, high.y)))
+	var core_usable_m: float = minf(minf(-_core_low_m.x, -_core_low_m.y), minf(_core_high_m.x, _core_high_m.y))
+	_rivers = ProceduralRivers.new(settings, river_rng, grid_module_m, _tiles_per_cell, core_usable_m)
+	if _has_outer_land() and settings.outer_river_count > 0:
+		var outer_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		outer_rng.seed = _seed_of("rivers_outer")
+		_rivers.add_outer(settings, outer_rng, grid_module_m, settings.outer_river_count, core_usable_m, minf(minf(-low.x, -low.y), minf(high.x, high.y)))
 	_build_forests()
 	_build_landmarks()
 
@@ -234,17 +336,66 @@ func cell_kind(cell: Vector2i) -> int:
 ## Index of the town a cell belongs to (its centre lies in the town's disc),
 ## -1 for none.
 func town_of(cell: Vector2i) -> int:
-	var center: Vector2 = Vector2(float(cell.x) + 0.5, float(cell.y) + 0.5)
-	for town: Dictionary in _towns:
-		if (center - Vector2(town[KEY_TOWN_CORNER] as Vector2i)).length() * _cell_size_m <= float(town[KEY_TOWN_RADIUS_M]):
-			return int(town[KEY_TOWN_INDEX])
-	return -1
+	return _town_cells.get(cell, -1)
 
 
-## The generator version a cell is planned with: FIRST_VERSION for a legacy
-## cell (see the header), otherwise GENERATOR_VERSION.
+## The district of a cell (District): NONE outside the towns, in a legacy
+## cell and for a generator that works as an older version.
+##
+## A town with districts (its radius is at least district_min_town_radius_m):
+## the middle is CENTER; around it the town is cut into SECTORS sectors,
+## turned by a number of the town's own: one sector of the
+## outskirts is the TRAILER park, two on the other side the INDUSTRIAL
+## edge, seven sectors of the ring around the centre are VILLA blocks;
+## everything else is DETACHED. A village: CENTER in the middle, DETACHED
+## around it, and (some villages) a trailer park in one sector.
+func district_of(cell: Vector2i) -> int:
+	if _version < FIRST_DISTRICT_VERSION or _legacy.has(cell) or cell_kind(cell) != CellKind.TOWN:
+		return District.NONE
+	var index: int = town_of(cell)
+	var town: Dictionary = _towns[index]
+	var depth: int = _depth_in_town(cell, town)
+	var corner: Vector2i = town[KEY_TOWN_CORNER]
+	var sector: int = posmod(_sector_of(2 * (cell.x - corner.x) + 1, 2 * (cell.y - corner.y) + 1) + _town_sector_turn[index], SECTORS)
+	if float(town[KEY_TOWN_RADIUS_M]) < _settings.district_min_town_radius_m:
+		if _town_trailer_park[index] != 0 and depth >= _settings.trailer_depth_min_permille and TRAILER_SECTORS.has(sector):
+			return District.TRAILER
+		return District.CENTER if depth * PERCENT_MAX <= _settings.commercial_core_percent * PERMILLE else District.DETACHED
+	if depth * PERCENT_MAX <= _settings.commercial_core_percent * PERMILLE:
+		return District.CENTER
+	if depth >= _settings.trailer_depth_min_permille and TRAILER_SECTORS.has(sector):
+		return District.TRAILER
+	if depth >= _settings.industrial_depth_min_permille and INDUSTRIAL_SECTORS.has(sector):
+		return District.INDUSTRIAL
+	if depth <= _settings.villa_depth_max_permille and VILLA_SECTORS.has(sector):
+		return District.VILLA
+	return District.DETACHED
+
+
+## The generator version a cell is planned with: the version of a legacy
+## cell (see the header), otherwise the version this generator works as.
 func generator_version_of(cell: Vector2i) -> int:
-	return FIRST_VERSION if _legacy.has(cell) else GENERATOR_VERSION
+	return _legacy.get(cell, _version)
+
+
+## The version this generator works as.
+func version() -> int:
+	return _version
+
+
+## {Vector2i: generator version} of the legacy cells.
+func legacy_versions() -> Dictionary:
+	return _legacy.duplicate()
+
+
+## The cells of the square generator versions 1 and 2 laid out (smallest
+## and largest cell); every cell when the world is no larger.
+func core_min_cell() -> Vector2i:
+	return _core_min
+
+
+func core_max_cell() -> Vector2i:
+	return _core_max
 
 
 func is_legacy_cell(cell: Vector2i) -> bool:
@@ -263,6 +414,8 @@ func legacy_cells() -> Array[Vector2i]:
 ## What the generated map puts in one cell. Never null; empty for a cell
 ## that gets nothing. (Its trees are not in it: terrain_of().)
 func plan_cell(cell: Vector2i) -> ProceduralCellPlan:
+	if _is_planned_by_older(cell):
+		return _older_generator().plan_cell(cell)
 	var plan: ProceduralCellPlan = ProceduralCellPlan.new()
 	plan.cell = cell
 	plan.kind = cell_kind(cell)
@@ -278,8 +431,12 @@ func plan_cell(cell: Vector2i) -> ProceduralCellPlan:
 	match plan.kind:
 		CellKind.TOWN:
 			plan.town_index = town_of(cell)
+			if plan.generator_version >= FIRST_DISTRICT_VERSION:
+				plan.district = district_of(cell)
 			if landmark != null:
 				_plan_landmark(plan, rng, landmark)
+			elif plan.generator_version >= FIRST_DISTRICT_VERSION:
+				_plan_district_block(plan, rng)
 			else:
 				_plan_town_block(plan, rng)
 		CellKind.ROADSIDE:
@@ -319,6 +476,8 @@ func landmark_cells() -> Dictionary:
 ## byte per tile (x + z * tiles per cell): ProceduralRivers.LAND, WATER or
 ## BRIDGE (a footbridge, or a street or a road that crosses the river).
 func river_mask(cell: Vector2i) -> PackedByteArray:
+	if _is_planned_by_older(cell):
+		return _older_generator().river_mask(cell)
 	if _rivers == null or _rivers.count() == 0 or not _rivers.may_touch_cell(cell) or not _has_terrain(cell):
 		return PackedByteArray()
 	if _river_cache.has(cell):
@@ -381,6 +540,15 @@ func has_road(cell: Vector2i, side: int) -> bool:
 ## when the caller has it (it is made otherwise).
 @warning_ignore("integer_division")
 func terrain_of(cell: Vector2i, plan: ProceduralCellPlan = null) -> ProceduralCellTerrain:
+	if _is_planned_by_older(cell):
+		# Its land as it was; its streets and its neighbours as they are now.
+		var old: ProceduralCellTerrain = _older_generator().terrain_of(cell)
+		old.road_sides = 0
+		for side: int in range(StructureGrid.ROTATION_COUNT):
+			if _has_road(cell, side):
+				old.road_sides |= 1 << side
+			old.neighbour_rivers[side] = river_mask(cell + StructureGrid.SIDE_DIRECTIONS[side])
+		return old
 	var terrain: ProceduralCellTerrain = ProceduralCellTerrain.new()
 	terrain.cell = cell
 	terrain.tiles_per_cell = _tiles_per_cell
@@ -497,8 +665,8 @@ func layout_fingerprint() -> String:
 		landmark_rows.append([cell.x, cell.y, _landmarks[cell].archetype_id])
 	var legacy_rows: Array = []
 	for cell: Vector2i in legacy_cells():
-		legacy_rows.append([cell.x, cell.y])
-	var parts: Array = [GENERATOR_VERSION, world_seed, _tiles_per_cell, _road_tiles, [_min_cell.x, _min_cell.y, _max_cell.x, _max_cell.y], _reserved_m, town_rows, _roads.size(), _rivers.summary() if _rivers != null else [], forest_rows, landmark_rows, legacy_rows, _settings.terrain_numbers(), _settings.archetype_numbers()]
+		legacy_rows.append([cell.x, cell.y, _legacy[cell]])
+	var parts: Array = [[_core_min.x, _core_min.y, _core_max.x, _core_max.y, _core_town_count], Array(_town_sector_turn), Array(_town_trailer_park), _version, world_seed, _tiles_per_cell, _road_tiles, [_min_cell.x, _min_cell.y, _max_cell.x, _max_cell.y], _reserved_m, town_rows, _roads.size(), _rivers.summary() if _rivers != null else [], forest_rows, landmark_rows, legacy_rows, _settings.terrain_numbers(), _settings.archetype_numbers()]
 	return JSON.stringify(parts).sha256_text()
 
 
@@ -580,8 +748,8 @@ func _build_towns() -> void:
 		var roll: float = float(rng.randi_range(0, PERMILLE)) / float(PERMILLE)
 		var radius_m: float = lerpf(_settings.town_min_radius_m, _settings.town_max_radius_m, roll * roll)
 		var radius_cells: int = ceili(radius_m / _cell_size_m)
-		var low: Vector2i = _min_cell + Vector2i(radius_cells, radius_cells)
-		var high: Vector2i = _max_cell + Vector2i.ONE - Vector2i(radius_cells, radius_cells)
+		var low: Vector2i = _core_min + Vector2i(radius_cells, radius_cells)
+		var high: Vector2i = _core_max + Vector2i.ONE - Vector2i(radius_cells, radius_cells)
 		if high.x < low.x or high.y < low.y:
 			continue
 		for _attempt: int in range(_settings.town_placement_attempts):
@@ -589,6 +757,89 @@ func _build_towns() -> void:
 			if _is_town_place_free(corner, radius_m):
 				_towns.append({KEY_TOWN_INDEX: _towns.size(), KEY_TOWN_CORNER: corner, KEY_TOWN_RADIUS_M: radius_m, KEY_TOWN_HOME: false})
 				break
+	_core_town_count = _towns.size()
+	if _has_outer_land():
+		_build_outer_towns()
+	for town: Dictionary in _towns:
+		var index: int = int(town[KEY_TOWN_INDEX])
+		var corner: Vector2i = town[KEY_TOWN_CORNER]
+		var radius_m: float = town[KEY_TOWN_RADIUS_M]
+		var reach: int = ceili(radius_m / _cell_size_m) + 1
+		for x: int in range(corner.x - reach, corner.x + reach):
+			for z: int in range(corner.y - reach, corner.y + reach):
+				if not _town_cells.has(Vector2i(x, z)) and (Vector2(float(x) + 0.5, float(z) + 0.5) - Vector2(corner)).length() * _cell_size_m <= radius_m:
+					_town_cells[Vector2i(x, z)] = index
+		var district_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		district_rng.seed = _seed_of("districts|%d" % index)
+		_town_sector_turn.append(district_rng.randi_range(0, SECTORS - 1))
+		_town_trailer_park.append(1 if _roll_percent(district_rng) <= _settings.village_trailer_percent else 0)
+
+
+## True when this generator has land outside the square versions 1 and 2
+## laid out.
+func _has_outer_land() -> bool:
+	return _version >= FIRST_DISTRICT_VERSION and (_core_min != _min_cell or _core_max != _max_cell)
+
+
+## The towns of the land outside that square (F-35): each lies wholly
+## outside it, so no cell of the square changes its town.
+func _build_outer_towns() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = _seed_of("towns_outer")
+	for _town: int in range(_settings.outer_town_count):
+		var roll: float = float(rng.randi_range(0, PERMILLE)) / float(PERMILLE)
+		var radius_m: float = lerpf(_settings.outer_town_min_radius_m, _settings.outer_town_max_radius_m, roll * roll)
+		var radius_cells: int = ceili(radius_m / _cell_size_m)
+		var low: Vector2i = _min_cell + Vector2i(radius_cells, radius_cells)
+		var high: Vector2i = _max_cell + Vector2i.ONE - Vector2i(radius_cells, radius_cells)
+		if high.x < low.x or high.y < low.y:
+			continue
+		for _attempt: int in range(_settings.town_placement_attempts):
+			var corner: Vector2i = Vector2i(rng.randi_range(low.x, high.x), rng.randi_range(low.y, high.y))
+			# How far the crossing is from the square, in cells.
+			var away: Vector2i = Vector2i(maxi(maxi(_core_min.x - corner.x, corner.x - _core_max.x - 1), 0), maxi(maxi(_core_min.y - corner.y, corner.y - _core_max.y - 1), 0))
+			if Vector2(away).length() * _cell_size_m >= radius_m and _is_town_place_free(corner, radius_m):
+				_towns.append({KEY_TOWN_INDEX: _towns.size(), KEY_TOWN_CORNER: corner, KEY_TOWN_RADIUS_M: radius_m, KEY_TOWN_HOME: false})
+				break
+
+
+## The sector (0 .. SECTORS - 1) a direction lies in, from whole numbers
+## alone (the same on every machine).
+func _sector_of(dx: int, dz: int) -> int:
+	var ax: int = absi(dx)
+	var az: int = absi(dz)
+	var step: int = 3
+	if az * SECTOR_TAN_DENOMINATOR < ax * SECTOR_TAN_NUMERATOR:
+		step = 0
+	elif az < ax:
+		step = 1
+	elif az * SECTOR_TAN_NUMERATOR < ax * SECTOR_TAN_DENOMINATOR:
+		step = 2
+	if dx > 0 and dz >= 0:
+		return step
+	if dx <= 0 and dz > 0:
+		return 7 - step
+	if dx < 0 and dz <= 0:
+		return 8 + step
+	return 15 - step
+
+
+## True when a cell is planned by the generator this one keeps for its
+## legacy cells.
+func _is_planned_by_older(cell: Vector2i) -> bool:
+	return _version > FIRST_TERRAIN_VERSION and _legacy.has(cell)
+
+
+## The generator that works as version 2 did, for the square that version
+## laid out; the legacy cells of version 1 are its legacy cells.
+func _older_generator() -> ProceduralMapGenerator:
+	if _older == null:
+		var first: Dictionary = {}
+		for cell: Vector2i in _legacy:
+			if _legacy[cell] == FIRST_VERSION:
+				first[cell] = FIRST_VERSION
+		_older = ProceduralMapGenerator.new(_settings, world_seed, _cell_size_m, _core_low_m, _core_high_m, _core_half_m, _module_m, first, FIRST_TERRAIN_VERSION)
+	return _older
 
 
 func _is_town_place_free(corner: Vector2i, radius_m: float) -> bool:
@@ -605,6 +856,9 @@ func _build_roads() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = _seed_of("roads")
 	for index: int in range(1, _towns.size()):
+		if index == _core_town_count:
+			# The towns outside the square draw from a stream of their own.
+			rng.seed = _seed_of("roads_outer")
 		var from: Vector2i = _towns[index][KEY_TOWN_CORNER]
 		var nearest: Vector2i = _towns[0][KEY_TOWN_CORNER]
 		var best: int = -1
@@ -653,8 +907,19 @@ func _build_forests() -> void:
 	rng.seed = _seed_of("forests")
 	for _forest: int in range(_settings.forest_count):
 		var radius_m: float = lerpf(_settings.forest_min_radius_m, _settings.forest_max_radius_m, float(rng.randi_range(0, PERMILLE)) / float(PERMILLE))
-		var corner: Vector2i = Vector2i(rng.randi_range(_min_cell.x, _max_cell.x + 1), rng.randi_range(_min_cell.y, _max_cell.y + 1))
+		var corner: Vector2i = Vector2i(rng.randi_range(_core_min.x, _core_max.x + 1), rng.randi_range(_core_min.y, _core_max.y + 1))
 		if absf(float(corner.x) * _cell_size_m) < _reserved_m and absf(float(corner.y) * _cell_size_m) < _reserved_m:
+			continue
+		_forests.append({KEY_FOREST_CORNER: corner, KEY_FOREST_RADIUS_M: radius_m})
+	if not _has_outer_land():
+		return
+	# F-35: the forests of the land outside the square.
+	var outer_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	outer_rng.seed = _seed_of("forests_outer")
+	for _forest: int in range(_settings.outer_forest_count):
+		var radius_m: float = lerpf(_settings.forest_min_radius_m, _settings.forest_max_radius_m, float(outer_rng.randi_range(0, PERMILLE)) / float(PERMILLE))
+		var corner: Vector2i = Vector2i(outer_rng.randi_range(_min_cell.x, _max_cell.x + 1), outer_rng.randi_range(_min_cell.y, _max_cell.y + 1))
+		if corner.x >= _core_min.x and corner.x <= _core_max.x + 1 and corner.y >= _core_min.y and corner.y <= _core_max.y + 1:
 			continue
 		_forests.append({KEY_FOREST_CORNER: corner, KEY_FOREST_RADIUS_M: radius_m})
 
@@ -694,7 +959,7 @@ func _cell_hash(cell: Vector2i) -> int:
 ## at the right depth of the town; for the cells beside the roads between
 ## towns one roll each. A cell a river runs through gets none.
 func _build_landmarks() -> void:
-	var kinds: Array[ProceduralBuildingArchetype] = _settings.landmark_archetypes()
+	var kinds: Array[ProceduralBuildingArchetype] = _settings.landmark_archetypes(_version)
 	if kinds.is_empty():
 		return
 	for town: Dictionary in _towns:
@@ -863,6 +1128,105 @@ func _plan_town_block(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> v
 			plan.zombie_positions.append(_street_position(plan.cell, rng))
 
 
+## A town block of generator version 3 (F-35): what its district gives.
+func _plan_district_block(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
+	var town: Dictionary = _towns[plan.town_index]
+	var depth: int = _depth_in_town(plan.cell, town)
+	var zone: int = ProceduralBuildingArchetype.Zone.DETACHED
+	var grids: Array[Vector2i] = DETACHED_LOT_GRIDS
+	var dense: bool = false
+	match plan.district:
+		District.CENTER:
+			if _roll_percent(rng) <= _settings.commercial_block_percent:
+				zone = ProceduralBuildingArchetype.Zone.COMMERCIAL
+				grids = COMMERCIAL_LOT_GRIDS
+			elif float(town[KEY_TOWN_RADIUS_M]) >= _settings.district_min_town_radius_m:
+				dense = true
+				zone = ProceduralBuildingArchetype.Zone.VILLA
+				grids = VILLA_LOT_GRIDS
+				if _roll_percent(rng) <= _settings.apartment_block_percent:
+					zone = ProceduralBuildingArchetype.Zone.APARTMENT
+					grids = APARTMENT_LOT_GRIDS
+		District.VILLA:
+			dense = true
+			zone = ProceduralBuildingArchetype.Zone.VILLA
+			grids = VILLA_LOT_GRIDS
+		District.INDUSTRIAL:
+			zone = ProceduralBuildingArchetype.Zone.INDUSTRIAL
+			grids = COMMERCIAL_LOT_GRIDS
+		District.TRAILER:
+			if _roll_percent(rng) <= _settings.dense_block_percent:
+				_plan_trailer_park(plan, rng)
+			_add_town_zombies(plan, rng)
+			return
+	var block_percent: int = _settings.dense_block_percent if dense else _between(_settings.town_center_block_percent, _settings.town_edge_block_percent, depth)
+	var lot_percent: int = _settings.dense_lot_percent if dense else _between(_settings.town_center_lot_percent, _settings.town_edge_lot_percent, depth)
+	var lot_grid: Vector2i = grids[rng.randi_range(0, grids.size() - 1)]
+	if _roll_percent(rng) <= block_percent:
+		for lot: Dictionary in _lots(lot_grid):
+			if plan.edge_pieces >= _settings.max_edge_pieces_per_cell:
+				break
+			if _roll_percent(rng) > lot_percent:
+				continue
+			if dense:
+				lot[LOT_MARGIN] = _settings.dense_yard_margin_tiles
+			if zone == ProceduralBuildingArchetype.Zone.DETACHED:
+				_plan_house_lot(plan, rng, lot)
+			else:
+				_add_building(plan, rng, zone, lot)
+	_add_town_zombies(plan, rng)
+
+
+func _add_town_zombies(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
+	for _zombie: int in range(_settings.town_zombies_per_cell_max):
+		if _roll_percent(rng) <= _settings.town_zombie_percent:
+			plan.zombie_positions.append(_street_position(plan.cell, rng))
+
+
+## A lot of single houses: a house, and on a lot that is long enough maybe
+## a garage or a shed on a strip at one end of it.
+func _plan_house_lot(plan: ProceduralCellPlan, rng: RandomNumberGenerator, lot: Dictionary) -> void:
+	var rect: Rect2i = lot["rect"]
+	var along_x: bool = rect.size.x >= rect.size.y
+	var long_side: int = maxi(rect.size.x, rect.size.y)
+	if long_side < OUTBUILDING_LOT_FROM or _roll_percent(rng) > _settings.outbuilding_percent:
+		_add_building(plan, rng, ProceduralBuildingArchetype.Zone.DETACHED, lot)
+		return
+	var at_low_end: bool = rng.randi_range(0, 1) == 0
+	var strip: Vector2i = Vector2i(OUTBUILDING_STRIP_TILES, 0) if along_x else Vector2i(0, OUTBUILDING_STRIP_TILES)
+	var strip_rect: Rect2i = Rect2i(rect.position if at_low_end else rect.end - strip - (Vector2i(0, rect.size.y) if along_x else Vector2i(rect.size.x, 0)), Vector2i(OUTBUILDING_STRIP_TILES, rect.size.y) if along_x else Vector2i(rect.size.x, OUTBUILDING_STRIP_TILES))
+	var house_rect: Rect2i = Rect2i(rect.position + (strip if at_low_end else Vector2i.ZERO), rect.size - strip)
+	_add_building(plan, rng, ProceduralBuildingArchetype.Zone.DETACHED, {"rect": house_rect, "sides": lot["sides"]})
+	_add_building(plan, rng, ProceduralBuildingArchetype.Zone.OUTBUILDING, {"rect": strip_rect, "sides": lot["sides"], LOT_MARGIN: OUTBUILDING_MARGIN_TILES})
+
+
+## A trailer park (F-35): a lane through the middle of the block, a row of
+## places on each side of it, a trailer across most places: single-wide
+## ones close together, here and there a double-wide one.
+@warning_ignore("integer_division")
+func _plan_trailer_park(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
+	var inner: int = _tiles_per_cell - 2 * _road_tiles
+	var row_depth: int = (inner - TRAILER_LANE_TILES) / 2
+	var lane_along_x: bool = rng.randi_range(0, 1) == 0
+	var margin: int = _settings.dense_yard_margin_tiles
+	var no_sides: Array[int] = []
+	for row: int in range(2):
+		var across: int = _road_tiles + (0 if row == 0 else inner - row_depth)
+		var at: int = 0
+		while at + TRAILER_SINGLE_PLACE_TILES <= inner and plan.edge_pieces < _settings.max_edge_pieces_per_cell:
+			var double: bool = _roll_percent(rng) <= _settings.trailer_double_percent and at + TRAILER_DOUBLE_PLACE_TILES <= inner
+			var width: int = TRAILER_DOUBLE_PLACE_TILES if double else TRAILER_SINGLE_PLACE_TILES
+			if _roll_percent(rng) <= _settings.trailer_lot_percent:
+				var rect: Rect2i = Rect2i(_road_tiles + at, across, width, row_depth) if lane_along_x else Rect2i(across, _road_tiles + at, row_depth, width)
+				var lot: Dictionary = {"rect": rect, "sides": no_sides, LOT_MARGIN: margin}
+				if double:
+					lot[LOT_SHORT_MIN] = TRAILER_SINGLE_MAX_SHORT + 1
+				else:
+					lot[LOT_SHORT_MAX] = TRAILER_SINGLE_MAX_SHORT
+				_add_building(plan, rng, ProceduralBuildingArchetype.Zone.TRAILER, lot)
+			at += width
+
+
 func _plan_farm(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
 	var built: bool = _roll_percent(rng) <= _settings.roadside_farm_percent
 	var lots: Array[Dictionary] = _lots(FARM_LOT_GRID)
@@ -877,7 +1241,11 @@ func _plan_farm(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
 
 
 func _plan_wild(plan: ProceduralCellPlan, rng: RandomNumberGenerator) -> void:
-	if rng.randi_range(1, PER_10000_MAX) <= _settings.wild_building_per_10000:
+	if plan.generator_version >= FIRST_DISTRICT_VERSION and _forest_percent(plan.cell) > 0:
+		# F-35: a cabin in the forest.
+		if rng.randi_range(1, PER_10000_MAX) <= _settings.forest_cabin_per_10000:
+			_add_building(plan, rng, ProceduralBuildingArchetype.Zone.CABIN, _lots(LONE_LOT_GRID)[0])
+	elif rng.randi_range(1, PER_10000_MAX) <= _settings.wild_building_per_10000:
 		_add_building(plan, rng, ProceduralBuildingArchetype.Zone.RURAL, _lots(LONE_LOT_GRID)[0])
 	if rng.randi_range(1, PER_10000_MAX) <= _settings.wild_zombie_per_10000:
 		plan.zombie_positions.append(_street_position(plan.cell, rng))
@@ -910,10 +1278,15 @@ func _lots(lot_grid: Vector2i) -> Array[Dictionary]:
 ## Puts one building of `zone` into a lot, when an archetype fits it.
 func _add_building(plan: ProceduralCellPlan, rng: RandomNumberGenerator, zone: int, lot: Dictionary) -> void:
 	var rect: Rect2i = lot["rect"]
-	var room: Vector2i = rect.size - Vector2i(2 * _settings.yard_margin_tiles, 2 * _settings.yard_margin_tiles)
+	var margin: int = int(lot.get(LOT_MARGIN, _settings.yard_margin_tiles))
+	var room: Vector2i = rect.size - Vector2i(2 * margin, 2 * margin)
 	var fitting: Array[ProceduralBuildingArchetype] = []
 	var total_weight: int = 0
-	for archetype: ProceduralBuildingArchetype in _settings.archetypes_of(zone, plan.generator_version):
+	for archetype: ProceduralBuildingArchetype in _pool(zone, plan.generator_version):
+		if lot.has(LOT_SHORT_MIN) and archetype.min_size_tiles.y < int(lot[LOT_SHORT_MIN]):
+			continue
+		if lot.has(LOT_SHORT_MAX) and archetype.min_size_tiles.y > int(lot[LOT_SHORT_MAX]):
+			continue
 		if _fits(archetype, room, true) or _fits(archetype, room, false):
 			fitting.append(archetype)
 			total_weight += archetype.weight
@@ -929,11 +1302,21 @@ func _add_building(plan: ProceduralCellPlan, rng: RandomNumberGenerator, zone: i
 	_build(plan, rng, chosen, lot)
 
 
+## The archetypes of a zone a generator version draws from (kept: a block
+## asks for them once per lot).
+func _pool(zone: int, generator_version: int) -> Array[ProceduralBuildingArchetype]:
+	var key: Vector2i = Vector2i(zone, generator_version)
+	if not _pools.has(key):
+		_pools[key] = _settings.archetypes_of(zone, generator_version)
+	return _pools[key]
+
+
 ## Puts one building of the archetype `chosen` into a lot (nothing when it
 ## does not fit, or when it would touch a river).
 func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: ProceduralBuildingArchetype, lot: Dictionary) -> void:
 	var rect: Rect2i = lot["rect"]
-	var room: Vector2i = rect.size - Vector2i(2 * _settings.yard_margin_tiles, 2 * _settings.yard_margin_tiles)
+	var margin: int = int(lot.get(LOT_MARGIN, _settings.yard_margin_tiles))
+	var room: Vector2i = rect.size - Vector2i(2 * margin, 2 * margin)
 	if not _fits(chosen, room, true) and not _fits(chosen, room, false):
 		return
 	var along_x: bool = _fits(chosen, room, true)
@@ -944,11 +1327,11 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 	var long_side: int = rng.randi_range(chosen.min_size_tiles.x, mini(chosen.max_size_tiles.x, long_room))
 	var short_side: int = rng.randi_range(chosen.min_size_tiles.y, mini(chosen.max_size_tiles.y, short_room))
 	var size: Vector2i = Vector2i(long_side, short_side) if along_x else Vector2i(short_side, long_side)
-	var local: Vector2i = rect.position + Vector2i(_settings.yard_margin_tiles + rng.randi_range(0, room.x - size.x), _settings.yard_margin_tiles + rng.randi_range(0, room.y - size.y))
+	var local: Vector2i = rect.position + Vector2i(margin + rng.randi_range(0, room.x - size.x), margin + rng.randi_range(0, room.y - size.y))
 	var sides: Array[int] = lot["sides"]
 	if not plan.river.is_empty() and _touches_river(plan.river, Rect2i(local, size).grow(1)):
 		return
-	if chosen.layout == ProceduralBuildingArchetype.Layout.MARKET or chosen.layout == ProceduralBuildingArchetype.Layout.BAYS:
+	if chosen.layout == ProceduralBuildingArchetype.Layout.MARKET or chosen.layout == ProceduralBuildingArchetype.Layout.BAYS or chosen.door_on_long_side:
 		# Its front is a long side, when the lot has a street on one.
 		var fronts: Array[int] = []
 		for side: int in sides:
@@ -956,6 +1339,10 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 				fronts.append(side)
 		if not fronts.is_empty():
 			sides = fronts
+		elif chosen.door_on_long_side:
+			sides = []
+			sides.append(MapBuildingPlan.SIDE_LOW_Z if along_x else MapBuildingPlan.SIDE_HIGH_X)
+			sides.append(MapBuildingPlan.SIDE_HIGH_Z if along_x else MapBuildingPlan.SIDE_LOW_X)
 	var definition: MapBuildingDefinition = MapBuildingDefinition.new()
 	definition.building_id = building_id_of(plan.cell, plan.buildings.size())
 	definition.building_type = chosen.building_type
@@ -964,10 +1351,17 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 	definition.floor_definition_id = chosen.floor_definition_id
 	definition.wall_definition_id = chosen.wall_definition_id
 	definition.door_definition_id = chosen.door_definition_id
+	if chosen.shape != ProceduralBuildingArchetype.Shape.RECTANGLE:
+		definition.cut_rects = ProceduralHouseLayout.cut_rects(rng, chosen.shape, size, along_x)
 	definition.door_side = sides[rng.randi_range(0, sides.size() - 1)] if not sides.is_empty() else rng.randi_range(0, StructureGrid.ROTATION_COUNT - 1)
 	# Not in a corner: the door of a side of 3 or more tiles keeps a wall on
 	# both sides of it.
 	definition.door_offset = rng.randi_range(1, definition.door_side_length() - 2)
+	if not definition.cut_rects.is_empty():
+		# On a tile of the footprint.
+		var offsets: PackedInt32Array = ProceduralHouseLayout.door_offsets(definition, definition.door_side)
+		if not offsets.is_empty():
+			definition.door_offset = offsets[rng.randi_range(0, offsets.size() - 1)]
 	definition.loot_table_id = chosen.loot_table_id
 	var building: ProceduralBuilding = ProceduralBuilding.new()
 	building.cell = plan.cell
@@ -976,12 +1370,45 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 	if chosen.layout == ProceduralBuildingArchetype.Layout.ROOMS:
 		building.interior_pieces = _interior(rng, chosen, definition, along_x)
 		definition.containers = _containers(rng, chosen, definition)
+	elif chosen.layout == ProceduralBuildingArchetype.Layout.HOUSE or chosen.layout == ProceduralBuildingArchetype.Layout.UNITS:
+		var house: ProceduralHouseLayout = ProceduralHouseLayout.make_house(rng, chosen, definition) if chosen.layout == ProceduralBuildingArchetype.Layout.HOUSE else ProceduralHouseLayout.make_units(rng, chosen, definition, along_x)
+		building.interior_pieces = house.interior
+		building.extra_doors = house.extra_doors
+		definition.containers = _house_containers(rng, chosen, definition, house.extra_doors)
 	else:
 		var layout: ProceduralBuildingLayout = ProceduralBuildingLayout.make(rng, chosen, definition, along_x)
 		building.interior_pieces = layout.interior
 		building.extra_doors = layout.extra_doors
 		definition.containers = _layout_containers(rng, chosen, definition, layout)
 	plan.buildings.append(building)
+	plan.edge_pieces += 2 * (size.x + size.y) + building.interior_pieces.size()
+
+
+## The containers of a home of ProceduralHouseLayout: on tiles of the
+## footprint along its outer wall, never on the tile behind an outer door.
+func _house_containers(rng: RandomNumberGenerator, archetype: ProceduralBuildingArchetype, definition: MapBuildingDefinition, outer_doors: Array[Dictionary]) -> Array[MapContainerPlacement]:
+	var placements: Array[MapContainerPlacement] = []
+	var count: int = rng.randi_range(archetype.min_containers, archetype.max_containers)
+	if count <= 0 or archetype.container_definition_ids.is_empty():
+		return placements
+	var used: Dictionary[Vector2i, bool] = {}
+	used[(MapBuildingPlan.door_piece(definition)[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile] = true
+	for door: Dictionary in outer_doors:
+		used[(door[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile] = true
+	var free: Array[Vector2i] = []
+	var plain: bool = definition.cut_rects.is_empty()
+	var last: Vector2i = definition.size_tiles - Vector2i.ONE
+	for x: int in range(definition.size_tiles.x):
+		for z: int in range(definition.size_tiles.y):
+			if plain and x != 0 and z != 0 and x != last.x and z != last.y:
+				continue
+			if (plain or definition.is_wall_tile(Vector2i(x, z))) and not used.has(Vector2i(x, z)):
+				free.append(Vector2i(x, z))
+	for _container: int in range(mini(count, free.size())):
+		var at: int = rng.randi_range(0, free.size() - 1)
+		placements.append(_container_at(rng, archetype, free[at], ""))
+		free.remove_at(at)
+	return placements
 
 
 ## True when a rectangle of tiles of a cell (it may reach beyond the cell)

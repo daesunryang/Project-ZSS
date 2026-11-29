@@ -4,8 +4,9 @@ extends Resource
 ## ADR-023). Defaults in `res://data/tuning/world_cell_settings.tres`.
 ## Every value is PROVISIONAL (docs/15 §15.1 P3-001..) until play-tested.
 ##
-## The defaults are the 4 km x 4 km map of F-33 (docs/09 §15.3.1) with the
-## 50 m cells the 500 m test map was built with: an 80 x 80 grid, so a
+## The defaults are the 8 km x 8 km map of F-35 (docs/09 §15.3.3; 4 km
+## until then) with the 50 m cells the 500 m test map was built with: a
+## 160 x 160 grid, so a
 ## walking player crosses a cell border every ~12 s and cells really load
 ## and unload in play. Nothing is kept per cell of the grid, only per cell
 ## in memory. (docs/03 names 256 m or 512 m cells as candidates for a large
@@ -24,8 +25,8 @@ const DEFAULT_PATH: String = "res://data/tuning/world_cell_settings.tres"
 @export_range(1.0, 10000.0) var cell_size_m: float = 50.0
 ## Map rectangle (x, z), metres. Cells exist only inside it; a position on
 ## or beyond its far edge belongs to the last cell.
-@export var bounds_min_m: Vector2 = Vector2(-2000.0, -2000.0)
-@export var bounds_max_m: Vector2 = Vector2(2000.0, 2000.0)
+@export var bounds_min_m: Vector2 = Vector2(-4000.0, -4000.0)
+@export var bounds_max_m: Vector2 = Vector2(4000.0, 4000.0)
 
 @export_group("Interest")
 ## Cells within this many cells of an online player's cell (a square) are
@@ -51,8 +52,10 @@ const DEFAULT_PATH: String = "res://data/tuning/world_cell_settings.tres"
 ## Seconds between two looks at the players' cells (0 = every server tick).
 @export_range(0.0, 60.0) var refresh_period_sec: float = 0.25
 ## Cells of the outer preload ring loaded per look. Cells a player needs now
-## (the active area and the ring next to it) are never held back.
-@export_range(1, 10000) var max_preload_loads_per_refresh: int = 2
+## (the active area and the ring next to it) are never held back. 1 since
+## F-35: an explored town cell takes about 30 ms to load from its file
+## (docs/15 F35-014), so one look never loads two of them.
+@export_range(1, 10000) var max_preload_loads_per_refresh: int = 1
 ## A cell whose load or save failed is tried again after this long.
 @export_range(0.0, 3600.0) var retry_delay_sec: float = 5.0
 

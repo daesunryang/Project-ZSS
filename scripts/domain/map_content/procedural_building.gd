@@ -18,6 +18,7 @@ const KEY_LOOT_TABLE_ID: String = "loot_table_id"
 const KEY_CONTAINERS: String = "containers"
 const KEY_INTERIOR: String = "interior"
 const KEY_EXTRA_DOORS: String = "extra_doors"
+const KEY_CUT_RECTS: String = "cut_rects"
 
 ## The cell the whole building lies in.
 var cell: Vector2i = Vector2i.ZERO
@@ -63,6 +64,12 @@ func _extra_door_at(piece: Dictionary) -> Dictionary:
 	return piece
 
 
+## The tiles of the footprint that can be walked to from the outer doors:
+## {tile counted from the first tile: true} (tests).
+func reached_tiles() -> Dictionary[Vector2i, bool]:
+	return ProceduralHouseLayout.reached_tiles(definition, interior_pieces, extra_doors)
+
+
 ## Number of outer doors: the first one and the extra ones.
 func outer_door_count() -> int:
 	return 1 + extra_doors.size()
@@ -103,6 +110,11 @@ func summary() -> Dictionary:
 		KEY_INTERIOR: interior,
 	}
 	# A building without them keeps the summary generator version 1 gave.
+	if not definition.cut_rects.is_empty():
+		var cuts: Array = []
+		for cut: Rect2i in definition.cut_rects:
+			cuts.append([cut.position.x, cut.position.y, cut.size.x, cut.size.y])
+		all[KEY_CUT_RECTS] = cuts
 	if not extra_doors.is_empty():
 		var doors: Array = []
 		for piece: Dictionary in extra_doors:

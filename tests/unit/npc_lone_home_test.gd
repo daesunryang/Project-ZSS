@@ -22,7 +22,8 @@ const OTHER_WORLD: String = "npc_lone_home_world_b"
 const SEED: int = 20261123
 const OTHER_SEED: int = 4242
 const CELL_M: float = 50.0
-const HALF_M: float = 2000.0
+## The shipped world: 8 km x 8 km (F-35).
+const HALF_M: float = 4000.0
 const MODULE_M: float = 1.0
 const TICK: float = 0.05
 const TICKS_PER_HOUR: int = 3000
@@ -347,7 +348,9 @@ func test_a_new_world_places_the_roster_alone_in_generated_houses_and_keeps_it()
 			return
 		assert_false(seen.has(building.building_id()), "one NPC per building")
 		seen[building.building_id()] = true
-		assert_eq(building.definition.building_type, "house")
+		# F-35: a home is a house, a villa, a trailer, an apartment block or a cabin.
+		assert_true(config.npc_homes.home_building_types.has(building.definition.building_type), "%s lives in a home (%s)" % [definition_id, building.definition.building_type])
+		assert_true(building.definition.has_tile(NpcHomeLayout.of(building.definition).home_offset), "its home tile is a tile of the building")
 		if generator.town_of(building.cell) < 0:
 			rural += 1
 		else:

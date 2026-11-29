@@ -6,6 +6,9 @@ extends RefCounted
 ## the same layout, so nobody writes spots for thousands of generated
 ## buildings by hand and nothing of this is saved.
 ##
+## A building whose footprint is no plain rectangle (F-35,
+## MapBuildingDefinition.cut_rects): only tiles of the footprint count.
+##
 ## The rules (all tiles are inside the building; a tile a container stands
 ## on and the tile behind the outer door are never a bed, water or home
 ## tile):
@@ -66,7 +69,7 @@ static func of(building: MapBuildingDefinition) -> NpcHomeLayout:
 	for x: int in range(size.x):
 		for z: int in range(size.y):
 			var offset: Vector2i = Vector2i(x, z)
-			if taken.has(offset) or not _is_along_wall(offset, size):
+			if taken.has(offset) or not building.is_wall_tile(offset):
 				continue
 			var distance: int = (offset - door).length_squared()
 			if distance > bed_distance:
@@ -79,7 +82,7 @@ static func of(building: MapBuildingDefinition) -> NpcHomeLayout:
 	for x: int in range(size.x):
 		for z: int in range(size.y):
 			var offset: Vector2i = Vector2i(x, z)
-			if taken.has(offset) or not _is_along_wall(offset, size):
+			if taken.has(offset) or not building.is_wall_tile(offset):
 				continue
 			var distance: int = (offset - door).length_squared()
 			if water_distance < 0 or distance < water_distance:
@@ -92,7 +95,7 @@ static func of(building: MapBuildingDefinition) -> NpcHomeLayout:
 	for x: int in range(size.x):
 		for z: int in range(size.y):
 			var offset: Vector2i = Vector2i(x, z)
-			if taken.has(offset):
+			if taken.has(offset) or not building.has_tile(offset):
 				continue
 			var distance: int = (offset * 2 - middle2).length_squared()
 			if home_distance < 0 or distance < home_distance:
@@ -175,7 +178,3 @@ static func building_id_of_spot(spot_id: String) -> String:
 			return spot_id.substr(0, spot_id.length() - suffix.length() - 1)
 	var at: int = spot_id.rfind(SEPARATOR + SUFFIX_FOOD + SEPARATOR)
 	return spot_id.substr(0, at) if at > 0 else ""
-
-
-static func _is_along_wall(offset: Vector2i, size: Vector2i) -> bool:
-	return offset.x == 0 or offset.y == 0 or offset.x == size.x - 1 or offset.y == size.y - 1

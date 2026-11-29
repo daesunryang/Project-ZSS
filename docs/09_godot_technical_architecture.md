@@ -3623,3 +3623,70 @@ F-33의 원형 12개(집·가게·진료소·창고·농가 등)는 그대로다
 - **적대와 생존**. 무기 든 낯선 사람, 가까이 따라붙는 상대, 틀어진 대화 또는 피해를 준 플레이어에게 성격에 따라 원한이 생긴다. 현재 동료인 플레이어는 공격 대상으로 삼을 수 없다. 독립 NPC가 집 근처에서 공격받으면 F-30 이사 사유도 기록한다. F-25의 살아 있는 목격자가 거리와 시야를 통과한 NPC 사망을 기억하며 F-31의 플레이어별 평가가 이를 읽는다. NPC는 시야와 추격 거리 안에서 타깃에게 접근하고, 실제 타격 직전에 대상의 온라인·생존 상태, 원한·후퇴·쿨다운, 무기 사거리·부채꼴, 막힌 시야를 검사한다. 서버의 근접 피해 계산과 생존 피해 처리, 무기 내구도, 소음을 쓴다. 체력이 성격별 후퇴선 아래로 떨어지면 도망간다.
 - **저장**. NPC의 `bond` 구성 요소 문서 버전은 1이다. 주인, 명령, 거점·대기 좌표, 결별 정보, 원한·후퇴·타격 시간이 셀 문서에 들어간다. `systems.npc.stages.bonds` 문서 버전 1은 플레이어별 거점과 메모리에 없는 동료까지 포함하는 인덱스, 보류 중인 연결 종료를 가진다. 기존 월드 문서는 두 항목이 없으면 기본 상태를 사용한다. 추격 중의 마지막 관찰은 런타임에서 다시 계산한다.
 - **네트워크와 표시**. 프로토콜 22(F-34 병합 전 기준). `NpcNet` 전체 행 마지막에 상태 인덱스 `none / companion / hostile`를 붙인다. 원한 대상 연결은 `적대`를 보고, 그 밖의 연결은 NPC가 합류했다면 `동료`를 본다. 신뢰 수치·소유자 ID·원한 대상 목록은 행에 들어가지 않는다. `npc_stance_changed`, `npc_swung`은 알려진 NPC의 순서 있는 reliable 채널 0 이벤트다. `npc_swung`은 NPC ID·휘두른 방향·월드 시간으로 표시용 움직임을 재생한다. 위치 스냅샷과 대화·명령의 기존 전송 채널을 사용한다.
+
+### 15.3.3 훨씬 넓은 맵과 여러 가지 집(F-35, 생성기 버전 3)
+
+사용자 지시(2026-11-30): "맵 크기도 엄청 크게 집도 엄청 모양 다양하게, 트레일러 집도 있고 여러 종류로 빌라촌, 주택촌 다양하게". §15.3.1·§15.3.2의 생성 맵에 더한다(이 절도 파일 끝에 붙였다). 수치와 세부 규칙은 전부 임시다(docs/15 §30, F35-001~). 배치·평면은 새로 만든 것이고 다른 게임의 맵을 베끼지 않았다.
+
+**크기**: 기본 월드가 8km × 8km가 됐다(`gameplay_settings.world_half_extent_m` 4000, `world_cell_settings` 경계 ±4000). 셀은 50m 그대로라 160 × 160칸이다. 크기는 설정이고, 생성기는 셀 단위로 늦게 만들므로 맵 전체를 미리 만들지 않는다.
+
+**바뀌지 않는 것**: 셀 = 블록, 셀 경계 = 길, 셀 단위 지연 배치, 건물 id(`gen_<x>_<z>_<n>`), 셀 기록 형식, F-34의 건물 종류와 자리 규칙, 강·숲·다리 규칙. `GENERATOR_VERSION`은 3이고 시드에 넣는 버전(`LAYOUT_SEED_VERSION`)은 1 그대로다.
+
+**옛 사각형과 바깥 땅**: 원점 둘레 `core_half_extent_m`(2000m: 버전 1·2의 4km 월드) 사각형은 버전 2가 놓은 그대로 놓는다. 같은 난수 흐름으로 같은 마을·길·강·숲·landmark 자리가 나온다. 그 바깥은 다른 난수 흐름(`towns_outer`, `roads_outer`, `rivers_outer`, `forests_outer`)으로 채운다.
+
+- 바깥 마을: `outer_town_count`번 시도, 반지름 `outer_town_min_radius_m`~`outer_town_max_radius_m`. 원이 옛 사각형에 닿지 않는 자리만 받는다(옛 사각형의 어떤 셀도 속한 마을이 바뀌지 않는다). 길은 먼저 만든 가장 가까운 마을로 L자로 잇는다(옛 사각형을 지날 수 있다).
+- 강: 옛 강(`river_count`)은 함수의 그래프라 새 맵 끝까지 그대로 이어진다. 바깥 강 `outer_river_count`개는 옛 사각형 밖의 띠에만 놓인다.
+- 숲: `outer_forest_count`번 뽑고, 중심이 옛 사각형 안이면 버린다.
+- 월드가 옛 사각형보다 크지 않으면 바깥 땅이 없다(작은 테스트 월드는 그대로다).
+
+**구역(district)**: 버전 3이 계획하는 마을 셀은 구역을 가진다(`ProceduralMapGenerator.district_of(cell)`, `ProceduralCellPlan.district`). 마을 중심에서의 깊이(0~1000)와 방향(16개 부채꼴, 마을마다 돌린 수가 다르다)으로 정한다. 부채꼴은 정수 계산만 쓴다(기계마다 같다).
+
+| 구역 | 어디 | 블록에 서는 것 |
+|---|---|---|
+| `CENTER` | 깊이 ≤ `commercial_core_percent`(35%) | 상가 블록(`commercial_block_percent`), 아니면 빌라 블록 또는 아파트 블록(`apartment_block_percent`). 작은 마을은 상가 아니면 단독주택 |
+| `VILLA` (빌라촌) | 깊이 ≤ `villa_depth_max_permille`, 부채꼴 7/16 | 빌라 블록: 필지 3×3·4×3·3×4·3×2·2×3, 여백 1타일, 여러 가구가 사는 작은 건물이 빽빽이 |
+| `DETACHED` (주택촌) | 나머지 | 단독주택 블록: 필지 2×2~4×3, 여백 2타일, 필지마다 집 하나. 긴 필지는 `outbuilding_percent`로 끝의 6타일을 차고·헛간에 준다 |
+| `TRAILER` (트레일러 파크) | 깊이 ≥ `trailer_depth_min_permille`, 부채꼴 1/16 | 블록 가운데 통로(4타일) 양쪽에 자리 줄. 자리는 폭 6타일(싱글)·9타일(더블), 트레일러는 줄을 가로질러 놓인다 |
+| `INDUSTRIAL` (공업 변두리) | 깊이 ≥ `industrial_depth_min_permille`, 부채꼴 2/16 | 작업장·보관 창고·정비소 |
+
+반지름이 `district_min_town_radius_m`(200m)보다 작은 마을은 작은 마을이다: 가운데 상가, 둘레 단독주택, `village_trailer_percent`의 확률로 트레일러 파크 하나. landmark 블록은 F-34 규칙 그대로 구역과 무관하게 놓인다(옛 사각형의 landmark 자리를 지키려고 바꾸지 않았다). 숲 속 길 없는 셀은 `forest_cabin_per_10000`의 확률로 오두막을 가진다.
+
+**집 평면(`ProceduralHouseLayout`)**: 원형에 `shape`(발자국), 평면 `house`·`units`, `unit_span_tiles`, `back_door_percent`, `door_on_long_side`가 생겼다.
+
+- 발자국: `rectangle`, `l`(모서리 하나를 잘라냄), `t`(긴 변 한쪽의 두 모서리), `u`(긴 변 가운데: 안마당), `z`(마주 보는 두 모서리). 잘라낸 사각형은 `MapBuildingDefinition.cut_rects`(건물 첫 타일 기준)에 있고, 남는 팔은 3타일 이상이다. 바깥벽은 발자국을 따라 서고(`MapBuildingPlan.structure_pieces`), 문·보관함·NPC의 침대·물·서는 자리는 발자국 타일에만 놓인다(`has_tile`, `is_wall_tile`).
+- `house`: 가장 큰 방을 긴 변을 가로질러 자르기를 `max_partitions`의 절반~전부만큼 되풀이한다(방 최소 변 `unit_span_tiles`). 벽마다 문 하나. 그래서 방 1개부터 10개 이상까지 나온다. `back_door_percent`로 다른 변에 뒷문.
+- `units`: 긴 변을 따라 가구를 나란히 놓는다(가구 폭 `unit_span_tiles`). 가구마다 앞쪽 긴 변에 바깥문 하나, 깊이 5타일 이상이면 뒷방. 가구 사이 벽에는 문이 없다. 빌라·듀플렉스가 쓴다. 층은 없다: 여러 층 빌라는 F-11(여러 층 건물) 뒤의 일이다.
+- 발자국의 모든 타일은 바깥문에서 걸어서 닿는다: 자른 결과 막힌 방이 생기면 벽 하나를 문으로 바꾼다(`_open_closed_rooms`). 테스트가 새 건물 전부를 걷는다.
+- 트레일러: 싱글은 10~13 × 3~4타일(F-33의 `rooms` 평면, 방 1~3개), 더블은 10~13 × 6~7타일(`house`). 문은 긴 변에 있다.
+
+**새 원형** (전부 `since_version = 3`):
+
+| 구역 풀(`zone`) | 원형 → `building_type` |
+|---|---|
+| `detached` | `starter_house`·`bungalow`·`ranch_house`·`narrow_house`·`wide_house`(직사각형), `l_house`·`t_house`·`u_house`·`z_house`(발자국), `duplex`(두 가구) → `house` |
+| `outbuilding` | `garage` → `garage`, `yard_shed` → `shed` |
+| `villa` | `villa_pair`·`villa_row`(가구 나란히), `villa_l`·`villa_block`(방 많은 건물) → `villa` |
+| `apartment` | `apartment_block`·`apartment_slab`(복도식) → `apartment` |
+| `trailer` | `trailer_single`·`trailer_double` → `trailer` |
+| `industrial` | `workshop` → `workshop`, `storage_depot` → `warehouse`, `repair_garage` → `garage` |
+| `cabin` | `forest_cabin`·`hunting_lodge`(L) → `cabin` |
+| `rural` | `farmhouse_l`(L) → `house` |
+
+NPC가 살 수 있는 종류(`NpcHomeSettings.home_building_types`)는 `house`·`villa`·`trailer`·`apartment`·`cabin`이다. 수색·이사는 그대로 `generator().plan_cell()`을 쓴다.
+
+**셀의 조각 수 상한**: 블록은 그 건물들의 변 조각(벽·문)이 `max_edge_pieces_per_cell`(320)에 닿으면 더 채우지 않는다. 셀 하나를 짓고·저장하고·올리는 비용이 조각 수에 비례하기 때문이다(docs/15 §30.1).
+
+**이전 월드**: 이전 셀(legacy cell)이 버전을 가진다. 버전 1 셀은 월드 문서의 `legacy_cells`, 버전 2 셀은 `legacy_cells_2`에 있다.
+
+- 버전 2 월드(4km)를 버전 3으로 처음 시작하면: 저장 문서가 있는 셀 중 버전 1 목록에 없는 셀이 전부 버전 2 이전 셀이 된다(월드 문서를 복원할 때 한 번 찾는다). 셀 격자의 경계가 달라졌으므로 `WorldPersistence`가 저장된 셀을 새 격자로 한 번 다시 나눠 저장한다(셀 크기가 같아 셀 id는 그대로다).
+- 버전 3 생성기는 "버전 2로 동작하는 생성기"를 안에 하나 가진다(옛 사각형만 아는, `as_version = 2`). 이전 셀의 계획·강·나무는 전부 거기에 묻는다. 그 생성기는 다시 버전 1 셀을 버전 1대로 계획한다. main의 버전 2 계획·지형 전체(6400셀)를 해시해 두고 테스트가 비교한다(기본 시드와 시드 777).
+- 결과: 탐험한 셀은 서 있는 그대로이고, 옛 4km 안의 탐험하지 않은 셀은 같은 마을·길·강 위에 버전 3의 구역과 집으로 채워지고, 4km 밖은 새 땅이다. 플레이어·NPC·구조물의 위치는 바뀌지 않는다.
+- 4km보다 큰 월드를 버전 2로 만든 경우(기본값을 바꿔 쓴 경우)는 지원하지 않는다: 옛 사각형을 `core_half_extent_m`로 본다.
+
+**네트워크**: `PROTOCOL_VERSION` 24. `TerrainNet` 접속 조각에 `legacy_cells_2`가 더해졌다(키 7개). 클라이언트는 전처럼 같은 생성기로 땅과 건물 계획을 계산하고 지문(`layout_fingerprint`)이 같을 때만 그린다. 지문에는 옛 사각형, 마을별 부채꼴 회전, 이전 셀의 버전, 새 설정값이 들어간다.
+
+**클라이언트 그림**: `BuildingDecorLayout.profile_of`가 새 종류를 기존 프로필로 돌린다(`villa`·`trailer`·`apartment`·`cabin` → `house`, `workshop` → `garage`). 발자국이 잘린 집은 지붕과 바닥판이 둘레 사각형 전체를 덮고(잘린 자리는 처마 밑 마당처럼 보인다), 잘린 타일에는 가구를 놓지 않는다. 종류별 모델은 미술 후속 작업이다(목록은 notes/f35-bigger-map-housing.md).
+
+**셀 올리기**: `max_preload_loads_per_refresh`가 2에서 1이 됐다(탐험한 마을 셀 하나를 파일에서 올리는 데 약 30ms: docs/15 F35-014).
+
+**테스트**: `tests/unit/procedural_map_housing_test.gd`(순수 데이터: 결정론, 버전 2 해시, 옛 사각형 유지, 구역, 종류별 수와 분포, 모든 집 걷기, 이웃 집 다양성), `tests/unit/procedural_map_wide_world_test.gd`(월드 안: 먼 곳의 플레이어, 버전 2 월드 불러오기, NPC 집), `tests/unit/procedural_housing_measure_test.gd`(측정).

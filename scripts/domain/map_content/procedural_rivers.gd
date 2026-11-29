@@ -66,9 +66,22 @@ func _init(settings: ProceduralMapSettings, rng: RandomNumberGenerator, module_m
 	_half_width = settings.river_half_width_tiles
 	_bridge_spacing = roundi(settings.footbridge_spacing_m / module_m)
 	_bridge_width = settings.footbridge_width_tiles
+	_add(settings, rng, module_m, settings.river_count, settings.reserved_half_extent_m, usable_half_m)
+
+
+## More rivers, between the square of half side "inner_half_m" around the
+## origin and the map edge at "outer_half_m" (F-35: the land around what
+## generator version 2 laid out). They draw from "rng", a stream of their
+## own.
+func add_outer(settings: ProceduralMapSettings, rng: RandomNumberGenerator, module_m: float, count: int, inner_half_m: float, outer_half_m: float) -> void:
+	_add(settings, rng, module_m, count, inner_half_m, outer_half_m)
+
+
+@warning_ignore("integer_division")
+func _add(settings: ProceduralMapSettings, rng: RandomNumberGenerator, module_m: float, river_count: int, inner_half_m: float, usable_half_m: float) -> void:
 	# The rivers take turns: one along z, one along x, ...
 	var first_axis: int = rng.randi_range(0, 1)
-	for index: int in range(settings.river_count):
+	for index: int in range(river_count):
 		# Every river draws the same numbers, placed or not.
 		var axis: int = AXIS_Z if (index + first_axis) % 2 == 0 else AXIS_X
 		var wide_m: float = settings.river_meander_m * WIDE_BEND_SHARE * float(rng.randi_range(PERMILLE / 2, PERMILLE)) / float(PERMILLE)
@@ -83,7 +96,7 @@ func _init(settings: ProceduralMapSettings, rng: RandomNumberGenerator, module_m
 		# The whole band of the river lies between the reserved square and the
 		# map edge.
 		var reach_m: float = wide_m + narrow_m + float(_half_width + 2) * module_m
-		var nearest_m: float = settings.reserved_half_extent_m + settings.river_margin_m + reach_m
+		var nearest_m: float = inner_half_m + settings.river_margin_m + reach_m
 		var farthest_m: float = usable_half_m - settings.river_margin_m - reach_m
 		if farthest_m < nearest_m:
 			continue
