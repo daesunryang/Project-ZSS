@@ -41,11 +41,16 @@ const RANDOM_SEED: int = -1
 @onready var _error_label: Label = %ErrorLabel
 @onready var _random_button: Button = %RandomButton
 @onready var _confirm_button: Button = %ConfirmButton
+@onready var _donate_button: Button = %DonateButton
 
 var _model: CharacterCreationModel = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## Waiting for the server's answer to a request.
 var _busy: bool = false
+## The donate button (user request 2026-11-29 "후원도 설정해줘"): hidden
+## unless DonationSettings has an https page. Tests replace the opener.
+var _donation: DonationSettings = null
+var _open_url: Callable = func(address: String) -> void: OS.shell_open(address)
 
 
 ## True when the screen has to be open: the server says the local player
@@ -60,6 +65,32 @@ func _ready() -> void:
 	_random_button.pressed.connect(_on_random_pressed)
 	_confirm_button.pressed.connect(_on_confirm_pressed)
 	_name_edit.text_submitted.connect(_on_name_submitted)
+	_donate_button.pressed.connect(_on_donate_pressed)
+	set_donation(DonationSettings.load_or_default())
+
+
+## Uses `settings` for the donate button (shown only for a valid page).
+## `opener` replaces the browser call (tests); an invalid Callable keeps it.
+func set_donation(settings: DonationSettings, opener: Callable = Callable()) -> void:
+	_donation = settings
+	if opener.is_valid():
+		_open_url = opener
+	var enabled: bool = settings != null and settings.is_enabled()
+	_donate_button.visible = enabled
+	if enabled:
+		_donate_button.text = settings.label
+		_donate_button.tooltip_text = settings.url
+
+
+## True when the donate button is shown.
+func is_donate_visible() -> bool:
+	return _donate_button != null and _donate_button.visible
+
+
+func _on_donate_pressed() -> void:
+	if _donation == null or not _donation.is_enabled():
+		return
+	_open_url.call(_donation.url)
 
 
 ## Builds the rows for `rules.catalog` (call once, after the node is in the

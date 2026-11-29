@@ -258,6 +258,34 @@ func test_a_name_the_rules_refuse_never_leaves_the_screen() -> void:
 	assert_eq(_error_label(screen).text, "")
 
 
+func test_the_donate_button_shows_only_for_an_https_page_and_opens_it() -> void:
+	# User request 2026-11-29: "후원도 설정해줘". The shipped settings have no
+	# page yet, so the button is hidden until one is set.
+	var screen: CharacterCreationScreen = _open_screen(_shipped_rules())
+	if screen == null:
+		return
+	screen.open(true)
+	assert_eq(DonationSettings.load_or_default().url, "", "no page is shipped")
+	assert_false(screen.is_donate_visible(), "no page, no button")
+	var opened: Array[String] = []
+	var opener: Callable = func(address: String) -> void: opened.append(address)
+	for bad: String in ["http://example.com/donate", "javascript:alert(1)", "https://", "https:///x", "https://exa mple.com", "file:///C:/x"]:
+		var refused: DonationSettings = DonationSettings.new()
+		refused.url = bad
+		screen.set_donation(refused, opener)
+		assert_false(screen.is_donate_visible(), "%s is not shown" % bad)
+	var page: DonationSettings = DonationSettings.new()
+	page.url = "https://example.com/donate"
+	page.label = "후원하기"
+	screen.set_donation(page, opener)
+	assert_true(screen.is_donate_visible())
+	var button: Button = screen.get_node("%DonateButton") as Button
+	assert_eq(button.text, "후원하기")
+	_press(button)
+	assert_eq(opened, ["https://example.com/donate"] as Array[String], "the page is opened once, nothing else")
+	assert_eq(_requests.size(), 0, "donating does not create a character")
+
+
 func test_the_screen_shows_the_reason_the_server_gives() -> void:
 	var rules: CharacterRules = _shipped_rules()
 	var screen: CharacterCreationScreen = _open_screen(rules)

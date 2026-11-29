@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="DonationSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/donation_settings.gd" id="1_donation"]
+
+[resource]
+script = ExtResource("1_donation")
+url = ""
+label = "후원하기"
