@@ -312,3 +312,10 @@ F4를 누르면 화면 중앙의 공개 NPC 이름표에 가장 가까운 NPC �
 | 바닥 아이템 8개 | `item_can`, `item_bottle`, `item_bandage`, `item_ration`, `item_bat`, `item_blade`, `item_axe`, `item_pipe` | 대표 모양으로 묶고 서버 위치의 바닥이나 다리 위에 표시한다. |
 
 사람과 좀비는 각각 11개 뼈를 사용한다. 사람은 `idle`, `walk`, `run`, `swing`, `lie`, `prone`, 좀비는 `idle`, `walk`, `attack`, `lie`를 포함한다. 이동 클립은 복제 위치의 변화량으로 고른다. 휴식·엎드림·사망은 공개 자세와 상태를 반영하며, 휘두르기는 기존 플레이어 공격·NPC 휘두르기·좀비 공격 이벤트에서 한 번 재생한다. 모델을 읽을 수 없을 때에는 기존 캡슐·상자·나무를 사용한다. 건축 청사진은 기존 반투명 표시를 사용한다.
+
+
+### 아이템 모델
+
+`tools/blender/assets_style_a_items.py`는 현재 아이템 정의 57개에 대응하는 `assets/models/style_a/items/<definition_id>.glb`를 만든다. 1 단위는 1m이며 모델마다 면 단색을 단일 표면의 정점 색으로 저장한다. 바닥에서는 정의 ID의 전용 모델, 기존 분류 대표 모델, 임시 상자 순으로 표시한다. 같은 모델의 바닥 아이템을 MultiMesh 하나로 묶는다.
+
+손에 드는 근접 무기 모델은 GLB와 Godot에서 손잡이 끝 중심을 원점에 두고 날이나 머리가 +Y를 향한다. 바닥에 놓으면 같은 모델을 눕히고 서버 위치에 중심을 맞춘다. 분류별 견본 네 장은 `art/samples/assets_style_a_items/`에 있다.

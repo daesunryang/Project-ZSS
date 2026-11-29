@@ -3,6 +3,7 @@ extends RefCounted
 ## Loads imported art lazily. Each static GLB has one mesh at its origin.
 
 const DIRECTORY: String = "res://assets/models/style_a/"
+const ITEM_DIRECTORY: String = "items/"
 
 static var _meshes: Dictionary[String, Mesh] = {}
 static var _actors: Dictionary[String, PackedScene] = {}
@@ -17,6 +18,14 @@ static func actor_scene_for(asset: String) -> PackedScene:
 static func _load_scene(asset: String) -> PackedScene:
 	var path: String = DIRECTORY + asset + ".glb"
 	return load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
+
+
+## Gets the model key for an exact item definition when a usable mesh is imported.
+static func item_asset_for(definition_id: String) -> String:
+	if not definition_id.is_valid_identifier():
+		return ""
+	var asset: String = ITEM_DIRECTORY + definition_id
+	return asset if mesh_for(asset) != null else ""
 
 
 static func mesh_for(asset: String) -> Mesh:
