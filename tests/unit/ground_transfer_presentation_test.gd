@@ -324,19 +324,23 @@ func test_every_item_lying_in_the_world_gets_a_marker_with_its_name_and_quantity
 		"item_000002": _world_item("item_000002", WATER_ID, 1, Vector3(-1.0, 0.0, 4.0)),
 		"item_bad": {"position": "not a vector"},
 	}
-	markers.sync(items)
+	markers.sync(items, Vector3.ZERO, func(_position: Vector3) -> float: return 0.12)
 	assert_eq(markers.marker_count(), 2, "one marker per item, none for a malformed row")
-	assert_eq(markers.body_instance_count(), 2, "both boxes are instances in one batch")
+	assert_eq(markers.body_instance_count(), 2, "both models are batched")
 	assert_eq(markers.transform_of("item_000001").origin, at + Vector3.UP * settings.world_item_marker_size_m * 0.5, "where the mirror says the item lies")
 	var batch: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE) as MultiMeshInstance3D
-	assert_true(batch.multimesh.mesh is BoxMesh, "a placeholder box")
-	assert_eq((batch.multimesh.mesh as BoxMesh).size, Vector3.ONE * settings.world_item_marker_size_m)
-	assert_eq((batch.material_override as StandardMaterial3D).albedo_color, settings.world_item_marker_color)
+	assert_eq(batch.multimesh.mesh, StyleAModels.mesh_for("item_ration"))
+	assert_eq(batch.multimesh.instance_count, 1)
+	assert_null(batch.material_override)
+	var drinks: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE + "_item_bottle") as MultiMeshInstance3D
+	assert_eq(drinks.multimesh.mesh, StyleAModels.mesh_for("item_bottle"))
+	assert_eq(drinks.multimesh.instance_count, 1)
+	assert_true(is_equal_approx(markers.label_of("item_000002").position.y, 0.12 + drinks.multimesh.mesh.get_aabb().size.y + settings.world_item_label_margin_m))
 	var label: Label3D = markers.label_of("item_000001")
 	assert_not_null(label)
 	assert_eq(label.text, "%s x3" % food)
 	assert_eq(label.billboard, BaseMaterial3D.BILLBOARD_ENABLED, "the label faces the camera")
-	assert_true(label.position.y >= settings.world_item_marker_size_m + settings.world_item_label_margin_m - EPSILON, "above the box")
+	assert_true(label.position.y >= settings.world_item_marker_size_m + settings.world_item_label_margin_m - EPSILON, "above the item")
 	assert_eq(label.font_size, settings.world_item_label_font_size)
 	assert_true(absf(label.pixel_size - settings.world_item_label_pixel_size) < EPSILON)
 	assert_eq(label.modulate, settings.world_item_label_color)
@@ -359,7 +363,7 @@ func test_every_item_lying_in_the_world_gets_a_marker_with_its_name_and_quantity
 	markers.sync({})
 	assert_eq(markers.marker_count(), 0)
 	assert_eq(markers.body_instance_count(), 0)
-	assert_eq(_root.get_child_count(), 1, "the empty batch node is retained")
+	assert_eq(_root.get_child_count(), 0, "empty batches and labels are freed")
 
 
 func test_world_item_labels_keep_the_nearest_configured_count_and_all_bodies() -> void:

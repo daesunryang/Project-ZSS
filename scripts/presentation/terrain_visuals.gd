@@ -1,6 +1,6 @@
 class_name TerrainVisuals
 extends RefCounted
-## Client-only placeholder terrain (F-34, docs/09 §15.3.2): the rivers,
+## Client-only terrain (F-34, docs/09 §15.3.2): the rivers,
 ## bridges, trees, ground kinds and streets of the generated map around the
 ## local player. Everything comes from ClientTerrain (the land this client
 ## works out from the server's description) and TerrainPresentationSettings
@@ -19,7 +19,7 @@ extends RefCounted
 ##     there (ground tint, streets, water, bridges), each a few flat
 ##     rectangles a little above the ground;
 ##   - "TerrainTrees_<cell id>": one MultiMesh, an instance per tree (a
-##     trunk and a cone crown, one shared mesh).
+##     Style A tree kind per cell, with the cone and trunk as fallback).
 ##
 ## Everything is freed when the terrain changes (ClientTerrain.changed: a
 ## new description, a new map layout, or the terrain became unknown) and
@@ -60,7 +60,9 @@ var _cells: Dictionary[Vector2i, CellVisual] = {}
 var _pending: Array[Vector2i] = []
 var _center: Vector2i = Vector2i.ZERO
 var _has_center: bool = false
-var _tree_mesh: ArrayMesh = null
+var _tree_mesh: Mesh = null
+var _broadleaf_mesh: Mesh = null
+var _conifer_mesh: Mesh = null
 var _water_material: StandardMaterial3D = StandardMaterial3D.new()
 var _bridge_material: StandardMaterial3D = StandardMaterial3D.new()
 var _road_material: StandardMaterial3D = StandardMaterial3D.new()
@@ -90,7 +92,10 @@ func _init(parent: Node, settings: TerrainPresentationSettings) -> void:
 	# side it is looked at from.
 	for material: StandardMaterial3D in [_water_material, _bridge_material, _road_material] + _ground_materials.values():
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_tree_mesh = _make_tree_mesh()
+	_broadleaf_mesh = StyleAModels.mesh_for("tree_broadleaf")
+	_conifer_mesh = StyleAModels.mesh_for("tree_conifer")
+	if _broadleaf_mesh == null or _conifer_mesh == null:
+		_tree_mesh = _make_tree_mesh()
 
 
 ## The terrain that is drawn from now on (TerrainNetModule.client_terrain);
@@ -144,6 +149,29 @@ func update(focus: Vector3, active: bool = true) -> int:
 		built += 1
 	built_cell_total += built
 	return built
+
+
+## Height of the displayed terrain for small props. The cache belongs to one batch rebuild.
+func surface_height_at(position: Vector3, cache: Dictionary[Vector2i, ProceduralCellTerrain]) -> float:
+	if _terrain == null or not _terrain.is_known():
+		return 0.0
+	var cell_m: float = _terrain.generator().cell_size_m()
+	var cell: Vector2i = TerrainPresentation.cell_of(position, cell_m)
+	if not cache.has(cell):
+		cache[cell] = _terrain.terrain_of(cell)
+	var land: ProceduralCellTerrain = cache[cell]
+	if land == null or land.tiles_per_cell <= 0:
+		return 0.0
+	var offset: Vector3 = position - TerrainPresentation.cell_origin(cell, cell_m)
+	var module_m: float = cell_m / float(land.tiles_per_cell)
+	var tile: Vector2i = Vector2i(floori(offset.x / module_m), floori(offset.z / module_m))
+	var index: int = tile.x + tile.y * land.tiles_per_cell
+	if index >= 0 and index < land.river.size() and land.river[index] == ProceduralCellTerrain.BRIDGE:
+		return _settings.bridge_height_m
+	for road: Rect2i in TerrainPresentation.road_rects(land.road_sides, land.road_tiles, land.tiles_per_cell):
+		if road.has_point(tile):
+			return _settings.road_height_m
+	return _settings.ground_tint_height_m if _ground_materials.has(land.ground) else 0.0
 
 
 # ------------------------------------------------------------ reading (HUD, tests)
@@ -232,7 +260,8 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	if visual.tree_count > 0:
 		var batch: MultiMesh = MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = _tree_mesh
+		var tree: Mesh = _broadleaf_mesh if TerrainPresentation.tile_hash(cell, 0) % 3 != 0 else _conifer_mesh
+		batch.mesh = tree if tree != null else _tree_mesh
 		batch.instance_count = visual.tree_count
 		for index: int in range(visual.tree_count):
 			batch.set_instance_transform(index, TerrainPresentation.tree_transform(cell, terrain.trees[index], size, module_m, _settings.tree_scale_min, _settings.tree_scale_max))

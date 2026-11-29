@@ -164,6 +164,14 @@ func _server_rows(player_id: String) -> Array:
 
 # ------------------------------------------------------------ the view
 
+func _body_count(view: ClientView) -> int:
+	var count: int = 0
+	for node: Node in _markers(view).get_children():
+		if node is MultiMeshInstance3D:
+			count += (node as MultiMeshInstance3D).multimesh.instance_count
+	return count
+
+
 func test_the_view_shows_ground_items_the_cursor_and_puts_the_selected_stack_down() -> void:
 	assert_true(_start_server(), "server started")
 	var food: String = _world.inventory.spawn_world_item(FOOD, 3, CELL, FOOD_AT)
@@ -184,7 +192,7 @@ func test_the_view_shows_ground_items_the_cursor_and_puts_the_selected_stack_dow
 	assert_true(view.is_game_input_enabled(), "the player has a character: game input is on")
 
 	# --- every item lying in the world has a marker with its name and quantity.
-	assert_true(await _wait(func() -> bool: return (_markers(view).get_node(WorldItemMarkers.BATCH_NODE) as MultiMeshInstance3D).multimesh.instance_count == 3), "three batched markers")
+	assert_true(await _wait(func() -> bool: return _body_count(view) == 3), "three batched markers")
 	assert_eq(_marker_text(view, food), "%s x3" % food_name)
 	assert_eq(_marker_text(view, water), "%s x2" % water_name)
 	assert_eq(view.world_item_visual_transform(food).origin, FOOD_AT + Vector3.UP * ClientPresentationSettings.new().world_item_marker_size_m * 0.5, "where the item lies")
@@ -198,7 +206,7 @@ func test_the_view_shows_ground_items_the_cursor_and_puts_the_selected_stack_dow
 	# --- the pickup key takes the candidate; its marker goes, the cursor lands on it.
 	await _press(ClientInputActions.PICKUP)
 	assert_true(await _wait(func() -> bool: return network.client_state.has_inventory_item(food)), "the pickup key picked the candidate up")
-	assert_true(await _wait(func() -> bool: return (_markers(view).get_node(WorldItemMarkers.BATCH_NODE) as MultiMeshInstance3D).multimesh.instance_count == 2), "its marker is gone")
+	assert_true(await _wait(func() -> bool: return _body_count(view) == 2), "its marker is gone")
 	assert_false(view.has_world_item_visual(food))
 	assert_true(await _wait(func() -> bool: return view.selected_item_id() == food), "the cursor is on the only stack")
 	assert_contains(_hud(view), "> %s x3" % food_name)
@@ -225,7 +233,7 @@ func test_the_view_shows_ground_items_the_cursor_and_puts_the_selected_stack_dow
 	# --- the drop key puts ONE unit of the selected stack down.
 	await _press(ClientInputActions.DROP)
 	assert_true(await _wait(func() -> bool: return _server_rows(viewer_id) == [[FOOD, 3], [WATER, 1]]), "server: one unit of the selected stack was put down (%s)" % str(_server_rows(viewer_id)))
-	assert_true(await _wait(func() -> bool: return _markers(view).get_child_count() == 2), "the unit has a marker")
+	assert_true(await _wait(func() -> bool: return _body_count(view) == 2 and _markers(view).get_child_count() == 3), "two models and one nearby label")
 	var lying_ids: PackedStringArray = _world.inventory.world_item_ids()
 	lying_ids.remove_at(lying_ids.find(far))
 	assert_eq(lying_ids.size(), 1)
@@ -245,7 +253,8 @@ func test_the_view_shows_ground_items_the_cursor_and_puts_the_selected_stack_dow
 	assert_true(await _wait(func() -> bool: return _server_rows(viewer_id) == [[WATER, 1]]), "server: the whole selected stack was put down (%s)" % str(_server_rows(viewer_id)))
 	assert_true(await _wait(func() -> bool: return _marker_text(view, food) == "%s x3" % food_name), "the stack lies there under its own id")
 	assert_true(await _wait(func() -> bool: return view.selected_item_id() == water), "the cursor moved to the stack that is left")
-	assert_eq(_markers(view).get_child_count(), 3)
+	assert_eq(_body_count(view), 3)
+	assert_eq(_markers(view).get_child_count(), 5, "three model batches and two nearby labels")
 
 	# --- another player picks one of them up: its marker goes away here too.
 	var b: NetworkService = await _cluster.join_client("bob")

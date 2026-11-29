@@ -297,3 +297,18 @@ F4를 누르면 화면 중앙의 공개 NPC 이름표에 가장 가까운 NPC �
 - 색상만으로 상태를 구분하지 않기.
 - 컨트롤러 지원은 PC 기본 입력 이후 확장.
 - 중요 행동은 취소/확인 상태를 명확히 표시.
+
+
+## 8. 그림체 A 에셋
+
+`tools/blender/assets_style_a.py`를 Blender 5.3에서 실행하면 `assets/models/style_a/`에 GLB 25개와 `art/samples/assets_style_a/`에 1600×900 견본 세 장을 만든다. 1 단위는 1m다. 견본 A의 단색 팔레트, 평평한 면 음영, 따뜻한 주광과 차가운 보조광을 사용한다. 텍스처 대신 정적 모델의 면 색을 정점 색에 저장해 모델 하나가 MultiMesh의 단일 표면을 사용한다. 사람이 바꿔 입는 슬롯에는 별도 재질을 사용한다.
+
+| 묶음 | GLB | 화면 연결 |
+| --- | --- | --- |
+| 사람 2개 | `person`, `zombie` | 플레이어·NPC는 체형/키와 피부/머리/옷 색 및 머리 모양을 복제된 외형으로 표시한다. 머리 메시 8종과 민머리를 지원한다. |
+| 구조물 7개 | `dev_floor`, `dev_wall`, `dev_door`, `door_leaf`, `dev_storage_box`, `window_wall`, `roof_tile` | 완성 조각을 정의와 격자에 맞춰 32×32타일 범위별로 묶고, 문짝은 서버 상태를 따라 경첩을 중심으로 회전한다. 창문 벽과 지붕은 견본에서 사용한다. |
+| 보관함 3개 | `dev_cabinet`, `dev_crate`, `dev_storage_box_container` | 종류·수색 여부로 묶는다. 건축 상자가 같은 자리의 완성 구조물로 표시되면 보관함 쪽은 라벨을 표시한다. |
+| 자연물·난간 5개 | `tree_broadleaf`, `tree_conifer`, `bush`, `rock`, `bridge_rail` | 넓은잎·침엽 중 셀 좌표로 하나를 골라 셀당 MultiMesh 하나에 넣는다. 강·다리·길은 기존 판의 색을 사용한다. 덤불·바위·난간은 견본에 배치한다. |
+| 바닥 아이템 8개 | `item_can`, `item_bottle`, `item_bandage`, `item_ration`, `item_bat`, `item_blade`, `item_axe`, `item_pipe` | 대표 모양으로 묶고 서버 위치의 바닥이나 다리 위에 표시한다. |
+
+사람과 좀비는 각각 11개 뼈를 사용한다. 사람은 `idle`, `walk`, `run`, `swing`, `lie`, `prone`, 좀비는 `idle`, `walk`, `attack`, `lie`를 포함한다. 이동 클립은 복제 위치의 변화량으로 고른다. 휴식·엎드림·사망은 공개 자세와 상태를 반영하며, 휘두르기는 기존 플레이어 공격·NPC 휘두르기·좀비 공격 이벤트에서 한 번 재생한다. 모델을 읽을 수 없을 때에는 기존 캡슐·상자·나무를 사용한다. 건축 청사진은 기존 반투명 표시를 사용한다.

@@ -1,6 +1,6 @@
 class_name ContainerMarkers
 extends RefCounted
-## Batched client-only container bodies, split by searched material.
+## Batched container bodies grouped by definition and searched appearance.
 
 const UNSEARCHED_BATCH_NODE: String = "UnsearchedContainerBodies"
 const SEARCHED_BATCH_NODE: String = "SearchedContainerBodies"
@@ -10,7 +10,8 @@ const LABEL_NODE: String = "Label"
 var _root: Node3D
 var _catalog: ContainerCatalog
 var _settings: ClientPresentationSettings
-var _batches: Dictionary[bool, MultiMeshInstance3D] = {}
+var _batches: Dictionary[String, MultiMeshInstance3D] = {}
+var _heights: Dictionary[String, float] = {}
 var _entries: Dictionary[String, Dictionary] = {}
 var _transforms: Dictionary[String, Transform3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
@@ -23,34 +24,58 @@ func _init(root: Node3D, catalog: ContainerCatalog, settings: ClientPresentation
 	_catalog = catalog
 	_settings = settings
 	_mesh.size = Vector3.ONE * settings.container_marker_size_m
-	_make_batch(false, UNSEARCHED_BATCH_NODE, settings.container_marker_color)
-	_make_batch(true, SEARCHED_BATCH_NODE, settings.container_searched_marker_color)
 
 
-func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO) -> void:
+func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: Dictionary[Vector3, bool] = {}) -> void:
 	_focus = focus
 	_entries.clear()
 	_transforms.clear()
-	var ids_by_kind: Dictionary[bool, PackedStringArray] = {false: PackedStringArray(), true: PackedStringArray()}
+	_heights.clear()
+	for batch: MultiMeshInstance3D in _batches.values():
+		batch.free()
+	_batches.clear()
+	var ids_by_kind: Dictionary[String, PackedStringArray] = {}
 	for container_id: Variant in containers:
 		if typeof(container_id) != TYPE_STRING or not _is_drawable(containers[container_id]):
 			continue
 		var entry: Dictionary = (containers[container_id] as Dictionary).duplicate()
 		_entries[container_id] = entry
-		ids_by_kind[entry.get(ClientContainerState.KEY_SEARCHED, false) == true].append(container_id)
-	for searched: bool in ids_by_kind:
-		var ids: PackedStringArray = ids_by_kind[searched]
+		var position: Vector3 = entry[ClientContainerState.KEY_POSITION]
+		var definition_id: String = str(entry[ClientContainerState.KEY_DEFINITION_ID])
+		# The logical marker remains at its established anchor for HUD/tests.
+		_transforms[container_id] = StyleAModels.body_transform(_mesh, position)
+		_heights[container_id] = _settings.container_marker_size_m
+		if definition_id == "dev_storage_box_container" and built_storage.has(position):
+			continue
+		var searched: bool = entry.get(ClientContainerState.KEY_SEARCHED, false) == true
+		var key: String = "%s|%s" % [definition_id, str(searched)]
+		if not ids_by_kind.has(key):
+			ids_by_kind[key] = PackedStringArray()
+		ids_by_kind[key].append(container_id)
+	for key: String in ids_by_kind:
+		var ids: PackedStringArray = ids_by_kind[key]
 		ids.sort()
-		var multimesh: MultiMesh = MultiMesh.new()
-		multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		multimesh.mesh = _mesh
-		multimesh.instance_count = ids.size()
-		for index: int in range(ids.size()):
-			var position: Vector3 = _entries[ids[index]][ClientContainerState.KEY_POSITION]
-			var transform := Transform3D(Basis.IDENTITY, position + Vector3.UP * (_settings.container_marker_size_m * 0.5))
-			multimesh.set_instance_transform(index, transform)
-			_transforms[ids[index]] = transform
-		_batches[searched].multimesh = multimesh
+		var definition: String = key.get_slice("|", 0)
+		var searched: bool = key.ends_with("|true")
+		var imported: Mesh = StyleAModels.mesh_for(definition)
+		var mesh: Mesh = imported if imported != null else _mesh
+		var poses: Array[Transform3D] = []
+		for container_id: String in ids:
+			poses.append(StyleAModels.body_transform(mesh, _entries[container_id][ClientContainerState.KEY_POSITION]))
+			_heights[container_id] = mesh.get_aabb().size.y
+		var material: StandardMaterial3D = null
+		if imported == null:
+			material = StandardMaterial3D.new()
+			material.albedo_color = _settings.container_searched_marker_color if searched else _settings.container_marker_color
+		elif searched:
+			material = (imported.surface_get_material(0) as StandardMaterial3D).duplicate() as StandardMaterial3D
+			material.albedo_color = material.albedo_color.darkened(0.28)
+		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		batch.name = (SEARCHED_BATCH_NODE if searched else UNSEARCHED_BATCH_NODE) + "_" + definition
+		batch.multimesh = StyleAModels.make_batch(mesh, poses)
+		batch.material_override = material
+		_root.add_child(batch)
+		_batches[key] = batch
 	_update_labels()
 
 
@@ -66,7 +91,10 @@ func marker_count() -> int:
 
 
 func body_instance_count() -> int:
-	return (_batches[false].multimesh.instance_count if _batches[false].multimesh != null else 0) + (_batches[true].multimesh.instance_count if _batches[true].multimesh != null else 0)
+	var total: int = 0
+	for batch: MultiMeshInstance3D in _batches.values():
+		total += batch.multimesh.instance_count
+	return total
 
 
 func label_count() -> int:
@@ -84,16 +112,6 @@ func transform_of(container_id: String) -> Transform3D:
 func label_of(container_id: String) -> Label3D:
 	var anchor: Node3D = _labels.get(container_id, null)
 	return anchor.get_node(LABEL_NODE) as Label3D if anchor != null else null
-
-
-func _make_batch(searched: bool, node_name: String, color: Color) -> void:
-	var material: StandardMaterial3D = StandardMaterial3D.new()
-	material.albedo_color = color
-	var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
-	batch.name = node_name
-	batch.material_override = material
-	_root.add_child(batch)
-	_batches[searched] = batch
 
 
 func _update_labels() -> void:
@@ -114,7 +132,9 @@ func _update_labels() -> void:
 			_root.add_child(anchor)
 			_labels[container_id] = anchor
 		anchor.position = position
-		(anchor.get_node(LABEL_NODE) as Label3D).text = ClientPresentationFormatter.container_label(entry, _catalog)
+		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
+		label.text = ClientPresentationFormatter.container_label(entry, _catalog)
+		label.position.y = _heights[container_id] + _settings.container_label_margin_m
 
 
 func _is_drawable(entry: Variant) -> bool:
@@ -133,6 +153,5 @@ func _make_label(container_id: String) -> Node3D:
 	label.pixel_size = _settings.container_label_pixel_size
 	label.font_size = _settings.container_label_font_size
 	label.modulate = _settings.container_label_color
-	label.position = Vector3.UP * (_settings.container_marker_size_m + _settings.container_label_margin_m)
 	anchor.add_child(label)
 	return anchor

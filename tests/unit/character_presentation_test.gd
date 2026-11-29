@@ -254,3 +254,81 @@ func test_the_character_name_argument_is_parsed_for_clients() -> void:
 	assert_true(LaunchConfig.parse(PackedStringArray(["--client", "--character-name="]), false).errors.size() > 0, "an empty name is an error")
 	assert_true(LaunchConfig.parse(PackedStringArray(["--client", "--character-name=" + "x".repeat(CharacterNameRules.HARD_MAX_LENGTH + 1)]), false).errors.size() > 0, "far too long")
 	assert_true(LaunchConfig.parse(PackedStringArray(["--server", "--character-name=Rick"]), false).errors.size() > 0, "a server has no character")
+
+
+func test_style_a_character_uses_selected_parts_and_private_materials() -> void:
+	var actor: StyleAActor = StyleAActor.create("person")
+	var other: StyleAActor = StyleAActor.create("person")
+	assert_not_null(actor)
+	assert_not_null(other)
+	if actor == null or other == null:
+		if actor != null:
+			actor.free()
+		if other != null:
+			other.free()
+		return
+	tree.root.add_child(actor)
+	tree.root.add_child(other)
+	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
+	var selection: Dictionary = {"body_type": "heavy", "height": "tall", "hair_style": "curly",
+		"top_color": "red", "bottom_color": "olive", "skin_tone": "tone_6", "hair_color": "auburn"}
+	actor.apply_appearance(catalog, selection, BASE_HEIGHT, 0.6)
+	other.apply_appearance(catalog, {"hair_style": "bald"}, BASE_HEIGHT)
+	assert_true(actor.scale.x > 1.0 and actor.scale.z > 1.0)
+	assert_true(actor.scale.y > BASE_HEIGHT / StyleAActor.MODEL_HEIGHT_M)
+	assert_true((actor.find_child("hair_curly", true, false) as Node3D).visible)
+	assert_false((actor.find_child("hair_short", true, false) as Node3D).visible)
+	assert_false((other.find_child("hair_curly", true, false) as Node3D).visible)
+	var slots: Dictionary[String, String] = {"jacket": "top_color", "pants": "bottom_color", "skin": "skin_tone", "hair": "hair_color"}
+	var matched: Dictionary[String, bool] = {}
+	for node: Node in actor.find_children("*", "MeshInstance3D", true, false):
+		var part: MeshInstance3D = node as MeshInstance3D
+		for surface: int in range(part.mesh.get_surface_count()):
+			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
+			if not slots.has(source.resource_name):
+				continue
+			var slot_id: String = slots[source.resource_name]
+			var expected: Color = catalog.get_slot(slot_id).get_option(selection[slot_id]).color
+			expected.a = 0.6
+			var override: StandardMaterial3D = part.get_surface_override_material(surface) as StandardMaterial3D
+			assert_true(override.albedo_color.is_equal_approx(expected), slot_id)
+			assert_eq(source.albedo_color.a, 1.0, "the shared model keeps its source material")
+			matched[slot_id] = true
+	assert_eq(matched.size(), 4)
+	actor.free()
+	other.free()
+
+
+func test_style_a_actor_plays_snapshot_motion_attack_and_lying_pose() -> void:
+	for asset: String in ["person", "zombie"]:
+		var actor: StyleAActor = StyleAActor.create(asset)
+		assert_not_null(actor, asset)
+		if actor == null:
+			continue
+		tree.root.add_child(actor)
+		var animation: AnimationPlayer = actor.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+		var skeleton: Skeleton3D = actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		assert_eq(skeleton.get_bone_count(), 11)
+		actor.sync_pose(Vector3.ZERO, 0, 1, 20.0, 5.0)
+		assert_eq(animation.assigned_animation, StyleAActor.IDLE)
+		actor.sync_pose(Vector3.RIGHT * 0.2, 0, 2, 20.0, 5.0)
+		assert_eq(animation.assigned_animation, StyleAActor.WALK)
+		actor.sync_pose(Vector3.RIGHT * 0.5, 0, 3, 20.0, 5.0)
+		var locomotion: StringName = StyleAActor.RUN if asset == "person" else StyleAActor.WALK
+		assert_eq(animation.assigned_animation, locomotion)
+		assert_eq(animation.get_animation(locomotion).loop_mode, Animation.LOOP_LINEAR)
+		var attack: StringName = StyleAActor.SWING if asset == "person" else StyleAActor.ATTACK
+		actor.play_attack(attack, 0.9)
+		assert_eq(animation.assigned_animation, attack)
+		assert_true(is_equal_approx(actor.rotation.y, PI + 0.9))
+		animation.advance(animation.get_animation(attack).length + 0.1)
+		assert_eq(animation.assigned_animation, locomotion)
+		actor.sync_pose(Vector3.RIGHT * 0.5, 0, 4, 20.0, 5.0, StyleAActor.LIE)
+		animation.advance(0.2)
+		assert_eq(animation.assigned_animation, StyleAActor.LIE)
+		var root_bone: int = skeleton.find_bone("b_root")
+		assert_true(root_bone >= 0)
+		assert_true(absf(skeleton.get_bone_pose_rotation(root_bone).get_angle()) > 1.0, "the lying keyframes rotate the skeleton")
+		actor.play_attack(attack, 0.1)
+		assert_eq(animation.assigned_animation, StyleAActor.LIE)
+		actor.free()

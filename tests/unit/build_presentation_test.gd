@@ -153,6 +153,30 @@ func test_key_four_selects_the_storage_box_as_the_fourth_build_piece() -> void:
 	root.free()
 
 
+func test_completed_doors_batch_frame_and_leaf_and_turn_at_the_hinge() -> void:
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var grid: StructureGrid = StructureGrid.new(1.0)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), grid, ClientPresentationSettings.new())
+	var door: Array = _row("dev_door", Vector2i.ZERO, 0, "completed")
+	assert_eq(mirror.apply_rows([door]), 1)
+	var closed: Transform3D = visuals.transform_of(STRUCTURE_ID)
+	assert_eq(visuals.batch_instance_count(), 1, "one logical door")
+	assert_eq(visuals.door_count(), 1)
+	assert_eq(root.get_child_count(), 2, "frame and leaf each draw in a single batch")
+	var frame: MultiMeshInstance3D = root.get_node(StructureVisuals.BATCH_PREFIX + "dev_door_solid") as MultiMeshInstance3D
+	assert_eq(frame.multimesh.mesh, StyleAModels.mesh_for("dev_door"))
+	assert_true(is_equal_approx(frame.multimesh.mesh.get_aabb().size.x, grid.module_m))
+	door[ClientStructureState.ROW_DOOR_OPEN] = true
+	assert_eq(mirror.apply_rows([door]), 1)
+	var open: Transform3D = visuals.transform_of(STRUCTURE_ID)
+	assert_eq(open.origin, closed.origin, "hinge stays in the same place")
+	assert_true(is_zero_approx(open.basis.x.dot(closed.basis.x)), "leaf swings a quarter turn")
+	assert_eq(root.get_child_count(), 2)
+	root.free()
+
+
 func test_camera_target_requires_both_aim_and_local_reach() -> void:
 	var catalog: StructureCatalog = _catalog()
 	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
@@ -214,7 +238,11 @@ func test_storage_box_visual_uses_its_data_size_and_blueprint_transparency() -> 
 	assert_eq(mirror.apply_rows([_row(BuildPresentation.STORAGE_BOX_ID, Vector2i.ZERO, 0, "completed")]), 1)
 	visuals.flush()
 	batch = root.get_node(StructureVisuals.BATCH_PREFIX + BuildPresentation.STORAGE_BOX_ID + "_solid") as MultiMeshInstance3D
-	assert_eq((batch.material_override as StandardMaterial3D).albedo_color.a, 1.0)
+	assert_eq(batch.multimesh.mesh, StyleAModels.mesh_for(BuildPresentation.STORAGE_BOX_ID))
+	assert_null(batch.material_override, "the completed box keeps its face colors")
+	var body: Transform3D = visuals.transform_of(STRUCTURE_ID)
+	assert_true((batch.multimesh.mesh.get_aabb().size * body.basis.get_scale()).is_equal_approx(definition.visual_size_m))
+	assert_eq(body.origin, Vector3(0.5, 0.0, 0.5))
 	assert_null(visuals.label_of(STRUCTURE_ID))
 	root.free()
 

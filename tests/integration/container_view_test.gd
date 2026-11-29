@@ -237,7 +237,14 @@ func test_the_view_shows_containers_and_the_keys_search_take_and_put() -> void:
 	var guard: float = presentation.container_min_interval_sec + 0.1
 
 	# --- every container has a marker with its name and its search state.
-	assert_true(await _wait(func() -> bool: return ((_markers(view).get_node(ContainerMarkers.UNSEARCHED_BATCH_NODE) as MultiMeshInstance3D).multimesh.instance_count + (_markers(view).get_node(ContainerMarkers.SEARCHED_BATCH_NODE) as MultiMeshInstance3D).multimesh.instance_count) == 3), "three batched markers")
+	assert_true(await _wait(func() -> bool:
+		var counts: Dictionary[Mesh, int] = {}
+		for node: Node in _markers(view).get_children():
+			if node is MultiMeshInstance3D:
+				var batch: MultiMesh = (node as MultiMeshInstance3D).multimesh
+				counts[batch.mesh] = int(counts.get(batch.mesh, 0)) + batch.instance_count
+		return counts.size() == 2 and counts.get(StyleAModels.mesh_for(CABINET), 0) == 1 and counts.get(StyleAModels.mesh_for(CRATE), 0) == 2
+	), "one cabinet and two crates grouped by model and searched state")
 	assert_eq(_marker_text(view, cabinet_id), "%s (수색 전)" % cabinet_name)
 	assert_eq(_marker_text(view, crate_id), crate_name, "a searched container says so")
 	assert_eq(_marker_text(view, far_id), "<no marker>", "far container bodies have no Label3D")
@@ -342,4 +349,4 @@ func test_the_view_shows_containers_and_the_keys_search_take_and_put() -> void:
 	assert_eq(mirror.rejected_payload_count, 0)
 	# The far container body is still shown; only its label has a range.
 	assert_true(view.has_container_visual(far_id))
-	assert_eq(_markers(view).get_child_count(), 2, "only the two body batches remain when every label is far")
+	assert_eq(_markers(view).get_child_count(), 3, "only the three model and search-state batches remain when every label is far")

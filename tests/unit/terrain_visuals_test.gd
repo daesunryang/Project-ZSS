@@ -361,12 +361,13 @@ func test_a_forest_cell_is_a_tinted_ground_and_one_batch_of_trees() -> void:
 	assert_eq(visuals.tree_instance_count(), land.trees.size())
 	assert_true(visuals.node_count() <= 2)
 	var mesh: Mesh = visual.trees.multimesh.mesh
-	assert_eq(mesh.get_surface_count(), 2, "a trunk and a crown")
-	assert_eq((mesh.surface_get_material(0) as StandardMaterial3D).albedo_color, looks.tree_trunk_color)
-	assert_eq((mesh.surface_get_material(1) as StandardMaterial3D).albedo_color, looks.tree_crown_color)
+	var model: String = "tree_broadleaf" if TerrainPresentation.tile_hash(cell, 0) % 3 != 0 else "tree_conifer"
+	assert_eq(mesh, StyleAModels.mesh_for(model))
+	assert_eq(mesh.get_surface_count(), 1, "trunk and crown share one vertex-colored surface")
+	assert_true((mesh.surface_get_material(0) as StandardMaterial3D).vertex_color_use_as_albedo, "the GLB face palette modulates the albedo")
 	var box: AABB = mesh.get_aabb()
 	assert_true(absf(box.position.y) < FLOAT_TOLERANCE, "the tree stands on the ground")
-	assert_true(absf(box.end.y - (looks.tree_crown_base_m + looks.tree_crown_height_m)) < FLOAT_TOLERANCE, "and is as high as its crown")
+	assert_true(box.end.y > 5.0, "the model has a full canopy")
 	assert_eq(visual.flat.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 

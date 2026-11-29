@@ -257,11 +257,16 @@ func test_labels_and_markers_follow_the_mirror() -> void:
 	assert_eq(markers.transform_of(NEAR_ID).origin, Vector3(3.0, _settings.container_marker_size_m * 0.5, 4.0))
 	var label: Label3D = markers.label_of(NEAR_ID)
 	assert_eq(label.text, "%s (수색 전)" % crate_name)
-	var unsearched: MultiMeshInstance3D = root.get_node(ContainerMarkers.UNSEARCHED_BATCH_NODE) as MultiMeshInstance3D
-	var searched: MultiMeshInstance3D = root.get_node(ContainerMarkers.SEARCHED_BATCH_NODE) as MultiMeshInstance3D
-	assert_eq((unsearched.multimesh.mesh as BoxMesh).size, Vector3.ONE * _settings.container_marker_size_m)
-	assert_eq((unsearched.material_override as StandardMaterial3D).albedo_color, _settings.container_marker_color)
-	assert_eq((searched.material_override as StandardMaterial3D).albedo_color, _settings.container_searched_marker_color, "a searched container looks different")
+	var unsearched: MultiMeshInstance3D = root.get_node(ContainerMarkers.UNSEARCHED_BATCH_NODE + "_" + CRATE) as MultiMeshInstance3D
+	var searched: MultiMeshInstance3D = root.get_node(ContainerMarkers.SEARCHED_BATCH_NODE + "_" + CABINET) as MultiMeshInstance3D
+	assert_eq(unsearched.multimesh.mesh, StyleAModels.mesh_for(CRATE))
+	assert_eq(searched.multimesh.mesh, StyleAModels.mesh_for(CABINET))
+	assert_eq(unsearched.multimesh.instance_count, 1)
+	assert_eq(searched.multimesh.instance_count, 1)
+	assert_null(unsearched.material_override, "unsearched uses the model palette")
+	var source: StandardMaterial3D = searched.multimesh.mesh.surface_get_material(0) as StandardMaterial3D
+	assert_true((searched.material_override as StandardMaterial3D).albedo_color.v < source.albedo_color.v, "a searched container is darker")
+	assert_true(markers.label_of(FAR_ID).position.y > searched.multimesh.mesh.get_aabb().end.y)
 	# Searched: the same marker, another label and colour.
 	mirror[NEAR_ID] = _container(CRATE, Vector3(3.0, 0.0, 4.0), true)
 	markers.sync(mirror)
@@ -274,7 +279,7 @@ func test_labels_and_markers_follow_the_mirror() -> void:
 	assert_false(markers.has_marker(FAR_ID))
 	markers.sync({})
 	assert_eq(markers.marker_count(), 0)
-	assert_eq(root.get_child_count(), 2, "the two empty material batches remain")
+	assert_eq(root.get_child_count(), 0, "empty batches and labels are freed")
 	root.free()
 
 
@@ -291,4 +296,20 @@ func test_container_labels_use_their_own_distance_setting() -> void:
 	markers.update_focus(Vector3.RIGHT * 10.0)
 	assert_eq(markers.label_count(), 1)
 	assert_not_null(markers.label_of(FAR_ID))
+	root.free()
+
+
+func test_built_storage_uses_one_body_and_an_unknown_model_keeps_its_box() -> void:
+	var root: Node3D = Node3D.new()
+	var markers: ContainerMarkers = ContainerMarkers.new(root, _containers, _settings)
+	var storage: Dictionary[Vector3, bool] = {Vector3.ZERO: true}
+	markers.sync({NEAR_ID: _container("dev_storage_box_container", Vector3.ZERO),
+		FAR_ID: _container("unknown_thing", Vector3.RIGHT)}, Vector3.ZERO, storage)
+	assert_eq(markers.marker_count(), 2)
+	assert_eq(markers.body_instance_count(), 1, "the completed structure draws the storage body")
+	assert_not_null(markers.label_of(NEAR_ID))
+	var fallback: MultiMeshInstance3D = root.get_node(ContainerMarkers.UNSEARCHED_BATCH_NODE + "_unknown_thing") as MultiMeshInstance3D
+	assert_true(fallback.multimesh.mesh is BoxMesh)
+	assert_eq((fallback.multimesh.mesh as BoxMesh).size, Vector3.ONE * _settings.container_marker_size_m)
+	assert_eq((fallback.material_override as StandardMaterial3D).albedo_color, _settings.container_marker_color)
 	root.free()

@@ -1,15 +1,18 @@
 class_name WorldItemMarkers
 extends RefCounted
-## Batched client-only placeholders for items lying in the world.
+## Batched client-only item bodies, grouped by representative shape.
 
 const BATCH_NODE: String = "WorldItemBodies"
 const MARKER_PREFIX: String = "WorldItem_"
 const LABEL_NODE: String = "Label"
+const BLADE_ITEMS: PackedStringArray = ["melee_katana", "melee_machete", "melee_hunting_knife", "melee_kitchen_knife", "melee_sickle"]
+const AXE_ITEMS: PackedStringArray = ["melee_fire_axe", "melee_hatchet", "melee_hammer", "melee_pickaxe", "melee_sledgehammer"]
 
 var _root: Node3D
 var _catalog: ItemCatalog
 var _settings: ClientPresentationSettings
-var _batch: MultiMeshInstance3D
+var _batches: Array[MultiMeshInstance3D] = []
+var _heights: Dictionary[String, float] = {}
 var _entries: Dictionary[String, Dictionary] = {}
 var _ids: PackedStringArray = []
 var _transforms: Dictionary[String, Transform3D] = {}
@@ -25,14 +28,10 @@ func _init(root: Node3D, catalog: ItemCatalog, settings: ClientPresentationSetti
 	_settings = settings
 	_mesh.size = Vector3.ONE * settings.world_item_marker_size_m
 	_material.albedo_color = settings.world_item_marker_color
-	_batch = MultiMeshInstance3D.new()
-	_batch.name = BATCH_NODE
-	_batch.material_override = _material
-	_root.add_child(_batch)
 
 
-## Rebuilds one compact MultiMesh when the authoritative mirror changes.
-func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO) -> void:
+## Rebuilds the compact MultiMeshes when item or ground visuals change.
+func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height: Callable = Callable()) -> void:
 	if not is_instance_valid(_root):
 		return
 	_focus = focus
@@ -44,17 +43,57 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO) -> void:
 			_entries[item_id] = (world_items[item_id] as Dictionary).duplicate()
 			_ids.append(item_id)
 	_ids.sort()
-	var multimesh: MultiMesh = MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = _mesh
-	multimesh.instance_count = _ids.size()
-	for index: int in range(_ids.size()):
-		var position: Vector3 = _entries[_ids[index]][ClientWorldState.KEY_POSITION]
-		var transform := Transform3D(Basis.IDENTITY, position + Vector3.UP * (_settings.world_item_marker_size_m * 0.5))
-		multimesh.set_instance_transform(index, transform)
-		_transforms[_ids[index]] = transform
-	_batch.multimesh = multimesh
+	_heights.clear()
+	for batch: MultiMeshInstance3D in _batches:
+		batch.free()
+	_batches.clear()
+	var ids_by_shape: Dictionary[String, PackedStringArray] = {}
+	for item_id: String in _ids:
+		var definition_id: String = str(_entries[item_id][ClientWorldState.KEY_DEFINITION_ID])
+		var shape: String = _shape(definition_id)
+		if not ids_by_shape.has(shape):
+			ids_by_shape[shape] = PackedStringArray()
+		ids_by_shape[shape].append(item_id)
+	for shape: String in ids_by_shape:
+		var imported: Mesh = StyleAModels.mesh_for(shape) if not shape.is_empty() else null
+		var mesh: Mesh = imported if imported != null else _mesh
+		var poses: Array[Transform3D] = []
+		for item_id: String in ids_by_shape[shape]:
+			var position: Vector3 = _entries[item_id][ClientWorldState.KEY_POSITION]
+			_transforms[item_id] = StyleAModels.body_transform(_mesh, position)
+			var lift: float = float(surface_height.call(position)) if imported != null and surface_height.is_valid() else 0.0
+			poses.append(StyleAModels.body_transform(mesh, position + Vector3.UP * lift))
+			_heights[item_id] = lift + mesh.get_aabb().size.y
+		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		batch.name = BATCH_NODE if _batches.is_empty() else BATCH_NODE + "_" + shape
+		batch.multimesh = StyleAModels.make_batch(mesh, poses)
+		batch.material_override = _material if imported == null else null
+		_root.add_child(batch)
+		_batches.append(batch)
 	_update_labels()
+
+
+func _shape(definition_id: String) -> String:
+	if definition_id.begins_with("canned_") or definition_id in ["soda", "energy_drink"]:
+		return "item_can"
+	if definition_id in BLADE_ITEMS:
+		return "item_blade"
+	if definition_id in AXE_ITEMS:
+		return "item_axe"
+	if definition_id.contains("_bat") and not definition_id.ends_with("_baton"):
+		return "item_bat"
+	if definition_id.begins_with("melee_") or definition_id == "dev_melee_pipe":
+		return "item_pipe"
+	var definition: ItemDefinition = _catalog.get_definition(definition_id)
+	if definition == null:
+		return ""
+	if definition.stops_bleeding():
+		return "item_bandage"
+	if definition.cures_infection or definition.consume_thirst_reduction > definition.consume_hunger_reduction:
+		return "item_bottle"
+	if definition.consume_hunger_reduction > 0.0:
+		return "item_ration"
+	return ""
 
 
 ## Updates distance-limited labels without touching the body MultiMesh.
@@ -70,7 +109,10 @@ func marker_count() -> int:
 
 
 func body_instance_count() -> int:
-	return _batch.multimesh.instance_count if _batch.multimesh != null else 0
+	var total: int = 0
+	for batch: MultiMeshInstance3D in _batches:
+		total += batch.multimesh.instance_count
+	return total
 
 
 func label_count() -> int:
@@ -117,7 +159,9 @@ func _update_labels() -> void:
 			_root.add_child(anchor)
 			_labels[item_id] = anchor
 		anchor.position = position
-		(anchor.get_node(LABEL_NODE) as Label3D).text = ClientPresentationFormatter.world_item_label(entry, _catalog)
+		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
+		label.text = ClientPresentationFormatter.world_item_label(entry, _catalog)
+		label.position.y = maxf(_heights[item_id], _settings.world_item_marker_size_m) + _settings.world_item_label_margin_m
 
 
 func _label_candidate_before(a: Dictionary, b: Dictionary) -> bool:
@@ -144,6 +188,5 @@ func _make_label(item_id: String) -> Node3D:
 	label.pixel_size = _settings.world_item_label_pixel_size
 	label.font_size = _settings.world_item_label_font_size
 	label.modulate = _settings.world_item_label_color
-	label.position = Vector3.UP * (_settings.world_item_marker_size_m + _settings.world_item_label_margin_m)
 	anchor.add_child(label)
 	return anchor

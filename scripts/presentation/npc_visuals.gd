@@ -1,7 +1,7 @@
 class_name NpcVisuals
 extends RefCounted
-## Client-only NPC placeholders (P4-7): one MultiMesh capsule batch for all
-## bodies and one billboard Label3D per Korean/display name. The client
+## Animated NPCs and billboard name tags. A MultiMesh draws any fallback capsules.
+## The client
 ## mirror is the only input; this class has no gameplay or network authority.
 
 const BATCH_NODE: String = "NpcBodies"
@@ -21,11 +21,16 @@ var _entries: Dictionary[String, Dictionary] = {}
 var _transforms: Dictionary[String, Transform3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
 var _swings_shown: Dictionary[String, int] = {}
+var _actors: Dictionary[String, StyleAActor] = {}
+var _look_keys: Dictionary[String, int] = {}
+var _run_threshold_mps: float
 
 
 func _init(root: Node3D, settings: ClientPresentationSettings) -> void:
 	_root = root
 	_settings = settings
+	var tuning: NpcExecutorSettings = NpcExecutorSettings.load_or_default()
+	_run_threshold_mps = (tuning.walk_speed_mps + tuning.run_speed_mps) * 0.5
 	_mesh.radius = settings.npc_capsule_radius_m
 	_mesh.height = settings.npc_capsule_height_m
 	_material.albedo_color = settings.npc_capsule_color
@@ -35,9 +40,8 @@ func _init(root: Node3D, settings: ClientPresentationSettings) -> void:
 	_root.add_child(_batch)
 
 
-## Rebuilds the compact body batch and synchronizes name labels from
-## ClientNpcState.npcs. Invalid entries are ignored defensively.
-func sync(npcs: Dictionary) -> void:
+## Synchronizes models, fallback bodies and name labels from the mirror.
+func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -> void:
 	if not is_instance_valid(_root):
 		return
 	_entries.clear()
@@ -48,12 +52,8 @@ func sync(npcs: Dictionary) -> void:
 			_entries[npc_id] = (npcs[npc_id] as Dictionary).duplicate(true)
 			ids.append(npc_id)
 	ids.sort()
-	var multimesh: MultiMesh = MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.mesh = _mesh
-	multimesh.instance_count = ids.size()
-	for index: int in range(ids.size()):
-		var npc_id: String = ids[index]
+	var fallback: Array[Transform3D] = []
+	for npc_id: String in ids:
 		var entry: Dictionary = _entries[npc_id]
 		var posture: String = str(entry[NpcNetProtocol.KEY_POSTURE])
 		# F-25: a dead NPC is its body, lying where it fell.
@@ -64,9 +64,36 @@ func sync(npcs: Dictionary) -> void:
 		var basis := Basis.from_euler(Vector3(tilt, float(entry[NpcNetProtocol.KEY_YAW]), 0.0))
 		var position: Vector3 = entry[NpcNetProtocol.KEY_POSITION]
 		var transform := Transform3D(basis, position + Vector3.UP * center_height)
-		multimesh.set_instance_transform(index, transform)
 		_transforms[npc_id] = transform
-	_batch.multimesh = multimesh
+		var actor: StyleAActor = _actors.get(npc_id, null)
+		if not _actors.has(npc_id):
+			actor = StyleAActor.create("person")
+			_actors[npc_id] = actor
+			if actor != null:
+				actor.name = "NpcBody_" + npc_id
+				_root.add_child(actor)
+		if actor == null:
+			fallback.append(transform)
+			continue
+		var yaw: float = float(entry[NpcNetProtocol.KEY_YAW])
+		var clip: StringName = StyleAActor.LIE if lying else &""
+		if posture == PlayerPosture.NAMES[PlayerPosture.Kind.PRONE] and condition != NpcNetProtocol.CONDITION_DEAD:
+			clip = StyleAActor.PRONE
+		actor.position = position
+		actor.sync_pose(position, yaw, tick, float(Engine.physics_ticks_per_second), _run_threshold_mps, clip)
+		var selection: Dictionary = entry.get(NpcNetProtocol.KEY_APPEARANCE, {})
+		var look_key: int = [selection, condition != NpcNetProtocol.CONDITION_DEAD].hash()
+		if _look_keys.get(npc_id, -1) != look_key and catalog != null:
+			_look_keys[npc_id] = look_key
+			actor.apply_appearance(catalog, selection, _settings.npc_capsule_height_m, 1.0, condition == NpcNetProtocol.CONDITION_DEAD)
+	for npc_id: String in _actors.keys():
+		if not _entries.has(npc_id):
+			if _actors[npc_id] != null:
+				_actors[npc_id].free()
+			_actors.erase(npc_id)
+			_look_keys.erase(npc_id)
+	if not fallback.is_empty() or (_batch.multimesh != null and _batch.multimesh.instance_count > 0):
+		_batch.multimesh = StyleAModels.make_batch(_mesh, fallback)
 	_sync_labels()
 
 
@@ -75,7 +102,7 @@ func visual_count() -> int:
 
 
 func body_instance_count() -> int:
-	return _batch.multimesh.instance_count if _batch.multimesh != null else 0
+	return _entries.size()
 
 
 func label_count() -> int:
@@ -114,13 +141,22 @@ func _sync_labels() -> void:
 			_root.add_child(anchor)
 			_labels[npc_id] = anchor
 		anchor.position = entry[NpcNetProtocol.KEY_POSITION]
-		(anchor.get_node(LABEL_NODE) as Label3D).text = tag_text(str(entry[NpcNetProtocol.KEY_NAME]), str(entry.get(NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.CONDITION_OK)), _settings, str(entry.get(NpcNetProtocol.KEY_REACTION, NpcNetProtocol.REACTION_NONE)), str(entry.get(NpcNetProtocol.KEY_STANCE, NpcBondState.STANCE_NONE)))
+		var actor: StyleAActor = _actors.get(npc_id, null)
+		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
+		if actor != null:
+			var upright: bool = str(entry[NpcNetProtocol.KEY_POSTURE]) == NpcNetProtocol.POSTURE_STANDING and str(entry.get(NpcNetProtocol.KEY_CONDITION, "")) != NpcNetProtocol.CONDITION_DEAD
+			label.position.y = (actor.scale.y * StyleAActor.MODEL_HEIGHT_M if upright else _settings.npc_capsule_radius_m * 2.0) + _settings.npc_name_tag_margin_m
+		label.text = tag_text(str(entry[NpcNetProtocol.KEY_NAME]), str(entry.get(NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.CONDITION_OK)), _settings, str(entry.get(NpcNetProtocol.KEY_REACTION, NpcNetProtocol.REACTION_NONE)), str(entry.get(NpcNetProtocol.KEY_STANCE, NpcBondState.STANCE_NONE)))
 		var swing_sequence: int = int(entry.get(ClientNpcState.KEY_SWING_SEQUENCE, 0))
 		if swing_sequence == 0:
 			_swings_shown.erase(npc_id)
 		elif swing_sequence != int(_swings_shown.get(npc_id, 0)):
 			_swings_shown[npc_id] = swing_sequence
-			show_swing(anchor, float(entry[ClientNpcState.KEY_SWING_YAW]))
+			var yaw: float = float(entry[ClientNpcState.KEY_SWING_YAW])
+			if actor != null:
+				actor.play_attack(StyleAActor.SWING, yaw)
+			else:
+				show_swing(anchor, yaw)
 
 
 ## The name tag of an NPC: its name, what can be seen of its body (F-25:

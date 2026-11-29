@@ -1,6 +1,6 @@
 class_name ClientView
 extends Node3D
-## Client-only camera, local input and temporary player presentation.
+## Client-only camera, input and world presentation.
 ## Never instantiated on the server (docs/09 §11).
 
 @onready var _camera: Camera3D = %Camera
@@ -58,10 +58,14 @@ var _player_visuals: Dictionary[String, Node3D] = {}
 ## player_id -> what the capsule and the name tag were last built from
 ## (the mirrors change many times a second; meshes are rebuilt on change).
 var _player_look_keys: Dictionary[String, String] = {}
+var _player_actors: Dictionary[String, StyleAActor] = {}
+var _player_run_threshold_mps: float = 0.0
+var _player_snapshot_hz: float = 20.0
 ## One MultiMesh per zombie state/material; ids map to their last transform
 ## only for presentation queries and tests, never to one node per zombie.
 var _zombie_batches: Dictionary[String, MultiMeshInstance3D] = {}
 var _zombie_transforms: Dictionary[String, Transform3D] = {}
+var _zombie_actors: Dictionary[String, StyleAActor] = {}
 var _zombie_capsule_mesh: CapsuleMesh = null
 var _dead_player_material: StandardMaterial3D = null
 var _zombie_materials: Dictionary[String, StandardMaterial3D] = {}
@@ -129,6 +133,9 @@ var _container_state: ClientContainerState = null
 var _container_catalog: ContainerCatalog = null
 var _container_markers: ContainerMarkers = null
 var _containers_signature: int = 0
+var _storage_visual_signature: int = 0
+var _item_surfaces_stale: bool = false
+var _container_bodies_stale: bool = false
 ## Flood guard of the container keys (same rule as the attack guard).
 var _container_policy: AttackIntentPolicy = null
 ## The container the open key would name now, as last shown in the HUD ("" =
@@ -187,6 +194,8 @@ func _ready() -> void:
 	_drop_policy = AttackIntentPolicy.new(_presentation.drop_min_interval_sec)
 	_trade_policy = AttackIntentPolicy.new(_presentation.trade_min_interval_sec)
 	_item_catalog = ItemCatalog.load_directory()
+	var movement: GameplaySettings = GameplaySettings.load_or_default()
+	_player_run_threshold_mps = (movement.move_speed_mps + movement.run_speed_mps) * 0.5
 	_world_item_markers = WorldItemMarkers.new(_world_items_root, _item_catalog, _presentation)
 	_world_map = WorldMapVisuals.new(_world_map_root, _presentation)
 	_terrain_visuals = TerrainVisuals.new(self, TerrainPresentationSettings.load_or_default())
@@ -281,6 +290,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _item_surfaces_stale:
+		_sync_world_item_markers()
+	if _container_bodies_stale:
+		_container_bodies_stale = false
+		_sync_container_markers()
 	if _attack_result_label.visible and _now_sec() >= _attack_result_until_sec:
 		_attack_result_label.visible = false
 	if _consume_result_label.visible and _now_sec() >= _consume_result_until_sec:
@@ -394,6 +408,7 @@ func _bind_network() -> void:
 	if _network == null:
 		return
 	_state = _network.client_state
+	_player_snapshot_hz = _network.get_settings().snapshot_rate_hz
 	if not _state.changed.is_connected(_on_world_state_changed):
 		_state.changed.connect(_on_world_state_changed)
 	var zombie_module: ZombieNetModule = _network.get_module(ZombieNetModule.MODULE_NAME) as ZombieNetModule
@@ -478,6 +493,7 @@ func _bind_network() -> void:
 	var terrain_module: TerrainNetModule = _network.get_module(TerrainNetModule.MODULE_NAME) as TerrainNetModule
 	if terrain_module != null:
 		_terrain_visuals.bind(terrain_module.client_terrain)
+		terrain_module.client_terrain.changed.connect(_on_visual_surfaces_changed)
 	_container_module = _network.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule
 	if _container_module != null:
 		_container_state = _container_module.client_state
@@ -490,6 +506,7 @@ func _bind_network() -> void:
 	var structure_module: StructureNetModule = _network.get_module(StructureNetModule.MODULE_NAME) as StructureNetModule
 	if structure_module != null:
 		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, BuildingSettings.load_or_default(), StructureCatalog.load_directory(), _item_catalog, structure_module, _state)
+		structure_module.client_state.changed.connect(_on_visual_surfaces_changed)
 	_dialogue_module = _network.get_module(NpcDialogueNetModule.MODULE_NAME) as NpcDialogueNetModule
 	if _dialogue_module != null:
 		_dialogue_state = _dialogue_module.client_state
@@ -536,10 +553,21 @@ func _sync_world_item_markers() -> void:
 	if _state == null:
 		return
 	var signature: int = _state.world_items.hash()
-	if signature == _world_items_signature:
+	if signature == _world_items_signature and not _item_surfaces_stale:
 		return
 	_world_items_signature = signature
-	_world_item_markers.sync(_state.world_items, _local_player_position())
+	_item_surfaces_stale = false
+	var cache: Dictionary[Vector2i, ProceduralCellTerrain] = {}
+	var surface: Callable = func(at: Vector3) -> float:
+		var terrain_height: float = _terrain_visuals.surface_height_at(at, cache)
+		var floor_height: float = _build_presentation.visuals().floor_height_at(at) if _build_presentation != null else 0.0
+		return maxf(terrain_height, floor_height)
+	_world_item_markers.sync(_state.world_items, _local_player_position(), surface)
+
+
+func _on_visual_surfaces_changed() -> void:
+	_item_surfaces_stale = true
+	_container_bodies_stale = true
 
 
 func has_world_item_visual(item_id: String) -> bool:
@@ -639,6 +667,11 @@ func _on_zombie_removed(zombie_id: String) -> void:
 
 func _on_zombie_event(event: Dictionary) -> void:
 	var local_player_id: String = _state.local_player_id if _state != null else ""
+	if str(event.get(ZombieNetProtocol.KEY_EVENT_TYPE, "")) == ZombieService.EVENT_ATTACKED:
+		var id: String = str(event[ZombieNetProtocol.KEY_ZOMBIE_ID])
+		var actor: StyleAActor = _zombie_actors.get(id, null)
+		if actor != null:
+			actor.play_attack(StyleAActor.ATTACK, float(_zombie_state.get_zombie(id).get("yaw", 0.0)))
 	_append_event_line(ClientPresentationFormatter.format_zombie_event(event, local_player_id))
 
 
@@ -647,6 +680,10 @@ func _on_npc_state_changed() -> void:
 
 
 func _on_combat_event(event: Dictionary) -> void:
+	if str(event.get(ClientCombatState.KEY_EVENT_TYPE, "")) == ClientCombatState.EVENT_MELEE_ATTACK:
+		var actor: StyleAActor = _player_actors.get(str(event[ClientCombatState.KEY_ATTACKER_ID]), null)
+		if actor != null:
+			actor.play_attack(StyleAActor.SWING, float(event[ClientCombatState.KEY_AIM_YAW]))
 	_append_event_line(ClientPresentationFormatter.format_combat_event(event))
 
 
@@ -715,12 +752,14 @@ func _sync_player_visuals() -> void:
 			_player_visuals[existing_id].queue_free()
 			_player_visuals.erase(existing_id)
 			_player_look_keys.erase(existing_id)
+			_player_actors.erase(existing_id)
 	for player_id: String in _state.players:
 		var visual: Node3D = _player_visuals.get(player_id, null)
 		if visual == null:
 			visual = _make_player_visual(player_id)
 			_players_root.add_child(visual)
 			_player_visuals[player_id] = visual
+		var actor: StyleAActor = _player_actors.get(player_id, null)
 		var body: MeshInstance3D = visual.get_node(PLAYER_BODY_NODE) as MeshInstance3D
 		var tag: Label3D = visual.get_node(PLAYER_TAG_NODE) as Label3D
 		var entry: Dictionary = _state.players[player_id]
@@ -763,14 +802,19 @@ func _sync_player_visuals() -> void:
 			var tag_color: Color = _presentation.name_tag_dead_color if not alive else (_presentation.name_tag_local_color if is_local else _presentation.name_tag_remote_color)
 			tag_color.a *= presentation_alpha
 			tag.modulate = tag_color
+			if actor != null:
+				actor.apply_appearance(_appearance_catalog, selection, _settings.capsule_height_m, presentation_alpha, not alive)
 		var radius: float = mesh.radius
 		var height: float = mesh.height
 		visual.position = entry.get("position", Vector3.ZERO) as Vector3
-		visual.rotation = Vector3(0.0, float(entry.get("yaw", 0.0)), 0.0)
+		var yaw: float = float(entry.get("yaw", 0.0))
+		if actor != null:
+			var clip: StringName = StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &"")
+			actor.sync_pose(visual.position, yaw, _state.last_snapshot_tick, _player_snapshot_hz, _player_run_threshold_mps, clip)
 		var tilt: float = ClientPresentationFormatter.player_pose_tilt_rad(alive, resting, prone, _presentation)
 		var center_height: float = radius if lying else ClientPresentationFormatter.player_body_center_height(radius, height, tilt)
 		body.position = Vector3.UP * center_height
-		body.rotation = Vector3(tilt, 0.0, 0.0)
+		body.rotation = Vector3(tilt, yaw, 0.0)
 		# The name stays upright above whatever the capsule does.
 		tag.position = Vector3.UP * ((radius * 2.0 if lying else (center_height * 2.0 if prone else height)) + _presentation.name_tag_margin_m)
 
@@ -787,6 +831,11 @@ func _make_player_visual(player_id: String) -> Node3D:
 	mesh.height = _settings.capsule_height_m
 	body.mesh = mesh
 	visual.add_child(body)
+	var actor: StyleAActor = StyleAActor.create("person")
+	_player_actors[player_id] = actor
+	if actor != null:
+		visual.add_child(actor)
+		body.hide()
 	var tag: Label3D = Label3D.new()
 	tag.name = PLAYER_TAG_NODE
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -812,26 +861,41 @@ func _sync_zombie_visuals() -> void:
 		ids_by_state[state_name].append(zombie_id)
 	for state_name: String in ZombieState.STATE_NAMES:
 		var ids: PackedStringArray = ids_by_state[state_name]
+		var fallback: Array[Transform3D] = []
 		ids.sort()
-		var multimesh: MultiMesh = MultiMesh.new()
-		multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		multimesh.mesh = _zombie_capsule_mesh
-		multimesh.instance_count = ids.size()
-		for index: int in range(ids.size()):
-			var zombie_id: String = ids[index]
+		for zombie_id: String in ids:
 			var entry: Dictionary = _zombie_state.get_zombie(zombie_id)
 			var dead: bool = state_name == ClientZombieState.STATE_DEAD
 			var center_height: float = _presentation.zombie_capsule_radius_m if dead else _presentation.zombie_capsule_height_m * 0.5
 			var basis := Basis.from_euler(Vector3(_presentation.dead_tilt_rad if dead else 0.0, float(entry.get("yaw", 0.0)), 0.0))
 			var transform := Transform3D(basis, (entry.get("position", Vector3.ZERO) as Vector3) + Vector3.UP * center_height)
-			multimesh.set_instance_transform(index, transform)
 			_zombie_transforms[zombie_id] = transform
-		_zombie_batches[state_name].multimesh = multimesh
+			var actor: StyleAActor = _zombie_actors.get(zombie_id, null)
+			if not _zombie_actors.has(zombie_id):
+				actor = StyleAActor.create("zombie")
+				_zombie_actors[zombie_id] = actor
+				if actor != null:
+					actor.scale.y = _presentation.zombie_capsule_height_m / StyleAActor.MODEL_HEIGHT_M
+					actor.name = "ZombieBody_" + zombie_id
+					_zombies_root.add_child(actor)
+			if actor == null:
+				fallback.append(transform)
+				continue
+			actor.position = entry.get("position", Vector3.ZERO) as Vector3
+			actor.sync_pose(actor.position, float(entry.get("yaw", 0.0)), _zombie_state.last_snapshot_tick, float(Engine.physics_ticks_per_second), INF, StyleAActor.LIE if dead else &"")
+		var batch: MultiMeshInstance3D = _zombie_batches[state_name]
+		if not fallback.is_empty() or (batch.multimesh != null and batch.multimesh.instance_count > 0):
+			batch.multimesh = StyleAModels.make_batch(_zombie_capsule_mesh, fallback)
+	for zombie_id: String in _zombie_actors.keys():
+		if not _zombie_transforms.has(zombie_id):
+			if _zombie_actors[zombie_id] != null:
+				_zombie_actors[zombie_id].free()
+			_zombie_actors.erase(zombie_id)
 
 
 func _sync_npc_visuals() -> void:
 	if _npc_state != null and _npc_visuals != null:
-		_npc_visuals.sync(_npc_state.npcs)
+		_npc_visuals.sync(_npc_state.npcs, _appearance_catalog, _npc_state.last_snapshot_tick)
 
 
 func zombie_visual_count() -> int:
@@ -1263,7 +1327,7 @@ func move_container_selection(direction: int) -> void:
 ## The mirror of the containers or of the local session changed: the
 ## markers, and the HUD block.
 func _on_container_state_changed() -> void:
-	_sync_container_markers()
+	_container_bodies_stale = true
 	_refresh_container_hud()
 
 
@@ -1273,10 +1337,15 @@ func _sync_container_markers() -> void:
 	if _container_state == null:
 		return
 	var signature: int = _container_state.containers.hash()
-	if signature == _containers_signature:
+	var storage: Dictionary[Vector3, bool] = {}
+	if _build_presentation != null:
+		storage = _build_presentation.visuals().completed_storage()
+	var storage_signature: int = storage.hash()
+	if signature == _containers_signature and storage_signature == _storage_visual_signature:
 		return
 	_containers_signature = signature
-	_container_markers.sync(_container_state.containers, _local_player_position())
+	_storage_visual_signature = storage_signature
+	_container_markers.sync(_container_state.containers, _local_player_position(), storage)
 
 
 func has_container_visual(container_id: String) -> bool:

@@ -1,12 +1,8 @@
 class_name CharacterCapsuleLook
 extends RefCounted
-## Appearance selection -> the placeholder capsule (docs/09 §14.24, docs/11
-## §2.8). Until character models exist a character is a capsule, so only
-## three things can be shown: the slot with visual role "capsule_color"
-## gives the colour, "capsule_height" scales the height and
-## "capsule_radius" scales the radius. Every other slot (skin tone, hair
-## style, hair colour, bottom colour) is stored and replicated but not
-## visible yet. Pure: no nodes.
+## Appearance selection for the fallback capsule (docs/09 §14.24). The
+## capsule shows the top colour, height and radius roles. StyleAActor uses
+## the remaining appearance slots for the skinned model. Pure: no nodes.
 
 const KEY_RADIUS: String = "radius"
 const KEY_HEIGHT: String = "height"
