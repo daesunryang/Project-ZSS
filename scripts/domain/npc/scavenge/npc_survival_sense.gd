@@ -160,6 +160,12 @@ func is_lone(npc: NpcState) -> bool:
 	return _homes != null and _homes.lives_in_generated_home(npc)
 
 
+## Companions search near the base while living there.
+func may_scavenge(npc: NpcState) -> bool:
+	var bond: NpcBondState = NpcBondState.of(npc)
+	return not bond.is_away() if bond != null and bond.is_companion() else is_lone(npc)
+
+
 ## The containers of a generated building that are in memory, by their
 ## index in the building (null where one is not in memory).
 func containers_of(world: ServerWorld, building_id: String) -> Array[ContainerInstance]:
@@ -177,6 +183,8 @@ func containers_of(world: ServerWorld, building_id: String) -> Array[ContainerIn
 ## while every one of them is in memory (and written into the NPC's
 ## NpcScavengeState when it changed), remembered otherwise.
 func home_supplies(world: ServerWorld, npc: NpcState) -> Dictionary:
+	if NpcBondState.is_companion_npc(npc):
+		return {SUPPLY_FOOD: 0, SUPPLY_MEDICAL: 0, SUPPLY_DRINK: 0}
 	var known: NpcScavengeState = NpcScavengeState.of(npc)
 	var result: Dictionary = {SUPPLY_FOOD: known.home_food_units if known != null else 0, SUPPLY_MEDICAL: known.home_medical_units if known != null else 0, SUPPLY_DRINK: 0}
 	var home: NpcHome = NpcHome.of(npc)
@@ -245,7 +253,7 @@ func wanted_drinks(world: ServerWorld, npc: NpcState) -> int:
 ## header). 0 for an NPC that does not live alone, and without a world.
 func supply_shortage(npc: NpcState) -> float:
 	var world: ServerWorld = _world()
-	if world == null or not is_lone(npc):
+	if world == null or not may_scavenge(npc):
 		return 0.0
 	var carried: Dictionary = supplies(world, inventory_of(npc))
 	var home: Dictionary = home_supplies(world, npc)

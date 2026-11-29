@@ -128,7 +128,7 @@ const ACTION_TREAT: String = "treat"
 const ACTION_FIGHT: String = "fight"
 const ACTION_RELOCATE: String = "relocate"
 const ACTION_MEET: String = NpcSocial.ACTION_MEET
-const ACTIONS: PackedStringArray = [ACTION_EAT, ACTION_DRINK, ACTION_REST, ACTION_SLEEP, ACTION_WORK, ACTION_WANDER, ACTION_FLEE, ACTION_SCAVENGE, ACTION_TREAT, ACTION_FIGHT, ACTION_RELOCATE, ACTION_MEET]
+const ACTIONS: PackedStringArray = [ACTION_EAT, ACTION_DRINK, ACTION_REST, ACTION_SLEEP, ACTION_WORK, ACTION_WANDER, ACTION_FLEE, ACTION_SCAVENGE, ACTION_TREAT, ACTION_FIGHT, ACTION_RELOCATE, ACTION_MEET, NpcBonds.ACTION_MOVE, NpcBonds.ACTION_ATTACK]
 ## The actions of F-29: refused until enable_survival() was called.
 const SURVIVAL_ACTIONS: PackedStringArray = [ACTION_SCAVENGE, ACTION_TREAT, ACTION_FIGHT]
 ## Count of the swings of a fight that hit / that killed.
@@ -312,6 +312,15 @@ func begin(world: ServerWorld, npcs: NpcService, npc: NpcState, action: NpcActio
 			code = _relocation.begin(world, npcs, npc, state)
 		ACTION_MEET:
 			code = _begin_meet(world, npc, state, target)
+		NpcBonds.ACTION_MOVE:
+			code = _begin_bond_move(world, npcs, npc, state, target)
+		NpcBonds.ACTION_ATTACK:
+			var bonds: NpcBonds = NpcBonds.of(npcs)
+			if bonds == null or _fighting == null:
+				return NpcActionExecutor.FAIL_UNSUPPORTED
+			state.step = NpcBehaviourState.STEP_PERFORMING
+			state.timer_usec = maxi(NpcBehaviourSettings.to_usec(bonds.settings.attack_windup_sec), 1)
+			_report(npc.npc_id, NpcActionExecutor.REPORT_ARRIVED)
 	if not code.is_empty():
 		state.clear_action()
 		return code
@@ -447,6 +456,8 @@ func step(world: ServerWorld, npcs: NpcService, action_delta: float, _world_delt
 				_finish_treating(world, npcs, npc, state)
 			ACTION_FIGHT:
 				_swing(world, npcs, npc, state)
+			NpcBonds.ACTION_ATTACK:
+				_swing_at_player(world, npcs, npc, state)
 			ACTION_RELOCATE:
 				_step_relocate(world, npcs, npc, state)
 			ACTION_REST, ACTION_SLEEP:
@@ -518,7 +529,8 @@ func _begin_eat(world: ServerWorld, npc: NpcState, state: NpcBehaviourState, def
 ## Rest and sleep. `go_home` (the night sleep): without a bed the NPC walks
 ## to its home tile first.
 func _begin_rest(world: ServerWorld, npc: NpcState, state: NpcBehaviourState, definition: NpcDefinition, go_home: bool) -> String:
-	if _relocation != null and _relocation.is_moving(npc):
+	var bond: NpcBondState = NpcBondState.of(npc)
+	if (bond != null and bond.is_away()) or (_relocation != null and _relocation.is_moving(npc)):
 		# F-30: on its way to another shelter it lies down where it stands.
 		_start_resting(world, npc, state, go_home)
 		_report(npc.npc_id, NpcActionExecutor.REPORT_ARRIVED)
@@ -616,7 +628,7 @@ func _stand_meeting(npc_id: String, state: NpcBehaviourState) -> void:
 ## alone, carries one, and is farther from its home than
 ## drink_carried_beyond_m.
 func _drinks_what_it_carries(world: ServerWorld, npc: NpcState, state: NpcBehaviourState, definition: NpcDefinition) -> bool:
-	if _sense == null or not _sense.is_lone(npc) or _drink_stack(world, state.inventory_id) == null:
+	if _sense == null or (not _sense.is_lone(npc) and not NpcBondState.is_companion_npc(npc)) or _drink_stack(world, state.inventory_id) == null:
 		return false
 	var home: Vector3 = _place_of(npc, definition, true)
 	return Vector2(home.x - npc.position.x, home.z - npc.position.z).length() > _sense.settings.drink_carried_beyond_m
@@ -709,6 +721,9 @@ func _swing(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBehav
 		_finish(world, npcs, npc, state, {})
 		return
 	var swung: Dictionary = _fighting.swing(world, npcs, npc, state.inventory_id, zombie_id, _sense.settings.fight_range_m)
+	var bonds: NpcBonds = NpcBonds.of(npcs)
+	if bonds != null and bool(swung[NpcFighting.KEY_IN_REACH]):
+		bonds.note_swing(world, npc)
 	if bool(swung[NpcFighting.KEY_HIT]):
 		state.add_count(COUNT_FIGHT_HIT)
 	if bool(swung[NpcFighting.KEY_DIED]):
@@ -717,6 +732,39 @@ func _swing(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBehav
 			_finish(world, npcs, npc, state, {NpcActionExecutor.TARGET_THREAT_ID: zombie_id})
 			return
 	state.timer_usec = maxi(NpcBehaviourSettings.to_usec(float(swung[NpcFighting.KEY_COOLDOWN_SEC])), 1)
+
+
+func _begin_bond_move(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBehaviourState, target: Dictionary) -> String:
+	var bonds: NpcBonds = NpcBonds.of(npcs)
+	var raw: Variant = target.get(NpcActionExecutor.TARGET_THREAT_POSITION)
+	if bonds == null or typeof(raw) != TYPE_ARRAY or (raw as Array).size() != 3:
+		return NpcActionExecutor.FAIL_TARGET_GONE
+	var point: Vector3 = Vector3(float(raw[0]), float(raw[1]), float(raw[2]))
+	var offset: Vector3 = point - npc.position
+	var distance: float = Vector2(offset.x, offset.z).length()
+	if distance > bonds.settings.home_leg_m:
+		point = npc.position.lerp(point, bonds.settings.home_leg_m / distance)
+	var run: bool = distance > bonds.settings.follow_run_beyond_m
+	return _move(npc.npc_id, state, world.clamp_to_world(point), run)
+
+
+func _swing_at_player(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBehaviourState) -> void:
+	var bonds: NpcBonds = NpcBonds.of(npcs)
+	var bond: NpcBondState = NpcBondState.of(npc)
+	var decision: NpcDecisionComponent = npc.component(NpcDecisionComponent.COMPONENT_ID) as NpcDecisionComponent
+	if bonds == null or bond == null or decision == null:
+		_finish(world, npcs, npc, state, {})
+		return
+	var now: int = bonds.action_clock_usec()
+	var player_id: String = str(decision.target.get(NpcActionExecutor.TARGET_THREAT_ID, ""))
+	if now < bond.swing_ready_usec:
+		state.timer_usec = bond.swing_ready_usec - now
+		return
+	if not _fighting.swing_player(world, npcs, npc, state.inventory_id, player_id, bonds.settings, now):
+		_finish(world, npcs, npc, state, {})
+		return
+	bonds.note_swing(world, npc)
+	state.timer_usec = maxi(bond.swing_ready_usec - now, 1)
 
 
 func _move(npc_id: String, state: NpcBehaviourState, goal: Vector3, run: bool) -> String:
@@ -745,6 +793,8 @@ func _use_spot(npc_id: String, state: NpcBehaviourState, spot_id: String, durati
 ## (F-28) has the spots of that building and no others: it lives alone, far
 ## from the spots of the hand-made map.
 func _pick_spot(npc: NpcState, kind: String, building_id: String, near: Vector3, without: Dictionary[String, bool] = {}) -> Dictionary:
+	if NpcBondState.is_companion_npc(npc):
+		return {"code": NpcActionExecutor.FAIL_NO_RESOURCE}
 	var npc_id: String = npc.npc_id
 	var all: PackedStringArray = []
 	if _homes.lives_in_generated_home(npc):

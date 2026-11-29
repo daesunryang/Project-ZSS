@@ -704,6 +704,13 @@ func seed_new_world(world: ServerWorld) -> Error:
 	return ensure_seeded(world)
 
 
+## Cancels follow before the player's cells are released.
+func on_player_offline(_world_now: ServerWorld, player_id: String) -> void:
+	var bonds: NpcBonds = NpcBonds.of(self)
+	if bonds != null:
+		bonds.on_player_offline(self, player_id)
+
+
 ## Runs the stages. Without stages (P4-1) nothing happens: NPCs stand still.
 func step(world: ServerWorld, action_delta: float, world_delta: float) -> void:
 	if not _pending_relocations.is_empty():

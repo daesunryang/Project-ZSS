@@ -25,12 +25,13 @@ const LINE_KEYS: PackedStringArray = [
 	"news_danger", "news_emptied", "news_none", "news_refuse",
 	"trade_ask", "trade_nothing", "trade_refuse", "trade_done", "trade_failed",
 	"join_maybe", "join_later", "join_no",
+	"join_yes", "join_taken", "join_left", "join_unsafe", "join_full", "join_distrust", "order_ask", "order_follow", "order_wait", "order_go_home", "order_set_base", "order_refused", "order_not_owner",
 	"threat_cowed", "threat_defiant",
 	"back", "bye_warm", "bye_neutral", "bye_cold", "enough",
 	"dir_0", "dir_1", "dir_2", "dir_3", "dir_4", "dir_5", "dir_6", "dir_7",
 ]
 ## What a player can choose (the text of a choice).
-const CHOICE_KEYS: PackedStringArray = ["greet", "who", "give", "news", "trade", "join", "threaten", "leave", "back", "wake", "give_item", "trade_item"]
+const CHOICE_KEYS: PackedStringArray = ["greet", "who", "give", "news", "trade", "join", "threaten", "leave", "back", "wake", "give_item", "trade_item", "companion", "follow", "wait", "go_home", "set_base"]
 
 ## key -> PackedStringArray of variants.
 @export var lines: Dictionary = {}

@@ -10,6 +10,8 @@ signal npc_removed(npc_id: String)
 signal event_received(event: Dictionary)
 
 const KEY_SEQUENCE: String = "sequence"
+const KEY_SWING_SEQUENCE: String = "swing_sequence"
+const KEY_SWING_YAW: String = "swing_yaw"
 const NO_TICK: int = -1
 const REASON_BAD_TYPE: String = "bad_type"
 const REASON_BAD_TICK: String = "bad_tick"
@@ -68,6 +70,11 @@ func is_dead(npc_id: String) -> bool:
 ## The public reaction of a mirrored NPC (F-31), "" for an unknown one.
 func reaction_of(npc_id: String) -> String:
 	return str((npcs.get(npc_id, {}) as Dictionary).get(NpcNetProtocol.KEY_REACTION, ""))
+
+
+## The replicated stance for this client.
+func stance_of(npc_id: String) -> String:
+	return str((npcs.get(npc_id, {}) as Dictionary).get(NpcNetProtocol.KEY_STANCE, NpcBondState.STANCE_NONE))
 
 
 func recent_events() -> Array[Dictionary]:
@@ -189,6 +196,22 @@ func _load_join(fragment: Dictionary) -> String:
 func _apply_event(event: Dictionary) -> bool:
 	var npc_id: String = str(event[NpcNetProtocol.KEY_NPC_ID])
 	match str(event[NpcNetProtocol.KEY_EVENT_TYPE]):
+		NpcNetProtocol.EVENT_STANCE_CHANGED:
+			if not npcs.has(npc_id):
+				return false
+			var entry: Dictionary = npcs[npc_id]
+			var stance: String = str(event[NpcNetProtocol.KEY_STANCE])
+			if str(entry[NpcNetProtocol.KEY_STANCE]) == stance:
+				return false
+			entry[NpcNetProtocol.KEY_STANCE] = stance
+			return true
+		NpcNetProtocol.EVENT_SWUNG:
+			if not npcs.has(npc_id):
+				return false
+			var entry: Dictionary = npcs[npc_id]
+			entry[KEY_SWING_SEQUENCE] = int(event[KEY_SEQUENCE])
+			entry[KEY_SWING_YAW] = float(event[NpcNetProtocol.KEY_YAW])
+			return true
 		NpcNetProtocol.EVENT_ENTERED:
 			var is_new: bool = not npcs.has(npc_id)
 			if is_new and npcs.size() >= _settings.max_mirrored_npcs:

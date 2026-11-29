@@ -102,6 +102,9 @@ func home_building_id(npc: NpcState, definition: NpcDefinition) -> String:
 ## Where an NPC stands when it is at home (Vector3), or null when it has no
 ## home in this world.
 func home_position(npc: NpcState, definition: NpcDefinition) -> Variant:
+	var bond: NpcBondState = NpcBondState.of(npc)
+	if bond != null and bond.is_companion():
+		return bond.base_position()
 	var home: NpcHome = NpcHome.of(npc)
 	if home != null and home.is_generated():
 		return _grid.tile_center(home.tile) if _grid != null else null

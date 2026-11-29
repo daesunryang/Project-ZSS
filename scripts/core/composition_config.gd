@@ -135,6 +135,7 @@ var npc_relocation: NpcRelocationSettings = null
 ## (the NPCs behave as before F-31). The words of the conversations are
 ## `npc_dialogue_lines` (null = no text).
 var npc_social: NpcSocialSettings = null
+var npc_bond: NpcBondSettings = null
 var npc_dialogue_lines: NpcDialogueLines = null
 ## F-31: the network module of the conversations (request rate; servers
 ## and clients).
@@ -192,6 +193,7 @@ static func from_defaults() -> CompositionConfig:
 	config.npc_scavenge = NpcScavengeSettings.load_or_default()
 	config.npc_relocation = NpcRelocationSettings.load_or_default()
 	config.npc_social = NpcSocialSettings.load_or_default()
+	config.npc_bond = NpcBondSettings.load_or_default()
 	config.npc_dialogue_lines = NpcDialogueLines.load_or_default()
 	config.npc_dialogue_net = NpcDialogueNetSettings.load_or_default()
 	return config
@@ -233,6 +235,9 @@ func _validate_npcs() -> PackedStringArray:
 	if npc_relocation != null:
 		errors.append_array(npc_relocation.validate())
 		errors.append_array(npc_relocation.validate_against(navigation))
+	if npc_bond != null:
+		errors.append_array(npc_bond.validate())
+		errors.append_array(npc_bond.validate_against(navigation))
 	if npc_social != null:
 		errors.append_array(npc_social.validate())
 		if npc_dialogue_lines != null:

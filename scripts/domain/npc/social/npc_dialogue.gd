@@ -73,6 +73,12 @@ const CHOICE_WHO: String = "who"
 const CHOICE_GIVE: String = "give"
 const CHOICE_NEWS: String = "news"
 const CHOICE_TRADE: String = "trade"
+const CHOICE_COMPANION: String = "companion"
+const CHOICE_FOLLOW: String = "follow"
+const CHOICE_WAIT: String = "wait"
+const CHOICE_GO_HOME: String = "go_home"
+const CHOICE_SET_BASE: String = "set_base"
+const COMPANION_ORDERS: PackedStringArray = [CHOICE_FOLLOW, CHOICE_WAIT, CHOICE_GO_HOME, CHOICE_SET_BASE]
 const CHOICE_JOIN: String = "join"
 const CHOICE_THREATEN: String = "threaten"
 const CHOICE_LEAVE: String = "leave"
@@ -121,6 +127,7 @@ var ended_count: int = 0
 var choice_count: int = 0
 
 var _social_ref: WeakRef
+var _bonds_ref: WeakRef
 var _lines: NpcDialogueLines
 var _by_player: Dictionary[String, Session] = {}
 var _player_by_npc: Dictionary[String, String] = {}
@@ -151,6 +158,14 @@ class Session extends RefCounted:
 func _init(social: NpcSocial, lines: NpcDialogueLines) -> void:
 	_social_ref = weakref(social)
 	_lines = lines
+
+
+func set_bonds(bonds: NpcBonds) -> void:
+	_bonds_ref = weakref(bonds)
+
+
+func _bonds() -> NpcBonds:
+	return _bonds_ref.get_ref() as NpcBonds if _bonds_ref != null else null
 
 
 func lines() -> NpcDialogueLines:
@@ -234,7 +249,9 @@ func start(world: ServerWorld, player_id: String, npc_id: String) -> ActionResul
 	var partner: String = _player_by_npc.get(npc_id, "")
 	if not partner.is_empty() and partner != player_id:
 		return ActionResult.failure(REASON_NPC_TALKING)
-	if NpcSocial.is_fleeing(npc):
+	var bond: NpcBondState = NpcBondState.of(npc)
+	var grudge: NpcBondState.Grudge = bond.grudge_against(player_id) if bond != null else null
+	if NpcSocial.is_fleeing(npc) or _is_attacking(npc) or (grudge != null and world.clock.world_time_sec < grudge.until_sec):
 		return ActionResult.failure(REASON_NPC_BUSY)
 	if current != null:
 		_close(world, npcs, current, END_PLAYER_LEFT, false)
@@ -347,6 +364,14 @@ func choose(world: ServerWorld, player_id: String, npc_id: String, turn: int, ch
 		params.merge(told["params"] as Dictionary)
 	elif choice_id == CHOICE_JOIN:
 		line_key = _join(world, social, npc_id, player_id, state, record, view)
+	elif choice_id == CHOICE_COMPANION or COMPANION_ORDERS.has(choice_id):
+		var bonds: NpcBonds = _bonds()
+		if bonds == null or not bonds.is_owner(npc_id, player_id):
+			return ActionResult.failure(REASON_BAD_CHOICE)
+		if choice_id == CHOICE_COMPANION:
+			session.node = CHOICE_COMPANION
+			return ActionResult.success(_show(session, state, "order_ask", {}, [CHOICE_FOLLOW, CHOICE_WAIT, CHOICE_GO_HOME, CHOICE_SET_BASE, CHOICE_BACK]))
+		line_key = bonds.order(world, npc, player_id, choice_id, view)
 	elif choice_id == CHOICE_GIVE:
 		return ActionResult.success(_show_give(world, social, session, npc, player, state))
 	elif choice_id.begins_with(CHOICE_GIVE_PREFIX):
@@ -459,6 +484,10 @@ func _join(world: ServerWorld, social: NpcSocial, npc_id: String, player_id: Str
 	record.join_last_lean = lean
 	state.touch()
 	join_requested.emit(npc_id, player_id, lean)
+	var bonds: NpcBonds = _bonds()
+	if bonds != null:
+		var npcs: NpcService = world.get_system(NpcService.SYSTEM_ID) as NpcService
+		return bonds.recruit(world, npcs, npcs.get_npc(npc_id), player_id, view, record)
 	if lean >= settings.join_maybe_lean:
 		return "join_maybe"
 	return "join_no" if lean < settings.join_no_lean else "join_later"
@@ -753,7 +782,9 @@ func _show_root(session: Session, state: NpcSocialState, line_key: String, param
 	var ids: PackedStringArray = []
 	if not session.greeted:
 		ids.append(CHOICE_GREET)
-	ids.append_array(PackedStringArray([CHOICE_WHO, CHOICE_GIVE, CHOICE_NEWS, CHOICE_TRADE, CHOICE_JOIN, CHOICE_THREATEN, CHOICE_LEAVE]))
+	var bonds: NpcBonds = _bonds()
+	var request: String = CHOICE_COMPANION if bonds != null and bonds.is_owner(session.npc_id, session.player_id) else CHOICE_JOIN
+	ids.append_array(PackedStringArray([CHOICE_WHO, CHOICE_GIVE, CHOICE_NEWS, CHOICE_TRADE, request, CHOICE_THREATEN, CHOICE_LEAVE]))
 	return _show(session, state, line_key, params, ids)
 
 
@@ -827,13 +858,20 @@ func _broken_reason(world: ServerWorld, npcs: NpcService, social: NpcSocial, ses
 	var vitals: NpcVitals = NpcVitals.of(npc)
 	if npc == null or not npcs.is_awake(session.npc_id) or (vitals != null and not vitals.is_alive()):
 		return END_NPC_GONE
-	if NpcSocial.is_fleeing(npc):
+	if NpcSocial.is_fleeing(npc) or _is_attacking(npc):
 		return END_NPC_BUSY
 	if _flat_distance(player.position, npc.position) > social.settings.talk_leave_range_m:
 		return END_TOO_FAR
 	if now - session.last_activity_usec >= NpcScheduleSettings.to_usec(social.settings.talk_idle_timeout_sec):
 		return END_TIMEOUT
 	return ""
+
+
+static func _is_attacking(npc: NpcState) -> bool:
+	var decision: NpcDecisionComponent = npc.component(NpcDecisionComponent.COMPONENT_ID) as NpcDecisionComponent
+	if decision == null:
+		return false
+	return decision.action_id == NpcBonds.ACTION_ATTACK or (decision.action_id == NpcBonds.ACTION_MOVE and decision.target.get(NpcBonds.TARGET_MODE) == NpcBonds.MODE_HOSTILE)
 
 
 ## "warm", "neutral" or "cold": the tone of a line.

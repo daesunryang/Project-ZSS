@@ -21,8 +21,7 @@ extends RefCounted
 ##     gone (FD-3);
 ##   - the swing is heard (NoiseService), hit or miss.
 ## What an NPC does not have: stamina (a swing costs none) and the handling
-## factor of arm wounds (docs/15 F29-009). NPCs never hit players or other
-## NPCs here (F-32).
+## factor of arm wounds (docs/15 F29-009). F-32 adds swings at hostile players.
 
 ## Keys of what swing() returns.
 const KEY_HIT: String = "hit"
@@ -117,6 +116,48 @@ func swing(world: ServerWorld, npcs: NpcService, npc: NpcState, inventory_id: St
 			noise.emit(npc.npc_id, npc.position, weapon.noise_loudness, weapon.noise_frequency_profile)
 	GameLogger.info("npc", "an NPC swung at a zombie", {"entity_id": npc.npc_id, "zombie_id": zombie_id, "weapon_id": weapon.weapon_id, "hit": result[KEY_HIT], "damage": amount, "died": result[KEY_DIED]})
 	return result
+
+
+## A server-authoritative strike at one hostile player, with the weapon's
+## arc and reach and the same damage and wear rules as player melee.
+func swing_player(world: ServerWorld, npcs: NpcService, npc: NpcState, inventory_id: String, player_id: String, settings: NpcBondSettings, now_usec: int) -> bool:
+	var bond: NpcBondState = NpcBondState.of(npc)
+	if not npcs.is_awake(npc.npc_id):
+		return false
+	var vitals: NpcVitals = NpcVitals.of(npc)
+	var definition: NpcDefinition = npcs.definition_of(npc.npc_id)
+	var courage: float = definition.courage if definition != null else NpcReactionRules.AVERAGE_TRAIT
+	if vitals != null and (not vitals.is_alive() or vitals.health <= vitals.max_health() * settings.losing_health_fraction * (1.5 - courage)):
+		return false
+	if bond == null or bond.is_companion_of(player_id) or now_usec < bond.swing_ready_usec:
+		return false
+	var grudge: NpcBondState.Grudge = bond.grudge_against(player_id)
+	var now: int = floori(world.clock.world_time_sec)
+	if grudge == null or now >= grudge.until_sec or now < grudge.rest_until_sec:
+		return false
+	var survival: SurvivalService = world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
+	var player: PlayerState = world.get_player(player_id)
+	var weapon: MeleeWeaponDefinition = weapon_of(world, inventory_id)
+	if player == null or not world.is_online(player_id) or survival == null or not survival.is_alive(player_id) or weapon == null:
+		return false
+	var yaw: float = ZombiePerception.yaw_towards(player.position - npc.position, npc.yaw)
+	if not MeleeHitRules.is_in_arc(npc.position, yaw, player.position, weapon.range_m, weapon.arc_angle_deg) or world.is_line_blocked(npc.position, player.position):
+		return false
+	npcs.set_npc_transform(world, npc.npc_id, npc.position, yaw)
+	bond.swing_ready_usec = now_usec + NpcScheduleSettings.to_usec(weapon.cooldown_sec)
+	bond.touch()
+	var part_name: String = settings.attack_body_parts[npc.rng.randi_range(0, settings.attack_body_parts.size() - 1)]
+	var part: BodyPart.Part = BodyPart.from_name(part_name) as BodyPart.Part
+	var amount: float = MeleeHitRules.damage(weapon.base_damage, 1.0, npc.rng.randf_range(_combat.damage_roll_min, _combat.damage_roll_max))
+	var applied: ActionResult = survival.apply_damage(player_id, DamageInput.create(npc.npc_id, part, Wound.Type.BRUISE, amount))
+	if applied.ok:
+		_wear(world, npc, inventory_id, weapon)
+		if bool(applied.event["died"]):
+			bond.drop_grudge(player_id)
+	var noise: NoiseService = world.get_system(NoiseService.SYSTEM_ID) as NoiseService
+	if noise != null and weapon.noise_loudness > 0.0:
+		noise.emit(npc.npc_id, npc.position, weapon.noise_loudness, weapon.noise_frequency_profile)
+	return true
 
 
 ## One use off the carried item of a weapon that hit (the lowest slot);

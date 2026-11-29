@@ -367,7 +367,63 @@ func _take_reports(world: ServerWorld, npcs: NpcService, npc: NpcState, state: N
 func _hard_interrupt(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcDecisionComponent, now: int, record: Dictionary, scheduler: NpcScheduler) -> bool:
 	if _zombie_interrupt(world, npcs, npc, state, now, record, scheduler):
 		return true
-	return _social_interrupt(world, npcs, npc, state, now, record, scheduler)
+	var bonds: NpcBonds = NpcBonds.of(npcs)
+	var bond: NpcBondState = NpcBondState.of(npc)
+	if bonds == null or bond == null:
+		return _social_interrupt(world, npcs, npc, state, now, record, scheduler)
+	if bond.stance() != NpcBondState.STANCE_NONE:
+		bonds.schedule_check(npc.npc_id)
+		var weapon: MeleeWeaponDefinition = _bond_weapon(world, npcs, npc)
+		if _apply_bond_directive(world, npcs, npc, state, now, record, scheduler, bonds.combat_directive(world, npcs, npc, now, weapon.range_m if weapon != null else 0.0), bonds.settings.follow_retarget_m):
+			return true
+	if state.is_running() and state.action_id == NpcBonds.ACTION_ATTACK:
+		_stop(world, npcs, npc, state, record)
+	if _social_interrupt(world, npcs, npc, state, now, record, scheduler):
+		return true
+	if bond.is_companion() and _can_travel_with_bond(world, npcs, npc, state, now):
+		if _apply_bond_directive(world, npcs, npc, state, now, record, scheduler, bonds.travel_directive(world, npc), bonds.settings.follow_retarget_m):
+			return true
+	if state.is_running() and state.action_id == NpcBonds.ACTION_MOVE:
+		_stop(world, npcs, npc, state, record)
+	return false
+
+
+func _can_travel_with_bond(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcDecisionComponent, now: int) -> bool:
+	var needs: NpcNeeds = npc.component(NpcNeeds.COMPONENT_ID) as NpcNeeds
+	if [NpcBehaviours.ACTION_EAT, NpcBehaviours.ACTION_DRINK, NpcBehaviours.ACTION_TREAT, NpcBehaviours.ACTION_SLEEP, NpcBehaviours.ACTION_REST].has(state.action_id):
+		return false
+	if _other_need_in_danger(needs, "") or _treatment_calls(npc, state, now):
+		return false
+	var sleep: NpcActionDefinition = _catalog.get_action(NpcBehaviours.ACTION_SLEEP)
+	return sleep == null or not _precondition(npc, sleep, state, needs, npcs.definition_of(npc.npc_id), now, world.clock.world_time_sec).is_empty()
+
+
+func _apply_bond_directive(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcDecisionComponent, now: int, record: Dictionary, scheduler: NpcScheduler, wanted: Dictionary, retarget_m: float) -> bool:
+	if wanted.is_empty():
+		return false
+	var action: NpcActionDefinition = _catalog.get_action(str(wanted[NpcSocial.KEY_ACTION]))
+	if action == null or state.is_on_cooldown(action.action_id, now):
+		return false
+	var target: Dictionary = wanted[NpcSocial.KEY_TARGET]
+	if state.is_running() and state.action_id == action.action_id and state.target.get(NpcBonds.TARGET_MODE) == target.get(NpcBonds.TARGET_MODE) and state.target.get(NpcActionExecutor.TARGET_THREAT_ID) == target.get(NpcActionExecutor.TARGET_THREAT_ID):
+		var old_point: Array = state.target[NpcActionExecutor.TARGET_THREAT_POSITION]
+		var new_point: Array = target[NpcActionExecutor.TARGET_THREAT_POSITION]
+		var shift: float = Vector2(float(new_point[0]) - float(old_point[0]), float(new_point[2]) - float(old_point[2])).length()
+		if action.action_id != NpcBonds.ACTION_MOVE or shift < retarget_m:
+			record[KEY_HARD_INTERRUPT] = NpcBonds.REASON
+			record[KEY_CHOSEN] = action.action_id
+			record[KEY_OUTCOME] = OUTCOME_KEPT
+			record[KEY_TARGET] = state.target.duplicate(true)
+			return true
+	record[KEY_HARD_INTERRUPT] = NpcBonds.REASON
+	_interrupt_with(world, npcs, npc, state, action, target, now, record, scheduler)
+	return true
+
+
+static func _bond_weapon(world: ServerWorld, npcs: NpcService, npc: NpcState) -> MeleeWeaponDefinition:
+	var behaviours: NpcBehaviours = npcs.get_stage(NpcBehaviours.STAGE_ID) as NpcBehaviours
+	var fighting: NpcFighting = behaviours.fighting() if behaviours != null else null
+	return fighting.weapon_of(world, NpcSurvivalSense.inventory_of(npc)) if fighting != null else null
 
 
 ## F-31: what the NPC does about the players it sees (NpcSocial.directive).
@@ -420,7 +476,19 @@ func _zombie_interrupt(world: ServerWorld, npcs: NpcService, npc: NpcState, stat
 		var place: Array = threat[NpcThreatSense.KEY_THREAT_POSITION]
 		_survival.note_zombie_seen(world, npc, Vector3(float(place[0]), float(place[1]), float(place[2])))
 	var fight: NpcActionDefinition = _fight_action()
-	if fight != null and _is_cornered(state, flee, fight, float(threat[NpcThreatSense.KEY_DISTANCE]), now):
+	var defend: bool = false
+	var bonds: NpcBonds = NpcBonds.of(npcs)
+	if bonds != null and fight != null:
+		var point: Array = threat[NpcThreatSense.KEY_THREAT_POSITION]
+		var zombie_position: Vector3 = Vector3(float(point[0]), float(point[1]), float(point[2]))
+		defend = bonds.defends(world, npcs, npc, zombie_position) and not state.is_on_cooldown(fight.action_id, now)
+		if defend and float(threat[NpcThreatSense.KEY_DISTANCE]) > _survival.settings.fight_range_m:
+			var wanted: Dictionary = NpcBonds.directive(NpcBonds.ACTION_MOVE, zombie_position, str(threat[NpcThreatSense.KEY_THREAT_ID]), NpcBonds.MODE_DEFEND)
+			bonds.schedule_check(npc.npc_id)
+			if _apply_bond_directive(world, npcs, npc, state, now, record, scheduler, wanted, bonds.settings.follow_retarget_m):
+				return true
+			defend = false
+	if fight != null and (defend or _is_cornered(state, flee, fight, float(threat[NpcThreatSense.KEY_DISTANCE]), now)):
 		record[KEY_HARD_INTERRUPT] = HARD_CORNERED
 		if state.is_running() and state.action_id == fight.action_id:
 			record[KEY_CHOSEN] = fight.action_id
@@ -567,7 +635,13 @@ func _precondition(npc: NpcState, action: NpcActionDefinition, state: NpcDecisio
 		return REJECT_COOLDOWN
 	if action.requires_job and (definition == null or definition.job_role.is_empty() or not _has_work_place(npc, definition)):
 		return REJECT_NO_JOB
-	if action.requires_lone_home and (_survival == null or not _survival.is_lone(npc)):
+	var bond: NpcBondState = NpcBondState.of(npc)
+	if bond != null and bond.is_companion():
+		if action.action_id == NpcBehaviours.ACTION_RELOCATE or action.requires_job:
+			return REJECT_NO_JOB
+		if bond.is_away() and action.action_id == NpcBehaviours.ACTION_WANDER:
+			return REJECT_MOVING
+	if action.requires_lone_home and (_survival == null or not _survival.may_scavenge(npc)):
 		return REJECT_NOT_LONE
 	if action.requires_treatment and (_survival == null or not _survival.can_treat(npc)):
 		return REJECT_NOTHING_TO_TREAT

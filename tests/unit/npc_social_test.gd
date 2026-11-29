@@ -105,6 +105,8 @@ func _config() -> CompositionConfig:
 	config.npc_scavenge = null
 	config.npc_relocation = null
 	config.npc_decider = IdleDecider.new() if _idle else null
+	# F-31 fixture exercises the original social rules independently of bonds.
+	config.npc_bond = null
 	config.npc_social = _settings
 	return config
 

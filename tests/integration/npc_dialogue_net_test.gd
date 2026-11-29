@@ -345,7 +345,7 @@ func test_the_talker_gets_lines_and_choices_and_a_bystander_only_sees_the_reacti
 	for word: String in ["trust", "fear", "liking", "record", "choice", "turn"]:
 		assert_not_contains(bystander_wire, word, "nothing but the label: " + word)
 	var keys: Array = _npc_mirror(b).get_npc(npc_id).keys()
-	assert_eq(keys.size(), 9, "the public row: eight values and the reaction")
+	assert_eq(keys.size(), 10, "the public row includes reaction and stance")
 
 	# A choice: the next line, to Alice only.
 	assert_eq(await _choose(a, NpcDialogue.CHOICE_GREET), [true, ""])
@@ -790,8 +790,8 @@ func test_a_gift_moves_the_item_the_mirror_follows_and_it_is_saved_at_once() -> 
 
 # ------------------------------------------------------------ 5. the wire
 
-func test_the_rpcs_are_reliable_on_channel_zero_and_the_protocol_is_twenty_one() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 22, "the reaction field, npc_reaction_changed and the NpcDialogueNet RPCs are protocol 21 (F-31)")
+func test_the_rpcs_are_reliable_on_channel_zero_and_the_protocol_is_twenty_three() -> void:
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 23, "F-32 adds a stance index and NPC swing events in protocol 23")
 	assert_true(_start())
 	var module: NpcDialogueNetModule = _module(_cluster.server)
 	assert_not_null(module, "the module is installed on servers and clients")
@@ -813,3 +813,72 @@ func test_the_rpcs_are_reliable_on_channel_zero_and_the_protocol_is_twenty_one()
 	assert_eq(module.build_join_fragment(a.client_state.local_player_id), {})
 	assert_false(_talk(a).open)
 	assert_eq(_talk(a).snapshot(), {})
+
+
+func test_f32_companion_orders_are_authoritative_over_two_enet_clients() -> void:
+	_config.npc_bond = NpcBondSettings.new()
+	assert_true(_start())
+	var alice: NetworkService = await _join("alice")
+	var bob: NetworkService = await _join("bob")
+	if alice == null or bob == null:
+		return
+	var npc_id: String = _spawn()
+	if not await _known([alice, bob], npc_id):
+		return
+	var alice_id: String = alice.client_state.local_player_id
+	var bond: NpcBondState = NpcBondState.of(_npcs().get_npc(npc_id))
+	assert_eq(await _start_talk(alice, npc_id), [true, ""])
+	assert_eq(await _choose(alice, NpcDialogue.CHOICE_JOIN), [true, ""])
+	assert_eq(bond.owner_id, alice_id)
+	assert_true(await _cluster.wait_ticks_until(func() -> bool:
+		return _npc_mirror(alice).stance_of(npc_id) == NpcBondState.STANCE_COMPANION and _npc_mirror(bob).stance_of(npc_id) == NpcBondState.STANCE_COMPANION, MAX_WAIT_TICKS))
+	assert_eq(await _choose(alice, NpcDialogue.CHOICE_COMPANION), [true, ""])
+	assert_true(_choice_ids(alice).has(NpcDialogue.CHOICE_FOLLOW))
+	assert_eq(await _choose(alice, NpcDialogue.CHOICE_FOLLOW), [true, ""])
+	assert_eq(bond.order, NpcBondState.ORDER_FOLLOW)
+	assert_eq(await _end_talk(alice), [true, ""])
+	assert_eq(await _start_talk(bob, npc_id), [true, ""])
+	assert_false(_choice_ids(bob).has(NpcDialogue.CHOICE_COMPANION))
+	assert_eq(await _raw_choose(bob, 2, npc_id, _talk(bob).turn, NpcDialogue.CHOICE_WAIT), [false, NpcDialogue.REASON_BAD_CHOICE])
+	assert_eq(bond.order, NpcBondState.ORDER_FOLLOW)
+	assert_eq(bond.owner_id, alice_id)
+	assert_not_contains(var_to_str(_npc_mirror(bob).get_npc(npc_id)), alice_id)
+	assert_eq(await _end_talk(bob), [true, ""])
+	assert_eq(await _start_talk(alice, npc_id), [true, ""])
+	assert_eq(await _choose(alice, NpcDialogue.CHOICE_COMPANION), [true, ""])
+	assert_eq(await _choose(alice, NpcDialogue.CHOICE_WAIT), [true, ""])
+	assert_eq(bond.order, NpcBondState.ORDER_WAIT)
+
+
+func test_f32_hostile_stance_is_relative_and_both_enet_clients_see_the_swing() -> void:
+	_config.npc_decider = null
+	_config.npc_scavenge = NpcScavengeSettings.new()
+	_config.npc_bond = NpcBondSettings.new()
+	var definition: NpcDefinition = _definition("f32_net_hostile", "포악한 NPC", 0.0)
+	definition.impulsivity = 1.0
+	definition.self_interest = 1.0
+	definition.courage = 1.0
+	definition.risk_tolerance = 1.0
+	_config.npc_definitions.add(definition)
+	assert_true(_start())
+	var alice: NetworkService = await _join("alice")
+	var bob: NetworkService = await _join("bob")
+	if alice == null or bob == null:
+		return
+	var alice_id: String = alice.client_state.local_player_id
+	var bob_id: String = bob.client_state.local_player_id
+	var player: PlayerState = _world.get_player(alice_id)
+	var item: String = _world.inventory.spawn_world_item("dev_melee_pipe", 1, _world.cell_id_at(player.position), player.position)
+	assert_true(_world.try_pickup(alice_id, item).ok)
+	var npc_id: String = _spawn(definition.definition_id)
+	if not await _known([alice, bob], npc_id):
+		return
+	var saw_swing: Callable = func() -> bool:
+		return _npc_mirror(alice).get_npc(npc_id).has(ClientNpcState.KEY_SWING_SEQUENCE) and _npc_mirror(bob).get_npc(npc_id).has(ClientNpcState.KEY_SWING_SEQUENCE)
+	assert_true(await _cluster.wait_ticks_until(saw_swing, MAX_WAIT_TICKS))
+	assert_eq(_npc_mirror(alice).stance_of(npc_id), NpcBondState.STANCE_HOSTILE)
+	assert_eq(_npc_mirror(bob).stance_of(npc_id), NpcBondState.STANCE_NONE)
+	var survival: SurvivalService = _world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
+	assert_true(survival.get_vitals(alice_id).health < survival.get_vitals(bob_id).health)
+	assert_eq(_npc_mirror(alice).event_gap_count, 0)
+	assert_eq(_npc_mirror(bob).event_gap_count, 0)

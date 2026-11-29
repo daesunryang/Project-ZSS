@@ -7,7 +7,7 @@ extends RefCounted
 ##
 ## Full public row (join fragment and npc_entered):
 ##   [npc_id, Korean/display name, appearance selection, position, yaw,
-##    action-label index, posture index, condition index, reaction index]
+##    action-label index, posture index, condition index, reaction index, stance index]
 ## Position snapshot row (5 Hz, channel 2): [npc_id, position, yaw]. Static
 ## identity is not repeated. Observable action-label changes use channel 0.
 ##
@@ -43,6 +43,7 @@ const CONDITION_DEAD: String = NpcVitals.CONDITION_DEAD
 const REACTIONS: PackedStringArray = [NpcReactionRules.NONE, NpcReactionRules.WARY, NpcReactionRules.HIDE, NpcReactionRules.GREET, NpcReactionRules.AFRAID, NpcReactionRules.TALK]
 const REACTION_NONE: String = NpcReactionRules.NONE
 const REACTION_TALK: String = NpcReactionRules.TALK
+const STANCES: PackedStringArray = NpcBondState.STANCES
 
 const KEY_TICK: String = "tick"
 const KEY_EVENT_SEQUENCE: String = "event_sequence"
@@ -59,12 +60,15 @@ const KEY_ACTION_LABEL: String = "action_label"
 const KEY_POSTURE: String = "posture"
 const KEY_CONDITION: String = "condition"
 const KEY_REACTION: String = "reaction"
+const KEY_STANCE: String = "stance"
 
 const EVENT_ENTERED: String = "npc_entered"
 const EVENT_LEFT: String = "npc_left"
 const EVENT_ACTION_CHANGED: String = "npc_action_changed"
 const EVENT_CONDITION_CHANGED: String = "npc_condition_changed"
 const EVENT_REACTION_CHANGED: String = "npc_reaction_changed"
+const EVENT_STANCE_CHANGED: String = "npc_stance_changed"
+const EVENT_SWUNG: String = "npc_swung"
 
 const REASON_BAD_ROW: String = "bad_row"
 const REASON_BAD_EVENT: String = "bad_event"
@@ -81,7 +85,8 @@ const PUBLIC_ACTION: int = 5
 const PUBLIC_POSTURE: int = 6
 const PUBLIC_CONDITION: int = 7
 const PUBLIC_REACTION: int = 8
-const PUBLIC_ROW_SIZE: int = 9
+const PUBLIC_STANCE: int = 9
+const PUBLIC_ROW_SIZE: int = 10
 
 const SNAPSHOT_ID: int = 0
 const SNAPSHOT_POSITION: int = 1
@@ -106,6 +111,7 @@ static func encode_public_row(source: Dictionary) -> Array:
 		posture_index,
 		condition_index,
 		reaction_index,
+		STANCES.find(str(source.get(KEY_STANCE, NpcBondState.STANCE_NONE))),
 	]
 	return row if public_row_error(row).is_empty() else []
 
@@ -126,6 +132,8 @@ static func public_row_error(value: Variant) -> String:
 		return REASON_BAD_ROW
 	if typeof(row[PUBLIC_CONDITION]) != TYPE_INT or int(row[PUBLIC_CONDITION]) < 0 or int(row[PUBLIC_CONDITION]) >= CONDITIONS.size():
 		return REASON_BAD_ROW
+	if typeof(row[PUBLIC_STANCE]) != TYPE_INT or int(row[PUBLIC_STANCE]) < 0 or int(row[PUBLIC_STANCE]) >= STANCES.size():
+		return REASON_BAD_ROW
 	if typeof(row[PUBLIC_REACTION]) != TYPE_INT or int(row[PUBLIC_REACTION]) < 0 or int(row[PUBLIC_REACTION]) >= REACTIONS.size():
 		return REASON_BAD_ROW
 	return ""
@@ -142,6 +150,7 @@ static func decode_public_row(row: Array) -> Dictionary:
 		KEY_POSTURE: POSTURES[int(row[PUBLIC_POSTURE])],
 		KEY_CONDITION: CONDITIONS[int(row[PUBLIC_CONDITION])],
 		KEY_REACTION: REACTIONS[int(row[PUBLIC_REACTION])],
+		KEY_STANCE: STANCES[int(row[PUBLIC_STANCE])],
 	}
 
 
@@ -214,6 +223,16 @@ static func reaction_changed_event(npc_id: String, reaction: String, world_time:
 	return event if event_error(event).is_empty() else {}
 
 
+static func stance_changed_event(npc_id: String, stance: String, world_time: float) -> Dictionary:
+	var event: Dictionary = {KEY_EVENT_TYPE: EVENT_STANCE_CHANGED, KEY_NPC_ID: npc_id, KEY_WORLD_TIME: world_time, KEY_STANCE: stance}
+	return event if event_error(event).is_empty() else {}
+
+
+static func swing_event(npc_id: String, yaw: float, world_time: float) -> Dictionary:
+	var event: Dictionary = {KEY_EVENT_TYPE: EVENT_SWUNG, KEY_NPC_ID: npc_id, KEY_WORLD_TIME: world_time, KEY_YAW: yaw}
+	return event if event_error(event).is_empty() else {}
+
+
 ## Client: exact event validation. Unknown fields are rejected so a server
 ## bug cannot silently expose a new NPC detail.
 static func event_error(value: Variant) -> String:
@@ -221,7 +240,7 @@ static func event_error(value: Variant) -> String:
 		return REASON_BAD_EVENT
 	var event: Dictionary = value
 	var event_type: Variant = event.get(KEY_EVENT_TYPE, null)
-	if typeof(event_type) != TYPE_STRING or not [EVENT_ENTERED, EVENT_LEFT, EVENT_ACTION_CHANGED, EVENT_CONDITION_CHANGED, EVENT_REACTION_CHANGED].has(str(event_type)):
+	if typeof(event_type) != TYPE_STRING or not [EVENT_ENTERED, EVENT_LEFT, EVENT_ACTION_CHANGED, EVENT_CONDITION_CHANGED, EVENT_REACTION_CHANGED, EVENT_STANCE_CHANGED, EVENT_SWUNG].has(str(event_type)):
 		return REASON_BAD_EVENT_TYPE
 	if not _valid_npc_id(event.get(KEY_NPC_ID, null)) or not _valid_number(event.get(KEY_WORLD_TIME, null)):
 		return REASON_BAD_EVENT_FIELD
@@ -244,6 +263,14 @@ static func event_error(value: Variant) -> String:
 		EVENT_REACTION_CHANGED:
 			expected.append(KEY_REACTION)
 			if typeof(event.get(KEY_REACTION, null)) != TYPE_STRING or not REACTIONS.has(str(event[KEY_REACTION])):
+				return REASON_BAD_EVENT_FIELD
+		EVENT_STANCE_CHANGED:
+			expected.append(KEY_STANCE)
+			if typeof(event.get(KEY_STANCE, null)) != TYPE_STRING or not STANCES.has(str(event[KEY_STANCE])):
+				return REASON_BAD_EVENT_FIELD
+		EVENT_SWUNG:
+			expected.append(KEY_YAW)
+			if not _valid_yaw(event.get(KEY_YAW, null)):
 				return REASON_BAD_EVENT_FIELD
 	if not _has_exact_keys(event, expected):
 		return REASON_UNKNOWN_EVENT_FIELD

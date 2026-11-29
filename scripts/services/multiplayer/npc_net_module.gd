@@ -49,6 +49,7 @@ class PeerStream extends RefCounted:
 	var action_labels: Dictionary[String, String] = {}
 	var conditions: Dictionary[String, String] = {}
 	var reactions: Dictionary[String, String] = {}
+	var stances: Dictionary[String, String] = {}
 	var sequence: int = 0
 	var pending: Array[Dictionary] = []
 
@@ -93,6 +94,7 @@ func server_physics(delta: float) -> void:
 		return
 	_snapshot_elapsed = minf(_snapshot_elapsed - period, period)
 	var rows_by_peer: Dictionary[int, Array] = _reconcile()
+	_queue_swings()
 	_send_pending_events()
 	_send_snapshots(rows_by_peer)
 
@@ -112,6 +114,7 @@ func build_join_fragment(player_id: String) -> Dictionary:
 		if not network.is_cell_of_interest(peer_id, _world.cell_index.cell_of(npc_id)):
 			continue
 		var source: Dictionary = _public_source(npc_id)
+		source[NpcNetProtocol.KEY_STANCE] = _stance_for(npc_id, player_id)
 		var row: Array = NpcNetProtocol.encode_public_row(source)
 		if row.is_empty():
 			_log_bad_row(npc_id, "join")
@@ -122,6 +125,7 @@ func build_join_fragment(player_id: String) -> Dictionary:
 			stream.action_labels[npc_id] = str(source[NpcNetProtocol.KEY_ACTION_LABEL])
 			stream.conditions[npc_id] = str(source[NpcNetProtocol.KEY_CONDITION])
 			stream.reactions[npc_id] = str(source[NpcNetProtocol.KEY_REACTION])
+			stream.stances[npc_id] = str(source[NpcNetProtocol.KEY_STANCE])
 	return {
 		NpcNetProtocol.KEY_TICK: _tick,
 		NpcNetProtocol.KEY_EVENT_SEQUENCE: stream.sequence,
@@ -165,9 +169,15 @@ func _reconcile() -> Dictionary[int, Array]:
 			var stream: PeerStream = _streams.get(peer_id, null)
 			if stream == null:
 				continue
+			var stance: String = _stance_for(npc_id, network.player_of_peer(peer_id))
 			if not stream.known.has(npc_id):
-				_queue_entered(stream, public_row)
+				var entered: Array = public_row.duplicate()
+				entered[NpcNetProtocol.PUBLIC_STANCE] = NpcNetProtocol.STANCES.find(stance)
+				_queue_entered(stream, entered)
 			else:
+				if str(stream.stances.get(npc_id, NpcBondState.STANCE_NONE)) != stance:
+					stream.stances[npc_id] = stance
+					_queue(stream, NpcNetProtocol.stance_changed_event(npc_id, stance, _world.clock.world_time_sec))
 				if str(stream.action_labels.get(npc_id, NpcNetProtocol.ACTION_IDLE)) != action_label:
 					stream.action_labels[npc_id] = action_label
 					_queue(stream, NpcNetProtocol.action_changed_event(npc_id, action_label, _world.clock.world_time_sec))
@@ -190,6 +200,7 @@ func _reconcile() -> Dictionary[int, Array]:
 			stream.action_labels.erase(npc_id)
 			stream.conditions.erase(npc_id)
 			stream.reactions.erase(npc_id)
+			stream.stances.erase(npc_id)
 			_queue(stream, NpcNetProtocol.left_event(npc_id, world_time))
 	return rows_by_peer
 
@@ -253,12 +264,37 @@ func _public_source(npc_id: String) -> Dictionary:
 	}
 
 
+func _stance_for(npc_id: String, player_id: String) -> String:
+	var npc: NpcState = _npcs.get_npc(npc_id)
+	var bond: NpcBondState = NpcBondState.of(npc)
+	var vitals: NpcVitals = NpcVitals.of(npc)
+	if bond == null or (vitals != null and not vitals.is_alive()):
+		return NpcBondState.STANCE_NONE
+	var grudge: NpcBondState.Grudge = bond.grudge_against(player_id)
+	if not bond.is_companion_of(player_id) and grudge != null and _world.clock.world_time_sec < grudge.until_sec:
+		return NpcBondState.STANCE_HOSTILE
+	return NpcBondState.STANCE_COMPANION if bond.is_companion() else NpcBondState.STANCE_NONE
+
+
+func _queue_swings() -> void:
+	var bonds: NpcBonds = NpcBonds.of(_npcs)
+	if bonds == null:
+		return
+	for swing: Dictionary in bonds.drain_swings():
+		var npc_id: String = str(swing["npc_id"])
+		var event: Dictionary = NpcNetProtocol.swing_event(npc_id, float(swing["yaw"]), float(swing["world_time"]))
+		for stream: PeerStream in _streams.values():
+			if stream.known.has(npc_id):
+				_queue(stream, event)
+
+
 func _queue_entered(stream: PeerStream, public_row: Array) -> void:
 	var npc_id: String = str(public_row[NpcNetProtocol.PUBLIC_ID])
 	stream.known[npc_id] = true
 	stream.action_labels[npc_id] = NpcNetProtocol.ACTION_LABELS[int(public_row[NpcNetProtocol.PUBLIC_ACTION])]
 	stream.conditions[npc_id] = NpcNetProtocol.CONDITIONS[int(public_row[NpcNetProtocol.PUBLIC_CONDITION])]
 	stream.reactions[npc_id] = NpcNetProtocol.REACTIONS[int(public_row[NpcNetProtocol.PUBLIC_REACTION])]
+	stream.stances[npc_id] = NpcNetProtocol.STANCES[int(public_row[NpcNetProtocol.PUBLIC_STANCE])]
 	_queue(stream, NpcNetProtocol.entered_event(public_row, _world.clock.world_time_sec))
 
 

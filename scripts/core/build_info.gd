@@ -152,7 +152,8 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    the play area and of a building tile and the generator's layout
 ##    fingerprint ({} on a server without a generated map). No existing
 ##    message changed.
-const PROTOCOL_VERSION: int = 22
+## 23: F-32 NPC companion and hostile stance rows and swing events.
+const PROTOCOL_VERSION: int = 23
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

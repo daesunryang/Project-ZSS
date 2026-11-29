@@ -101,8 +101,9 @@ func test_public_rows_are_an_exact_whitelist_and_round_trip() -> void:
 		NpcNetProtocol.KEY_POSTURE: "standing",
 		NpcNetProtocol.KEY_CONDITION: "ok",
 		NpcNetProtocol.KEY_REACTION: "none",
+		NpcNetProtocol.KEY_STANCE: "none",
 	})
-	assert_eq(row.size(), 9, "seven fields of P4-7, the condition index of F-25 and the reaction index of F-31")
+	assert_eq(row.size(), 10, "the public row includes the stance (F-32)")
 	assert_eq(NpcNetProtocol.CONDITIONS, PackedStringArray(["ok", "hurt", "dead"]))
 	var wire_text: String = var_to_str(row)
 	for forbidden: String in ["reaction_player_id", "player_000001", "trust", "fear", "records", "talks", "health", "injuries", "infection", "bite", "latent", "41.5", "hunger", "emotions", "memory", "relationships", "personality", "skills", "goal", "rng_state", "components", PRIVATE_SENTINEL, "private_goal", "private_rng"]:
@@ -185,22 +186,25 @@ func test_malformed_rows_are_rejected_without_mutating_the_mirror() -> void:
 	var before: Dictionary = _state.get_npc(NPC_A).duplicate(true)
 	var bad_rows: Array = [
 		[],
-		[NPC_A, "name", {}, Vector3.ZERO, 0.0, 99, 0, 0, 0],
-		[NPC_A, "name", {"slot": PRIVATE_SENTINEL}, Vector3.ZERO, 0.0, 0, 0, 0, 0],
-		[NPC_A, "name", {}, Vector3(INF, 0.0, 0.0), 0.0, 0, 0, 0, 0],
+		[NPC_A, "name", {}, Vector3.ZERO, 0.0, 99, 0, 0, 0, 0],
+		[NPC_A, "name", {"slot": PRIVATE_SENTINEL}, Vector3.ZERO, 0.0, 0, 0, 0, 0, 0],
+		[NPC_A, "name", {}, Vector3(INF, 0.0, 0.0), 0.0, 0, 0, 0, 0, 0],
 		# F-25: a row of the old seven fields, and a condition nobody knows.
 		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0],
-		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 3, 0],
-		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, "dead", 0],
+		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 3, 0, 0],
+		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, "dead", 0, 0],
 		# F-31: a row of the old eight fields, a reaction nobody knows, a
 		# reaction as a word, and a row with one value more.
 		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0],
-		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 6],
-		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, -1],
-		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, "talk"],
-		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 0, "player_000001"],
+		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 6, 0],
+		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, -1, 0],
+		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, "talk", 0],
+		[NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 0, 0, "player_000001"],
+		# F-32: a row without stance and a stance outside the whitelist.
+		[NPC_A, "name", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 0],
+		[NPC_A, "name", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 0, 3],
 	]
-	assert_eq(NpcNetProtocol.public_row_error([NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 5]), "", "the rows above are bad for the reason named, not for another")
+	assert_eq(NpcNetProtocol.public_row_error([NPC_A, "한서윤", {"body_scale": "average"}, Vector3.ZERO, 0.0, 0, 0, 0, 5, 0]), "", "the rows above are bad for the reason named, not for another")
 	for bad: Array in bad_rows:
 		assert_ne(_state.apply_join({NpcNetProtocol.KEY_TICK: 1, NpcNetProtocol.KEY_EVENT_SEQUENCE: 0, NpcNetProtocol.KEY_ROWS: [bad]}), "")
 	assert_eq(_state.npc_count(), 0, "an invalid join is cleared rather than partly applied")
@@ -282,7 +286,7 @@ func test_the_reaction_is_one_of_six_words_and_changes_by_its_own_event() -> voi
 		var source: Dictionary = _source()
 		source[NpcNetProtocol.KEY_REACTION] = NpcNetProtocol.REACTIONS[index]
 		var row: Array = NpcNetProtocol.encode_public_row(source)
-		assert_eq(row[NpcNetProtocol.PUBLIC_REACTION], index, "the reaction is sent as its index, last in the row")
+		assert_eq(row[NpcNetProtocol.PUBLIC_REACTION], index, "the reaction retains its own index")
 		assert_eq(NpcNetProtocol.decode_public_row(row)[NpcNetProtocol.KEY_REACTION], NpcNetProtocol.REACTIONS[index])
 	var unknown_source: Dictionary = _source()
 	unknown_source[NpcNetProtocol.KEY_REACTION] = "hates_player_000001"
@@ -374,3 +378,25 @@ func test_the_server_sends_none_when_the_reaction_source_answers_anything_else()
 	# The real source: an NPC without the social component shows "none".
 	assert_eq(NpcSocialState.reaction_of(npc), "none")
 	assert_eq(NpcSocialState.reaction_of(null), "none")
+
+
+func test_f32_stance_and_swings_are_validated_and_do_not_send_private_state() -> void:
+	var source: Dictionary = _source()
+	source[NpcNetProtocol.KEY_STANCE] = NpcBondState.STANCE_COMPANION
+	source["owner_id"] = "player_000001"
+	source["grudges"] = {"player_000002": 12}
+	var row: Array = NpcNetProtocol.encode_public_row(source)
+	assert_eq(_join([row]), "")
+	assert_eq(_state.stance_of(NPC_A), NpcBondState.STANCE_COMPANION)
+	assert_not_contains(var_to_str(row), "player_")
+	var changed: Dictionary = NpcNetProtocol.stance_changed_event(NPC_A, NpcBondState.STANCE_HOSTILE, 2.0)
+	var swing: Dictionary = NpcNetProtocol.swing_event(NPC_A, 1.25, 3.0)
+	assert_eq(NpcNetProtocol.swing_event(NPC_A, INF, 3.0), {})
+	var unknown: Dictionary = swing.duplicate()
+	unknown["target_id"] = "player_000001"
+	assert_eq(NpcNetProtocol.event_error(unknown), NpcNetProtocol.REASON_UNKNOWN_EVENT_FIELD)
+	assert_eq(_state.apply_events(11, 1, [changed, swing]), "")
+	assert_eq(_state.stance_of(NPC_A), NpcBondState.STANCE_HOSTILE)
+	assert_eq(_state.get_npc(NPC_A).get(ClientNpcState.KEY_SWING_SEQUENCE), 2)
+	assert_eq(_state.get_npc(NPC_A).get(ClientNpcState.KEY_SWING_YAW), 1.25)
+	assert_true(NpcVisuals.tag_text("서준", NpcVitals.CONDITION_OK, ClientPresentationSettings.new(), NpcReactionRules.NONE, NpcBondState.STANCE_HOSTILE).ends_with("[적대]"))

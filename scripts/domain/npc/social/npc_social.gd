@@ -374,7 +374,8 @@ func directive(world: ServerWorld, npc: NpcState, now: int) -> Dictionary:
 		if talker != null:
 			return _meet(MODE_TALK, talker, settings.talk_idle_timeout_sec)
 	var focus_id: String = _focus(seen, false)
-	if focus_id.is_empty():
+	var bond: NpcBondState = NpcBondState.of(npc)
+	if focus_id.is_empty() or (bond != null and bond.is_companion_of(focus_id)):
 		return {}
 	var sighting: Sighting = seen[focus_id]
 	var player: PlayerState = world.get_player(focus_id)
@@ -639,6 +640,7 @@ func _look(world: ServerWorld, npcs: NpcService, npc: NpcState, players: Array[P
 	for sighting: Sighting in seen.values():
 		sighting.visible = false
 	if not asleep:
+		var bonds: NpcBonds = NpcBonds.of(npcs)
 		for player: PlayerState in players:
 			var distance_sq: float = Vector2(player.position.x - npc.position.x, player.position.z - npc.position.z).length_squared()
 			if distance_sq > range_sq or world.is_line_blocked(npc.position, player.position):
@@ -659,6 +661,8 @@ func _look(world: ServerWorld, npcs: NpcService, npc: NpcState, players: Array[P
 			if anew or reaction != sighting.reaction:
 				sighting.attention_until_usec = now + NpcScheduleSettings.to_usec(settings.attention_sec)
 			sighting.reaction = reaction
+			if bonds != null:
+				bonds.observe(world, npc, player_id, view, sighting.distance_m, reaction, now)
 			if anew:
 				player_noticed.emit(npc_id, player_id, reaction)
 	# A player that left for good is forgotten here (its record stays).

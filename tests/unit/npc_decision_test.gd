@@ -371,7 +371,7 @@ func test_the_shipped_actions_and_settings_are_valid_and_bad_data_is_refused() -
 	assert_eq(shipped.validate_against(actions).size(), 0, ", ".join(shipped.validate_against(actions)))
 	# F-29 added fight, scavenge and treat to the seven of Phase 4, F-30
 	# relocate, F-31 meet.
-	assert_eq(actions.action_ids(), PackedStringArray([DRINK, EAT, "fight", FLEE, "meet", "relocate", REST, "scavenge", SLEEP, "treat", WANDER, WORK]), "the twelve actions, sorted")
+	assert_eq(actions.action_ids(), PackedStringArray([NpcBonds.ACTION_ATTACK, NpcBonds.ACTION_MOVE, DRINK, EAT, "fight", FLEE, "meet", "relocate", REST, "scavenge", SLEEP, "treat", WANDER, WORK]), "the fourteen actions, sorted")
 	assert_false(actions.get_action(FLEE).selectable, "only the hard interrupt starts the flee action")
 	assert_false(actions.get_action("fight").selectable, "only the hard interrupt starts the fight action")
 	assert_eq(shipped.fallback_action_id, WANDER)

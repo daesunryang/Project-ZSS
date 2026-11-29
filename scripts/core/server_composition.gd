@@ -183,6 +183,7 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# players. It works without the behaviour layer too (the NPCs stand
 	# still, but react and talk).
 	var npc_social: NpcSocial = null
+	var npc_bonds: NpcBonds = null
 	if config.npc_social != null:
 		npc_social = NpcSocial.install(npcs, config.npc_social, config.npc_dialogue_lines, npc_scheduler, config.npc_decision.threat_sight_range_m if config.npc_decision != null else NpcDecisionSettings.new().threat_sight_range_m, config.npc_decision.day_length_world_sec if config.npc_decision != null else NpcDecisionSettings.new().day_length_world_sec, config.melee_weapons, npc_homes)
 		if npc_social == null:
@@ -192,6 +193,14 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 			social_behaviours.enable_social(config.npc_social)
 		if npc_decider is NpcUtilityDecider:
 			(npc_decider as NpcUtilityDecider).set_social(npc_social)
+
+	if npc_social != null and config.npc_bond != null:
+		npc_bonds = NpcBonds.new(config.npc_bond, npc_social, npc_scheduler)
+		if npcs.register_component(NpcBondState.COMPONENT_ID, NpcBondState.make) != OK or npcs.add_stage(npc_bonds) != OK:
+			return null
+		npc_social.npc_harmed_by_player.connect(npc_bonds.on_harmed)
+		npc_social.dialogue().conversation_went_badly.connect(npc_bonds.on_bad_talk)
+		npc_social.dialogue().set_bonds(npc_bonds)
 
 	# F-25 (docs/09 §17.12): the NPCs' bodies, LAST of the NPC stages: what a
 	# tick did to an NPC is in its vitals before the tick ends. Zombies and
@@ -210,6 +219,8 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 			# F-30: an NPC that dies on its way gives the building it was
 			# moving to back.
 			npc_health.npc_died.connect(npc_relocation.on_npc_died)
+		if npc_bonds != null:
+			npc_health.npc_died.connect(npc_bonds.on_died)
 		if npc_social != null:
 			# F-31: a player's hit is remembered (the record, the
 			# relationship, a memory), and whoever saw a player kill counts

@@ -5,6 +5,19 @@
 [resource]
 script = ExtResource("1_lines")
 lines = {
+"join_yes": PackedStringArray("좋아요. 여기서 같이 지내요."),
+"join_taken": PackedStringArray("이미 함께 지내는 사람이 있어요."),
+"join_left": PackedStringArray("아직 다시 함께 지낼 생각은 없어요."),
+"join_unsafe": PackedStringArray("당신과 있으면 안전할 것 같지 않아요."),
+"join_full": PackedStringArray("이미 동료가 많네요. 전 여기 남을래요."),
+"join_distrust": PackedStringArray("아직 당신을 잘 모르겠어요."),
+"order_ask": PackedStringArray("뭘 부탁하려고요?"),
+"order_follow": PackedStringArray("알겠어요. 조금 떨어져 따라갈게요."),
+"order_wait": PackedStringArray("여기서 기다릴게요."),
+"order_go_home": PackedStringArray("거점으로 돌아갈게요."),
+"order_set_base": PackedStringArray("좋아요. 이제 여기서 지내요."),
+"order_refused": PackedStringArray("지금은 그렇게 하고 싶지 않아요."),
+"order_not_owner": PackedStringArray("그 부탁은 들어줄 수 없어요."),
 "refuse_fear": PackedStringArray("오지 마세요. 더 가까이 오지 마요.", "저, 저리 가요. 할 말 없어요.", "거기 서요. 다가오지 말라고요."),
 "refuse_distrust": PackedStringArray("당신하고는 할 말 없어요.", "볼일 없으니 가던 길 가요.", "말 섞고 싶지 않아요."),
 "refuse_busy": PackedStringArray("지금은 안 돼요.", "나중에요. 지금 그럴 때가 아니에요."),
@@ -59,6 +72,11 @@ lines = {
 "dir_7": PackedStringArray("북서쪽")
 }
 choices = {
+"companion": "동료에게 부탁하기",
+"follow": "따라와",
+"wait": "여기서 기다려",
+"go_home": "집으로 돌아가",
+"set_base": "여기가 우리 집이야",
 "greet": "인사한다",
 "who": "누구인지 묻는다",
 "give": "먹을 것이나 약을 건넨다",

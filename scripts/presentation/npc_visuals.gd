@@ -7,6 +7,10 @@ extends RefCounted
 const BATCH_NODE: String = "NpcBodies"
 const LABEL_PREFIX: String = "Npc_"
 const LABEL_NODE: String = "NameTag"
+const SWING_NODE: String = "MeleeSwing"
+const SWING_HALF_ANGLE: float = PI / 3.0
+const SWING_DURATION_SEC: float = 0.22
+const SWING_COLOR: Color = Color(1.0, 0.71, 0.30)
 
 var _root: Node3D
 var _settings: ClientPresentationSettings
@@ -16,6 +20,7 @@ var _material: StandardMaterial3D = StandardMaterial3D.new()
 var _entries: Dictionary[String, Dictionary] = {}
 var _transforms: Dictionary[String, Transform3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
+var _swings_shown: Dictionary[String, int] = {}
 
 
 func _init(root: Node3D, settings: ClientPresentationSettings) -> void:
@@ -100,6 +105,7 @@ func _sync_labels() -> void:
 			continue
 		_labels[npc_id].free()
 		_labels.erase(npc_id)
+		_swings_shown.erase(npc_id)
 	for npc_id: String in _entries:
 		var entry: Dictionary = _entries[npc_id]
 		var anchor: Node3D = _labels.get(npc_id, null)
@@ -108,19 +114,59 @@ func _sync_labels() -> void:
 			_root.add_child(anchor)
 			_labels[npc_id] = anchor
 		anchor.position = entry[NpcNetProtocol.KEY_POSITION]
-		(anchor.get_node(LABEL_NODE) as Label3D).text = tag_text(str(entry[NpcNetProtocol.KEY_NAME]), str(entry.get(NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.CONDITION_OK)), _settings, str(entry.get(NpcNetProtocol.KEY_REACTION, NpcNetProtocol.REACTION_NONE)))
+		(anchor.get_node(LABEL_NODE) as Label3D).text = tag_text(str(entry[NpcNetProtocol.KEY_NAME]), str(entry.get(NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.CONDITION_OK)), _settings, str(entry.get(NpcNetProtocol.KEY_REACTION, NpcNetProtocol.REACTION_NONE)), str(entry.get(NpcNetProtocol.KEY_STANCE, NpcBondState.STANCE_NONE)))
+		var swing_sequence: int = int(entry.get(ClientNpcState.KEY_SWING_SEQUENCE, 0))
+		if swing_sequence == 0:
+			_swings_shown.erase(npc_id)
+		elif swing_sequence != int(_swings_shown.get(npc_id, 0)):
+			_swings_shown[npc_id] = swing_sequence
+			show_swing(anchor, float(entry[ClientNpcState.KEY_SWING_YAW]))
 
 
 ## The name tag of an NPC: its name, what can be seen of its body (F-25:
 ## hurt or dead) after it, and how it takes the players it sees (F-31: its
 ## public reaction; nothing for "none" and nothing for a body).
-static func tag_text(display_name: String, condition: String, settings: ClientPresentationSettings, reaction: String = NpcNetProtocol.REACTION_NONE) -> String:
+static func tag_text(display_name: String, condition: String, settings: ClientPresentationSettings, reaction: String = NpcNetProtocol.REACTION_NONE, stance: String = NpcBondState.STANCE_NONE) -> String:
+	var suffix: String = ""
+	match stance:
+		NpcBondState.STANCE_COMPANION:
+			suffix = " [동료]"
+		NpcBondState.STANCE_HOSTILE:
+			suffix = " [적대]"
 	match condition:
 		NpcVitals.CONDITION_HURT:
-			return display_name + settings.npc_hurt_tag_suffix + NpcTalkPresentationFormatter.reaction_tag(reaction, settings)
+			return display_name + settings.npc_hurt_tag_suffix + NpcTalkPresentationFormatter.reaction_tag(reaction, settings) + suffix
 		NpcVitals.CONDITION_DEAD:
 			return display_name + settings.npc_dead_tag_suffix
-	return display_name + NpcTalkPresentationFormatter.reaction_tag(reaction, settings)
+	return display_name + NpcTalkPresentationFormatter.reaction_tag(reaction, settings) + suffix
+
+
+## Show a short melee arc using the server's swing orientation.
+func show_swing(anchor: Node3D, yaw: float) -> void:
+	if not anchor.is_inside_tree():
+		return
+	var previous: Node = anchor.get_node_or_null(SWING_NODE)
+	if previous != null:
+		previous.free()
+	var pivot: Node3D = Node3D.new()
+	pivot.name = SWING_NODE
+	pivot.position = Vector3.UP * _settings.npc_capsule_height_m * 0.62
+	pivot.rotation.y = yaw - SWING_HALF_ANGLE
+	anchor.add_child(pivot)
+	var marker: MeshInstance3D = MeshInstance3D.new()
+	var bar: BoxMesh = BoxMesh.new()
+	var length: float = _settings.npc_capsule_radius_m * 2.0
+	bar.size = Vector3(length * 0.13, length * 0.13, length)
+	var color: StandardMaterial3D = StandardMaterial3D.new()
+	color.albedo_color = SWING_COLOR
+	color.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker.mesh = bar
+	marker.material_override = color
+	marker.position.z = -length
+	pivot.add_child(marker)
+	var tween: Tween = pivot.create_tween()
+	tween.tween_property(pivot, "rotation:y", yaw + SWING_HALF_ANGLE, SWING_DURATION_SEC)
+	tween.tween_callback(pivot.queue_free)
 
 
 func _is_drawable(value: Variant) -> bool:

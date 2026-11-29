@@ -180,6 +180,8 @@ func begin_tick() -> void:
 
 ## True while the NPC is in the middle of a move.
 func is_moving(npc: NpcState) -> bool:
+	if NpcBondState.is_companion_npc(npc):
+		return false
 	var move: NpcRelocationState = NpcRelocationState.of(npc)
 	return move != null and move.is_moving()
 
@@ -188,6 +190,8 @@ func is_moving(npc: NpcState) -> bool:
 ## the middle of a move, or it has a reason to move and has not just found
 ## that there is nowhere to go.
 func wants_to_move(npc: NpcState) -> bool:
+	if NpcBondState.is_companion_npc(npc):
+		return false
 	var world: ServerWorld = _world_ref.get_ref() as ServerWorld if _world_ref != null else null
 	var move: NpcRelocationState = NpcRelocationState.of(npc)
 	if world == null or move == null:

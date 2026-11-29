@@ -419,7 +419,7 @@ func test_two_clients_see_the_same_npcs_and_nothing_private_is_sent() -> void:
 	var same: Callable = func() -> bool: return _rows(a) == _rows(b) and _rows(a).size() == 10
 	assert_true(await _cluster.wait_ticks_until(same, NET_WAIT_TICKS), "both clients hold the same NPC rows")
 	var rows: Dictionary = _rows(a)
-	var public_keys: Array = [NpcNetProtocol.KEY_NPC_ID, NpcNetProtocol.KEY_NAME, NpcNetProtocol.KEY_APPEARANCE, NpcNetProtocol.KEY_POSITION, NpcNetProtocol.KEY_YAW, NpcNetProtocol.KEY_ACTION_LABEL, NpcNetProtocol.KEY_POSTURE, NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.KEY_REACTION]
+	var public_keys: Array = [NpcNetProtocol.KEY_NPC_ID, NpcNetProtocol.KEY_NAME, NpcNetProtocol.KEY_APPEARANCE, NpcNetProtocol.KEY_POSITION, NpcNetProtocol.KEY_YAW, NpcNetProtocol.KEY_ACTION_LABEL, NpcNetProtocol.KEY_POSTURE, NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.KEY_REACTION, NpcNetProtocol.KEY_STANCE]
 	public_keys.sort()
 	var labels_seen: PackedStringArray = []
 	for npc_id: String in npcs.npc_ids():
@@ -429,7 +429,7 @@ func test_two_clients_see_the_same_npcs_and_nothing_private_is_sent() -> void:
 		var row: Dictionary = rows[npc_id]
 		var keys: Array = row.keys()
 		keys.sort()
-		assert_eq(keys, public_keys, "a row is the seven public values and nothing else")
+		assert_eq(keys, public_keys, "a row has exactly the public values, including stance")
 		assert_eq(row[NpcNetProtocol.KEY_NAME], npcs.definition_of(npc_id).display_name)
 		assert_true(NpcNetProtocol.ACTION_LABELS.has(str(row[NpcNetProtocol.KEY_ACTION_LABEL])))
 		assert_true((row[NpcNetProtocol.KEY_POSITION] as Vector3).distance_to(npcs.get_npc(npc_id).position) < 2.0, "%s is where the server has it (within a snapshot)" % npc_id)

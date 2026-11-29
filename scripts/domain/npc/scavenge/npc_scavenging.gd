@@ -120,10 +120,10 @@ func sense() -> NpcSurvivalSense:
 func begin(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBehaviourState) -> String:
 	var trip: NpcScavengeState = NpcScavengeState.of(npc)
 	var home: NpcHome = NpcHome.of(npc)
-	if trip == null or home == null or not home.is_generated():
+	if trip == null or home == null or not _sense.may_scavenge(npc):
 		return NpcActionExecutor.FAIL_UNSUPPORTED
 	trip.clear_trip()
-	if _can_stow(world, state.inventory_id, home):
+	if not NpcBondState.is_companion_npc(npc) and _can_stow(world, state.inventory_id, home):
 		var code: String = _go_home(npc, state, trip, home, home.building_id)
 		if code.is_empty():
 			trip_count += 1
@@ -188,7 +188,8 @@ func on_timer(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBeh
 		info[INFO_STOWED] = _stow(world, npcs, npc, state, home)
 		trip.clear_trip()
 		return STEP_DONE
-	var at_home: bool = trip.building_id == home.building_id
+	var companion: bool = NpcBondState.is_companion_npc(npc)
+	var at_home: bool = not companion and trip.building_id == home.building_id
 	_search(world, npcs, npc, state, trip, at_home)
 	var code: String = _go_to_next_container(world, npc, state, trip, trip.container_index + 1)
 	if code == STEP_CONTINUES:
@@ -197,7 +198,7 @@ func on_timer(world: ServerWorld, npcs: NpcService, npc: NpcState, state: NpcBeh
 	# next container that could not even begin leaves the rest for another day.
 	var result: String = NpcScavengeState.RESULT_LEFT if trip.left_useful else NpcScavengeState.RESULT_EMPTY
 	trip.note_visit(trip.building_id, result if code == FAIL_NO_TARGET else NpcScavengeState.RESULT_BLOCKED, _day(world), _settings.max_visited)
-	if at_home or not _has_container(world, home.building_id):
+	if companion or at_home or not _has_container(world, home.building_id):
 		info[INFO_BUILDING] = trip.building_id
 		info[INFO_TAKEN] = trip.taken_units
 		info[INFO_STOWED] = 0
@@ -245,10 +246,12 @@ func pick_target(world: ServerWorld, npcs: NpcService, npc: NpcState, without: D
 	var home: NpcHome = NpcHome.of(npc)
 	var generator: ProceduralMapGenerator = _homes.generator() if _homes != null else null
 	var map: ProceduralMapService = world.get_system(ProceduralMapService.SYSTEM_ID) as ProceduralMapService if world != null else null
-	var raw_home_center: Variant = _homes.building_center(home.building_id) if home != null and home.is_generated() else null
-	if trip == null or generator == null or map == null or raw_home_center == null:
+	var bond: NpcBondState = NpcBondState.of(npc)
+	var companion: bool = bond != null and bond.is_companion()
+	var raw_home_center: Variant = bond.base_position() if companion else (_homes.building_center(home.building_id) if home != null and home.is_generated() else null)
+	if trip == null or home == null or generator == null or map == null or raw_home_center == null or (companion and bond.is_away()):
 		return ""
-	if trip.result_of(home.building_id).is_empty() and not without.has(home.building_id) and _has_container(world, home.building_id):
+	if not companion and trip.result_of(home.building_id).is_empty() and not without.has(home.building_id) and _has_container(world, home.building_id):
 		last_pick_usec = Time.get_ticks_usec() - started_usec
 		return home.building_id
 	var home_center: Vector3 = raw_home_center
@@ -307,7 +310,8 @@ func cells_around(world: ServerWorld, center: Vector3, radius_m: float) -> Array
 ## planned ahead (NpcBehaviours, when the NPC wakes).
 func queue_cells_of(world: ServerWorld, npc: NpcState) -> void:
 	var home: NpcHome = NpcHome.of(npc)
-	var raw_center: Variant = _homes.building_center(home.building_id) if home != null and home.is_generated() and _homes != null else null
+	var bond: NpcBondState = NpcBondState.of(npc)
+	var raw_center: Variant = bond.base_position() if bond != null and bond.is_companion() else (_homes.building_center(home.building_id) if home != null and home.is_generated() and _homes != null else null)
 	if world == null or raw_center == null:
 		return
 	for cell: Vector2i in cells_around(world, raw_center as Vector3, _settings.radius_m):
