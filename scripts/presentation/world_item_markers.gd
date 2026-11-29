@@ -1,10 +1,11 @@
 class_name WorldItemMarkers
 extends RefCounted
-## Batched client-only item bodies, grouped by representative shape.
+## Batched client-only item bodies, grouped by the resolved model.
 
 const BATCH_NODE: String = "WorldItemBodies"
 const MARKER_PREFIX: String = "WorldItem_"
 const LABEL_NODE: String = "Label"
+const GROUND_WEAPON_BASIS: Basis = Basis(Vector3.RIGHT, -PI * 0.5)
 const BLADE_ITEMS: PackedStringArray = ["melee_katana", "melee_machete", "melee_hunting_knife", "melee_kitchen_knife", "melee_sickle"]
 const AXE_ITEMS: PackedStringArray = ["melee_fire_axe", "melee_hatchet", "melee_hammer", "melee_pickaxe", "melee_sledgehammer"]
 
@@ -47,25 +48,38 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 	for batch: MultiMeshInstance3D in _batches:
 		batch.free()
 	_batches.clear()
-	var ids_by_shape: Dictionary[String, PackedStringArray] = {}
+	var asset_by_definition: Dictionary[String, String] = {}
+	var ids_by_asset: Dictionary[String, PackedStringArray] = {}
 	for item_id: String in _ids:
 		var definition_id: String = str(_entries[item_id][ClientWorldState.KEY_DEFINITION_ID])
-		var shape: String = _shape(definition_id)
-		if not ids_by_shape.has(shape):
-			ids_by_shape[shape] = PackedStringArray()
-		ids_by_shape[shape].append(item_id)
-	for shape: String in ids_by_shape:
-		var imported: Mesh = StyleAModels.mesh_for(shape) if not shape.is_empty() else null
+		if not asset_by_definition.has(definition_id):
+			var exact: String = StyleAModels.item_asset_for(definition_id)
+			asset_by_definition[definition_id] = _representative_shape(definition_id) if exact.is_empty() else exact
+		var asset: String = asset_by_definition[definition_id]
+		if not ids_by_asset.has(asset):
+			ids_by_asset[asset] = PackedStringArray()
+		ids_by_asset[asset].append(item_id)
+	for asset: String in ids_by_asset:
+		var imported: Mesh = StyleAModels.mesh_for(asset) if not asset.is_empty() else null
 		var mesh: Mesh = imported if imported != null else _mesh
+		var asset_name: String = asset.trim_prefix(StyleAModels.ITEM_DIRECTORY)
+		var body_pose: Transform3D = StyleAModels.body_transform(mesh, Vector3.ZERO)
+		var bounds: AABB = mesh.get_aabb()
+		var height: float = bounds.size.y
+		if asset_name != asset and _is_melee(asset_name):
+			body_pose = _ground_weapon_pose(bounds)
+			height = bounds.size.z
 		var poses: Array[Transform3D] = []
-		for item_id: String in ids_by_shape[shape]:
+		for item_id: String in ids_by_asset[asset]:
 			var position: Vector3 = _entries[item_id][ClientWorldState.KEY_POSITION]
 			_transforms[item_id] = StyleAModels.body_transform(_mesh, position)
 			var lift: float = float(surface_height.call(position)) if imported != null and surface_height.is_valid() else 0.0
-			poses.append(StyleAModels.body_transform(mesh, position + Vector3.UP * lift))
-			_heights[item_id] = lift + mesh.get_aabb().size.y
+			var pose: Transform3D = body_pose
+			pose.origin += position + Vector3.UP * lift
+			poses.append(pose)
+			_heights[item_id] = lift + height
 		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		batch.name = BATCH_NODE if _batches.is_empty() else BATCH_NODE + "_" + shape
+		batch.name = BATCH_NODE if _batches.is_empty() else BATCH_NODE + "_" + asset_name
 		batch.multimesh = StyleAModels.make_batch(mesh, poses)
 		batch.material_override = _material if imported == null else null
 		_root.add_child(batch)
@@ -73,7 +87,18 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 	_update_labels()
 
 
-func _shape(definition_id: String) -> String:
+## Lays a held model flat and centres its bounds on the ground position.
+static func _ground_weapon_pose(bounds: AABB) -> Transform3D:
+	var flat: AABB = Transform3D(GROUND_WEAPON_BASIS, Vector3.ZERO) * bounds
+	var center: Vector3 = flat.get_center()
+	return Transform3D(GROUND_WEAPON_BASIS, Vector3(-center.x, -flat.position.y, -center.z))
+
+
+func _is_melee(definition_id: String) -> bool:
+	return definition_id.begins_with("melee_") or definition_id == "dev_melee_pipe"
+
+
+func _representative_shape(definition_id: String) -> String:
 	if definition_id.begins_with("canned_") or definition_id in ["soda", "energy_drink"]:
 		return "item_can"
 	if definition_id in BLADE_ITEMS:
@@ -82,9 +107,9 @@ func _shape(definition_id: String) -> String:
 		return "item_axe"
 	if definition_id.contains("_bat") and not definition_id.ends_with("_baton"):
 		return "item_bat"
-	if definition_id.begins_with("melee_") or definition_id == "dev_melee_pipe":
+	if _is_melee(definition_id):
 		return "item_pipe"
-	var definition: ItemDefinition = _catalog.get_definition(definition_id)
+	var definition: ItemDefinition = _catalog.get_definition(definition_id) if _catalog != null else null
 	if definition == null:
 		return ""
 	if definition.stops_bleeding():

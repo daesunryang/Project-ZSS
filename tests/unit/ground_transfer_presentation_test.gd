@@ -329,13 +329,15 @@ func test_every_item_lying_in_the_world_gets_a_marker_with_its_name_and_quantity
 	assert_eq(markers.body_instance_count(), 2, "both models are batched")
 	assert_eq(markers.transform_of("item_000001").origin, at + Vector3.UP * settings.world_item_marker_size_m * 0.5, "where the mirror says the item lies")
 	var batch: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE) as MultiMeshInstance3D
-	assert_eq(batch.multimesh.mesh, StyleAModels.mesh_for("item_ration"))
+	assert_eq(batch.multimesh.mesh, StyleAModels.mesh_for("items/" + FOOD_ID))
+	assert_ne(batch.multimesh.mesh, StyleAModels.mesh_for("item_ration"))
 	assert_eq(batch.multimesh.instance_count, 1)
 	assert_null(batch.material_override)
-	var drinks: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE + "_item_bottle") as MultiMeshInstance3D
-	assert_eq(drinks.multimesh.mesh, StyleAModels.mesh_for("item_bottle"))
+	var drinks: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE + "_" + WATER_ID) as MultiMeshInstance3D
+	assert_eq(drinks.multimesh.mesh, StyleAModels.mesh_for("items/" + WATER_ID))
+	assert_ne(drinks.multimesh.mesh, StyleAModels.mesh_for("item_bottle"))
 	assert_eq(drinks.multimesh.instance_count, 1)
-	assert_true(is_equal_approx(markers.label_of("item_000002").position.y, 0.12 + drinks.multimesh.mesh.get_aabb().size.y + settings.world_item_label_margin_m))
+	assert_true(is_equal_approx(markers.label_of("item_000002").position.y, maxf(0.12 + drinks.multimesh.mesh.get_aabb().size.y, settings.world_item_marker_size_m) + settings.world_item_label_margin_m))
 	var label: Label3D = markers.label_of("item_000001")
 	assert_not_null(label)
 	assert_eq(label.text, "%s x3" % food)
@@ -364,6 +366,61 @@ func test_every_item_lying_in_the_world_gets_a_marker_with_its_name_and_quantity
 	assert_eq(markers.marker_count(), 0)
 	assert_eq(markers.body_instance_count(), 0)
 	assert_eq(_root.get_child_count(), 0, "empty batches and labels are freed")
+
+
+func test_each_catalog_definition_has_an_imported_single_surface_item_mesh() -> void:
+	var files: PackedStringArray = DirAccess.get_files_at(ItemCatalog.DEFAULT_DIRECTORY)
+	var visited: int = 0
+	var catalog: ItemCatalog = ItemCatalog.load_directory()
+	for file: String in files:
+		if not file.ends_with(".tres"):
+			continue
+		var definition: ItemDefinition = load(ItemCatalog.DEFAULT_DIRECTORY.path_join(file)) as ItemDefinition
+		var asset: String = StyleAModels.item_asset_for(definition.definition_id)
+		assert_eq(asset, "items/" + definition.definition_id, definition.definition_id)
+		var mesh: Mesh = StyleAModels.mesh_for(asset) if not asset.is_empty() else null
+		assert_not_null(mesh, definition.definition_id)
+		if mesh != null:
+			assert_eq(mesh.get_surface_count(), 1, definition.definition_id)
+			assert_true(mesh.get_aabb().has_volume(), definition.definition_id)
+		visited += 1
+	assert_eq(visited, catalog.size(), "all catalog definitions were checked")
+	assert_true(visited > 0, "the catalog is populated")
+
+
+func test_ground_items_lay_weapons_flat_and_fall_back_to_representative_then_box() -> void:
+	var settings: ClientPresentationSettings = ClientPresentationSettings.new()
+	_root = Node3D.new()
+	tree.root.add_child(_root)
+	var markers := WorldItemMarkers.new(_root, ItemCatalog.load_directory(), settings)
+	var at := Vector3(2.0, 0.3, -1.0)
+	var lift: float = 0.42
+	var items: Dictionary = {
+		"item_1": _world_item("item_1", "melee_katana", 1, at),
+		"item_2": _world_item("item_2", "melee_katana", 1, at + Vector3.RIGHT),
+		"item_3": _world_item("item_3", "canned_missing_model", 1, Vector3.ZERO),
+		"item_4": _world_item("item_4", "unknown_missing_model", 1, Vector3.ZERO),
+	}
+	markers.sync(items, at, func(_position: Vector3) -> float: return lift)
+	var weapons: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE) as MultiMeshInstance3D
+	assert_eq(weapons.multimesh.mesh, StyleAModels.mesh_for("items/melee_katana"))
+	assert_eq(weapons.multimesh.instance_count, 2, "same definition shares a batch")
+	var model_bounds: AABB = weapons.multimesh.mesh.get_aabb()
+	# The headless renderer does not expose MultiMesh instance transforms.
+	var ground_bounds: AABB = WorldItemMarkers._ground_weapon_pose(model_bounds) * model_bounds
+	assert_true(model_bounds.size.y > 0.9 and absf(model_bounds.position.y) < EPSILON, "held blade starts at the grip and extends along +Y")
+	assert_true(ground_bounds.size.y < 0.1 and ground_bounds.size.z > 0.9, "the blade lies flat when dropped")
+	assert_true(absf(ground_bounds.position.y) < EPSILON, "base is at the surface")
+	assert_true(absf(ground_bounds.get_center().x) < EPSILON and absf(ground_bounds.get_center().z) < EPSILON, "centred on the item position")
+	assert_true(is_equal_approx(markers.label_of("item_1").position.y, lift + ground_bounds.size.y + settings.world_item_label_margin_m), "label clears the dropped weapon and its elevated surface")
+	var cans: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE + "_item_can") as MultiMeshInstance3D
+	assert_eq(cans.multimesh.mesh, StyleAModels.mesh_for("item_can"))
+	assert_null(cans.material_override)
+	var boxes: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE + "_") as MultiMeshInstance3D
+	assert_true(boxes.multimesh.mesh is BoxMesh)
+	assert_not_null(boxes.material_override)
+	assert_eq(boxes.multimesh.mesh.get_aabb().size, Vector3.ONE * settings.world_item_marker_size_m)
+	assert_true(is_equal_approx(markers.label_of("item_4").position.y, settings.world_item_marker_size_m + settings.world_item_label_margin_m), "box retains its existing label height")
 
 
 func test_world_item_labels_keep_the_nearest_configured_count_and_all_bodies() -> void:
