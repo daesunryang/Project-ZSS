@@ -400,3 +400,29 @@ func test_f32_stance_and_swings_are_validated_and_do_not_send_private_state() ->
 	assert_eq(_state.get_npc(NPC_A).get(ClientNpcState.KEY_SWING_SEQUENCE), 2)
 	assert_eq(_state.get_npc(NPC_A).get(ClientNpcState.KEY_SWING_YAW), 1.25)
 	assert_true(NpcVisuals.tag_text("서준", NpcVitals.CONDITION_OK, ClientPresentationSettings.new(), NpcReactionRules.NONE, NpcBondState.STANCE_HOSTILE).ends_with("[적대]"))
+
+
+func test_npc_cosmetics_use_a_public_match_for_job_clothes() -> void:
+	var definitions: NpcCatalog = NpcCatalog.load_directory()
+	var nurse: NpcDefinition = definitions.get_definition("dev_npc_seoyun")
+	var mechanic: NpcDefinition = definitions.get_definition("dev_npc_dohyun")
+	var rows: Array = []
+	for definition: NpcDefinition in [nurse, mechanic]:
+		var source: Dictionary = _source(NPC_A if definition == nurse else NPC_B)
+		source[NpcNetProtocol.KEY_NAME] = definition.display_name
+		source[NpcNetProtocol.KEY_APPEARANCE] = definition.appearance
+		rows.append(NpcNetProtocol.encode_public_row(source))
+	assert_eq(_join(rows), "")
+	var root := Node3D.new()
+	var visuals := NpcVisuals.new(root, ClientPresentationSettings.new())
+	visuals.sync(_state.npcs, AppearanceCatalog.load_directory())
+	for match_row: Array in [[NPC_A, "top_scrubs"], [NPC_B, "top_coveralls"]]:
+		var actor: Node = root.get_node_or_null("NpcBody_" + str(match_row[0]))
+		assert_not_null(actor)
+		if actor != null:
+			var uniform: MeshInstance3D = actor.find_child(str(match_row[1]), true, false) as MeshInstance3D
+			assert_not_null(uniform)
+			if uniform != null:
+				assert_true(uniform.visible)
+			assert_null(actor.find_child(StyleAActor.WEAPON_MODEL_NAME, true, false))
+	root.free()

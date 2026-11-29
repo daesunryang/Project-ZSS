@@ -683,7 +683,7 @@ func _on_combat_event(event: Dictionary) -> void:
 	if str(event.get(ClientCombatState.KEY_EVENT_TYPE, "")) == ClientCombatState.EVENT_MELEE_ATTACK:
 		var actor: StyleAActor = _player_actors.get(str(event[ClientCombatState.KEY_ATTACKER_ID]), null)
 		if actor != null:
-			actor.play_attack(StyleAActor.SWING, float(event[ClientCombatState.KEY_AIM_YAW]))
+			actor.play_attack(StyleAActor.SWING, float(event[ClientCombatState.KEY_AIM_YAW]), str(event[ClientCombatState.KEY_WEAPON_ID]))
 	_append_event_line(ClientPresentationFormatter.format_combat_event(event))
 
 
@@ -831,7 +831,7 @@ func _make_player_visual(player_id: String) -> Node3D:
 	mesh.height = _settings.capsule_height_m
 	body.mesh = mesh
 	visual.add_child(body)
-	var actor: StyleAActor = StyleAActor.create("person")
+	var actor: StyleAActor = StyleAActor.create("person", player_id)
 	_player_actors[player_id] = actor
 	if actor != null:
 		visual.add_child(actor)
@@ -872,7 +872,7 @@ func _sync_zombie_visuals() -> void:
 			_zombie_transforms[zombie_id] = transform
 			var actor: StyleAActor = _zombie_actors.get(zombie_id, null)
 			if not _zombie_actors.has(zombie_id):
-				actor = StyleAActor.create("zombie")
+				actor = StyleAActor.create("zombie", zombie_id)
 				_zombie_actors[zombie_id] = actor
 				if actor != null:
 					actor.scale.y = _presentation.zombie_capsule_height_m / StyleAActor.MODEL_HEIGHT_M

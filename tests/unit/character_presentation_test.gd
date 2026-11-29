@@ -308,7 +308,7 @@ func test_style_a_actor_plays_snapshot_motion_attack_and_lying_pose() -> void:
 		tree.root.add_child(actor)
 		var animation: AnimationPlayer = actor.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
 		var skeleton: Skeleton3D = actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
-		assert_eq(skeleton.get_bone_count(), 11)
+		assert_eq(skeleton.get_bone_count(), 12 if asset == "person" else 11)
 		actor.sync_pose(Vector3.ZERO, 0, 1, 20.0, 5.0)
 		assert_eq(animation.assigned_animation, StyleAActor.IDLE)
 		actor.sync_pose(Vector3.RIGHT * 0.2, 0, 2, 20.0, 5.0)
@@ -332,3 +332,91 @@ func test_style_a_actor_plays_snapshot_motion_attack_and_lying_pose() -> void:
 		actor.play_attack(attack, 0.1)
 		assert_eq(animation.assigned_animation, StyleAActor.LIE)
 		actor.free()
+
+
+func test_style_a_zombies_use_all_seven_stable_outfits() -> void:
+	var ids: Dictionary[int, String] = {}
+	for index: int in range(100):
+		var zombie_id: String = "zombie_%06d" % index
+		var variant: int = CharacterCapsuleLook.cosmetic_index(zombie_id, "zombie", StyleAActor.ZOMBIE_VARIANTS.size())
+		ids[variant] = zombie_id
+	assert_eq(ids.size(), 7, "sequential IDs select every outfit")
+	for index: int in ids:
+		var actor: StyleAActor = StyleAActor.create("zombie", ids[index])
+		assert_not_null(actor)
+		if actor == null:
+			continue
+		var expected: String = "/%s.glb" % StyleAActor.ZOMBIE_VARIANTS[index]
+		assert_true(actor.get_child(0).scene_file_path.ends_with(expected), expected)
+		var outfit: MeshInstance3D = actor.find_child("outfit", true, false) as MeshInstance3D
+		assert_not_null(outfit)
+		if outfit != null:
+			assert_eq(outfit.mesh.get_surface_count(), 1)
+			assert_true((outfit.mesh.surface_get_material(0) as StandardMaterial3D).vertex_color_use_as_albedo)
+		actor.free()
+	var id: String = ids.get(0, "zombie_000000")
+	var first: StyleAActor = StyleAActor.create("zombie", id)
+	var again: StyleAActor = StyleAActor.create("zombie", id)
+	assert_not_null(first)
+	assert_not_null(again)
+	if first != null and again != null:
+		assert_eq(first.get_child(0).scene_file_path, again.get_child(0).scene_file_path)
+	if first != null:
+		first.free()
+	if again != null:
+		again.free()
+
+
+func test_style_a_person_shows_one_cosmetic_per_slot() -> void:
+	var player_id: String = "player_000012"
+	var first: StyleAActor = StyleAActor.create("person", player_id)
+	var again: StyleAActor = StyleAActor.create("person", player_id)
+	assert_not_null(first)
+	assert_not_null(again)
+	if first != null and again != null:
+		for prefix: String in ["top_", "bottom_", "shoes_", "hat_"]:
+			var active: Array[Node] = first.find_children(prefix + "*", "MeshInstance3D", true, false).filter(func(part: MeshInstance3D) -> bool: return part.visible)
+			var repeated: Array[Node] = again.find_children(prefix + "*", "MeshInstance3D", true, false).filter(func(part: MeshInstance3D) -> bool: return part.visible)
+			assert_eq(active.size(), repeated.size())
+			if prefix != "hat_":
+				assert_eq(active.size(), 1, prefix)
+			if not active.is_empty() and not repeated.is_empty():
+				assert_eq(active[0].name, repeated[0].name, prefix)
+	if first != null:
+		first.free()
+	if again != null:
+		again.free()
+
+
+func test_style_a_displays_a_confirmed_weapon_only_during_its_swing() -> void:
+	var actor: StyleAActor = StyleAActor.create("person", "player_000001")
+	assert_not_null(actor)
+	if actor == null:
+		return
+	tree.root.add_child(actor)
+	var animation: AnimationPlayer = actor.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	var skeleton: Skeleton3D = actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+	assert_not_null(animation)
+	assert_not_null(skeleton)
+	actor.sync_pose(Vector3.ZERO, 0.0, 1, 20.0, 5.0)
+	actor.play_attack(StyleAActor.SWING, 0.0, "melee_wooden_bat")
+	var attachment: BoneAttachment3D = actor.find_child(StyleAActor.WEAPON_ATTACHMENT_NAME, true, false) as BoneAttachment3D
+	var weapon: Node3D = actor.find_child(StyleAActor.WEAPON_MODEL_NAME, true, false) as Node3D
+	assert_not_null(attachment)
+	assert_not_null(weapon)
+	if attachment != null and weapon != null:
+		var hand: int = skeleton.find_bone(StyleAActor.RIGHT_HAND_BONE)
+		assert_true(hand >= 0)
+		assert_eq(attachment.bone_idx, hand)
+		assert_eq(skeleton.get_bone_name(skeleton.get_bone_parent(hand)), "b_forearm_r")
+		assert_true(skeleton.get_bone_global_rest(hand).origin.x < 0.0, "an actor facing +Z has its right hand at -X")
+		assert_true(weapon.global_position.distance_to(attachment.global_position) < 0.5)
+	animation.advance(animation.get_animation(StyleAActor.SWING).length + 0.1)
+	assert_null(actor.find_child(StyleAActor.WEAPON_MODEL_NAME, true, false))
+	actor.play_attack(StyleAActor.SWING, 0.0, "unarmed")
+	assert_null(actor.find_child(StyleAActor.WEAPON_MODEL_NAME, true, false))
+	actor.play_attack(StyleAActor.SWING, 0.0, "dev_melee_pipe")
+	assert_not_null(actor.find_child(StyleAActor.WEAPON_MODEL_NAME, true, false))
+	actor.sync_pose(Vector3.ZERO, 0.0, 2, 20.0, 5.0, StyleAActor.LIE)
+	assert_null(actor.find_child(StyleAActor.WEAPON_MODEL_NAME, true, false))
+	actor.free()
