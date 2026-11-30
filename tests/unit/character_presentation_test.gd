@@ -631,7 +631,7 @@ func test_realpilot_set_runs_on_the_style_a_actor_code() -> void:
 			assert_true(material.albedo_texture.get_width() <= 1024 and material.albedo_texture.get_height() <= 1024, asset)
 		var player: AnimationPlayer = actor.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
 		var clips: Array[StringName] = [StyleAActor.IDLE, StyleAActor.WALK, StyleAActor.RUN, StyleAActor.LIE, StyleAActor.HIT, &"die"]
-		clips.append_array([StyleAActor.ATTACK, &"bite"] if asset == "zombie" else [StyleAActor.SWING, StyleAActor.PRONE, StyleAActor.CRAWL, &"crouch_walk", &"pickup"])
+		clips.append_array([StyleAActor.ATTACK, StyleAActor.CRAWL, &"bite"] if asset == "zombie" else [StyleAActor.SWING, StyleAActor.PRONE, StyleAActor.CRAWL, &"crouch_walk", &"pickup"])
 		var skeleton: Skeleton3D = actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
 		assert_true(skeleton.find_bone("mixamorig_Hips") >= 0, asset)
 		assert_true(skeleton.find_bone("mixamorig_RightHandIndex3") >= 0, asset)

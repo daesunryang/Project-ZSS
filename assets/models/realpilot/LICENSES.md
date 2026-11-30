@@ -47,3 +47,5 @@
 - 사람: Breathing Idle → `idle`, Male Standard Walk → `walk`, Unarmed Run Forward → `run`, Axe Attack Right To Left → `swing`, Hit Reaction → `hit`, Dying Falling Backward → `die`·`lie`, Prone Forward → `prone`·`crawl`, Crouch Walk Forward → `crouch_walk`, Pick Up One Hand → `pickup`
 - 좀비: Zombie Standing Idle → `idle`, Zombie Walk → `walk`, Zombie Running → `run`, Zombie Swipe Attack → `attack`, Zombie Reaction Hit Stumble Back → `hit`, Dying Falling Backward → `die`·`lie`, Zombie Biting Ground → `bite`
 - 쓰지 않은 파일: `Zombie Dying Forward.fbx`, `Zombie Crawl.fbx` — 두 파일 모두 안에 든 동작이 `Zombie Reaction Hit Stumble Back.fbx`와 완전히 같다(아래 노트 참고).
+
+2026-11-30 추가: 사용자가 `Zombie Dying Forward.fbx`(640,416바이트)와 `Zombie Crawl.fbx`(731,936바이트)를 다시 받았다. 이번 파일은 이름대로의 동작이어서 좀비 `die`·`lie`는 Zombie Dying Forward, 좀비 `crawl`은 Zombie Crawl로 구웠다. 조건과 출처는 위 표와 같다.

@@ -60,6 +60,7 @@ CELLS = {
 }
 CUTOUT = ("hair", "brows", "lashes")
 CELL_BORDER = 4
+CHECK_PANEL = (534, 450)
 CHARACTERS = {
     "person": {
         "macro": {"gender": 1.0, "age": 0.5, "muscle": 0.62, "weight": 0.52, "height": 0.55},
@@ -742,20 +743,38 @@ def main():
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--textures", type=Path, required=True)
     parser.add_argument("--mixamo", type=Path)
+    parser.add_argument("--check", type=Path, help="with --mixamo: PNG comparing source skeletons and the baked rig")
     parser.add_argument("--preview", type=Path)
     parser.add_argument("--only", default="")
     options = parser.parse_args(arguments)
     output = Path(__file__).resolve().parents[2] / "assets" / "models" / "realpilot"
     output.mkdir(parents=True, exist_ok=True)
+    panels = []
     for name in CHARACTERS:
         if options.only and name != options.only:
             continue
         grime = Grime(options.textures)
         objects = build(name, options.assets, grime, options.mixamo)
         export(name, objects, output, CHARACTERS[name]["zombie"])
+        if options.check and options.mixamo:
+            zombie = CHARACTERS[name]["zombie"]
+            objects[2].hide_render = True
+            shots = (("walk", 0), ("walk", 40), ("walk", 80)) if zombie else (("swing", 4), ("swing", 10), ("swing", 14))
+            panels.extend(mixamo.check(objects[0], mixamo.ZOMBIE_CLIPS if zombie else mixamo.PERSON_CLIPS,
+                                       options.mixamo, shots, CHECK_PANEL, name))
+            objects[2].hide_render = False
         if options.preview:
             options.preview.mkdir(parents=True, exist_ok=True)
             preview(name, objects, options.preview)
+    if panels:
+        # Top row: survivor swing. Bottom row: zombie walk. Left figure = downloaded skeleton.
+        rows = [np.concatenate(panels[start:start + 3], axis=1) for start in range(0, len(panels), 3)]
+        sheet = np.ascontiguousarray(np.concatenate(rows[::-1], axis=0)[:, :1600])
+        image = bpy.data.images.new("realpilot_check", sheet.shape[1], sheet.shape[0], alpha=True)
+        image.pixels.foreach_set(sheet.ravel())
+        image.filepath_raw = str(options.check)
+        image.file_format = "PNG"
+        image.save()
     log("done")
 
 

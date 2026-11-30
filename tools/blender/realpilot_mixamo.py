@@ -10,6 +10,7 @@ in the exported GLB. See assets/models/realpilot/LICENSES.md.
 import math
 
 import bpy
+import numpy as np
 from mathutils import Matrix, Quaternion, Vector
 
 PREFIX = "mixamorig:"
@@ -36,7 +37,8 @@ for _side in ("Left", "Right"):
 
 # Game clip name -> source. "map" is (output frame, source frame) points, linear between.
 # "pose" bakes one source frame as a two-key pose. "step" thins long clips.
-# "travel": "pin" keeps the hips over the start point (the game moves the actor itself).
+# "travel": "pin" keeps the hips over the start point (the game moves the actor itself);
+# "keep" is the share of the travel that stays, "from" the source frame a pose travels from.
 # "lift" raises the hips (metres) where the thicker pilot body would sink into the ground.
 PERSON_CLIPS = {
     "idle": {"file": "Breathing Idle", "step": 3},
@@ -58,10 +60,10 @@ ZOMBIE_CLIPS = {
     "run": {"file": "Zombie Running", "stride": True},
     "attack": {"file": "Zombie Swipe Attack", "map": ((0, 10), (11, 32), (22, 58))},
     "hit": {"file": "Zombie Reaction Hit Stumble Back", "map": ((0, 10), (18, 46)), "travel": "pin"},
-    # The downloaded "Zombie Dying Forward" holds the stumble clip, so the zombie
-    # falls with the survivor's backward fall.
-    "die": {"file": "Dying Falling Backward", "map": ((0, 1), (54, 55))},
-    "lie": {"file": "Dying Falling Backward", "pose": 79},
+    # The fall carries the body 1.2 m forward. Half of that keeps the corpse near its tile.
+    "die": {"file": "Zombie Dying Forward", "map": ((0, 1), (80, 81)), "travel": "pin", "keep": 0.5},
+    "lie": {"file": "Zombie Dying Forward", "pose": 101, "travel": "pin", "keep": 0.5, "from": 1},
+    "crawl": {"file": "Zombie Crawl", "step": 2, "stride": True},
     "bite": {"file": "Zombie Biting Ground", "step": 2},
 }
 PIN_KEEP = 0.12
@@ -205,6 +207,10 @@ def retarget(rig, clips, directory):
         scale = hips_rest.z / (source.matrix_world @ source.data.bones[hips].head_local).z
         action = bpy.data.actions.new(clip)
         keys = _keys(spec, first, last)
+        origin = None
+        if "from" in spec:
+            scene.frame_set(spec["from"])
+            origin = (source.matrix_world @ source.pose.bones[hips].matrix).to_translation() * scale
         samples = []
         for out, src in keys:
             whole = int(math.floor(src))
@@ -232,11 +238,14 @@ def retarget(rig, clips, directory):
             samples.append((out, basis, point, feet))
         unload_source(made, actions)
         start = samples[0][2].copy()
+        if "from" in spec:
+            start = origin
         previous = {}
         data.action = action
         for out, basis, point, _ in samples:
             if spec.get("travel") == "pin":
-                point = Vector((start.x + (point.x - start.x) * PIN_KEEP, start.y + (point.y - start.y) * PIN_KEEP, point.z))
+                keep = spec.get("keep", PIN_KEEP)
+                point = Vector((start.x + (point.x - start.x) * keep, start.y + (point.y - start.y) * keep, point.z))
             for name in ordered:
                 if name not in basis or name not in rig.pose.bones or not name.startswith(PREFIX):
                     continue
@@ -271,3 +280,97 @@ def retarget(rig, clips, directory):
         pose_bone.rotation_quaternion = (1, 0, 0, 0)
         pose_bone.location = (0, 0, 0)
     return strides
+
+
+def _source_frame(spec, first, last, out):
+    keys = _keys(spec, first, last)
+    for (out_a, src_a), (out_b, src_b) in zip(keys, keys[1:]):
+        if out_a <= out <= out_b:
+            return src_a + (src_b - src_a) * (out - out_a) / max(1e-6, out_b - out_a)
+    return keys[-1][1]
+
+
+def check(rig, clips, directory, shots, panel, label):
+    """Compare the downloaded skeleton with the baked rig at the same moments.
+
+    Returns one rendered panel (numpy RGBA, bottom row first) per shot: the source
+    joints as an orange stick figure on the left, the pilot on the right. Logs the
+    largest angle between matching bone directions.
+    """
+    scene = bpy.context.scene
+    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.resolution_x, scene.render.resolution_y = panel
+    scene.render.image_settings.file_format = "PNG"
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("Check")
+        scene.world.use_nodes = True
+        scene.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.5, 0.55, 0.6, 1)
+        sun = bpy.data.objects.new("CheckSun", bpy.data.lights.new("CheckSun", "SUN"))
+        sun.data.energy = 3.0
+        sun.rotation_euler = (math.radians(55), 0, math.radians(-35))
+        scene.collection.objects.link(sun)
+    camera = bpy.data.objects.new("CheckCamera", bpy.data.cameras.new("CheckCamera"))
+    camera.data.type = "ORTHO"
+    camera.data.ortho_scale = 2.75
+    camera.location = (-3.2, -6.0, 0.95)
+    camera.rotation_euler = (math.radians(90), 0, math.radians(-28))
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    ink = bpy.data.materials.new("CheckStick")
+    ink.diffuse_color = (1.0, 0.45, 0.05, 1)
+    ink.use_nodes = True
+    ink.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1.0, 0.45, 0.05, 1)
+    hips = bone(HIPS)
+    panels = []
+    for clip, out in shots:
+        spec = clips[clip]
+        source, made, actions = load_source(directory / (spec["file"] + ".fbx"))
+        first, last = (int(round(v)) for v in source.animation_data.action.frame_range)
+        src = _source_frame(spec, first, last, out)
+        whole = int(math.floor(src))
+        scene.frame_set(whole, subframe=src - whole)
+        scale = rig.data.bones[hips].head_local.z / (source.matrix_world @ source.data.bones[hips].head_local).z
+        names = [b.name for b in source.data.bones]
+        points = {n: (source.matrix_world @ source.pose.bones[n].matrix).to_translation() * scale for n in names}
+        centre = points[hips].copy()
+        edges = [(names.index(b.parent.name), names.index(b.name)) for b in source.data.bones if b.parent]
+        unload_source(made, actions)
+        rig.animation_data.action = bpy.data.actions[clip]
+        scene.frame_set(out)
+        bpy.context.view_layer.update()
+        placed = (rig.matrix_world @ rig.pose.bones[hips].matrix).to_translation()
+        worst = (0.0, "")
+        for name, child in CHAIN.items():
+            if bone(name) not in rig.pose.bones or bone(child) not in rig.pose.bones or bone(child) not in points:
+                continue
+            want = points[bone(child)] - points[bone(name)]
+            have = _head(rig, child) - _head(rig, name)
+            if want.length > 1e-5 and have.length > 1e-5:
+                worst = max(worst, (math.degrees(want.angle(have)), name))
+        log("check", label, clip, "frame", out, "source frame", round(src, 2),
+            "largest bone direction error deg", round(worst[0], 2), worst[1])
+        # Both figures stand on the same spot, shifted apart sideways along the view.
+        side = Vector((0.62, 0.33, 0))
+        stick_mesh = bpy.data.meshes.new("CheckStick")
+        offset = Vector((placed.x - centre.x, placed.y - centre.y, 0)) - side
+        stick_mesh.from_pydata([tuple(points[n] + offset) for n in names], edges, [])
+        stick = bpy.data.objects.new("CheckStick", stick_mesh)
+        scene.collection.objects.link(stick)
+        skin = stick.modifiers.new("Skin", "SKIN")
+        for vertex in stick_mesh.skin_vertices[0].data:
+            vertex.radius = (0.016, 0.016)
+        stick_mesh.materials.append(ink)
+        rig.location = side
+        camera.location = (-3.2 + placed.x, -6.0 + placed.y, 0.95)
+        scene.render.filepath = str(directory.parent / "_realpilot_check.png")
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(scene.render.filepath)
+        pixels = np.empty(panel[0] * panel[1] * 4, np.float32)
+        image.pixels.foreach_get(pixels)
+        panels.append(pixels.reshape(panel[1], panel[0], 4).copy())
+        bpy.data.images.remove(image)
+        bpy.data.objects.remove(stick, do_unlink=True)
+        rig.location = (0, 0, 0)
+    rig.animation_data.action = None
+    bpy.data.objects.remove(camera, do_unlink=True)
+    return panels

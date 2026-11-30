@@ -10,7 +10,7 @@ const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
 ## as measured by tools/blender/realpilot_characters.py --mixamo.
 const PILOT_STRIDE_MPS: Dictionary[String, Dictionary] = {
 	"person": {&"walk": 0.93, &"run": 2.32, &"crawl": 0.24},
-	"zombie": {&"walk": 0.40, &"run": 2.54},
+	"zombie": {&"walk": 0.40, &"run": 2.54, &"crawl": 0.16},
 }
 ## From this ground speed the pilot shows its run clip instead of a sped-up walk.
 const PILOT_RUN_FROM_MPS: Dictionary[String, float] = {"person": 1.6, "zombie": 1.3}
