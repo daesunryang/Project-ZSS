@@ -98,6 +98,9 @@ extends ServerSystem
 ## events.
 
 const SYSTEM_ID: String = "containers"
+## Lowest search speed factor counted (a modifier of 0 must not make a
+## search endless).
+const MIN_SEARCH_SPEED: float = 0.1
 const SCHEMA_VERSION: int = 2
 ## Version of this system's part of a cell document.
 const CELL_SCHEMA_VERSION: int = 1
@@ -326,13 +329,16 @@ func try_open(world: ServerWorld, player_id: String, container_id: String) -> Ac
 	session.player_id = player_id
 	session.container_id = container_id
 	session.phase = PHASE_SEARCHING
-	session.search_ends_at = _clock.action_time_sec + _settings.search_duration_sec
+	# The searcher's speed (PlayerModifier.SEARCH_SPEED: quick or clumsy
+	# hands) divides the configured time.
+	var search_sec: float = _settings.search_duration_sec / maxf(world.player_modifier(player_id, PlayerModifier.SEARCH_SPEED), MIN_SEARCH_SPEED)
+	session.search_ends_at = _clock.action_time_sec + search_sec
 	_sessions[player_id] = session
-	if container.searched or _settings.search_duration_sec <= 0.0:
+	if container.searched or search_sec <= 0.0:
 		_finish_search(world, container)
 	else:
-		_push_session_event(session, container, "", _settings.search_duration_sec, [])
-		GameLogger.info("containers", "search started", {"entity_id": container_id, "player_id": player_id, "search_sec": _settings.search_duration_sec})
+		_push_session_event(session, container, "", search_sec, [])
+		GameLogger.info("containers", "search started", {"entity_id": container_id, "player_id": player_id, "search_sec": search_sec})
 	return ActionResult.success({"event_type": EVENT_SESSION, "player_id": player_id, KEY_CONTAINER_ID: container_id, "phase": session.phase})
 
 

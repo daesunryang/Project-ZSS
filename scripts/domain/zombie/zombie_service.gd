@@ -1147,7 +1147,11 @@ func _sight_range_to(context: _Context, zombie: ZombieState, player_id: String) 
 	var engaged: bool = zombie.state == ZombieState.State.CHASE or zombie.state == ZombieState.State.ATTACK
 	if engaged and zombie.target_visible and zombie.target_player_id == player_id:
 		visibility = maxf(visibility, _settings.tracked_target_min_visibility)
-	return _settings.effective_sight_range_m() * visibility
+	# A player that stands out is seen from farther than the usual range
+	# (PlayerModifier.ZOMBIE_SIGHT_REACH, never below 1; the visibility
+	# above can only hide).
+	var reach: float = maxf(context.world.player_modifier(player_id, PlayerModifier.ZOMBIE_SIGHT_REACH), 1.0) if source == null else 1.0
+	return _settings.effective_sight_range_m() * visibility * reach
 
 
 ## Only living, online players can be sensed or attacked, and what a

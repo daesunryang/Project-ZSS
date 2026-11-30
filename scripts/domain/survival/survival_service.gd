@@ -244,6 +244,15 @@ var _sprinting_this_step: Dictionary[String, bool] = {}
 ## Whether the player being integrated rests (set by _advance_player before
 ## every living portion; selects the need rates, _need_rate).
 var _step_resting: bool = false
+## What the world's modifier systems say about the player being integrated
+## (ServerWorld.player_modifier: character traits; set by _advance_player
+## together with `_step_resting`, so they are constant inside every
+## integrated portion and the result does not depend on tick size). 1.0
+## where nothing answers.
+var _step_hunger_factor: float = FULL_MULTIPLIER
+var _step_fatigue_rate_factor: float = FULL_MULTIPLIER
+var _step_fatigue_recovery_factor: float = FULL_MULTIPLIER
+var _step_wound_healing_factor: float = FULL_MULTIPLIER
 ## Why the sleeper being integrated wakes (set by _rest_wake_offset).
 var _rest_wake_cause: String = NO_DANGER
 ## Calendar instant of the character the integrator is starting right now
@@ -319,7 +328,7 @@ func try_sprint(player_id: String, action_delta: float) -> bool:
 		return false
 	if not is_finite(action_delta) or action_delta <= 0.0 or vitals.stamina <= 0.0:
 		return false
-	var cost: float = minf(_settings.sprint_stamina_cost_per_sec * action_delta, vitals.stamina)
+	var cost: float = minf(_settings.sprint_stamina_cost_per_sec * _modifier(player_id, PlayerModifier.SPRINT_STAMINA_COST) * action_delta, vitals.stamina)
 	if not try_spend_stamina(player_id, cost):
 		return false
 	_sprinting_this_step[player_id] = true
@@ -387,7 +396,9 @@ func apply_damage(player_id: String, damage: DamageInput) -> ActionResult:
 	wound.wound_id = _ids.next_id(ENTITY_KIND_WOUND)
 	wound.body_part = damage.body_part
 	wound.wound_type = damage.wound_type
-	wound.severity = clampf(damage.amount / _settings.wound_severity_reference_damage, 0.0, Wound.MAX_SEVERITY)
+	# The severity (not the health lost) follows the player's modifier
+	# (PlayerModifier.WOUND_SEVERITY: tough or thin skin).
+	wound.severity = clampf(damage.amount / _settings.wound_severity_reference_damage * _modifier(player_id, PlayerModifier.WOUND_SEVERITY), 0.0, Wound.MAX_SEVERITY)
 	wound.is_bleeding = _settings.wound_starts_bleeding(wound.wound_type, wound.severity)
 	wound.source_id = damage.source_id
 	wound.created_at_world_time = _clock.world_time_sec
@@ -534,7 +545,7 @@ func apply_infection_exposure(player_id: String, exposure: InfectionState.Exposu
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
 	var vitals: PlayerVitals = _vitals[player_id]
-	var chance: float = _settings.infection_chance(exposure)
+	var chance: float = clampf(_settings.infection_chance(exposure) * _modifier(player_id, PlayerModifier.INFECTION_CHANCE), 0.0, 1.0)
 	var infected: bool = vitals.rng.randf() < chance
 	var event: Dictionary = {
 		"event_type": EVENT_PLAYER_INFECTED if infected else EVENT_INFECTION_RESISTED,
@@ -660,6 +671,9 @@ func consume_food(player_id: String, hunger_amount: float, thirst_amount: float,
 	vitals.thirst = maxf(vitals.thirst - thirst_reduced, 0.0)
 	vitals.fatigue = maxf(vitals.fatigue - fatigue_reduced, 0.0)
 	vitals.health = minf(vitals.health + health_restored, _settings.max_health)
+	# The eater's modifier (PlayerModifier.FOOD_SICKNESS_CHANCE: an iron or a
+	# sensitive gut). Food that cannot make anybody sick stays safe (no roll).
+	sickness_chance = clampf(sickness_chance * _modifier(player_id, PlayerModifier.FOOD_SICKNESS_CHANCE), 0.0, 1.0)
 	var sick: bool = sickness_chance > 0.0 and vitals.rng.randf() < sickness_chance
 	var sickness_health_lost: float = 0.0
 	var sickness_thirst_added: float = 0.0
@@ -919,6 +933,11 @@ func _advance_player(world: ServerWorld, player_id: String, vitals: PlayerVitals
 	while cursor < end_time:
 		# Resting can end inside the tick (death), never start.
 		_step_resting = _resting.has(player_id)
+		# A new character can start inside the tick: asked again each round.
+		_step_hunger_factor = world.player_modifier(player_id, PlayerModifier.HUNGER_RATE)
+		_step_fatigue_rate_factor = world.player_modifier(player_id, PlayerModifier.FATIGUE_RATE)
+		_step_fatigue_recovery_factor = world.player_modifier(player_id, PlayerModifier.FATIGUE_RECOVERY)
+		_step_wound_healing_factor = world.player_modifier(player_id, PlayerModifier.WOUND_HEALING)
 		if not vitals.is_alive():
 			if vitals.died_at_world_time == PlayerVitals.NOT_DEAD_TIME:
 				vitals.died_at_world_time = cursor
@@ -1079,7 +1098,7 @@ func _has_bleeding(vitals: PlayerVitals) -> bool:
 
 
 func _heal_wounds(vitals: PlayerVitals, elapsed: float) -> void:
-	var reduction: float = _settings.wound_recovery_per_world_sec * elapsed
+	var reduction: float = _settings.wound_recovery_per_world_sec * _step_wound_healing_factor * elapsed
 	for index: int in range(vitals.injuries.size() - 1, -1, -1):
 		var wound: Wound = vitals.injuries[index]
 		wound.severity = maxf(wound.severity - reduction, 0.0)
@@ -1380,11 +1399,24 @@ func _advance_needs(player_id: String, vitals: PlayerVitals, world_delta: float)
 
 ## Need units per calendar second of the player being integrated: the usual
 ## growth, or the resting rates (fatigue falls) while it rests (P2-T8). Only
-## valid inside _advance_player, which sets `_step_resting`.
+## valid inside _advance_player, which sets `_step_resting` and the
+## player's modifiers: hunger times its factor; fatigue times the recovery
+## factor while it falls and the rate factor while it rises.
 func _need_rate(kind: NeedKind.Kind) -> float:
-	if _step_resting:
-		return _settings.resting_need_rate_per_world_sec(kind)
-	return _settings.need_rate_per_world_sec(kind)
+	var rate: float = _settings.resting_need_rate_per_world_sec(kind) if _step_resting else _settings.need_rate_per_world_sec(kind)
+	match kind:
+		NeedKind.Kind.HUNGER:
+			return rate * _step_hunger_factor
+		NeedKind.Kind.FATIGUE:
+			return rate * (_step_fatigue_recovery_factor if rate < 0.0 else _step_fatigue_rate_factor)
+	return rate
+
+
+## What the world's modifier systems say about one rule for this player
+## (ServerWorld.player_modifier); 1.0 outside a world.
+func _modifier(player_id: String, key: String) -> float:
+	var world: ServerWorld = _registered_world()
+	return world.player_modifier(player_id, key) if world != null else FULL_MULTIPLIER
 
 
 ## Ends the rest of `player_id` and queues / logs "player_rest_ended". The

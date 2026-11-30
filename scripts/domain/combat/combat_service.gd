@@ -208,6 +208,11 @@ func request_melee_attack(world: ServerWorld, player_id: String, aim_yaw: float)
 	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
 	if skills != null:
 		skills.record_melee_swing(player_id, bool(event["hit"]))
+	# Status indicators: a swing is an activity, and stress for whoever
+	# hates fighting.
+	var status: StatusService = world.get_system(StatusService.SYSTEM_ID) as StatusService
+	if status != null:
+		status.record_attack(player_id)
 	_push_event(event)
 	GameLogger.info("combat", "melee attack", {
 		"player_id": player_id, "entity_id": str(event["target_id"]), "weapon_id": weapon.weapon_id,

@@ -90,6 +90,10 @@ const EVENT_ITEM_TRANSFERRED: String = "item_transferred"
 
 ## Failure reason codes (stable, sent to clients).
 const REASON_UNKNOWN_INVENTORY: String = "unknown_inventory"
+## set_capacity: a capacity below 1 / something is carried in a slot the
+## new capacity would not have.
+const REASON_BAD_CAPACITY: String = "bad_capacity"
+const REASON_SLOT_IN_USE: String = "slot_in_use"
 const REASON_UNKNOWN_ITEM: String = "unknown_item"
 const REASON_NOT_IN_WORLD: String = "item_not_in_world"
 const REASON_TOO_FAR: String = "too_far"
@@ -205,6 +209,28 @@ func create_inventory(capacity: int) -> String:
 		return ""
 	_inventories[inventory_id] = capacity
 	return inventory_id
+
+
+## Slot capacity of an inventory (0 for an unknown one).
+func capacity_of(inventory_id: String) -> int:
+	return int(_inventories.get(inventory_id, 0))
+
+
+## Changes the slot capacity of an inventory. Refused when something is
+## carried in a slot the new capacity would not have, so nothing is ever
+## lost. Success event: {inventory_id, capacity, capacity_before}. Failure
+## reasons: unknown_inventory, bad_capacity, slot_in_use.
+func set_capacity(inventory_id: String, capacity: int) -> ActionResult:
+	if not _inventories.has(inventory_id):
+		return ActionResult.failure(REASON_UNKNOWN_INVENTORY)
+	if capacity < 1:
+		return ActionResult.failure(REASON_BAD_CAPACITY)
+	for item: ItemInstance in items_in_inventory(inventory_id):
+		if slot_index_of(item.slot_id) >= capacity:
+			return ActionResult.failure(REASON_SLOT_IN_USE)
+	var before: int = _inventories[inventory_id]
+	_inventories[inventory_id] = capacity
+	return ActionResult.success({"inventory_id": inventory_id, "capacity": capacity, "capacity_before": before})
 
 
 ## Places a new item in the world. Returns its id ("" on failure).

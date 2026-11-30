@@ -1357,7 +1357,9 @@ func _advance_work(world: ServerWorld, action_delta: float) -> void:
 			if not reason.is_empty():
 				_stop_work(player_id, reason)
 				continue
-			work_sec += action_delta * (survival.handling_multiplier(player_id) if survival != null else 1.0)
+			# Work ability (wounds, fatigue) times the worker's own speed
+			# (PlayerModifier.WORK_SPEED: clumsy hands).
+			work_sec += action_delta * (survival.handling_multiplier(player_id) if survival != null else 1.0) * world.player_modifier(player_id, PlayerModifier.WORK_SPEED)
 		if work_sec > 0.0 and _crews.has(structure_id):
 			_add_work(world, structure, work_sec)
 

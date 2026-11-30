@@ -73,6 +73,13 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	if world.register_system(status) != OK:
 		return null
 	survival.player_damaged.connect(status.on_player_damaged)
+	# Character traits (notes/skills-traits.md §6): what a character's traits
+	# do. It owns no rule: survival, skills, status, zombies, containers and
+	# building ask the world for a player's modifiers and this system
+	# answers. After the skills, whose start levels it sets when a character
+	# is created (and which empty themselves for a new character first).
+	if world.register_system(TraitService.new(config.traits, config.gameplay.inventory_slot_capacity)) != OK:
+		return null
 	# P3-4a (docs/09 §15.4): grid structures. After the zombies, whose
 	# positions a placement looks at. It constrains the movement of players
 	# and zombies. P3-5 (docs/09 §15.5): its step() advances the work on

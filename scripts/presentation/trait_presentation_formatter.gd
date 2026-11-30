@@ -14,6 +14,11 @@ const GROUP_TITLES: Dictionary[String, String] = {
 ## gives points.
 const COST_SIGN: String = "−"
 const GAIN_SIGN: String = "+"
+## The HUD line of the own traits.
+const HUD_PREFIX: String = "특성: "
+const HUD_INDENT: String = "      "
+const NAME_SEPARATOR: String = ", "
+const TRAITS_PER_LINE: int = 4
 const HANGUL_FIRST: int = 0xAC00
 const HANGUL_LAST: int = 0xD7A3
 const HANGUL_FINALS: int = 28
@@ -71,6 +76,23 @@ static func format_reason(reason: String) -> String:
 		TraitRules.REASON_UNKNOWN:
 			return "서버가 모르는 특성입니다. 게임 버전을 확인하세요."
 	return ""
+
+
+## The HUD lines of the own character's traits: "특성: 손맛, 담력, 새가슴",
+## TRAITS_PER_LINE names to a line. Nothing for a character without traits.
+## A trait the data does not know is shown by its id.
+static func build_trait_lines(trait_ids: PackedStringArray, catalog: TraitCatalog) -> PackedStringArray:
+	var lines: PackedStringArray = []
+	var names: PackedStringArray = []
+	for trait_id: String in trait_ids:
+		var definition: TraitDefinition = catalog.get_definition(trait_id) if catalog != null else null
+		names.append(definition.display_name if definition != null else trait_id)
+		if names.size() == TRAITS_PER_LINE:
+			lines.append((HUD_PREFIX if lines.is_empty() else HUD_INDENT) + NAME_SEPARATOR.join(names))
+			names = PackedStringArray()
+	if not names.is_empty():
+		lines.append((HUD_PREFIX if lines.is_empty() else HUD_INDENT) + NAME_SEPARATOR.join(names))
+	return lines
 
 
 ## "과" after a final consonant, "와" after a vowel (Hangul syllables only;

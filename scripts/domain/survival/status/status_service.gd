@@ -24,6 +24,8 @@ extends ServerSystem
 ##   record_consumed(player_id, sick, mood_change, causes_hand_tremor)
 ##       an item was eaten / drunk (ItemConsumption): nausea when it made the
 ##       eater sick, drunkenness for a tremor drink, the mood change
+##   record_attack(player_id)     the character made an attack (activity,
+##                                and the stress of a pacifist)
 ##   record_activity(player_id)   the character did something (boredom)
 ##   drain_changed_players()      players whose levels changed since the
 ##                                last call (StatusNetModule)
@@ -56,8 +58,12 @@ extends ServerSystem
 ## it) at DANGER / CRITICAL slow movement a little through
 ## player_movement_multiplier. Nothing else has a penalty yet.
 ##
-## Seam for traits (stage 3): every amount a status GAINS passes through
-## _gain_scale(player_id, status_id), which is 1.0 today.
+## Per-player modifiers (ServerWorld.player_modifier / player_bonus; today
+## character traits answer): every amount a status GAINS passes through
+## _gain_scale(player_id, status_id) = the modifier "<status id>_gain"; an
+## attack adds the bonus "attack_stress" (record_attack); a bleeding
+## character with "blood_fear" / "blood_nausea" gains those per real second
+## (_advance_blood_reaction).
 
 const SYSTEM_ID: String = "status"
 
@@ -173,6 +179,21 @@ func record_activity(player_id: String) -> void:
 		_active_at[player_id] = _clock.action_time_sec
 
 
+## The player made an attack (CombatService, one melee swing): an activity,
+## and for a character with such a modifier (PlayerModifier.ATTACK_STRESS:
+## a pacifist) that much stress.
+func record_attack(player_id: String) -> void:
+	var status: PlayerStatus = _status.get(player_id, null)
+	if status == null:
+		return
+	record_activity(player_id)
+	var world: ServerWorld = (_world_ref.get_ref() as ServerWorld) if _world_ref != null else null
+	var stress: float = world.player_bonus(player_id, PlayerModifier.ATTACK_STRESS) if world != null else 0.0
+	if stress > 0.0:
+		_gain(player_id, status, StatusKind.STRESS, stress)
+		_refresh_levels(player_id)
+
+
 ## SurvivalService.player_damaged: being hit is an activity.
 func on_player_damaged(player_id: String) -> void:
 	record_activity(player_id)
@@ -275,8 +296,9 @@ func restore_player_fragment(player_id: String, fragment: Dictionary) -> PackedS
 ## Scale on an amount a status gains for this player (1.0 = no effect).
 ## The one place a trait modifier (stage 3) plugs into: fear rise, stress /
 ## boredom / depression rise, the nausea and drunkenness jumps.
-func _gain_scale(_player_id: String, _status_id: String) -> float:
-	return FULL_MULTIPLIER
+func _gain_scale(player_id: String, status_id: String) -> float:
+	var world: ServerWorld = (_world_ref.get_ref() as ServerWorld) if _world_ref != null else null
+	return world.player_modifier(player_id, PlayerModifier.status_gain(status_id)) if world != null else FULL_MULTIPLIER
 
 
 ## Adds a one-time amount to a stored status.
@@ -293,7 +315,9 @@ func _drift(player_id: String, status: PlayerStatus, status_id: String, rising: 
 func _advance(player_id: String, status: PlayerStatus, action_delta: float, world_delta: float) -> void:
 	# Fear: action time, toward the target of the last zombie count.
 	var fear_target: float = float(_fear_targets.get(player_id, 0.0))
-	status.set_value(StatusKind.FEAR, StatusRules.approach(status.value_of(StatusKind.FEAR), fear_target, _settings.fear_rise_per_sec * _gain_scale(player_id, StatusKind.FEAR), _settings.fear_fall_per_sec, action_delta))
+	var fear_before: float = status.value_of(StatusKind.FEAR)
+	status.set_value(StatusKind.FEAR, StatusRules.approach(fear_before, fear_target, _settings.fear_rise_per_sec * _gain_scale(player_id, StatusKind.FEAR), _settings.fear_fall_per_sec, action_delta))
+	_advance_blood_reaction(player_id, status, fear_before, action_delta)
 	if world_delta <= 0.0:
 		return
 	# The conditions are the levels at the start of this tick.
@@ -305,6 +329,26 @@ func _advance(player_id: String, status: PlayerStatus, action_delta: float, worl
 	_drift(player_id, status, StatusKind.DEPRESSION, low, StatusSettings.per_sec(_settings.depression_rise_per_world_hour), StatusSettings.per_sec(_settings.depression_fall_per_world_hour), world_delta)
 	_drift(player_id, status, StatusKind.NAUSEA, false, 0.0, StatusSettings.per_sec(_settings.nausea_fall_per_world_hour), world_delta)
 	_drift(player_id, status, StatusKind.DRUNKENNESS, false, 0.0, StatusSettings.per_sec(_settings.drunkenness_fall_per_world_hour), world_delta)
+
+
+## The sight of its own blood (PlayerModifier.BLOOD_FEAR / BLOOD_NAUSEA: a
+## blood-squeamish character): while the character's bleeding indicator is
+## at CAUTION or worse, fear and nausea rise by that many points per real
+## second. Fear then does not fall below where this rise takes it, whatever
+## the zombies nearby say. Linear, so the tick size does not matter while
+## the bleeding level holds.
+func _advance_blood_reaction(player_id: String, status: PlayerStatus, fear_before: float, action_delta: float) -> void:
+	if action_delta <= 0.0 or level_of(player_id, StatusKind.BLEEDING) < StatusKind.Level.CAUTION:
+		return
+	var world: ServerWorld = (_world_ref.get_ref() as ServerWorld) if _world_ref != null else null
+	if world == null:
+		return
+	var fear_rate: float = world.player_bonus(player_id, PlayerModifier.BLOOD_FEAR)
+	if fear_rate > 0.0:
+		status.set_value(StatusKind.FEAR, maxf(status.value_of(StatusKind.FEAR), fear_before + fear_rate * _gain_scale(player_id, StatusKind.FEAR) * action_delta))
+	var nausea_rate: float = world.player_bonus(player_id, PlayerModifier.BLOOD_NAUSEA)
+	if nausea_rate > 0.0:
+		status.set_value(StatusKind.NAUSEA, status.value_of(StatusKind.NAUSEA) + nausea_rate * _gain_scale(player_id, StatusKind.NAUSEA) * action_delta)
 
 
 func _fear_target_now(world: ServerWorld, player_id: String) -> float:

@@ -409,3 +409,7 @@ Blender 견본 네 장은 건물 종류별 지붕 없는 평면을, 한 장은 �
 목록은 서버와 같은 특성 데이터(`resources/definitions/traits/`)에서 만든다. 특성 파일을 더하면 줄이 하나 늘어난다. 화면은 아무것도 정하지 않는다. 고른 id를 보낼 뿐이고 서버가 다시 확인한다. 글은 `TraitPresentationFormatter`에, 고르는 규칙은 `CharacterCreationModel`에 있다. 캡처: `art/samples/skills_traits/creation_traits.png`.
 
 게임 중에 자기 특성을 보는 화면은 아직 없다(거울 `ClientCharacterState.own_traits()`에는 있다).
+
+## 17. HUD의 특성 줄 (2026-11-30, 임시)
+
+§16 끝의 "게임 중에 자기 특성을 보는 화면은 아직 없다"를 바꾼다. 생존 HUD의 능력 줄 아래에 자기 캐릭터의 특성 이름을 한 줄에 네 개씩 적는다("특성: 손맛, 담력, 새가슴"). 특성이 없으면 줄이 없다. 글은 `TraitPresentationFormatter.build_trait_lines`가 만든다. 남의 특성은 보이지 않는다(서버가 본인에게만 알린다). 효과 설명은 아직 보여 주지 않는다.

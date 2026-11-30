@@ -60,6 +60,11 @@ const SYSTEM_ID: String = "skills"
 const SKILL_CONSTRUCTION: String = SkillCatalog.CONSTRUCTION
 const SKILL_REPAIR: String = SkillCatalog.REPAIR
 const SECONDS_PER_HOUR: float = 3600.0
+## A modifier that changes nothing.
+const NO_MODIFIER: float = 1.0
+## Tolerance when whole points are taken out of a modified amount (2 x 1.25
+## x 2 must be 5, not 4 with 0.9999999 left over).
+const XP_CARRY_EPSILON: float = 0.000001
 
 const REASON_UNKNOWN_SKILL: String = "unknown_skill"
 ## add_xp on fitness or strength: only change_condition moves those.
@@ -90,6 +95,11 @@ var _fitness_sec: Dictionary[String, float] = {}
 var _crawl_sec: Dictionary[String, float] = {}
 ## Calendar seconds since the last starving check. Session state.
 var _condition_elapsed_world_sec: float = 0.0
+## The world this system is registered in. Weak: the world owns its systems.
+var _world_ref: WeakRef = null
+## player id -> {skill id: the fraction of a point a modified experience
+## amount left over}. Session state, never saved.
+var _xp_carry: Dictionary[String, Dictionary] = {}
 
 
 func _init(settings: SkillSettings) -> void:
@@ -134,13 +144,29 @@ func change_condition(player_id: String, skill_id: String, delta: int) -> Action
 	return _change(player_id, skill_id, delta)
 
 
+## Brings a skill of a NEW character up to `level` (never down): what a
+## trait gives at creation (TraitService, through
+## ServerSystem.on_character_created). Works for trained and conditioned
+## skills alike. Same success event as add_xp. Failure reasons:
+## unknown_skill, bad_amount (a level outside 1..max_level), invalid_player.
+func set_start_level(player_id: String, skill_id: String, level: int) -> ActionResult:
+	if not _settings.has_skill(skill_id):
+		return ActionResult.failure(REASON_UNKNOWN_SKILL)
+	if level < SkillSettings.MIN_LEVEL or level > _settings.max_level:
+		return ActionResult.failure(REASON_BAD_AMOUNT)
+	if not PlayerState.is_valid_player_id(player_id):
+		return ActionResult.failure(REASON_INVALID_PLAYER)
+	return _change(player_id, skill_id, maxi(SkillRules.xp_to_reach(level, _settings) - xp_of(player_id, skill_id), 0))
+
+
 ## Construction experience for one structure whose work this player
 ## finished, and the strength the work gave.
 func record_structure_built(player_id: String) -> ActionResult:
 	_condition(player_id, SkillCatalog.STRENGTH, _settings.strength_xp_per_structure)
-	if _settings.building_xp_per_structure <= 0:
+	var amount: int = _modified_xp(player_id, SKILL_CONSTRUCTION, _settings.building_xp_per_structure)
+	if amount <= 0:
 		return ActionResult.success()
-	return add_xp(player_id, SKILL_CONSTRUCTION, _settings.building_xp_per_structure)
+	return add_xp(player_id, SKILL_CONSTRUCTION, amount)
 
 
 ## One melee swing of this player: strength for the effort, melee
@@ -173,9 +199,10 @@ func record_crawl(player_id: String, action_sec: float) -> void:
 ## Repair experience for one finished repair. Hook for F-10 (weapon repair);
 ## nothing calls it yet.
 func record_repair_done(player_id: String) -> ActionResult:
-	if _settings.repair_xp_per_repair <= 0:
+	var amount: int = _modified_xp(player_id, SKILL_REPAIR, _settings.repair_xp_per_repair)
+	if amount <= 0:
 		return ActionResult.success()
-	return add_xp(player_id, SKILL_REPAIR, _settings.repair_xp_per_repair)
+	return add_xp(player_id, SKILL_REPAIR, amount)
 
 
 func xp_of(player_id: String, skill_id: String) -> int:
@@ -221,6 +248,10 @@ func drain_changed_players() -> PackedStringArray:
 
 
 # ------------------------------------------------------------ ServerSystem hooks
+
+func on_registered(world: ServerWorld) -> void:
+	_world_ref = weakref(world)
+
 
 func on_player_online(_world: ServerWorld, player_id: String) -> void:
 	_online[player_id] = true
@@ -306,6 +337,9 @@ func _change(player_id: String, skill_id: String, delta: int) -> ActionResult:
 func _train(player_id: String, skill_id: String, amount: int) -> void:
 	if amount <= 0 or not _settings.has_skill(skill_id):
 		return
+	amount = _modified_xp(player_id, skill_id, amount)
+	if amount <= 0:
+		return
 	var result: ActionResult = add_xp(player_id, skill_id, amount)
 	if not result.ok:
 		GameLogger.warning("skills", "experience refused", {"player_id": player_id, "skill_id": skill_id, "reason": result.reason, "operation": "train"})
@@ -331,7 +365,27 @@ func _whole_points(store: Dictionary[String, float], player_id: String, seconds:
 	return points
 
 
+## The experience a server rule's `amount` is worth for this player: times
+## the world's modifier of the skill (PlayerModifier.skill_xp: traits). A
+## fraction of a point is kept for the next time, so a factor of 1.25 on
+## amounts of 1 is not lost. Without a world or a modifier: `amount`.
+func _modified_xp(player_id: String, skill_id: String, amount: int) -> int:
+	var world: ServerWorld = (_world_ref.get_ref() as ServerWorld) if _world_ref != null else null
+	if amount <= 0 or world == null:
+		return amount
+	var factor: float = world.player_modifier(player_id, PlayerModifier.skill_xp(skill_id))
+	if factor == NO_MODIFIER:
+		return amount
+	if not _xp_carry.has(player_id):
+		_xp_carry[player_id] = {}
+	var total: float = float(amount) * factor + float(_xp_carry[player_id].get(skill_id, 0.0))
+	var whole: int = int(floor(total + XP_CARRY_EPSILON))
+	_xp_carry[player_id][skill_id] = maxf(total - float(whole), 0.0)
+	return whole
+
+
 func _forget_effort(player_id: String) -> void:
+	_xp_carry.erase(player_id)
 	_running_sec.erase(player_id)
 	_fitness_sec.erase(player_id)
 	_crawl_sec.erase(player_id)

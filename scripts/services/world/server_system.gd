@@ -159,6 +159,32 @@ func player_footstep_stride_multiplier(_player_id: String) -> float:
 	return 1.0
 
 
+## Per-player modifiers (notes/skills-traits.md §6, docs/14 "플레이어 보정
+## 훅"). A system that changes how a rule of ANOTHER system applies to one
+## player (TraitService: character traits) answers true here and implements
+## player_modifier() and/or player_bonus(). Asked once, when the system is
+## registered: only such systems are asked, so a world without one pays
+## nothing and behaves exactly as before.
+func provides_player_modifiers() -> bool:
+	return false
+
+
+## Factor on one rule for this player (1.0 = no effect). `key` is a
+## PlayerModifier key ("hunger_rate", "skill_xp:melee", ...); a key this
+## system does not know is 1.0. The rule's owner asks
+## ServerWorld.player_modifier, which multiplies the factors of all systems
+## (not clamped to 1: a factor may raise as well as lower; never below 0).
+func player_modifier(_player_id: String, _key: String) -> float:
+	return 1.0
+
+
+## Amount added to one rule for this player (0.0 = no effect), for effects
+## that are not factors ("attack_stress", "blood_fear"). The rule's owner
+## asks ServerWorld.player_bonus, which adds the amounts of all systems.
+func player_bonus(_player_id: String, _key: String) -> float:
+	return 0.0
+
+
 ## "" when this system lets the player start a NEW character now, replacing
 ## the one it has (P2-T9, docs/09 §14.24), otherwise a stable reason code.
 ## ServerWorld.create_character asks every system when a player that already
@@ -176,6 +202,17 @@ func new_character_block_reason(_player_id: String) -> String:
 ## (SurvivalService: fresh vitals, no wounds, no infection). Not called for a
 ## player's first character: that one enters through on_player_online().
 func on_character_started(_world: ServerWorld, _player_id: String) -> void:
+	return
+
+
+## Called by ServerWorld.create_character() once the character a player
+## asked for exists and is in the world: after on_player_online() for a
+## first character, after on_character_started() for one that follows a
+## death. Never called when a saved character comes back (a reconnect, a
+## restart) nor for a character that starts by itself, so this is where
+## whatever a character gets ONCE at its creation is given (TraitService:
+## the start levels of its traits).
+func on_character_created(_world: ServerWorld, _player_id: String) -> void:
 	return
 
 

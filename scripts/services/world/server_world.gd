@@ -108,6 +108,9 @@ var _movement_constraints: Array[ServerSystem] = []
 ## registration order. The explicit capability keeps hot queries from
 ## calling the no-op base method on every unrelated system.
 var _line_blockers: Array[ServerSystem] = []
+## Systems that answer per-player modifiers (ServerSystem.
+## provides_player_modifiers), in registration order.
+var _modifier_sources: Array[ServerSystem] = []
 ## Microsecond breakdown of the most recent to_documents() call.
 var last_document_build_usec: Dictionary[String, int] = {}
 
@@ -159,6 +162,8 @@ func register_system(system: ServerSystem) -> Error:
 		_movement_constraints.append(system)
 	if system.blocks_lines():
 		_line_blockers.append(system)
+	if system.provides_player_modifiers():
+		_modifier_sources.append(system)
 	system.on_registered(self)
 	return OK
 
@@ -316,6 +321,9 @@ func create_character(player_id: String, raw_name: Variant, raw_appearance: Vari
 		if not started.ok:
 			return started
 		dropped_ids = started.event.get("dropped_item_instance_ids", [])
+	# What a character gets once at its creation (start levels of traits).
+	for system: ServerSystem in _system_order:
+		system.on_character_created(self, player_id)
 	GameLogger.info("world", "character created", {"world_id": world_id, "player_id": player_id, "character_generation": state.character_generation, "character_name": state.character.name, "first_character": first_character})
 	return ActionResult.success({
 		"event_type": EVENT_CHARACTER_CREATED,
@@ -541,6 +549,31 @@ func player_footstep_stride_multiplier(player_id: String) -> float:
 	for system: ServerSystem in _system_order:
 		product *= _valid_factor(system.player_footstep_stride_multiplier(player_id), system, player_id, "player_footstep_stride_multiplier")
 	return product
+
+
+## Product of what every modifier system says about one rule for this
+## player (ServerSystem.player_modifier; `key` is a PlayerModifier key).
+## 1.0 when no system answers. Not clamped to 1: a modifier may raise a
+## value. An invalid factor (NaN / inf / negative) is logged and ignored.
+func player_modifier(player_id: String, key: String) -> float:
+	var product: float = 1.0
+	for system: ServerSystem in _modifier_sources:
+		product *= _valid_factor(system.player_modifier(player_id, key), system, player_id, "player_modifier")
+	return product
+
+
+## Sum of what every modifier system adds to one rule for this player
+## (ServerSystem.player_bonus). 0.0 when no system answers; an amount that
+## is not finite is logged and ignored.
+func player_bonus(player_id: String, key: String) -> float:
+	var total: float = 0.0
+	for system: ServerSystem in _modifier_sources:
+		var amount: float = system.player_bonus(player_id, key)
+		if not is_finite(amount):
+			GameLogger.error("world", "invalid player bonus ignored", {"player_id": player_id, "system": system.get_system_id(), "operation": "player_bonus"})
+			continue
+		total += amount
+	return total
 
 
 ## `factor` when it is a usable multiplier (finite, >= 0), otherwise 1.0

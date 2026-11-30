@@ -114,6 +114,8 @@ var _trade_policy: AttackIntentPolicy = null
 ## Character names and appearance, and the creation request (P2-T9).
 var _character_module: CharacterNetModule = null
 var _character_state: ClientCharacterState = null
+## Trait definitions (names for the HUD line of the own character's traits).
+var _trait_catalog: TraitCatalog = null
 ## Appearance definitions the placeholder look is computed from (the
 ## module's when connected, so the client and the mirror agree).
 var _appearance_catalog: AppearanceCatalog = AppearanceCatalog.new()
@@ -494,6 +496,7 @@ func _bind_network() -> void:
 		_character_state = _character_module.client_state
 		var rules: CharacterRules = _character_module.character_rules()
 		_appearance_catalog = rules.catalog
+		_trait_catalog = rules.traits.catalog if rules.traits != null else null
 		_creation_screen.setup(rules)
 		if not _character_state.changed.is_connected(_on_character_state_changed):
 			_character_state.changed.connect(_on_character_state_changed)
@@ -983,6 +986,8 @@ func _refresh_survival_hud() -> void:
 	lines.append_array(ClientPresentationFormatter.build_treat_target_lines(vitals, _player_label(_treat_target) if not _treat_target.is_empty() else "", _presentation))
 	if _skill_state != null:
 		lines.append_array(SkillPresentationFormatter.build_skill_lines(_skill_state.rows))
+	if _character_state != null:
+		lines.append_array(TraitPresentationFormatter.build_trait_lines(_character_state.own_traits(), _trait_catalog))
 	_survival_label.text = "\n".join(lines)
 	_survival_label.visible = true
 	_refresh_status_hud()

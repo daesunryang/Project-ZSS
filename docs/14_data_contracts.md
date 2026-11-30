@@ -271,3 +271,56 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 ### 설정
 
 `TraitSettings`(`data/tuning/trait_settings.tres`): `start_points` 0, `max_traits` 12. 프로토콜 상한은 32개다. `CompositionConfig.trait_settings`, `CompositionConfig.traits`(카탈로그), `CompositionConfig.trait_rules()`.
+
+## 11. 플레이어 보정 훅과 TraitService (2026-11-30, 임시. 메모 notes/skills-traits.md §6)
+
+### 플레이어 보정 훅
+
+`ServerSystem`에 훅 네 개를 더했다.
+
+| 훅 | 기본값 | 뜻 |
+|---|---|---|
+| `provides_player_modifiers()` | false | 다른 시스템의 규칙을 플레이어마다 바꾸는 시스템이면 true. 등록할 때 한 번 묻는다 |
+| `player_modifier(player_id, key)` | 1.0 | 배율. 모르는 키는 1.0 |
+| `player_bonus(player_id, key)` | 0.0 | 더하는 양. 모르는 키는 0.0 |
+| `on_character_created(world, player_id)` | — | `ServerWorld.create_character()`가 요청으로 만든 캐릭터가 월드에 들어온 뒤 한 번 부른다. 재접속, 재시작, 서버가 스스로 시작한 캐릭터에는 부르지 않는다 |
+
+`ServerWorld.player_modifier(player_id, key)`는 true라고 답한 시스템들의 배율을 곱한다. 1로 자르지 않는다(올릴 수도 있다). 음수, NaN, 무한대는 로그를 남기고 무시한다. `ServerWorld.player_bonus(player_id, key)`는 더한다. 답하는 시스템이 없으면 정확히 1.0과 0.0이다.
+
+키 이름은 `PlayerModifier`(`scripts/domain/player/player_modifier.gd`)에 있다.
+
+| 키 | 종류 | 묻는 곳 |
+|---|---|---|
+| `hunger_rate`, `fatigue_rate`, `fatigue_recovery`, `wound_healing` | 배율 | `SurvivalService._advance_player`(구간마다 한 번) |
+| `food_sickness_chance` | 배율 | `SurvivalService.consume_food` |
+| `wound_severity` | 배율 | `SurvivalService.apply_damage` |
+| `infection_chance` | 배율 | `SurvivalService.apply_infection_exposure` |
+| `sprint_stamina_cost` | 배율 | `SurvivalService.try_sprint` |
+| `zombie_sight_reach` | 배율(1 이상만 쓴다) | `ZombieService._sight_range_to` |
+| `search_speed` | 배율(시간을 나눈다, 0.1 아래로는 안 센다) | `ContainerService.try_open` |
+| `work_speed` | 배율 | `BuildingService._advance_work` |
+| `skill_xp:<능력 id>` | 배율 | `SkillService._modified_xp` |
+| `<상태 id>_gain` | 배율 | `StatusService._gain_scale` |
+| `attack_stress` | 더하기 | `StatusService.record_attack` |
+| `blood_fear`, `blood_nausea` | 더하기(실제 1초당) | `StatusService._advance_blood_reaction` |
+
+눈에 덜 띄게 하는 것과 발소리는 전부터 있던 훅(`player_visibility_multiplier`, `player_footstep_loudness_multiplier`)을 쓴다.
+
+### TraitService (시스템 id `traits`)
+
+저장하는 것이 없다. 특성은 `PlayerState.character.traits`에 있고, 이 시스템은 그 특성이 무엇을 하는지만 답한다. 능력 다음, 건축 앞에 등록한다.
+
+- `effect(player_id, key)`: 그 플레이어 캐릭터의 특성들에 걸친 `TraitEffect` 키 값(배율은 곱, 더하기는 합). 플레이어마다 기억해 두고 접속, 나감, 새 캐릭터 때 지운다.
+- `player_modifier`: 위 표의 배율 키. `zombie_sight_reach`는 `zombie_visibility`가 1보다 큰 부분, `skill_xp:<id>`는 `xp_gain` × (근접·사격이면 `combat_xp_gain`) × 그 능력의 `skill_xp_multipliers`다.
+- `player_bonus`: `attack_stress`, `blood_fear`, `blood_nausea`.
+- `player_visibility_multiplier`: `zombie_visibility`가 1보다 작은 부분. `player_footstep_loudness_multiplier`: `footstep_loudness`.
+- `on_character_created`: `skill_start_levels`를 `SkillService.set_start_level`로 넣고, 소지품 칸을 기본 칸 + `inventory_capacity`로 맞춘다.
+- `on_character_started`: 소지품 칸을 새 캐릭터의 것으로 맞춘다(특성 없이 시작한 캐릭터는 기본 칸).
+
+### 함께 더한 것
+
+- `SkillService.set_start_level(player_id, skill_id, level)`: 그 레벨의 시작 경험치까지 올린다. 내리지는 않는다. 체력·근력에도 쓴다. 실패: `unknown_skill`, `bad_amount`, `invalid_player`.
+- `InventoryService.capacity_of(inventory_id)`, `set_capacity(inventory_id, capacity)`: 새 칸 수 밖의 칸에 물건이 있으면 `slot_in_use`로 거절한다. 그 밖의 실패: `unknown_inventory`, `bad_capacity`. 칸 수는 전부터 인벤토리 저장에 들어 있다.
+- `StatusService.record_attack(player_id)`: 근접 공격 한 번. 활동으로 세고 `attack_stress`만큼 스트레스를 더한다.
+- 상자 수색 이벤트의 `search_sec`는 그 플레이어에게 걸린 시간이다(전에는 설정값 그대로).
+- 음식 이벤트의 `sickness_chance`와 감염 이벤트의 `chance`는 보정한 뒤의 확률이다.
