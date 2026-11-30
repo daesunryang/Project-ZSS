@@ -4,7 +4,8 @@ extends SceneTree
 ## game's overcast mood, or measures GPU frame time for a zombie crowd.
 ## Not used by the game or the tests. Needs a real window (no --headless).
 ##
-##   ZSS_REALPILOT_MODE  lineup | closeup | grip | street | perf
+##   ZSS_REALPILOT_MODE  lineup | closeup | grip | street | strip | perf
+##   ZSS_REALPILOT_ROWS  strip only: two rows as asset:clip, e.g. person:walk,zombie:walk
 ##   ZSS_REALPILOT_SET   style_a | realpilot   (street and perf only)
 ##   ZSS_REALPILOT_OUT   PNG path (stills) or text file path (perf)
 ##
@@ -19,6 +20,7 @@ const SUN_TRANSFORM: Transform3D = Transform3D(Vector3(0.777511, 0.440923, -0.44
 const GROUND_COLOR: Color = Color(0.17, 0.25, 0.17)
 const ROAD_COLOR: Color = Color(0.20, 0.20, 0.215)
 const STILL_FRAMES: int = 40
+const POSE_FRAME: int = 4
 const PERF_WARMUP_FRAMES: int = 120
 const PERF_FRAMES: int = 240
 const PERF_NEAR: int = 20
@@ -30,9 +32,12 @@ var _frame: int = 0
 var _samples: PackedFloat64Array = []
 var _triangles: PackedFloat64Array = []
 var _draws: PackedFloat64Array = []
+var _frames_ms: PackedFloat64Array = []
 var _world: Node3D
 var _camera: Camera3D
 var _done: bool = false
+# A new StyleAActor plays its idle on its first frame, so poses are set after that.
+var _pending: Array[Dictionary] = []
 
 
 func _initialize() -> void:
@@ -59,7 +64,8 @@ func _initialize() -> void:
 	_camera = Camera3D.new()
 	_world.add_child(_camera)
 	_camera.make_current()
-	_slab(Vector3(0, -0.05, 0), Vector3(400, 0.1, 400), GROUND_COLOR)
+	if _mode != "strip":
+		_slab(Vector3(0, -0.05, 0), Vector3(400, 0.1, 400), GROUND_COLOR)
 	var model_set: String = OS.get_environment("ZSS_REALPILOT_SET")
 	match _mode:
 		"lineup":
@@ -70,6 +76,8 @@ func _initialize() -> void:
 			_build_grip()
 		"street":
 			_build_street(model_set)
+		"strip":
+			_build_strip(model_set)
 		"perf":
 			_build_perf(model_set)
 		_:
@@ -81,6 +89,8 @@ func _process(_delta: float) -> bool:
 	if _done:
 		return true
 	_frame += 1
+	if _frame == POSE_FRAME:
+		_apply_pending()
 	if _mode == "perf":
 		return _measure()
 	if _frame < STILL_FRAMES:
@@ -101,10 +111,12 @@ func _measure() -> bool:
 	_samples.append(RenderingServer.viewport_get_measured_render_time_gpu(viewport))
 	_triangles.append(float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)))
 	_draws.append(float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)))
+	_frames_ms.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 	if _samples.size() < PERF_FRAMES:
 		return false
-	var line: String = "set=%s gpu_median_ms=%.3f gpu_p95_ms=%.3f primitives_median=%d draw_calls_median=%d frames=%d adapter=%s" % [
+	var line: String = "set=%s gpu_median_ms=%.3f gpu_p95_ms=%.3f frame_median_ms=%.3f frame_p95_ms=%.3f primitives_median=%d draw_calls_median=%d frames=%d adapter=%s" % [
 		StyleAModels.actor_model_set(), _percentile(_samples, 0.5), _percentile(_samples, 0.95),
+		_percentile(_frames_ms, 0.5), _percentile(_frames_ms, 0.95),
 		int(_percentile(_triangles, 0.5)), int(_percentile(_draws, 0.5)), _samples.size(),
 		RenderingServer.get_video_adapter_name()]
 	print("[realpilot] ", line)
@@ -122,7 +134,7 @@ static func _percentile(values: PackedFloat64Array, fraction: float) -> float:
 	return sorted[clampi(int(round(fraction * float(sorted.size() - 1))), 0, sorted.size() - 1)]
 
 
-func _actor(model_set: String, asset: String, entity_id: String, at: Vector3, facing: float, clip: StringName = &"idle", seconds: float = 0.0, moving: bool = false) -> StyleAActor:
+func _actor(model_set: String, asset: String, entity_id: String, at: Vector3, facing: float, clip: StringName = &"idle", seconds: float = 0.0, moving: bool = false, fraction: float = -1.0) -> StyleAActor:
 	StyleAModels.use_actor_model_set(model_set)
 	var actor: StyleAActor = StyleAActor.create(asset, entity_id)
 	if actor == null:
@@ -133,11 +145,24 @@ func _actor(model_set: String, asset: String, entity_id: String, at: Vector3, fa
 	actor.rotation.y = facing
 	var players: Array[Node] = actor.find_children("*", "AnimationPlayer", true, false)
 	var player: AnimationPlayer = players[0] as AnimationPlayer
-	player.play(clip)
-	player.seek(seconds, true)
-	if not moving:
-		player.pause()
+	if not player.has_animation(clip):
+		push_warning("[realpilot] missing clip %s" % clip)
+		return actor
+	var at_seconds: float = player.get_animation(clip).length * fraction if fraction >= 0.0 else seconds
+	_pending.append({"player": player, "clip": clip, "seconds": at_seconds, "moving": moving})
 	return actor
+
+
+func _apply_pending() -> void:
+	for entry: Dictionary in _pending:
+		var player: AnimationPlayer = entry["player"]
+		player.speed_scale = 1.0
+		player.play(entry["clip"], 0.0)
+		player.seek(entry["seconds"], true)
+		# A paused player drops the sought pose. A stopped clock keeps it.
+		if not entry["moving"]:
+			player.speed_scale = 0.0
+	_pending.clear()
 
 
 ## Step 1 person and zombie on the left, pilot person and zombie on the right.
@@ -154,18 +179,36 @@ func _build_compare(places: Array[float], eye: Vector3, target: Vector3, fov: fl
 ## The swing at its contact key with a server-style weapon ID: step 1 left, pilot right.
 func _build_grip() -> void:
 	_camera.fov = 30.0
-	_camera.look_at_from_position(Vector3(-1.6, 1.5, 3.6), Vector3(0, 1.15, 0))
+	_camera.look_at_from_position(Vector3(1.9, 1.5, 3.4), Vector3(0, 1.05, 0))
 	_slab(Vector3(0, 0.0, 0), Vector3(30, 0.02, 30), Color(0.20, 0.22, 0.24))
 	var weapons: PackedStringArray = ["melee_wooden_bat", "melee_fire_axe"]
 	var index: int = 0
 	for model_set: String in ["style_a", "realpilot"]:
 		for weapon: String in weapons:
 			var actor: StyleAActor = _actor(model_set, "person", "realpilot_grip_%d" % index, Vector3(-1.65 + float(index) * 1.1, 0, 0), 0.0)
+			_pending.pop_back()
 			actor.sync_pose(actor.position, PI, 1, 30.0, 4.0)
 			actor.play_attack(StyleAActor.SWING, PI, weapon)
 			actor.seek_swing_contact(8.0 / 24.0)
 			actor.set_combat_hitstop(true)
 			index += 1
+
+
+## Six evenly spaced moments of one clip per row (two rows), seen from the front quarter.
+func _build_strip(model_set: String) -> void:
+	var style: String = model_set if not model_set.is_empty() else "realpilot"
+	var rows: PackedStringArray = OS.get_environment("ZSS_REALPILOT_ROWS").split(",", false)
+	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_camera.size = 4.9
+	_camera.look_at_from_position(Vector3(0, -0.15, 12.0), Vector3(0, -0.15, 0))
+	for row: int in range(mini(rows.size(), 2)):
+		var asset: String = rows[row].get_slice(":", 0)
+		var clip: StringName = StringName(rows[row].get_slice(":", 1))
+		var floor_y: float = 0.25 - float(row) * 2.45
+		_slab(Vector3(0, floor_y - 0.03, 0), Vector3(9.4, 0.06, 2.6), Color(0.22, 0.24, 0.26))
+		for column: int in range(6):
+			var at := Vector3((float(column) - 2.5) * 1.42, floor_y, 0)
+			_actor(style, asset, "realpilot_strip", at, 0.6, clip, 0.0, false, float(column) / 6.0)
 
 
 ## A reconstructed house street from the Style A building pieces.

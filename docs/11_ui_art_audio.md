@@ -392,3 +392,9 @@ Blender 견본 네 장은 건물 종류별 지붕 없는 평면을, 한 장은 �
 `tools/blender/realpilot_characters.py`가 `assets/models/realpilot/person.glb`와 `zombie.glb`를 만든다. 캐릭터마다 스킨 메시 하나(근거리 약 14,600삼각형, 원거리 약 2,900삼각형)와 1024×1024 텍스처 두 장(피부, 옷·머리 모음)을 쓴다. 그림체 A와 같은 뼈 이름과 클립 이름을 써서 `StyleAActor`의 이동·공격·쓰러짐·무기 부착·거리 전환이 그대로 동작한다. 옷·머리 교체와 색 선택은 시험판에 없다.
 
 `ClientPresentationSettings.actor_model_set`이 `"style_a"`(기본)이면 지금까지와 같고, `"realpilot"`이면 모든 사람과 좀비를 시험판 모델로 표시한다. 시험판 파일을 읽을 수 없으면 그림체 A 모델로 내려간다. 출처와 라이선스는 `assets/models/realpilot/LICENSES.md`, 비교 화면(`art/samples/realpilot/`)·GPU 측정·어색한 점·다음에 정할 것은 [시험판 기록](../notes/art-real-pilot.md)에 있다.
+
+### 14.1 시험판 Mixamo 동작 (2026-11-30)
+
+사용자 요청 "동작 받아서 입혀"에 따라 시험판 사람·좀비에 사용자가 받은 Mixamo 동작을 입혔다. `tools/blender/realpilot_characters.py --mixamo`가 MPFB의 mixamorig 뼈대(손가락 포함 52개)에 동작을 옮겨 `idle`·`walk`·`run`·`swing`/`attack`·`hit`·`lie`·`prone`·`crawl` 등 게임 클립 이름으로 굽는다. 무기는 오른손 손바닥의 보조 뼈 `b_hand_r`에 붙는다.
+
+`StyleAActor`는 모델에 해당 클립이 있을 때만 다음을 한다: 이동 클립을 실제 속도에 맞춰 0.6~1.8배로 재생, 정해진 속도 이상이면 달리기 클립 사용, 맞을 때 `hit` 한 번 재생, 엎드려 움직일 때 `crawl` 재생. 그림체 A 모델에는 이 클립들이 없어 동작이 바뀌지 않는다. Mixamo 동작은 CC0가 아니라 Adobe 이용 조건을 따르며 원본 FBX는 저장소에 넣지 않는다. 받은 파일 검사 결과, 화면, 남은 발 미끄러짐은 [시험판 기록](../notes/art-real-pilot.md)에 있다.

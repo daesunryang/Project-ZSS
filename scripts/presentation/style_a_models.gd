@@ -6,6 +6,14 @@ const DIRECTORY: String = "res://assets/models/style_a/"
 const ITEM_DIRECTORY: String = "items/"
 ## Step 2 comparison pilot (one textured person, one textured zombie).
 const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
+## Ground speed (m/s) at which each pilot travel clip plays without foot sliding,
+## as measured by tools/blender/realpilot_characters.py --mixamo.
+const PILOT_STRIDE_MPS: Dictionary[String, Dictionary] = {
+	"person": {&"walk": 0.93, &"run": 2.32, &"crawl": 0.24},
+	"zombie": {&"walk": 0.40, &"run": 2.54},
+}
+## From this ground speed the pilot shows its run clip instead of a sped-up walk.
+const PILOT_RUN_FROM_MPS: Dictionary[String, float] = {"person": 1.6, "zombie": 1.3}
 
 static var _meshes: Dictionary[String, Mesh] = {}
 static var _actors: Dictionary[String, PackedScene] = {}
@@ -51,6 +59,18 @@ static func pilot_actor_scene_for(asset: String) -> PackedScene:
 		var path: String = PILOT_DIRECTORY + asset + ".glb"
 		_actors[key] = load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
 	return _actors[key]
+
+
+static func pilot_stride_mps(asset: String) -> Dictionary[StringName, float]:
+	var strides: Dictionary[StringName, float] = {}
+	var measured: Dictionary = PILOT_STRIDE_MPS.get(asset, {})
+	for clip: StringName in measured:
+		strides[clip] = float(measured[clip])
+	return strides
+
+
+static func pilot_run_from_mps(asset: String) -> float:
+	return PILOT_RUN_FROM_MPS.get(asset, INF)
 
 
 static func _load_scene(asset: String) -> PackedScene:

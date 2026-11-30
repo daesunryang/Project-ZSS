@@ -132,3 +132,123 @@ Windows, RTX 2060, Godot 4.7.2 Vulkan Forward+, 1600×900 창, VSync 끔. 카메
 - 좀비: `Zombie Idle`, `Zombie Walk`, `Zombie Running`, `Zombie Attack`, `Zombie Biting`, `Zombie Dying`, `Zombie Reaction Hit`.
 
 로그인 없이 쓸 수 있는 대안은 CMU 모션캡처(BVH 변환본)다. 이번 시험판에서는 받지 않았고 라이선스도 아직 확인하지 않았다.
+
+## Mixamo 동작 입히기 (2026-11-30 추가)
+
+> "mixamo 연결해서 해"
+>
+> "동작 받아서 입혀"
+
+사용자가 Adobe 계정으로 직접 받은 Mixamo 동작을 시험판 사람·좀비에 입혔다. 위 "게임 연결"·"직접 열어 본 평가"의 뼈 11~12개 동작 이야기는 이 절로 바뀐다. 기본 설정은 계속 `"style_a"`다.
+
+### 받은 파일 확인
+
+폴더에는 FBX가 17개 있다(전달받은 목록은 18개라고 했지만 이름은 17개였고 파일도 17개다). Blender에서 하나씩 열어 길이, 골반 높이, 이동 거리, 척추 기울기를 쟀다.
+
+| 파일 | 프레임 | 잰 결과 | 판정 |
+| --- | ---: | --- | --- |
+| Breathing Idle | 299 | 제자리, 골반 1.00~1.03m | 맞음 |
+| Male Standard Walk | 38 | 제자리 걷기 | 맞음 |
+| Unarmed Run Forward | 25 | 제자리 달리기 | 맞음 |
+| Axe Attack Right To Left | 73 | 오른손이 22~31프레임에 앞을 가로지름 | 맞음 |
+| Hit Reaction | 14 | 머리가 약 10cm 흔들렸다 돌아옴 | 맞음 |
+| Dying Falling Backward | 79 | 골반 0.88→0.16m, 뒤로 0.95m | 맞음 |
+| Crouch Walk Forward | 35 | 골반 0.77~0.85m, 제자리 | 맞음 |
+| Prone Forward | 71 | 골반 0.11~0.22m, 제자리 | 맞음 |
+| Pick Up One Hand | 104 | 골반이 0.95m까지만 내려감 | 이름은 맞지만 바닥이 아니라 허리 높이에서 집는 동작 |
+| Zombie Standing Idle | 131 | 제자리 | 맞음 |
+| Zombie Walk | 122 | 제자리, 4초 주기 | 맞음 |
+| Zombie Running | 25 | 제자리 | 맞음 |
+| Zombie Swipe Attack | 80 | 오른손이 28~34프레임에 앞을 가로지름 | 맞음 |
+| Zombie Biting Ground | 209 | 골반 0.94→0.37→0.94m | 맞음 |
+| Zombie Reaction Hit Stumble Back | 66 | 선 채로 뒤로 0.74m 비틀거림 | 맞음 |
+| **Zombie Dying Forward** | 66 | 위 파일과 모든 뼈 자세가 프레임마다 같음(자세 해시 일치). 끝까지 서 있음 | **틀림 — 비틀거림 동작이 들어 있음** |
+| **Zombie Crawl** | 66 | 위와 같음. 골반 0.89~0.98m로 기지 않음 | **틀림 — 비틀거림 동작이 들어 있음** |
+
+세 파일은 파일 해시만 다르고 동작은 같다. 좀비 쓰러짐과 좀비 기기는 받지 못한 것이다. 좀비 쓰러짐은 사람용 Dying Falling Backward로 대신했고, 좀비 기기는 넣지 않았다.
+
+### 만든 방법
+
+- `tools/blender/realpilot_characters.py --mixamo <폴더>`로 만든다. 몸에 MPFB의 `mixamo` 뼈대(mixamorig 뼈 52개, 손가락 포함)를 붙이고, 그 뼈대를 받은 동작의 T자 기본 자세와 같은 방향으로 맞춘 뒤 기본 자세로 굳혔다. 동작은 뼈마다 "기본 자세에서 얼마나 돌았는지"를 그대로 옮겼고 골반 이동은 다리 길이 비율로 줄였다(`tools/blender/realpilot_mixamo.py`). 11~12뼈 단순화는 쓰지 않았다. `--mixamo` 없이 돌리면 이전 시험판이 그대로 나온다.
+- 무기는 오른손 손바닥에 둔 보조 뼈 `b_hand_r`(변형에 쓰지 않음)에 붙는다. 기존 무기 부착 코드는 그대로다. 손가락은 휘두르기 동작의 손 모양대로 손잡이를 감싼다.
+- 게임 타이밍에 맞춘 것: 휘두르기는 73프레임 중 12~62프레임을 0.7초로 줄이고 접촉 순간(원본 28프레임)을 `swing_contact_sec`(0.333초)에 맞췄다. 좀비 할퀴기는 10~58프레임을 0.73초로, 좀비 맞기는 10~46프레임을 0.6초로 줄이고 뒤로 밀리는 이동은 12%만 남겼다(실제 밀림은 게임의 기존 연출이 한다). 엎드리기·기기는 몸이 땅에 묻혀서 골반을 4.5cm 올렸다.
+- `lie`(쓰러진 자세)와 `prone`(엎드린 자세)은 지금 게임 방식대로 멈춘 자세 한 장이다. `lie`는 쓰러지는 동작의 마지막 프레임이다.
+
+| | 뼈 | 클립 | GLB |
+| --- | ---: | --- | ---: |
+| `person.glb` | 53 (mixamorig 52 + `b_hand_r`) | idle, walk, run, swing, hit, die, lie, prone, crawl, crouch_walk, pickup | 3.8MB |
+| `zombie.glb` | 52 | idle, walk, run, attack, hit, die, lie, bite | 4.1MB |
+
+삼각형(14,599 / 14,600, 원거리 2,899)과 텍스처(1024² 두 장)는 그대로다.
+
+### 게임 코드
+
+`style_a_actor.gd`에 아래를 넣었다. 모두 모델에 해당 클립이 있을 때만 동작하므로 그림체 A 모델은 그대로다(테스트로 확인).
+
+- 걷기·달리기·기기 클립을 실제 이동 속도에 맞춰 0.6~1.8배로 재생한다. 클립별 기준 속도는 Blender에서 "땅에 닿은 발이 뒤로 밀리는 속도"로 잰 값이다(`StyleAModels.PILOT_STRIDE_MPS`: 사람 걷기 0.93, 달리기 2.32, 기기 0.24, 좀비 걷기 0.40, 달리기 2.54 m/s).
+- 시험판은 사람 1.6m/s, 좀비 1.3m/s 이상이면 달리기 클립을 쓴다. 그래서 추격하는 좀비(3.2m/s)가 달린다. 기존에는 좀비에게 달리기가 없었다.
+- 맞아서 번쩍일 때 `hit` 클립을 한 번 재생한다. 휘두르는 중이거나 자세(눕기·엎드리기) 중이거나 쓰러지는 중이면 재생하지 않는다.
+- 엎드린 채 움직이면 `crawl`, 멈추면 `prone`.
+- 번쩍임·밀림·히트스톱·쓰러짐 코드는 손대지 않았다. 쓰러짐은 지금처럼 0.26초 동안 `lie` 자세로 넘어간다.
+
+게임에 연결하지 않은 클립: `die`(쓰러지는 전체 동작 1.8초 — 게임의 쓰러짐 시간이 0.26초라서 쓸 자리가 없음), `crouch_walk`(게임에 웅크리기 자세가 없음), `pickup`(줍기 연출 이벤트가 없음), 좀비 `bite`. GLB에는 들어 있다.
+
+### 화면
+
+| 파일 | 내용 |
+| --- | --- |
+| [mixamo_walk_strip.png](../art/samples/realpilot/mixamo_walk_strip.png) | 사람·좀비 걷기 6프레임 |
+| [mixamo_attack_strip.png](../art/samples/realpilot/mixamo_attack_strip.png) | 사람 휘두르기, 좀비 할퀴기 6프레임 |
+| [mixamo_compare.png](../art/samples/realpilot/mixamo_compare.png) | 왼쪽 이전 11뼈 동작, 오른쪽 Mixamo. 위 걷기, 아래 공격. 클립의 같은 진행 비율 |
+| [mixamo_run_strip.png](../art/samples/realpilot/mixamo_run_strip.png) | 사람·좀비 달리기 |
+| [mixamo_fall_hit_strip.png](../art/samples/realpilot/mixamo_fall_hit_strip.png) | 사람 쓰러짐(`die`), 좀비 맞기 |
+| [mixamo_crawl_bite_strip.png](../art/samples/realpilot/mixamo_crawl_bite_strip.png) | 사람 기기, 좀비 물어뜯기 |
+| [realpilot_grip.png](../art/samples/realpilot/realpilot_grip.png), [mixamo_grip_zoom.png](../art/samples/realpilot/mixamo_grip_zoom.png) | 접촉 순간의 방망이·도끼, 손 확대 |
+| [realpilot_game_attack_frames.png](../art/samples/realpilot/realpilot_game_attack_frames.png), [realpilot_game_attack.png](../art/samples/realpilot/realpilot_game_attack.png), [realpilot_game_prone.png](../art/samples/realpilot/realpilot_game_prone.png) | 실제 게임 창(로컬 서버 접속), 맨손 휘두르기와 엎드리기 |
+
+`compare_lineup.png`, `realpilot_closeup.png`, `realpilot_street.png`, `style_a_street.png`도 새 모델로 다시 찍었다.
+
+바로잡음: 이전 커밋의 `realpilot_street.png`·`style_a_street.png`는 걷는 자세로 찍었다고 적었지만 실제로는 선 자세였다(촬영 도구가 자세를 잡기 전에 캐릭터가 기본 서기를 재생함). 이전 GPU 측정의 좀비도 걷지 않고 서 있었다. 도구를 고쳤고 이번 화면과 측정은 실제로 걷는 상태다.
+
+### 직접 열어 본 평가
+
+나아진 점
+
+- 움직임이 확실히 사람 같아졌다. 걷기에서 골반·어깨가 같이 돌고 무릎이 접히며 팔이 자연스럽게 흔들린다. 이전에는 다리와 팔이 막대처럼 앞뒤로만 갔다.
+- 휘두르기에 몸 전체가 들어간다. 발을 벌리고 허리를 돌려 휘두른다. 손가락이 방망이 손잡이를 감싼다.
+- 좀비가 좀비답다. 구부정하게 팔을 앞으로 뻗고 비틀거리며 걷고, 할퀴기와 맞고 휘청이는 동작이 따로 있다.
+- 쓰러진 자세가 사람이 넘어진 모양이다(이전에는 선 자세를 통째로 눕힌 것).
+
+어색한 점
+
+- 발 미끄러짐이 남는다. 게임의 이동 속도가 동작보다 빠르다. 플레이어 걷기 4m/s는 달리기 클립을 1.72배로 돌려 맞추지만, 달리기 6m/s는 2.6배가 필요한데 1.8배에서 막아 두어 발이 미끄러진다. 좀비 배회 0.8m/s·수색 1.2m/s도 걷기 클립(0.40m/s)을 1.8배까지만 올리므로 미끄러진다. 고치려면 게임 속도를 낮추거나 더 빠른 동작을 받아야 한다. 띠 그림은 제자리 자세만 보여 주므로 미끄러짐은 그림으로 확인되지 않는다 — 속도 계산으로 판단한 것이다.
+- 실제 게임 창에서 이동하는 장면은 이번에도 못 찍었다(촬영 도구가 키를 계속 누르지 못함). 속도 맞춤과 달리기 전환은 테스트로만 확인했다.
+- 휘두르기 0.7초는 원본 1.7초를 2.4배로 줄인 것이라 되돌아오는 구간이 급하다. 무기 방향은 동작마다 손보지 않아서 접촉 순간 방망이가 아래쪽으로 기운다.
+- 휘두를 때 재킷 어깨와 겨드랑이가 접히고 늘어난다. 옷이 몸에 붙은 한 겹 메시라서다.
+- 쓰러짐은 0.26초에 자세가 바뀌는 지금 방식이라 1.8초짜리 넘어지는 동작은 게임에서 보이지 않는다. 쓰러진 몸은 선 자리에서 약 1m 뒤에 놓인다.
+- 좀비 쓰러짐·기기 동작이 없다(받은 파일이 다른 동작). 좀비도 사람처럼 뒤로 넘어진다.
+- 서 있을 때 좀비는 다리를 넓게 벌린 자세라 여러 마리가 모이면 똑같아 보인다.
+- 얼굴, 머리카락, 집과의 어울림, 어두운 옷 문제는 그대로다.
+
+### GPU 시간 (다시 잼)
+
+같은 조건(RTX 2060, 1600×900, VSync 끔, 가까이 20 + 멀리 200, 모두 걷기 재생, 120프레임 뒤 240프레임), 세 번씩.
+
+| 조건 | GPU 중앙값 | GPU 95백분위 | 드로 콜 |
+| --- | ---: | ---: | ---: |
+| 1단계(`style_a`) | 0.879 / 0.880 / 0.881ms | 0.890 / 0.890 / 0.891ms | 555 |
+| 시험판 + Mixamo | 1.317 / 1.349 / 1.399ms | 1.945 / 2.023 / 2.055ms | 1,105 |
+
+Mixamo 뼈대(52개)로 바꾼 뒤에도 GPU 중앙값은 11뼈 때(1.16~1.41ms)와 비슷하고 95백분위는 조금 올랐다. 프레임 전체 시간(`Performance.TIME_PROCESS`)은 두 조건 모두 12~14ms로 차이가 없었는데, 이 값은 다른 무언가에 묶여 있는 것으로 보여 CPU 쪽 애니메이션 비용은 이 측정으로 판단할 수 없다.
+
+### 검사
+
+- `tools/run_tests.sh --files=actor,visual,presentation,combat_feel,project_scripts_compile,test_tiers`: 13개 파일, 137개 통과, 실패 0. 새 테스트 하나(속도 맞춤, 달리기 전환, 맞기, 쓰러짐, 기기, 그림체 A는 그대로)와 고친 테스트 하나(mixamorig 뼈·손가락 뼈·새 클립 확인).
+- 실제 게임 창: 로컬 서버 접속, 서버·클라이언트 종료 코드 0, 스크립트 오류 없음.
+
+### 사용자가 정하거나 받아 주면 좋을 것
+
+1. 좀비 쓰러짐과 좀비 기기를 다시 받기. Mixamo에서 `Zombie Dying`(또는 `Zombie Death`)과 `Zombie Crawl`을 각각 고른 뒤, 내려받기 전에 미리보기 화면에서 그 동작이 재생되는지 확인하고 받는다(이번에는 세 파일에 같은 동작이 들어갔다). 설정은 같다: FBX Binary, Without Skin, 30fps, keyframe reduction none, 기기는 In Place.
+2. 바닥에서 줍는 동작이 필요하면 `Picking Up` 또는 `Pick Up Item`처럼 몸을 숙이는 것으로.
+3. 발 미끄러짐을 줄이려면 게임 이동 속도(걷기 4m/s, 달리기 6m/s)를 낮출지, 아니면 더 빠른 달리기(`Fast Run`, `Sprint`)를 받을지.
+4. 쓰러지는 전체 동작(`die`)과 줍기·웅크리기를 게임에 연결할지. 연결하려면 쓰러짐 시간 설정과 클라이언트 이벤트를 손봐야 한다.

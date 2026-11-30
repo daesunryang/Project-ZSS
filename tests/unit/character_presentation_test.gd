@@ -630,8 +630,11 @@ func test_realpilot_set_runs_on_the_style_a_actor_code() -> void:
 				continue
 			assert_true(material.albedo_texture.get_width() <= 1024 and material.albedo_texture.get_height() <= 1024, asset)
 		var player: AnimationPlayer = actor.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
-		var clips: Array[StringName] = [StyleAActor.IDLE, StyleAActor.WALK, StyleAActor.LIE]
-		clips.append_array([StyleAActor.ATTACK] if asset == "zombie" else [StyleAActor.RUN, StyleAActor.SWING, StyleAActor.PRONE])
+		var clips: Array[StringName] = [StyleAActor.IDLE, StyleAActor.WALK, StyleAActor.RUN, StyleAActor.LIE, StyleAActor.HIT, &"die"]
+		clips.append_array([StyleAActor.ATTACK, &"bite"] if asset == "zombie" else [StyleAActor.SWING, StyleAActor.PRONE, StyleAActor.CRAWL, &"crouch_walk", &"pickup"])
+		var skeleton: Skeleton3D = actor.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		assert_true(skeleton.find_bone("mixamorig_Hips") >= 0, asset)
+		assert_true(skeleton.find_bone("mixamorig_RightHandIndex3") >= 0, asset)
 		for clip: StringName in clips:
 			assert_true(player.has_animation(clip), "%s %s" % [asset, clip])
 		if asset == "person":
@@ -649,3 +652,59 @@ func test_realpilot_set_runs_on_the_style_a_actor_code() -> void:
 	if style_a != null:
 		assert_null(style_a.find_child("body", true, false))
 		style_a.free()
+
+
+## The motion-capture pilot matches its travel clips to the measured speed, runs
+## from its own threshold, flinches on a hit and crawls while prone. Style A
+## models have none of these clips and keep their timing.
+func test_realpilot_motion_follows_speed_hits_and_prone_movement() -> void:
+	StyleAModels.use_actor_model_set(ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT)
+	var zombie: StyleAActor = StyleAActor.create("zombie", "pilot_motion")
+	var person: StyleAActor = StyleAActor.create("person", "pilot_motion")
+	StyleAModels.use_actor_model_set(ClientPresentationSettings.ACTOR_MODEL_SET_STYLE_A)
+	var plain: StyleAActor = StyleAActor.create("zombie", "pilot_motion")
+	assert_not_null(zombie)
+	assert_not_null(person)
+	assert_not_null(plain)
+	if zombie == null or person == null or plain == null:
+		return
+	for actor: StyleAActor in [zombie, person, plain]:
+		tree.root.add_child(actor)
+	var zombie_player: AnimationPlayer = zombie.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+	var person_player: AnimationPlayer = person.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+	var plain_player: AnimationPlayer = plain.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+	# Zombies are synced with an infinite run threshold: 0.8 m/s shambles, 3.2 m/s runs.
+	zombie.sync_pose(Vector3.ZERO, 0.0, 10, 30.0, INF)
+	zombie.sync_pose(Vector3(0.0, 0.0, -0.8), 0.0, 40, 30.0, INF)
+	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.WALK))
+	assert_true(is_equal_approx(zombie_player.speed_scale, StyleAActor.PACE_MAX), str(zombie_player.speed_scale))
+	zombie.sync_pose(Vector3(0.0, 0.0, -4.0), 0.0, 70, 30.0, INF)
+	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.RUN))
+	assert_true(is_equal_approx(zombie_player.speed_scale, 3.2 / 2.54), str(zombie_player.speed_scale))
+	plain.sync_pose(Vector3.ZERO, 0.0, 10, 30.0, INF)
+	plain.sync_pose(Vector3(0.0, 0.0, -3.2), 0.0, 40, 30.0, INF)
+	assert_eq(str(plain_player.assigned_animation), str(StyleAActor.WALK))
+	assert_eq(plain_player.speed_scale, 1.0)
+	# A flash starts the flinch once. Style A has no such clip.
+	var flash := StandardMaterial3D.new()
+	zombie.set_combat_flash(flash)
+	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.HIT))
+	assert_eq(zombie_player.speed_scale, 1.0)
+	zombie.set_combat_flash(null)
+	plain.set_combat_flash(flash)
+	assert_eq(str(plain_player.assigned_animation), str(StyleAActor.WALK))
+	plain.set_combat_flash(null)
+	# The fall still blends to the lying pose and ends on it.
+	assert_true(zombie.begin_combat_fall(0.26))
+	zombie.advance_combat_fall(0.26)
+	zombie.finish_combat_fall()
+	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.LIE))
+	# Prone: crawl while the position changes, the prone pose once it stops.
+	person.sync_pose(Vector3.ZERO, 0.0, 10, 30.0, 4.0, StyleAActor.PRONE)
+	assert_eq(str(person_player.assigned_animation), str(StyleAActor.PRONE))
+	person.sync_pose(Vector3(0.0, 0.0, -0.3), 0.0, 40, 30.0, 4.0, StyleAActor.PRONE)
+	assert_eq(str(person_player.assigned_animation), str(StyleAActor.CRAWL))
+	person._process(StyleAActor.MOVEMENT_HOLD_SEC + 0.01)
+	assert_eq(str(person_player.assigned_animation), str(StyleAActor.PRONE))
+	for actor: StyleAActor in [zombie, person, plain]:
+		actor.free()

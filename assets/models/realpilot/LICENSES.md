@@ -28,3 +28,22 @@
 - CC-BY나 그 밖의 라이선스 에셋: 받지 않았다. 시스템 에셋 묶음 147개가 모두 CC0라서 건너뛴 파일이 없다. MakeHuman 커뮤니티의 다른 묶음(일부 CC-BY)은 받지 않았다.
 - Mixamo(Adobe 로그인 필요), Poly Haven, AI 생성 서비스, 유료 에셋: 쓰지 않았다.
 - 시스템 에셋 가운데 쓰지 않은 것: 이빨(`teeth_base`, 7,120삼각형이라 예산 때문에 뺌), 혀, 옷의 노멀·AO 텍스처.
+
+## Mixamo 동작 (2026-11-30 추가)
+
+`person.glb`와 `zombie.glb`의 동작 클립은 Mixamo(Adobe) 동작을 시험판 뼈대에 옮겨 구운 것이다. 원본 FBX 17개는 사용자가 Adobe 계정으로 직접 받았고 `C:/Users/박서준/Desktop/클로드/Project-ZSS-downloads/mixamo/`에만 있다. 저장소에는 원본 FBX를 넣지 않았다.
+
+| 항목 | 내용 |
+| --- | --- |
+| 출처 | https://www.mixamo.com (Adobe 계정 로그인 필요, 사용자가 받음) |
+| 받은 설정 | FBX Binary, Without Skin, 30fps, keyframe reduction none |
+| 라이선스 | CC0가 아니다. Adobe의 Mixamo 이용 조건을 따른다 |
+| 확인한 문구 | https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html — "You can use both characters and animations royalty free for personal, commercial, and non-profit projects including: … Create video games." (2026-11-30 확인) |
+| 확인하지 못한 것 | "동작 파일만 따로 재배포 금지" 조항은 위 FAQ 페이지에서 찾지 못했다. Adobe 일반 이용 약관까지는 읽지 않았다. 그래서 조심하는 쪽으로 원본 FBX는 저장소에 넣지 않았다 |
+| 주의 | GLB 안에는 구운 동작 데이터가 들어 있다. 이 저장소를 공개 저장소로 올리거나 모델 파일만 따로 나눠 줄 계획이 생기면 그 전에 Adobe 약관을 다시 확인해야 한다 |
+
+쓴 동작(파일 이름 → 게임 클립 이름)
+
+- 사람: Breathing Idle → `idle`, Male Standard Walk → `walk`, Unarmed Run Forward → `run`, Axe Attack Right To Left → `swing`, Hit Reaction → `hit`, Dying Falling Backward → `die`·`lie`, Prone Forward → `prone`·`crawl`, Crouch Walk Forward → `crouch_walk`, Pick Up One Hand → `pickup`
+- 좀비: Zombie Standing Idle → `idle`, Zombie Walk → `walk`, Zombie Running → `run`, Zombie Swipe Attack → `attack`, Zombie Reaction Hit Stumble Back → `hit`, Dying Falling Backward → `die`·`lie`, Zombie Biting Ground → `bite`
+- 쓰지 않은 파일: `Zombie Dying Forward.fbx`, `Zombie Crawl.fbx` — 두 파일 모두 안에 든 동작이 `Zombie Reaction Hit Stumble Back.fbx`와 완전히 같다(아래 노트 참고).

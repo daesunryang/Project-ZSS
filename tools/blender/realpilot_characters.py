@@ -13,11 +13,17 @@ extension must load):
   blender -b --python-exit-code 1 --python tools/blender/realpilot_characters.py -- \
       --assets <Project-ZSS-downloads>/makehuman_system_assets/extracted \
       --textures <Project-ZSS-downloads>/ambientcg
+      --mixamo <Project-ZSS-downloads>/mixamo
 Add --preview <folder> to also write quick front and side PNGs of each model.
 
 Output: assets/models/realpilot/person.glb and zombie.glb. Each has one skinned
-mesh "body" with two surfaces (skin, outfit atlas), a far mesh "lod_body", and
-the Style A bone and clip names so StyleAActor can drive it unchanged.
+mesh "body" with two surfaces (skin, outfit atlas) and a far mesh "lod_body".
+
+With --mixamo the body keeps MPFB's "mixamo" skeleton (mixamorig:* bones with
+fingers) and the downloaded Mixamo clips are baked under the game's clip names
+(see realpilot_mixamo.py). A palm socket bone b_hand_r holds the weapon.
+Without --mixamo the first pilot is rebuilt: eleven or twelve Style A bones and
+the Style A procedural clips.
 """
 
 import argparse
@@ -32,6 +38,7 @@ from mathutils import Matrix, Vector, noise
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assets_style_a_actors as style_a  # noqa: E402
+import realpilot_mixamo as mixamo  # noqa: E402
 
 from bl_ext.user_default.mpfb.services.humanservice import HumanService  # noqa: E402
 from bl_ext.user_default.mpfb.services.targetservice import TargetService  # noqa: E402
@@ -41,6 +48,7 @@ TEXTURE_SIZE = 1024
 NEAR_TRIANGLES = 14600
 FAR_TRIANGLES = 2900
 SIDES = (("l", 1), ("r", -1))
+SIDES_MIXAMO = (("l", "Left"), ("r", "Right"))
 # Outfit atlas cells in pixels: x0, y0, x1, y1 (origin bottom left, like UV space).
 CELLS = {
     "suit": (0, 384, 640, 1024),
@@ -455,7 +463,28 @@ def paint_zombie(obj, joints):
         layer.data[vertex.index].color = (tone.x, tone.y, tone.z, 1.0)
 
 
-def build(name, assets, grime):
+def keep_bone_weights(obj, rig):
+    """Drop helper groups, keep four bone influences per vertex and normalise them."""
+    bones = {b.name for b in rig.data.bones if b.use_deform}
+    names = {g.index: g.name for g in obj.vertex_groups if g.name in bones}
+    weights = []
+    for vertex in obj.data.vertices:
+        found = sorted(((names[e.group], e.weight) for e in vertex.groups if e.group in names and e.weight > 0),
+                       key=lambda item: -item[1])[:4]
+        if not found:
+            found = [(mixamo.bone(mixamo.HIPS), 1.0)]
+        total = sum(weight for _, weight in found)
+        weights.append([(group, weight / total) for group, weight in found])
+    obj.vertex_groups.clear()
+    groups = {}
+    for index, pairs in enumerate(weights):
+        for group, weight in pairs:
+            if group not in groups:
+                groups[group] = obj.vertex_groups.new(name=group)
+            groups[group].add([index], weight, "REPLACE")
+
+
+def build(name, assets, grime, clips=None):
     spec = CHARACTERS[name]
     zombie = spec["zombie"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -464,7 +493,7 @@ def build(name, assets, grime):
     macro.update(spec["macro"])
     macro["race"] = {"asian": 1.0, "caucasian": 0.0, "african": 0.0}
     base = HumanService.create_human(scale=0.1, macro_detail_dict=macro)
-    mpfb_rig = HumanService.add_builtin_rig(base, "game_engine")
+    mpfb_rig = HumanService.add_builtin_rig(base, "mixamo" if clips else "game_engine")
     HumanService.set_character_skin(str(assets / spec["skin"]), base, skin_type="GAMEENGINE")
     parts = {"body": base}
     for cell, kind, relative in (("suit", "Clothes", spec["suit"]), ("shoes", "Clothes", spec["shoes"]),
@@ -489,16 +518,25 @@ def build(name, assets, grime):
     for modifier in base.modifiers:
         modifier.show_viewport = True
 
-    pose_like_style_a(mpfb_rig, zombie)
-    joints = {"waist": head_of(mpfb_rig, "spine_01"), "neck": head_of(mpfb_rig, "neck_01"), "mouth": mouth}
-    head = mpfb_rig.pose.bones["head"]
-    joints["crown"] = (mpfb_rig.matrix_world @ head.matrix) @ Vector((0, head.length, 0))
-    for side, _ in SIDES:
-        for label, bone in (("shoulder", "upperarm"), ("elbow", "lowerarm"), ("wrist", "hand"),
-                            ("hip", "thigh"), ("knee", "calf"), ("ankle", "foot")):
-            joints[f"{label}_{side}"] = head_of(mpfb_rig, f"{bone}_{side}")
-        wrist, knuckle = joints["wrist_" + side], head_of(mpfb_rig, "middle_01_" + side)
-        joints["palm_" + side] = wrist.lerp(knuckle, 0.78) + palm_normal(mpfb_rig, side) * 0.026
+    joints = {"mouth": mouth}
+    if clips:
+        source, made, actions = mixamo.load_source(clips / (mixamo.PERSON_CLIPS["idle"]["file"] + ".fbx"))
+        mixamo.match_rest_pose(mpfb_rig, source)
+        mixamo.unload_source(made, actions)
+        for side, label in SIDES_MIXAMO:
+            wrist = head_of(mpfb_rig, mixamo.bone(label + "Hand"))
+            joints["palm_" + side] = wrist.lerp(head_of(mpfb_rig, mixamo.bone(label + "HandMiddle1")), 0.78)
+    else:
+        pose_like_style_a(mpfb_rig, zombie)
+        joints.update(waist=head_of(mpfb_rig, "spine_01"), neck=head_of(mpfb_rig, "neck_01"))
+        head = mpfb_rig.pose.bones["head"]
+        joints["crown"] = (mpfb_rig.matrix_world @ head.matrix) @ Vector((0, head.length, 0))
+        for side, _ in SIDES:
+            for label, bone in (("shoulder", "upperarm"), ("elbow", "lowerarm"), ("wrist", "hand"),
+                                ("hip", "thigh"), ("knee", "calf"), ("ankle", "foot")):
+                joints[f"{label}_{side}"] = head_of(mpfb_rig, f"{bone}_{side}")
+            wrist, knuckle = joints["wrist_" + side], head_of(mpfb_rig, "middle_01_" + side)
+            joints["palm_" + side] = wrist.lerp(knuckle, 0.78) + palm_normal(mpfb_rig, side) * 0.026
 
     frozen = []
     for obj in parts.values():
@@ -509,7 +547,11 @@ def build(name, assets, grime):
         if obj.data.shape_keys:
             obj.shape_key_clear()
         obj.data = mesh
-    bpy.data.objects.remove(mpfb_rig, do_unlink=True)
+    if clips:
+        # The T-pose becomes the rest pose that the clips are measured from.
+        mixamo.apply_rest_pose(mpfb_rig)
+    else:
+        bpy.data.objects.remove(mpfb_rig, do_unlink=True)
 
     # Metres, feet on the ground, Style A height.
     low = min((obj.matrix_world @ v.co).z for obj in parts.values() for v in obj.data.vertices)
@@ -520,6 +562,9 @@ def build(name, assets, grime):
         obj.data.transform(fit @ obj.matrix_world)
         obj.matrix_world = Matrix.Identity(4)
     joints = {key: fit @ value for key, value in joints.items()}
+    if clips:
+        mpfb_rig.data.transform(fit @ mpfb_rig.matrix_world)
+        mpfb_rig.matrix_world = Matrix.Identity(4)
     if zombie:
         # Body skin just outside a hole sits under intact cloth: sink it so it cannot poke through.
         unfit = fit.inverted()
@@ -592,7 +637,10 @@ def build(name, assets, grime):
     bpy.ops.object.join()
     body.name = "body"
     body.data.name = name + "_body"
-    merge_weights(body, zombie)
+    if clips:
+        keep_bone_weights(body, mpfb_rig)
+    else:
+        merge_weights(body, zombie)
     total = triangles(body)
     if total > NEAR_TRIANGLES:
         decimate(body, NEAR_TRIANGLES / total)
@@ -603,19 +651,30 @@ def build(name, assets, grime):
     decimate(far, FAR_TRIANGLES / triangles(far))
     log(name, "near triangles", triangles(body), "far triangles", triangles(far))
 
-    rig = make_rig(name, joints, zombie)
-    for side, _ in SIDES:
-        style_a.LIMBS[side] = tuple(tuple(joints[f"{label}_{side}"]) for label in
-                                    ("shoulder", "elbow", "wrist", "hip", "knee", "ankle"))
+    if clips:
+        rig = mpfb_rig
+        rig.name = name + "_rig"
+        rig.data.name = name + "_skeleton"
+        if not zombie:
+            mixamo.add_grip_bone(rig, style_a.GRIP_UP)
+    else:
+        rig = make_rig(name, joints, zombie)
+        for side, _ in SIDES:
+            style_a.LIMBS[side] = tuple(tuple(joints[f"{label}_{side}"]) for label in
+                                        ("shoulder", "elbow", "wrist", "hip", "knee", "ankle"))
     for obj in (body, far):
         if zombie:
             paint_zombie(obj, joints)
-        else:
+        elif not clips:
             style_a.add_prone_foot_shape(obj)
         obj.parent = rig
         deform = obj.modifiers.new("Skeleton", "ARMATURE")
         deform.object = rig
-    style_a.animate(rig, zombie, -5 if zombie else 0, [body], [body])
+    if clips:
+        strides = mixamo.retarget(rig, mixamo.ZOMBIE_CLIPS if zombie else mixamo.PERSON_CLIPS, clips)
+        log(name, "stride speeds for StyleAModels.PILOT_STRIDE_MPS", {k: round(v, 2) for k, v in strides.items()})
+    else:
+        style_a.animate(rig, zombie, -5 if zombie else 0, [body], [body])
     return [rig, body, far]
 
 
@@ -653,17 +712,21 @@ def preview(name, objects, directory):
     rig = objects[0]
     objects[2].hide_render = True
     shots = (("front", (0, -6, 0.9), (90, 0, 0), 2.0, None, 0), ("side", (-6, 0, 0.9), (90, 0, -90), 2.0, None, 0),
-             ("face", (0.6, -6, 1.6), (90, 0, 6), 0.45, None, 0), ("walk", (-4, -5, 0.9), (90, 0, -38), 2.0, "walk", 6),
+             ("face", (0.6, -6, 1.6), (90, 0, 6), 0.45, None, 0), ("walk", (-4, -5, 0.9), (90, 0, -38), 2.0, "walk", 6), ("run", (-4, -5, 0.9), (90, 0, -38), 2.2, "run", 6),
+             ("hit", (-4, -5, 0.9), (90, 0, -38), 2.2, "hit", 8), ("prone", (-4, -5, 2.5), (60, 0, -38), 2.6, "prone", 0),
              ("act", (-4, -5, 0.9), (90, 0, -38), 2.2, "attack" if "zombie" in name else "swing", 8),
              ("lie", (0, -3, 5), (32, 0, 0), 2.6, "lie", 0), ("far", (0, -6, 0.9), (90, 0, 0), 2.0, None, 0))
     for label, location, rotation, width, clip, frame in shots:
         camera.location = location
         camera.rotation_euler = tuple(math.radians(v) for v in rotation)
         camera.data.ortho_scale = width
+        if clip and clip not in bpy.data.actions:
+            continue
         rig.animation_data.action = bpy.data.actions[clip] if clip else None
         if clip is None:
             for bone in rig.pose.bones:
                 bone.rotation_euler = (0, 0, 0)
+                bone.rotation_quaternion = (1, 0, 0, 0)
                 bone.location = (0, 0, 0)
         objects[1].hide_render = label == "far"
         objects[2].hide_render = label != "far"
@@ -678,6 +741,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--assets", type=Path, required=True)
     parser.add_argument("--textures", type=Path, required=True)
+    parser.add_argument("--mixamo", type=Path)
     parser.add_argument("--preview", type=Path)
     parser.add_argument("--only", default="")
     options = parser.parse_args(arguments)
@@ -687,7 +751,7 @@ def main():
         if options.only and name != options.only:
             continue
         grime = Grime(options.textures)
-        objects = build(name, options.assets, grime)
+        objects = build(name, options.assets, grime, options.mixamo)
         export(name, objects, output, CHARACTERS[name]["zombie"])
         if options.preview:
             options.preview.mkdir(parents=True, exist_ok=True)
