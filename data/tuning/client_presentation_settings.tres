@@ -6,6 +6,7 @@
 script = ExtResource("1_presentation")
 zombie_capsule_radius_m = 0.38
 zombie_capsule_height_m = 1.7
+actor_lod_distance_m = 18.0
 dead_tilt_rad = 1.5707963
 dead_player_color = Color(0.25, 0.28, 0.32, 1)
 zombie_idle_color = Color(0.3, 0.68, 0.3, 1)

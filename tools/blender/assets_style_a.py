@@ -574,199 +574,14 @@ STATIC_ASSETS = {
 HAIR_STYLES = ("short", "buzz", "bob", "medium", "long", "ponytail", "bun", "curly")
 
 
-def hair(mesh, style):
-    if style == "buzz":
-        mesh.rings([(0, -0.004, 1.638, 0.095, 0.089), (0, 0.002, 1.683, 0.087, 0.081),
-                    (0, 0.008, 1.738, 0.052, 0.053)], "hair", 10)
-        return
-    mesh.oval((0, 0.013, 1.66), (0.105, 0.102, 0.099), "hair", 9)
-    if style in ("short", "bob", "medium"):
-        mesh.oval((-0.036, -0.058, 1.692), (0.068, 0.050, 0.051), "hair", 8)
-    if style in ("bob", "medium", "long"):
-        endpoint = {"bob": 1.522, "medium": 1.444, "long": 1.315}[style]
-        for sign in (-1, 1):
-            mesh.limb((sign * 0.065, 0.03, 1.675), (sign * 0.094, 0.068, endpoint),
-                      0.063, 0.042, "hair", sides=6)
-        mesh.limb((0, 0.056, 1.675), (0, 0.103, endpoint - 0.015), 0.083, 0.070, "hair", sides=7)
-    elif style == "ponytail":
-        mesh.oval((0, 0.102, 1.627), (0.048, 0.043, 0.048), "strap", 7)
-        mesh.limb((0, 0.111, 1.626), (0.025, 0.156, 1.431), 0.055, 0.029, "hair", sides=7)
-    elif style == "bun":
-        poly_oval(mesh, (0, 0.092, 1.72), (0.071, 0.064, 0.065), "hair", 2)
-    elif style == "curly":
-        for i in range(7):
-            angle = i * math.tau / 7
-            poly_oval(mesh, (0.073 * math.cos(angle), 0.073 * math.sin(angle), 1.684 + 0.016 * (i % 2)),
-                      (0.048, 0.048, 0.057), "hair")
-
-
-def add_bone(armature, name, head, tail, parent=None):
-    bone = armature.edit_bones.new("b_" + name)
-    bone.head, bone.tail = head, tail
-    if parent is not None:
-        bone.parent = armature.edit_bones["b_" + parent]
-
-
-def make_actor(name, materials):
-    zombie = name == "zombie"
-    skeleton = bpy.data.armatures.new(name + "_skeleton")
-    rig = bpy.data.objects.new(name + "_rig", skeleton)
-    bpy.context.scene.collection.objects.link(rig)
-    bpy.context.view_layer.objects.active = rig
-    rig.select_set(True)
-    bpy.ops.object.mode_set(mode="EDIT")
-    add_bone(skeleton, "root", (0, 0, 0), (0, 0, 0.33))
-    add_bone(skeleton, "torso", (0, 0, 0.81), (0, 0, 1.40), "root")
-    add_bone(skeleton, "head", (0, 0, 1.40), (0, 0, 1.71), "torso")
-    limbs = {}
-    for sign, side in ((-1, "l"), (1, "r")):
-        shoulder = (sign * 0.189, 0, 1.32)
-        elbow = (sign * 0.252, 0, 1.078)
-        wrist = (sign * 0.271, -0.04, 0.853)
-        hip = (sign * 0.103, 0.015, 0.88)
-        knee = (sign * 0.111, -0.037, 0.48)
-        ankle = (sign * 0.113, 0.025, 0.12)
-        add_bone(skeleton, "arm_" + side, shoulder, elbow, "torso")
-        add_bone(skeleton, "forearm_" + side, elbow, wrist, "arm_" + side)
-        add_bone(skeleton, "leg_" + side, hip, knee, "root")
-        add_bone(skeleton, "shin_" + side, knee, ankle, "leg_" + side)
-        limbs[side] = (shoulder, elbow, wrist, hip, knee, ankle)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    objects = [rig]
-
-    def part(part_name, mesh, weights):
-        obj = mesh_object(part_name, mesh, materials)
-        obj.parent = rig
-        deform = obj.modifiers.new("Skeleton", "ARMATURE")
-        deform.object = rig
-        for bone, indices in weights.items():
-            obj.vertex_groups.new(name="b_" + bone).add(list(indices), 1, "REPLACE")
-        polish_mesh(obj, weighted=False, budget_fraction=.50)
-        objects.append(obj)
-
-    skin, shirt, pants = ("z_skin", "z_shirt", "z_pants") if zombie else ("skin", "jacket", "pants")
-    detail = "z_shirt_dark" if zombie else "jacket_light"
-    body = MeshParts()
-    body.rings([(0, 0.012, 0.805, 0.165, 0.103), (0, 0.014, 0.947, 0.166, 0.103),
-                (0, 0.002, 1.16, 0.186, 0.121), (0, 0, 1.33, 0.22, 0.121),
-                (0, -0.015, 1.419, 0.111, 0.083)], shirt, 12)
-    if zombie:
-        body.add([(-0.155, -0.084, 0.93), (-0.124, -0.095, 0.825), (-0.068, -0.098, 0.763),
-                  (-0.040, -0.098, 0.833), (0.016, -0.088, 0.781), (0.062, -0.089, 0.925)],
-                 [(0, 1, 2, 3, 4, 5)], detail)
-    else:
-        body.box((0, -0.121, 1.12), (0.016, 0.022, 0.48), "strap")
-        for side in (-1, 1):
-            x = side * 0.097
-            body.box((x, -0.119, 1.083), (0.107, 0.030, 0.122), detail)
-            body.box((x, -0.138, 1.141), (0.105, 0.020, 0.031), shirt)
-        body.oval((0, 0.072, 1.368), (0.15, 0.119, 0.075), detail, 8)
-    body.rings([(0, -0.012, 1.371, 0.052, 0.057), (0, -0.013, 1.513, 0.054, 0.057)], skin, 7)
-    part("torso", body, {"torso": range(len(body.vertices))})
-
-    head = MeshParts()
-    head.rings([(0, -0.043, 1.47, 0.049, 0.057), (0, -0.032, 1.53, 0.078, 0.079),
-                (0, -0.012, 1.604, 0.092, 0.087), (0, 0.002, 1.678, 0.084, 0.077),
-                (0, 0.008, 1.735, 0.049, 0.050)], skin, 10)
-    for sign in (-1, 1):
-        poly_oval(head, (sign * 0.087, -0.018, 1.569), (0.019, 0.024, 0.029), skin)
-        if zombie:
-            poly_oval(head, (sign * 0.038, -0.091, 1.603), (0.025, 0.018, 0.020), "z_skin_dark")
-        poly_oval(head, (sign * 0.036, -0.094, 1.603), (0.014, 0.009, 0.008), "eye_light" if zombie else "eye")
-    poly_oval(head, (0, -0.105, 1.566), (0.023, 0.023, 0.028), skin if zombie else "skin_light")
-    poly_oval(head, (0, -0.103, 1.525), (0.029, 0.010, 0.009 if zombie else 0.005), "eye")
-    part("head", head, {"head": range(len(head.vertices))})
-    if not zombie:
-        for style in HAIR_STYLES:
-            hairstyle = MeshParts()
-            hair(hairstyle, style)
-            part("hair_" + style, hairstyle, {"head": range(len(hairstyle.vertices))})
-
-    for side, (shoulder, elbow, wrist, hip, knee, ankle) in limbs.items():
-        arm = MeshParts()
-        arm.limb(shoulder, elbow, 0.081, 0.061, shirt, sides=9)
-        split = len(arm.vertices)
-        end = Vector(elbow).lerp(Vector(wrist), 0.35 if zombie and side == "r" else 0.88)
-        arm.limb(elbow, end, 0.063, 0.045, shirt, sides=9)
-        arm.limb(end, wrist, 0.044, 0.033, skin if zombie else detail, sides=9)
-        if zombie and side == "r":
-            arm.add([end + Vector(offset) for offset in ((-0.038, -0.027, 0.025),
-                    (0.028, -0.033, 0.028), (0.035, -0.036, -0.046),
-                    (0.004, -0.057, -0.015), (-0.022, -0.038, -0.067))], [(0, 4, 3, 2, 1)], detail)
-        poly_oval(arm, Vector(wrist) + Vector((0, -0.012, -0.029)), (0.044, 0.040, 0.059), skin)
-        part("arm_" + side, arm, {"arm_" + side: range(split), "forearm_" + side: range(split, len(arm.vertices))})
-
-        leg = MeshParts()
-        leg.limb(hip, knee, 0.097, 0.073, pants, sides=9)
-        split = len(leg.vertices)
-        leg.limb(knee, ankle, 0.075, 0.055, pants, sides=9)
-        x = ankle[0]
-        if zombie and side == "l":
-            leg.rings([(x, -0.010, 0.255, 0.058, 0.062), (x, -0.017, 0.355, 0.066, 0.075)], skin, 7)
-        leg.rings([(x, -0.056, 0.035, 0.075, 0.122), (x, -0.022, 0.104, 0.075, 0.111),
-                   (x, 0.018, 0.174, 0.065, 0.065)], "boot", 7)
-        leg.box((x, -0.052, 0.021), (0.146, 0.25, 0.042), "sole")
-        part("leg_" + side, leg, {"leg_" + side: range(split), "shin_" + side: range(split, len(leg.vertices))})
-    animate(rig, zombie)
-    return objects
-
-
-def animate(rig, zombie):
-    """Store sampled loops and one-shots as named NLA strips for glTF."""
-    def pose(frame, angles, lift=0):
-        for bone in rig.pose.bones:
-            bone.rotation_mode = "XYZ"
-            bone.rotation_euler = tuple(math.radians(angle) for angle in angles.get(bone.name.removeprefix("b_"), (0, 0, 0)))
-            if bone.name == "b_root":
-                bone.location = (0, lift, 0)
-                bone.keyframe_insert(data_path="location", frame=frame)
-            bone.keyframe_insert(data_path="rotation_euler", frame=frame)
-
-    def cycle(duration, stride, arm_swing):
-        keys = []
-        for step, amount in enumerate((0, 1, 0, -1, 0)):
-            angles = {"torso": (19 if zombie else stride / 7, 0, 0), "head": (-10 if zombie else 0, 0, 0)}
-            for side, sign in (("l", -1), ("r", 1)):
-                phase = sign * amount
-                angles["leg_" + side] = (stride * phase, 0, 0)
-                angles["shin_" + side] = (max(0, -phase) * stride * 0.86, 0, 0)
-                angles["arm_" + side] = ((-37 if zombie else 0) - arm_swing * phase, 0, 0)
-                angles["forearm_" + side] = ((-15 if zombie else -8) - max(0, -phase) * arm_swing / 2, 0, 0)
-            keys.append((round(step * duration / 4), angles, 0.035 if step % 2 == 0 else 0.0))
-        return keys
-
-    base = {"torso": (24, 0, 0), "head": (-10, 0, 0), "arm_r": (-29, 0, -7), "forearm_r": (-20, 0, 0)} if zombie else {}
-    breathe = dict(base, torso=(26 if zombie else 2, 0, 0))
-    clips = {"idle": [(0, base, 0), (24, breathe, 0.005), (48, base, 0)],
-             "walk": cycle(32 if zombie else 24, 21 if zombie else 30, 15 if zombie else 29),
-             "lie": [(0, {"root": (-90, 0, 0), "arm_l": (0, 0, 9), "arm_r": (0, 0, -9)}, 0.14),
-                     (1, {"root": (-90, 0, 0), "arm_l": (0, 0, 9), "arm_r": (0, 0, -9)}, 0.14)]}
-    if zombie:
-        clips["attack"] = [(0, base, 0), (4, {"torso": (-9, 0, 0), "arm_l": (-48, 0, 8), "arm_r": (-52, 0, -8)}, 0),
-                           (9, {"torso": (36, 0, 0), "arm_l": (-85, 0, 0), "arm_r": (-94, 0, 0)}, 0),
-                           (16, base, 0)]
-    else:
-        clips["run"] = cycle(16, 54, 46)
-        clips["swing"] = [(0, {}, 0), (4, {"torso": (0, -35, 0), "arm_r": (-56, 24, -45), "forearm_r": (-70, 0, 0)}, 0),
-                          (8, {"torso": (12, 42, 0), "arm_r": (-82, -22, 25), "forearm_r": (-12, 0, 0)}, 0),
-                          (14, {}, 0)]
-        clips["prone"] = [(frame, {"root": (90, 0, 0), "arm_l": (-85, 0, 17), "arm_r": (-85, 0, -17),
-                                   "forearm_l": (-30, 0, 0), "forearm_r": (-30, 0, 0)}, 0.14) for frame in (0, 1)]
-
-    data = rig.animation_data_create()
-    for name, keys in clips.items():
-        action = bpy.data.actions.new(name)
-        data.action = action
-        for frame, angles, lift in keys:
-            pose(frame, angles, lift)
-        data.action = None
-        track = data.nla_tracks.new()
-        track.name = name
-        track.strips.new(name, 0, action)
-        track.mute = True
-    for bone in rig.pose.bones:
-        bone.rotation_euler = (0, 0, 0)
-        bone.location = (0, 0, 0)
+def make_actor(name):
+    # Actors share the same geometry and animation source as the outfit variants.
+    sys.dont_write_bytecode = True
+    script_dir = str(Path(__file__).resolve().parent)
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    from assets_style_a_actors import make_actor as build_actor
+    return build_actor(name, legacy=True)
 
 
 def export_asset(name, objects, directory, animated=False):
@@ -777,6 +592,7 @@ def export_asset(name, objects, directory, animated=False):
     result = bpy.ops.export_scene.gltf(filepath=str(directory / (name + ".glb")),
                                        export_format="GLB", use_selection=True,
                                        export_texcoords=False, export_animations=animated,
+                                       export_vertex_color="ACTIVE" if animated else "MATERIAL",
                                        export_animation_mode="NLA_TRACKS", export_frame_range=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"Export failed for {name}: {result}")
@@ -803,7 +619,7 @@ def export_all(directory):
         polish_mesh(obj, weighted=not organic, budget_fraction=bevel_budget)
         export_asset(name, [obj], directory)
     for name in ("person", "zombie"):
-        export_asset(name, make_actor(name, materials), directory, animated=True)
+        export_asset(name, make_actor(name), directory, animated=True)
 
 
 CLIPS = {"person": {"idle", "walk", "run", "swing", "lie", "prone"},
@@ -855,8 +671,10 @@ def verify(directory, renders):
             assert math.isclose(dimensions[2], WALL_HEIGHT_M, abs_tol=1e-5), (name, dimensions)
         if name == "person":
             assert abs(dimensions[2] - FIGURE_HEIGHT_M) < 0.07, dimensions
-            assert {obj.name.split(".")[0] for obj in meshes} == {"torso", "head", "arm_l", "arm_r", "leg_l", "leg_r",
-                                                    *("hair_" + style for style in HAIR_STYLES)}, [obj.name for obj in meshes]
+            expected = {"torso", "head", "arm_l", "arm_r", "leg_l", "leg_r",
+                        *("hair_" + style for style in HAIR_STYLES)}
+            expected |= {"lod_" + label for label in expected}
+            assert {obj.name.split(".")[0] for obj in meshes} == expected, [obj.name for obj in meshes]
         bones = len(rigs[0].data.bones) if rigs else 0
         print(f"VERIFIED {path.name}: {len(data):,} bytes, {' × '.join(f'{d:.3f}' for d in dimensions)} m, "
               f"{len(meshes)} meshes, {bones} bones, {', '.join(sorted(clips)) or 'static'}", flush=True)
@@ -937,7 +755,7 @@ class Overview:
             if obj.type != "MESH" or not any(mod.type == "ARMATURE" for mod in obj.modifiers):
                 continue
             part_name = obj.name.split(".")[0]
-            if part_name.startswith("hair_") and part_name != "hair_" + style:
+            if part_name.startswith("lod_") or (part_name.startswith("hair_") and part_name != "hair_" + style):
                 obj.hide_render = True
             if name == "person":
                 for slot in obj.material_slots:

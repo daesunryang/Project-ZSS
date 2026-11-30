@@ -16,7 +16,7 @@ from mathutils import Matrix, Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from assets_style_a import ROUGHNESS, aged_color, polish_mesh  # noqa: E402
+from assets_style_a import ROUGHNESS, aged_color  # noqa: E402
 
 # Palette, mesh helpers, base clips and lighting adapted from assets_style_a.py.
 WIDTH, HEIGHT = 1600, 900
@@ -35,25 +35,28 @@ BASE_PALETTE = {
     "skin": "ca9273",
     "skin_light": "daaa88",
     "hair": "44392e",
-    "eye": "352e31",
-    "eye_light": "e9d7ba",
+    "eye": "514644",
+    "eye_light": "b8bdab",
+    "mouth": "72534a",
 }
 SWATCHES = BASE_PALETTE.copy()
 
 
 class MeshParts:
-    """Collect flat faces and their palette keys."""
+    """Collect mesh faces, their palette keys and their shading mode."""
 
     def __init__(self):
         self.vertices = []
         self.faces = []
         self.material_keys = []
+        self.smooth = []
 
-    def add(self, vertices, faces, material):
+    def add(self, vertices, faces, material, smooth=False):
         offset = len(self.vertices)
         self.vertices.extend(Vector(vertex) for vertex in vertices)
         self.faces.extend(tuple(offset + index for index in face) for face in faces)
         self.material_keys.extend([material] * len(faces))
+        self.smooth.extend([smooth] * len(faces))
 
     def box(self, center, dimensions, material, rotation=None):
         x, y, z = (extent / 2 for extent in dimensions)
@@ -81,7 +84,7 @@ class MeshParts:
             for side in range(sides):
                 a, b = base + side, base + (side + 1) % sides
                 faces.append((a, b, b + sides, a + sides))
-        self.add(points, faces, material)
+        self.add(points, faces, material, True)
 
     def limb(self, start, end, width_start, width_end, material, depth=0.90, sides=8):
         offset = Vector(end) - Vector(start)
@@ -110,7 +113,7 @@ class MeshParts:
                 b = 1 + row * sides + (side + 1) % sides
                 faces.extend(((a, b, a + sides), (b, b + sides, a + sides)))
         faces.extend((top - sides + i, top - sides + (i + 1) % sides, top) for i in range(sides))
-        self.add([Vector(center) + Vector(vertex) for vertex in vertices], faces, material)
+        self.add([Vector(center) + Vector(vertex) for vertex in vertices], faces, material, True)
 
 
 def point_at(obj, target):
@@ -148,10 +151,12 @@ def material(name, base, vertex_colors=False):
     return result
 
 
-def mesh_object(name, parts, materials, palette=None):
+def mesh_object(name, parts, materials, palette=None, cloth_wear=False):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata(parts.vertices, [], parts.faces)
     mesh.update()
+    for polygon, smooth in zip(mesh.polygons, parts.smooth):
+        polygon.use_smooth = smooth
     if palette is not None:
         # One surface lets every static model draw in a single MultiMesh pass.
         mesh.materials.append(palette)
@@ -167,50 +172,20 @@ def mesh_object(name, parts, materials, palette=None):
             mesh.materials.append(materials[key])
         for polygon, key in zip(mesh.polygons, parts.material_keys):
             polygon.material_index = index_of[key]
+        if cloth_wear and any(key in ("jacket", "jacket_light", "pants") for key in keys):
+            corners = mesh.color_attributes.new(name="FabricWear", type="BYTE_COLOR", domain="CORNER")
+            for polygon, key in zip(mesh.polygons, parts.material_keys):
+                worn = key in ("jacket", "jacket_light", "pants")
+                for index in polygon.loop_indices:
+                    v = mesh.vertices[mesh.loops[index].vertex_index].co
+                    fade = .62 + .11 * math.sin(v.z * 9 + v.x * 6) if worn else 1.0
+                    corners.data[index].color = (fade, fade, fade, 1.0)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     return obj
 
 
-def poly_oval(mesh, center, radii, key, subdivision=1):
-    """Use an icosphere crown for a faceted silhouette with few triangles."""
-    import bmesh
-    geometry = bmesh.new()
-    bmesh.ops.create_icosphere(geometry, subdivisions=subdivision, radius=1.0)
-    geometry.verts.index_update()
-    points = [Vector(center) + Vector(tuple(v.co[i] * radii[i] for i in range(3))) for v in geometry.verts]
-    faces = [tuple(v.index for v in face.verts) for face in geometry.faces]
-    mesh.add(points, faces, key)
-    geometry.free()
-
-
 HAIR_STYLES = ("short", "buzz", "bob", "medium", "long", "ponytail", "bun", "curly")
-
-
-def hair(mesh, style):
-    if style == "buzz":
-        mesh.rings([(0, -0.004, 1.638, 0.095, 0.089), (0, 0.002, 1.683, 0.087, 0.081),
-                    (0, 0.008, 1.738, 0.052, 0.053)], "hair", 10)
-        return
-    mesh.oval((0, 0.013, 1.66), (0.105, 0.102, 0.099), "hair", 9)
-    if style in ("short", "bob", "medium"):
-        mesh.oval((-0.036, -0.058, 1.692), (0.068, 0.050, 0.051), "hair", 8)
-    if style in ("bob", "medium", "long"):
-        endpoint = {"bob": 1.522, "medium": 1.444, "long": 1.315}[style]
-        for sign in (-1, 1):
-            mesh.limb((sign * 0.065, 0.03, 1.675), (sign * 0.094, 0.068, endpoint),
-                      0.063, 0.042, "hair", sides=6)
-        mesh.limb((0, 0.056, 1.675), (0, 0.103, endpoint - 0.015), 0.083, 0.070, "hair", sides=7)
-    elif style == "ponytail":
-        mesh.oval((0, 0.102, 1.627), (0.048, 0.043, 0.048), "strap", 7)
-        mesh.limb((0, 0.111, 1.626), (0.025, 0.156, 1.431), 0.055, 0.029, "hair", sides=7)
-    elif style == "bun":
-        poly_oval(mesh, (0, 0.092, 1.72), (0.071, 0.064, 0.065), "hair", 2)
-    elif style == "curly":
-        for i in range(7):
-            angle = i * math.tau / 7
-            poly_oval(mesh, (0.073 * math.cos(angle), 0.073 * math.sin(angle), 1.684 + 0.016 * (i % 2)),
-                      (0.048, 0.048, 0.057), "hair")
 
 
 def add_bone(armature, name, head, tail, parent=None):
@@ -245,15 +220,15 @@ ZOMBIES = {
 RENDERS = ("zombie_lineup.png", "survivor_lineup.png", "weapon_grips.png")
 NEUTRALS = {
     "rubber": "383e43", "canvas": "c3b6a3", "paper": "ded8b7", "badge": "bda269",
-    "reflector": "e0ca65", "wound": "6b4646", "clotted": "503a39", "glove": "434341",
+    "reflector": "e0ca65", "wound": "5d3838", "clotted": "392c2b", "glove": "434341",
     "lining": "c9c2ad", "rust": "8b4941", "white": "e5e2d5",
 }
 
 # Actor faces -Y in Blender and +Z after glTF conversion. Right is -X.
 SIDES = ((1, "l"), (-1, "r"))
 LIMBS = {
-    side: ((sign * 0.189, 0, 1.32), (sign * 0.252, 0, 1.078), (sign * 0.271, -0.04, 0.853),
-           (sign * 0.103, 0.015, 0.88), (sign * 0.111, -0.037, 0.48), (sign * 0.113, 0.025, 0.12))
+    side: ((sign * .178, .012, 1.365), (sign * .234, .009, 1.095), (sign * .250, -.026, .858),
+           (sign * .093, .014, .903), (sign * .100, -.030, .501), (sign * .106, .018, .109))
     for sign, side in SIDES
 }
 GRIP_UP = Vector((0, -1, 0.26)).normalized()
@@ -261,239 +236,549 @@ GRIP_X = Vector((1, 0, 0))
 # Blender representation of the item's Godot X/Y/Z axes.
 GRIP_AXES = Matrix((GRIP_X, GRIP_UP, GRIP_X.cross(GRIP_UP))).transposed()
 GRIP_INSET = 0.085
+PALM_OFFSET = Vector((0, -.010, -.052))
+
 
 
 class SkinnedParts:
     def __init__(self):
         self.mesh = MeshParts()
         self.weights = {}
+        self.sections = []
 
-    def add(self, bone, piece, weight=1.0):
+    def add(self, bone, piece, weight=1.0, slot=""):
         offset = len(self.mesh.vertices)
+        self.sections.append((slot or bone, offset, piece))
         self.mesh.vertices.extend(piece.vertices)
         self.mesh.faces.extend(tuple(offset + index for index in face) for face in piece.faces)
         self.mesh.material_keys.extend(piece.material_keys)
-        self.weights.setdefault(bone, []).extend((offset + i, weight) for i in range(len(piece.vertices)))
+        self.mesh.smooth.extend(piece.smooth)
+        if weight:
+            self.weights.setdefault(bone, []).extend((offset + i, weight) for i in range(len(piece.vertices)))
+        else:
+            self.weights.setdefault(bone, [])
+
+    def merge(self, part):
+        offset = len(self.mesh.vertices)
+        self.add("root", part.mesh, 0)
+        for bone, weights in part.weights.items():
+            self.weights.setdefault(bone, []).extend((offset + i, w) for i, w in weights)
+
+    def chunks(self):
+        """Keep the legacy GLB's arm, torso and leg node paths."""
+        for slot, first, mesh in self.sections:
+            part = SkinnedParts()
+            part.mesh = mesh
+            for bone, weights in self.weights.items():
+                part.weights[bone] = [(i - first, w) for i, w in weights
+                                      if first <= i < first + len(mesh.vertices)]
+            yield slot, part
 
 
-def waistcloth(part, lower, flare, material):
+def waistcloth(part, lower, flare, material, zombie):
     """Blend the skirt/gown hem between both legs."""
     cloth = MeshParts()
-    cloth.rings([(0, 0.005, lower, flare, 0.132),
-                 (0, 0.01, 0.73, 0.197, 0.117),
-                 (0, 0.015, 0.90, 0.164, 0.103)], material, 12)
+    cloth.rings([(0, -.013, lower, flare, .166),
+                 (0, -.015, lower + .034, flare * .985, .172),
+                 (0, -.015, .68, .216, .173),
+                 (0, -.010, .73, .211, .156),
+                 (0, .002, .78, .191, .128),
+                 (0, .011, .83, .176, .109),
+                 (0, .015, .90, .164, .103)], material, 12)
+    if zombie:
+        for i in range(12):
+            cloth.vertices[i].z += .020 * math.sin(i * 2.7)
+        for i in (7, 8, 9):
+            cloth.material_keys[2 + i] = "wound" if i != 8 else "clotted"
     offset = len(part.mesh.vertices)
     part.add("root", cloth, 0.0)
     for index, vertex in enumerate(cloth.vertices, offset):
-        influence = 1.0 if vertex.z < 0.73 else 0.52 if vertex.z < 0.85 else 0.0
-        blend = min(1.0, abs(vertex.x) / 0.16)
+        influence = min(1.0, max(0.0, (.87 - vertex.z) / .146))
+        blend = min(1.0, abs(vertex.x) / .08)
         side = "l" if vertex.x > 0.0 else "r"
         other = "r" if side == "l" else "l"
         part.weights.setdefault("leg_" + side, []).append((index, influence * (0.5 + blend * 0.5)))
         part.weights.setdefault("leg_" + other, []).append((index, influence * (0.5 - blend * 0.5)))
-        part.weights["root"][index - offset] = (index, 1.0 - influence)
+        part.weights["root"].append((index, 1.0 - influence))
 
 
-def jacket_lapels(mesh):
-    for sign in (-1, 1):
-        mesh.add([(sign * x, y, z) for x, y, z in
-                  ((0.031, -0.089, 1.412), (0.118, -0.105, 1.333), (0.095, -0.132, 1.269),
-                   (0.108, -0.136, 1.236), (0.024, -0.137, 1.073))],
-                 [(0, 1, 2, 3, 4) if sign > 0 else (4, 3, 2, 1, 0)], "jacket_light")
+
+def tube(part, start, joint, end, profiles, sides, joints, damage=False, tuck=0.0):
+    """Loft a limb across its joint and blend the two adjacent bones."""
+    start, end = Vector(start), Vector(end)
+    axis = end - start
+    rotation = axis.to_track_quat("Z", "Y")
+    joint_t = (joint - start).length / axis.length
+    bend = joint - start.lerp(end, joint_t)
+    mesh = MeshParts()
+    rings = []
+    for row, (t, width, depth, key) in enumerate(profiles):
+        ring = []
+        bend_factor = max(0, min(t / joint_t, (1 - t) / (1 - joint_t)))
+        centre = start + bend * bend_factor
+        centre.x -= tuck * max(0, min(1, (.14 - t) / .25))
+        for i in range(sides):
+            a = math.tau * i / sides
+            fold = 1 + .028 * math.cos(a * 3 + row * 1.7)
+            rip = .027 * math.sin(i * 2.6) if damage and abs(t - .72) < .06 else 0
+            ring.append(centre + rotation @ Vector((width * math.cos(a) * fold,
+                                                     depth * math.sin(a) * fold,
+                                                     axis.length * (t + rip))))
+        rings.append(ring)
+    cap_between(mesh, rings, profiles[0][3])
+    mesh.material_keys[1] = profiles[-1][3]
+    for row, (t, _, _, key) in enumerate(profiles[:-1]):
+        for i in range(sides):
+            stained = damage and i in (1, 2, 3, 4) and abs(t - .69) < .15
+            mesh.material_keys[2 + row * sides + i] = (
+                ("clotted" if i in (2, 3) else "wound") if stained else key)
+    first = len(part.mesh.vertices)
+    part.add(joints[0][1], mesh, 0, slot=joints[1][1])
+    for row, (t, _, _, _) in enumerate(profiles):
+        for (lo, left), (hi, right) in zip(joints, joints[1:]):
+            if t <= hi:
+                f = min(1, max(0, (t - lo) / (hi - lo)))
+                blend = {left: 1.0} if left == right else {left: 1 - f, right: f}
+                break
+        else:
+            blend = {joints[-1][1]: 1.0}
+        for bone, weight in blend.items():
+            part.weights.setdefault(bone, []).extend(
+                (first + row * sides + i, weight) for i in range(sides))
 
 
-def stitched_cross(mesh, center):
-    x, y, z = center
-    mesh.box((x, y, z), (0.046, 0.012, 0.015), "white")
-    mesh.box((x, y, z), (0.015, 0.012, 0.046), "white")
-
-
-def tear(mesh, center, span):
-    """Angular cloth damage with a dark, inset-looking centre."""
-    x, y, z = center
-    w, h = span
-    mesh.add([(x + w * u, y, z + h * v) for u, v in
-              ((-0.5, 0.46), (0.3, 0.22), (0.5, -0.45), (-0.16, -0.17), (-0.43, -0.5))],
-             [(4, 3, 2, 1, 0)], "wound")
-    mesh.add([(x + w * u, y - 0.002, z + h * v) for u, v in
-              ((-0.35, 0.21), (0.19, 0.08), (0.36, -0.32), (-0.12, -0.05))],
-             [(3, 2, 1, 0)], "clotted")
-
-
-def make_top(style, scar=""):
-    part = SkinnedParts()
-    body = MeshParts()
+def make_top(style, scar="", zombie=False):
+    part, body = SkinnedParts(), MeshParts()
+    hem = .826 if style in ("gown", "firefighter", "coveralls", "apron") else .883
     bulky = style in ("hoodie", "vest", "firefighter", "workwear", "police", "security")
-    short = style in ("tee", "scrubs", "gown", "delivery", "vest", "apron")
-    hem = 0.795 if style in ("gown", "firefighter", "coveralls", "apron") else 0.844
-    shoulder_w = 0.23 if bulky else 0.207
-    body.rings([(0, 0.012, hem, 0.170, 0.106), (0, 0.014, 0.969, 0.174, 0.112),
-                (0, 0.002, 1.165, 0.194, 0.128), (0, 0, 1.323, shoulder_w, 0.124),
-                (0, -0.015, 1.414, 0.111, 0.083)], "jacket", 12)
-    neck_size = 0.072 if style == "hoodie" else 0.060
-    body.rings([(0, -0.01, 1.371, neck_size, 0.063), (0, -0.013, 1.505, 0.052, 0.056)], "skin", 8)
-    if style in ("jacket", "suit", "uniform", "security", "coveralls"):
-        jacket_lapels(body)
-    if style in ("suit", "uniform"):
-        body.add([(-0.071, -0.091, 1.405), (0.071, -0.091, 1.405), (0.020, -0.134, 1.124),
-                  (-0.020, -0.134, 1.124)], [(3, 2, 1, 0)], "white")
-        body.add([(-0.022, -0.102, 1.383), (0.022, -0.102, 1.383), (0.012, -0.130, 1.317),
-                  (0.022, -0.135, 1.191), (0, -0.138, 1.156), (-0.022, -0.135, 1.191),
-                  (-0.011, -0.130, 1.317)], [(6, 5, 4, 3, 2, 1, 0)], "rust")
-    if style in ("jacket", "hoodie", "vest", "coveralls", "firefighter", "delivery"):
-        body.box((0, -0.121, 1.10), (0.017, 0.036, 0.45), "strap")
-    if style == "hoodie":
-        body.oval((0, 0.066, 1.388), (0.155, 0.142, 0.087), "jacket_light", 8)
-        for sign in (-1, 1):
-            x = sign * 0.053
-            body.limb((x, -0.102, 1.386), (x * 1.4, -0.139, 1.222), 0.006, 0.006, "canvas", sides=5)
-        body.box((0, -0.119, 0.996), (0.258, 0.058, 0.105), "jacket_light")
-    if style in ("vest", "police", "security"):
-        body.rings([(0, 0.007, 0.927, 0.181, 0.122), (0, 0.003, 1.267, 0.200, 0.146),
-                    (0, 0, 1.330, 0.164, 0.134)], "jacket_light", 8)
-        body.box((0, -0.145, 1.092), (0.265, 0.031, 0.032), "strap")
-    if style in ("jacket", "workwear", "vest", "police", "security", "firefighter", "coveralls"):
-        for sign in (-1, 1):
-            x = sign * 0.106
-            z = 1.065 if style in ("jacket", "firefighter", "vest") else 1.235
-            body.box((x, -0.119, z), (0.109, 0.049, 0.092), "jacket_light")
-            body.box((x, -0.147, z + 0.036), (0.113, 0.025, 0.029), "jacket")
-    if style in ("workwear", "firefighter", "delivery"):
-        body.rings([(0, 0.006, 0.875, 0.179, 0.117), (0, 0.006, 0.909, 0.181, 0.117)],
-                   "reflector", 10)
-        for sign in (-1, 1):
-            x = sign * 0.149
-            body.limb((x, -0.090, 0.932), (x, -0.105, 1.342), 0.014, 0.014, "reflector", sides=4)
-    if style in ("police", "security", "scrubs", "delivery"):
-        body.box((0.109, -0.139, 1.279), (0.067, 0.023, 0.05), "paper" if style == "scrubs" else "badge")
-    if style == "scrubs":
-        body.add([(-0.085, -0.075, 1.415), (0.085, -0.075, 1.415), (0, -0.135, 1.237)],
-                 [(2, 1, 0)], "skin")
-        body.box((-0.092, -0.126, 1.135), (0.105, 0.027, 0.102), "jacket_light")
-        stitched_cross(body, (-0.092, -0.148, 1.146))
-    if style == "coveralls":
-        body.box((-0.087, -0.144, 1.279), (0.117, 0.024, 0.041), "canvas")
-        body.box((0, -0.113, 0.932), (0.304, 0.038, 0.041), "strap")
-    if style == "gown":
-        for z in (1.31, 1.245, 1.18, 1.115, 1.05, 0.985, 0.92):
-            body.box((0.070 if round(z * 1000) % 2 else -0.070, -0.127, z),
-                     (0.019, 0.018, 0.019), "jacket_light")
-        body.box((-0.059, 0.116, 1.20), (0.199, 0.038, 0.017), "lining")
-    if style == "apron":
-        body.box((0, -0.124, 1.12), (0.224, 0.048, 0.40), "jacket_light")
-        body.box((0, -0.116, 0.914), (0.312, 0.045, 0.188), "jacket_light")
-        body.box((0, -0.151, 0.956), (0.196, 0.034, 0.105), "jacket")
+    profile = [
+        (hem, .018, .179, .101), (hem + .024, .018, .183, .104),
+        (1.005, .017, .158, .094), (1.046, .014, .149, .102),
+        (1.084, .013, .152, .109), (1.118, .012, .164, .104),
+        (1.155, .012, .174, .113), (1.217, .012, .183, .119),
+        (1.274, .012, .192, .128), (1.325, .013, .208 if bulky else .193, .117),
+        (1.35, .014, .199 if bulky else .183, .102),
+        (1.371 if zombie else 1.387, .011, .151, .092),
+        (1.411, .009, .099, .081), (1.428, .009, .072, .063),
+    ]
+    sides = 20
+    rings = []
+    for row, (z, cy, rx, ry) in enumerate(profile):
+        ring = []
+        for i in range(sides):
+            a = math.tau * i / sides
+            fold = 1 + .024 * math.cos(a * 6 + row * 1.5)
+            rip = .009 + .022 * math.cos(i * 2.5) if zombie and row == 0 else 0
+            ring.append((rx * math.cos(a) * fold, cy + ry * math.sin(a) * fold, z + rip))
+        rings.append(ring)
+    cap_between(body, rings, "jacket")
+    if zombie:
+        for row, indices in ((0, (13, 14, 15)), (1, (14, 15)), (2, (14,))):
+            for i in indices:
+                body.material_keys[2 + row * sides + i] = "clotted" if i == indices[0] else "wound"
+
+    neck = MeshParts()
+    neck.rings([(0, .010, 1.381, .065, .062), (0, .008, 1.423, .053, .053),
+                (0, .004, 1.468, .045, .047), (0, -.002, 1.514, .046, .055)], "skin", 14)
     if scar == "neck":
-        tear(body, (-0.018, -0.074, 1.446), (0.065, 0.048))
+        neck.material_keys[2 + 14 + 9] = "wound"
+        neck.material_keys[2 + 14 + 10] = "clotted"
+    neck_start = len(part.mesh.vertices)
+    part.add("torso", neck, 0)
+    for i, v in enumerate(neck.vertices, neck_start):
+        blend = min(1, max(0, (v.z - 1.417) / .080))
+        part.weights.setdefault("head", []).append((i, blend))
+        part.weights["torso"].append((i, 1 - blend))
+
+    def panel(outline, key, raised=.009):
+        def project(x, z):
+            cy, rx, ry = section(profile, z)
+            return x, cy - ry * math.sqrt(max(.12, 1 - (x / rx) ** 2)) - raised, z
+        points = [project(x, z) for x, z in outline]
+        points.append(project(sum(x for x, z in outline) / len(outline),
+                              sum(z for x, z in outline) / len(outline)))
+        c = len(outline)
+        polygon_normal = sum(x * outline[i - 1][1] - z * outline[i - 1][0]
+                             for i, (x, z) in enumerate(outline))
+        faces = [(c, i, (i + 1) % c) for i in range(c)]
+        body.add(points, faces if polygon_normal < 0 else [face[::-1] for face in faces], key, True)
+
+    def patch(x, z, width, height, key, raised=.009):
+        w, h = width / 2, height / 2
+        b = min(w, h) * .32
+        panel([(x-w, z-h+b), (x-w+b, z-h), (x+w-b, z-h), (x+w, z-h+b),
+               (x+w, z+h-b), (x+w-b, z+h), (x-w+b, z+h), (x-w, z+h-b)], key, raised)
+
+    def stripe(z0, z1, x0, x1, width, material, raised=.012):
+        sections = [z0, *(z for z, *_ in profile if z0 < z < z1), z1]
+        for bottom, top in zip(sections, sections[1:]):
+            a = x0 + (x1 - x0) * (bottom - z0) / (z1 - z0)
+            b = x0 + (x1 - x0) * (top - z0) / (z1 - z0)
+            panel([(a-width, bottom), (a+width, bottom),
+                   (b+width, top), (b-width, top)], material, raised)
+
+    formal = style in ("suit", "uniform")
+    v_neck = formal or style == "scrubs"
+    if v_neck:
+        panel([(-.066, 1.402), (0, 1.275), (.066, 1.402), (.040, 1.420), (-.040, 1.420)],
+              "white" if formal else "skin", .013)
+    else:
+        for side in (-1, 1):
+            panel([(side*x, z) for x, z in ((0, 1.378), (.033, 1.388), (.054, 1.412),
+                                             (.042, 1.417), (.027, 1.401), (0, 1.395))],
+                  "jacket_light", .010)
+    if style not in ("tee", "gown"):
+        for side in (-1, 1):
+            panel([(side*x, z) for x, z in ((.049, 1.419), (.107, 1.377), (.081, 1.349),
+                                             (.097, 1.322), (.026, 1.257 if formal else 1.345))],
+                  "lining" if style == "uniform" else "jacket_light", .018)
+    if formal:
+        stripe(1.273, 1.397, 0, 0, .011, "rust", .028)
+        panel([(-.012, 1.274), (0, 1.245), (.012, 1.274), (0, 1.282)], "rust", .028)
+    if style in ("jacket", "hoodie", "vest", "coveralls", "firefighter", "delivery", "workwear"):
+        stripe(.921, 1.372, 0, 0, .005, "strap")
+    if style == "hoodie":
+        body.oval((0, .070, 1.379), (.123, .107, .073), "jacket_light", 14)
+        for sign in (-1, 1):
+            panel([(sign*x, z) for x, z in ((.043, 1.38), (.042, 1.328), (.051, 1.266),
+                                             (.057, 1.267), (.051, 1.327), (.049, 1.38))], "canvas")
+        patch(0, 1.018, .204, .078, "jacket_light", .013)
+    if style in ("jacket", "workwear", "vest", "police", "security", "firefighter", "coveralls", "suit"):
+        height = 1.059 if style in ("jacket", "suit", "firefighter", "vest") else 1.213
+        for sign in (-1, 1):
+            patch(sign * .095, height, .09, .080, "jacket_light", .011)
+            patch(sign * .095, height + .033, .093, .017, "jacket", .018)
+    if style in ("vest", "police", "security", "coveralls"):
+        patch(0, .966, .282, .035, "strap", .012)
+    if style in ("workwear", "firefighter", "delivery"):
+        patch(0, .926, .331, .025, "reflector", .014)
+        for sign in (-1, 1):
+            stripe(.930, 1.351, sign * .134, sign * .123, .010, "reflector")
+    if style in ("police", "security", "scrubs", "delivery", "coveralls"):
+        patch(.087, 1.282, .053, .031, "lining" if style in ("scrubs", "coveralls") else "badge", .011)
+    if style == "scrubs":
+        patch(-.086, 1.187, .082, .073, "jacket_light")
+        patch(-.086, 1.194, .032, .008, "white", .014)
+        patch(-.086, 1.194, .008, .033, "white", .014)
+    if style == "gown":
+        for i in range(4):
+            patch(-.055 + (i % 2) * .110, 1.261 - i * .082, .015, .016, "jacket_light")
+        body.box((0, .105, 1.211), (.129, .023, .015), "lining")
+    if style == "apron":
+        panel([(-.124, .868), (.124, .868), (.104, 1.276), (-.104, 1.276)], "jacket_light", .014)
+        patch(0, .971, .175, .082, "jacket", .019)
     if scar == "ribs":
-        tear(body, (0.063, -0.135, 1.049), (0.160, 0.18))
+        panel([(.03, 1.137), (.091, 1.127), (.091, 1.072), (.128, 1.033),
+               (.060, 1.048), (.039, 1.013)], "clotted", .015)
     part.add("torso", body)
 
-    for _, side in SIDES:
+    short = style in ("tee", "scrubs", "gown", "delivery", "vest", "apron")
+    for sign, side in SIDES:
         shoulder, elbow, wrist = map(Vector, LIMBS[side][:3])
-        upper, lower = MeshParts(), MeshParts()
+        if zombie:
+            shoulder.z -= .016 if sign > 0 else .031
+        elbow_t = (elbow - shoulder).length / (wrist - shoulder).length
         ragged = (scar, side) in (("forearm", "r"), ("sleeve", "l"))
-        short_sleeve = shoulder.lerp(elbow, 0.42 if style == "vest" else 0.52)
-        if short:
-            upper.limb(shoulder, short_sleeve, 0.076, 0.070, "jacket", sides=9)
-            upper.limb(short_sleeve, elbow, 0.062, 0.054, "skin", sides=9)
-        else:
-            upper.limb(shoulder, elbow, 0.083 if bulky else 0.074, 0.064, "jacket", sides=9)
-        end = elbow.lerp(wrist, 0.43 if ragged else 0.90)
-        if short:
-            lower.limb(elbow, wrist, 0.056, 0.035, "skin", sides=9)
-        else:
-            lower.limb(elbow, end, 0.065, 0.052 if ragged else 0.046, "jacket", sides=9)
-            lower.limb(end, wrist, 0.046, 0.034, "skin" if ragged else "jacket_light", sides=9)
-        if style == "firefighter" and not ragged:
-            lower.limb(wrist.lerp(elbow, 0.16), wrist.lerp(elbow, 0.34), 0.052, 0.055, "reflector", sides=9)
+        thin = .82 if zombie else 1.0
+        upper_key = "skin" if short else "jacket"
+        lower_key = "skin" if short or ragged else "jacket"
+        profiles = [(t, w*thin, d*thin, mat) for t, w, d, mat in (
+            (-.116, .026, .037, "jacket"), (-.052, .053, .054, "jacket"),
+            (.019, .066, .069, "jacket"), (.123, .067, .065, "jacket"),
+            (.221, .063, .057, "jacket"), (.256, .062, .056, "jacket_light" if short else "jacket"),
+            (.283, .053 if short else .061, .050, upper_key), (.376, .048 if short else .056, .043, upper_key),
+            (elbow_t - .052, .044 if short else .051, .040, upper_key),
+            (elbow_t + .032, .043 if short else .049, .040, upper_key),
+            (.642, .047 if short else .053, .043, upper_key), (.714, .044 if short else .050, .039, lower_key),
+            (.775, .040 if short or ragged else .046, .038,
+             "reflector" if style == "firefighter" and not ragged else lower_key),
+            (.853, .035 if short or ragged else .041, .033, lower_key),
+            (.927, .028 if short or ragged else .037, .030,
+             lower_key if short or ragged else "jacket_light"),
+            (.984, .026, .024, "skin"), (1.026, .022, .021, "skin"),
+        )]
+        arm, forearm = "arm_" + side, "forearm_" + side
+        tube(part, shoulder, elbow, wrist, profiles, 12,
+             [(-.116, "torso"), (.101, arm), (elbow_t - .085, arm), (elbow_t + .095, forearm)],
+             ragged, tuck=sign * .067)
         if style in ("security", "police"):
-            upper.box((elbow.lerp(shoulder, 0.74).x, -0.062, 1.257), (0.057, 0.021, 0.069), "badge")
-        if ragged:
-            tear(lower, (end.x, end.y - 0.052, end.z - 0.027), (0.094, 0.13))
-        part.add("arm_" + side, upper)
-        part.add("forearm_" + side, lower)
+            badge = MeshParts()
+            badge.box((sign*.204, -.057, 1.291), (.044, .014, .046), "badge")
+            part.add(arm, badge)
     return part
+
+
+def cap_between(mesh, rings, material, smooth=True):
+    """Join arbitrary closed sections with outward-facing normals."""
+    sides = len(rings[0])
+    top = (len(rings) - 1) * sides
+    faces = [tuple(reversed(range(sides))), tuple(range(top, top + sides))]
+    for row in range(len(rings) - 1):
+        for side in range(sides):
+            a = row * sides + side
+            b = row * sides + (side + 1) % sides
+            faces.append((a, b, b + sides, a + sides))
+    mesh.add([vertex for ring in rings for vertex in ring], faces, material, smooth)
+
+
+# Height, half-width, depth centre, front depth and rear depth of the skull.
+HEAD_PROFILE = (
+    (1.486, .030, -.026, .032, .035), (1.500, .048, -.015, .056, .054),
+    (1.515, .060, -.008, .068, .065), (1.531, .069, -.001, .073, .077),
+    (1.548, .073, .005, .079, .084), (1.563, .077, .008, .082, .087),
+    (1.575, .081, .010, .086, .089), (1.587, .082, .011, .086, .090),
+    (1.598, .082, .011, .085, .091), (1.608, .080, .011, .086, .092),
+    (1.619, .079, .010, .089, .093), (1.633, .079, .011, .090, .094),
+    (1.654, .079, .012, .087, .095), (1.678, .075, .014, .082, .094),
+    (1.700, .066, .016, .073, .085), (1.720, .049, .019, .055, .064),
+    (1.733, .020, .021, .025, .032), (1.736, .006, .021, .008, .009),
+)
+
+
+def section(profile, z):
+    lower = profile[0]
+    for upper in profile[1:]:
+        if z <= upper[0]:
+            fraction = max(0, (z - lower[0]) / (upper[0] - lower[0]))
+            return tuple(a + (b - a) * fraction for a, b in zip(lower[1:], upper[1:]))
+        lower = upper
+    return profile[-1][1:]
+
+
+def facial_depth(x, z, zombie):
+    ax = abs(x)
+    def relief(cx, cz, width, height):
+        return math.exp(-((ax - cx) / width) ** 2 - ((z - cz) / height) ** 2)
+
+    # Nose bridge, tip and wings are continuous with the cheeks.
+    depth = (.022 * relief(0, 1.592, .016, .033)
+             + .025 * relief(0, 1.570, .016, .012)
+             + .012 * relief(.019, 1.566, .009, .008))
+    depth += (.008 * relief(.047, 1.620, .031, .011)
+              - (.016 if zombie else .011) * relief(.038, 1.602, .024, .012)
+              + .009 * relief(.050, 1.579, .026, .014)
+              + .007 * relief(.014, 1.541, .028, .011)
+              + .007 * relief(.015, 1.513, .033, .010))
+    if zombie:
+        depth -= .010 * relief(.056, 1.547, .023, .017)
+    return depth
+
+
+def face_y(x, z, zombie):
+    rx, cy, front, _ = section(HEAD_PROFILE, z)
+    weight = math.sqrt(max(0, 1 - (x / rx) ** 2))
+    return cy - front * weight - facial_depth(x, z, zombie) * weight
+
+
+def face_patch(mesh, outline, material, zombie, offset=.0015):
+    points = [(x, face_y(x, z, zombie) - offset, z) for x, z in outline]
+    x = sum(point[0] for point in points) / len(points)
+    z = sum(point[2] for point in points) / len(points)
+    points.append((x, face_y(x, z, zombie) - offset, z))
+    centre = len(points) - 1
+    mesh.add(points, [(centre, i, (i + 1) % centre) for i in range(centre)], material, True)
 
 
 def make_head(zombie=False, scar=""):
     head = MeshParts()
-    head.rings([(0, -0.045, 1.467, 0.046, 0.053), (0, -0.030, 1.522, 0.077, 0.079),
-                (0, -0.013, 1.602, 0.093, 0.087), (0, 0.003, 1.676, 0.084, 0.080),
-                (0, 0.008, 1.735, 0.049, 0.050)], "skin", 10)
+    rings = []
+    sides = 36
+    for z, rx, cy, front, rear in HEAD_PROFILE:
+        ring = []
+        for index in range(sides):
+            angle = math.tau * index / sides
+            x = rx * math.cos(angle)
+            forward = math.sin(angle)
+            y = face_y(x, z, zombie) if forward < 0 else cy + rear * forward
+            ring.append((x, y, z))
+        rings.append(ring)
+    cap_between(head, rings, "skin")
+
     for sign in (-1, 1):
-        poly_oval(head, (sign * 0.086, -0.018, 1.568), (0.019, 0.024, 0.028), "skin")
-        brow = (sign * 0.039, -0.093, 1.606 + (sign * 0.004 if zombie else 0))
-        poly_oval(head, brow, (0.025, 0.015, 0.019), "skin_dark" if zombie else "skin")
-        poly_oval(head, (brow[0], -0.103, brow[2]), (0.014, 0.007, 0.008), "eye_light" if zombie else "eye")
-    poly_oval(head, (0, -0.105, 1.565), (0.021, 0.022, 0.027), "skin_light")
-    poly_oval(head, (0.004 if zombie else 0, -0.104, 1.525), (0.029, 0.009, 0.012 if zombie else 0.005), "eye")
+        # The recessed concha is formed by the ear's inner section.
+        ear = MeshParts()
+        for radius, distance in ((1.0, .073), (.86, .091), (.59, .095), (.43, .083)):
+            ear.vertices.extend(Vector((sign * distance, .000 + .020 * radius * math.cos(a),
+                                        1.588 + .031 * radius * math.sin(a)
+                                        + .006 * radius * math.cos(a)))
+                                for a in (math.tau * i / 10 for i in range(10)))
+        ear.faces = [
+            (row * 10 + i, row * 10 + (i + 1) % 10,
+             (row + 1) * 10 + (i + 1) % 10, (row + 1) * 10 + i)
+            for row in range(3) for i in range(10)
+        ] + [tuple(range(30, 40))]
+        if sign < 0:
+            ear.faces = [face[::-1] for face in ear.faces]
+        head.add(ear.vertices, ear.faces, "skin", True)
+
+        eye = [(sign * (.037 + x), 1.601 + z * .68 + (sign * .002 if zombie else 0))
+               for x, z in ((-.016, -.001), (-.009, -.0045), (.003, -.005), (.015, 0),
+                            (.008, .004), (-.004, .0045))]
+        face_patch(head, eye if sign > 0 else eye[::-1],
+                   "eye_light" if zombie else "eye", zombie, .0032)
+        # Short dark upper eyelid/brow and a small nostril under the bridge.
+        if not zombie:
+            brow = [(sign * x, z) for x, z in ((.019, 1.619), (.041, 1.623), (.057, 1.619),
+                                                (.042, 1.625), (.028, 1.624))]
+            face_patch(head, brow if sign > 0 else brow[::-1], "hair", zombie, .002)
+        nostril = [(sign * x, z) for x, z in ((.014, 1.562), (.020, 1.560), (.024, 1.562), (.019, 1.564))]
+        face_patch(head, nostril if sign > 0 else nostril[::-1], "eye", zombie, .0024)
+
+    width = .023 if zombie else .026
+    lower = .007 if zombie else .0016
+    face_patch(head, [(-width, 1.537), (-.013, 1.536 - lower), (.013, 1.536 - lower),
+                      (width, 1.537), (.007, 1.538), (0, 1.539), (-.009, 1.538)],
+               "clotted" if zombie else "mouth", zombie, .002)
     if scar == "cheek":
-        tear(head, (0.054, -0.105, 1.556), (0.060, 0.075))
+        face_patch(head, [(x, z) for x, z in ((.029, 1.57), (.037, 1.542), (.049, 1.548),
+                                              (.060, 1.561), (.055, 1.578))],
+                   "wound", zombie, .0032)
     return head
 
 
-def make_hands(zombie=False):
+def hair(mesh, style):
+    """Build a scalp-following cap, then add a few broad locks."""
+    sides = 20
+    crown_lift = .006 if style == "buzz" else .016
+    volume = .007 if style == "buzz" else .013
+    rings = []
+    for row, fraction in enumerate((0, .21, .43, .63, .81, .94, 1)):
+        ring = []
+        for i in range(sides):
+            angle = math.tau * i / sides
+            front = max(0, -math.sin(angle))
+            back = max(0, math.sin(angle))
+            hairline = 1.593 + .063 * front - .015 * back
+            if style in ("short", "bob", "medium", "curly"):
+                hairline -= .019 * front * max(0, 1 - abs(math.cos(angle) + .28) * 2.2)
+            scalp_z = hairline + (1.736 - hairline) * fraction
+            z = scalp_z + crown_lift * math.sin(math.pi * fraction / 2)
+            rx, cy, ry_front, ry_back = section(HEAD_PROFILE, scalp_z)
+            lift = volume * math.sin(math.pi * (.28 + .71 * fraction))
+            if style == "curly":
+                lift *= 1.15 + .37 * math.cos(9 * angle + row)
+            y = cy + (ry_front if front else ry_back) * math.sin(angle)
+            y -= facial_depth(rx * math.cos(angle), z, False) * front
+            ring.append(((rx + lift) * math.cos(angle), y + lift * math.sin(angle), z))
+        rings.append(ring)
+    cap_between(mesh, rings, "hair")
+
+    if style in ("bob", "medium", "long"):
+        end = {"bob": 1.508, "medium": 1.438, "long": 1.317}[style]
+        for sign in (-1, 1):
+            mesh.rings([(sign * .087, .018, end + .018, .012, .030),
+                        (sign * .081, .023, end + .062, .026, .059),
+                        (sign * .062, .042, 1.608, .034, .070),
+                        (sign * .052, .045, 1.669, .031, .052)], "hair", 10)
+        mesh.rings([(0, .091, end, .042, .010), (0, .091, end + .036, .078, .025),
+                    (0, .077, 1.618, .088, .049), (0, .065, 1.690, .067, .049)], "hair", 12)
+    elif style == "ponytail":
+        mesh.oval((0, .107, 1.629), (.028, .021, .026), "strap", 8)
+        mesh.rings([(.020, .139, 1.434, .011, .012), (.012, .156, 1.474, .028, .024),
+                    (0, .151, 1.545, .038, .029), (0, .116, 1.638, .023, .026)], "hair", 10)
+    elif style == "bun":
+        mesh.oval((0, .092, 1.694), (.052, .051, .050), "hair", 14)
+
+
+
+def make_hands(no_hand_bone, zombie):
     part = SkinnedParts()
     for sign, side in SIDES:
-        wrist = Vector(LIMBS[side][2])
-        palm = wrist + Vector((0, -0.010, -0.035))
+        palm = Vector(LIMBS[side][2]) + PALM_OFFSET
+        x, y, z = palm
         mesh = MeshParts()
-        poly_oval(mesh, palm, (0.040, 0.041, 0.055), "skin")
-        poly_oval(mesh, palm + Vector((-sign * 0.037, -0.013, 0.008)), (0.016, 0.029, 0.023),
-                  "skin" if zombie else "skin_light")
-        part.add("hand_r" if side == "r" and not zombie else "forearm_" + side, mesh)
+        thin = .87 if zombie else 1.0
+        mesh.rings([(x, y+.012, z-.028, .019*thin, .017),
+                    (x, y+.012, z-.013, .025*thin, .023),
+                    (x, y+.011, z+.017, .024*thin, .024),
+                    (x, y+.007, z+.052, .018*thin, .019)], "skin", 10)
+        curl = .007 if zombie else .017
+        for i, length in enumerate((.034, .039, .030)):
+            along = y + .016 - i * .019
+            mesh.rings([(x-sign*.018, along, z-.024-length+curl, .006, .006),
+                        (x+sign*.008, along, z-.032-length+curl, .010*thin, .009),
+                        (x+sign*.022, along, z-.035, .011*thin, .011),
+                        (x+sign*.019, along, z-.018, .010*thin, .011)], "skin", 8)
+        mesh.rings([(x-sign*.027, y-.029, z-.026, .006, .006),
+                    (x-sign*.032, y-.026, z-.015, .011*thin, .010),
+                    (x-sign*.025, y-.019, z+.005, .013*thin, .013),
+                    (x-sign*.014, y-.014, z+.028, .012*thin, .012)], "skin", 8)
+        part.add("hand_r" if side == "r" and not no_hand_bone else "forearm_" + side,
+                 mesh, slot="arm_" + side)
     return part
 
 
-def make_bottom(style, scar=""):
+def make_bottom(style, scar="", zombie=False):
     part = SkinnedParts()
+    if style in ("pants", "shorts"):
+        pelvis = MeshParts()
+        pelvis.rings([(0, .014, .809, .119, .071), (0, .014, .872, .164, .092),
+                      (0, .015, .931, .158, .088)], "pants", 16)
+        part.add("root", pelvis, slot="torso")
     for _, side in SIDES:
         _, _, _, hip, knee, ankle = map(Vector, LIMBS[side])
-        thigh, leg = MeshParts(), MeshParts()
-        shin_top = knee.lerp(hip, 0.036)
-        ankle_end = ankle - Vector((0, 0.012, 0.052 if style == "gown" else 0.024))
-        if style == "pants":
-            thigh.limb(hip, knee, 0.099, 0.075, "pants", sides=10)
-            leg.limb(shin_top, ankle_end, 0.077, 0.053, "pants", sides=10)
-        elif style == "shorts":
-            end = hip.lerp(knee, 0.73)
-            thigh.limb(hip, end, 0.1, 0.084, "pants", sides=10)
-            thigh.limb(end, knee, 0.067, 0.058, "skin", sides=9)
-        else:
-            thigh.limb(hip.lerp(knee, 0.40), knee, 0.074, 0.058, "skin", sides=9)
-        if style != "pants":
-            leg.limb(shin_top, ankle_end, 0.060, 0.037, "skin", sides=9)
-        if (scar, side) in (("knee", "r"), ("shin", "l")):
-            tear(leg, (ankle.x, -0.088 if scar == "knee" else -0.063, 0.437 if scar == "knee" else 0.293),
-                 (0.085, 0.105))
-        part.add("leg_" + side, thigh)
-        part.add("shin_" + side, leg)
+        high = "pants" if style in ("pants", "shorts") else "skin"
+        clothed = style == "pants"
+        low = "pants" if clothed else "skin"
+        thin = .80 if zombie else 1.0
+        knee_t = (knee - hip).length / (ankle - hip).length
+        profiles = [(t, w*thin, d*thin, mat) for t, w, d, mat in (
+            (-.09 if high == "pants" else .22, .071 if high == "pants" else .056, .069 if high == "pants" else .050, high),
+            (.224, .091 if high == "pants" else .059, .083 if high == "pants" else .051, high),
+            (.265, .089 if high == "pants" else .064, .084 if high == "pants" else .055, high),
+            (.313, .084, .076, high), (.352, .083, .078, high),
+            (.386, .082 if clothed else .073, .071 if clothed else .066, low),
+            (.444, .073 if clothed else .063, .069 if clothed else .056, low),
+            (knee_t, .066 if clothed else .057, .066 if clothed else .052, low),
+            (.566, .067 if clothed else .052, .064 if clothed else .055, low),
+            (.62, .071 if clothed else .057, .063 if clothed else .060, low),
+            (.69, .066 if clothed else .055, .061 if clothed else .056, low),
+            (.768, .057 if clothed else .048, .053 if clothed else .050, low),
+            (.841, .052 if clothed else .038, .050 if clothed else .040, low),
+            (.919, .049 if clothed else .031, .046 if clothed else .032, low),
+            (.959, .052 if clothed else .029, .047 if clothed else .031, low),
+            (1.028 if clothed else 1.060, .049 if clothed else .027, .045 if clothed else .028, low),
+        )]
+        leg, shin = "leg_" + side, "shin_" + side
+        tube(part, hip, knee, ankle, profiles, 14,
+             [(-.17, "root"), (.13, leg), (knee_t-.071, leg), (knee_t+.087, shin)],
+             (scar, side) in (("knee", "r"), ("shin", "l")))
     if style in ("skirt", "gown"):
-        waistcloth(part, 0.545 if style == "skirt" else 0.610, 0.224 if style == "skirt" else 0.234,
-                   "pants" if style == "skirt" else "jacket")
+        waistcloth(part, .552 if style == "skirt" else .604,
+                   .222 if style == "skirt" else .212, "pants" if style == "skirt" else "jacket", zombie)
     return part
 
 
 def make_shoes(style):
     part = SkinnedParts()
+    upper, sole = {
+        "boots": ("boot", "sole"), "sneakers": ("canvas", "lining"),
+        "work_shoes": ("rubber", "sole"), "slippers": ("lining", "canvas"),
+    }[style]
     for _, side in SIDES:
         x = LIMBS[side][-1][0]
         shoe = MeshParts()
-        upper, sole = {
-            "boots": ("boot", "sole"), "sneakers": ("canvas", "white"),
-            "work_shoes": ("rubber", "sole"), "slippers": ("lining", "canvas"),
-        }[style]
-        shoe.rings([(x, -0.057, 0.0, 0.074, 0.122), (x, -0.057, 0.042, 0.074, 0.122)], sole, 8)
-        top = {"boots": 0.213, "sneakers": 0.134, "work_shoes": 0.121, "slippers": 0.073}[style]
-        shoe.rings([(x, -0.057, 0.042, 0.074, 0.119), (x, -0.042, 0.075, 0.072, 0.110),
-                    (x, -0.002, top, 0.060, 0.065)], upper, 8)
+        top = {"boots": .135, "sneakers": .120, "work_shoes": .112, "slippers": .068}[style]
+        rings = []
+        for y, width, height in ((-.184, .016, .042), (-.169, .048, .062),
+                                 (-.127, .061, .074), (-.068, .056, .088),
+                                 (-.019, .047, top), (.031, .045, top),
+                                 (.072, .033, top*.89), (.086, .011, top*.72)):
+            rings.append([(x + width*math.cos(a), y, height*(.50 + .50*math.sin(a)))
+                          for a in (-math.tau * i / 12 for i in range(12))])
+        cap_between(shoe, rings, upper)
+        for row in range(len(rings) - 1):
+            for i in range(6):
+                shoe.material_keys[2 + row*12 + i] = sole
+        if style == "boots":
+            shoe.rings([(x, .017, .072, .044, .060), (x, .018, .106, .047, .058),
+                        (x, .018, .182, .055, .058), (x, .018, .201, .055, .057)], upper, 12)
         if style == "sneakers":
             for i in range(3):
-                shoe.box((x, -0.102 + i * 0.019, 0.101 + i * 0.010), (0.064, 0.012, 0.009), "white")
+                shoe.box((x, -.094+i*.024, .084+i*.011), (.052, .008, .006), "lining")
         if style == "slippers":
-            shoe.box((x, -0.087, 0.076), (0.122, 0.059, 0.022), "jacket_light")
-        part.add("shin_" + side, shoe)
+            shoe.box((x, -.094, .067), (.088, .038, .011), "jacket_light")
+        part.add("shin_" + side, shoe, slot="leg_" + side)
     return part
 
 
@@ -520,7 +805,7 @@ def make_hat(style):
     return hat
 
 
-def make_rig(name, resize, zombie):
+def make_rig(name, resize, zombie, legacy):
     skeleton = bpy.data.armatures.new(name + "_skeleton")
     rig = bpy.data.objects.new(name + "_rig", skeleton)
     bpy.context.scene.collection.objects.link(rig)
@@ -532,144 +817,199 @@ def make_rig(name, resize, zombie):
         add_bone(skeleton, label, resize(head), resize(tail), parent)
 
     bone("root", (0, 0, 0), (0, 0, 0.33))
-    bone("torso", (0, 0, 0.81), (0, 0, 1.40), "root")
-    bone("head", (0, 0, 1.40), (0, 0, 1.71), "torso")
+    bone("torso", (0, .016, .899), (0, .012, 1.429), "root")
+    bone("head", (0, .011, 1.443), (0, .014, 1.695), "torso")
     for _, side in SIDES:
         shoulder, elbow, wrist, hip, knee, ankle = LIMBS[side]
         bone("arm_" + side, shoulder, elbow, "torso")
         bone("forearm_" + side, elbow, wrist, "arm_" + side)
         bone("leg_" + side, hip, knee, "root")
         bone("shin_" + side, knee, ankle, "leg_" + side)
-    if not zombie:
-        palm = Vector(LIMBS["r"][2]) + Vector((0, -0.01, -0.035))
+    if not zombie and not legacy:
+        palm = Vector(LIMBS["r"][2]) + PALM_OFFSET
         bone("hand_r", palm, palm + GRIP_UP * 0.088, "forearm_r")
     bpy.ops.object.mode_set(mode="OBJECT")
     return rig
 
 
-def make_actor(name):
+
+def make_actor(name, legacy=False):
     zombie = name != "person"
     scar, lean, width, height = "", 0, 1.0, 1.0
     SWATCHES.clear()
     SWATCHES.update(BASE_PALETTE)
     SWATCHES.update(NEUTRALS)
     if zombie:
-        top, bottom, footwear, headwear, hairstyle, width, height, skin, shirt, pants, scar, lean = ZOMBIES[name]
+        if legacy:
+            top, bottom, footwear, headwear, hairstyle = "jacket", "pants", "boots", "", ""
+            skin, shirt, pants, scar, lean = "899486", "6f594c", "495152", "forearm", -5
+        else:
+            top, bottom, footwear, headwear, hairstyle, width, height, skin, shirt, pants, scar, lean = ZOMBIES[name]
         SWATCHES.update(skin=skin, jacket=shirt, pants=pants)
-        SWATCHES["skin_light"] = lighten(skin, 1.08)
-        SWATCHES["skin_dark"] = lighten(skin, 0.75)
-        SWATCHES["jacket_light"] = lighten(shirt, 1.17)
+        SWATCHES["skin_light"] = lighten(skin, 1.06)
+        SWATCHES["jacket_light"] = lighten(shirt, 1.12)
 
     def resize(vertex):
         x, y, z = vertex
         return (x * width, y * width, z * height)
 
-    rig = make_rig(name, resize, zombie)
+    rig = make_rig(name, resize, zombie, legacy)
     objects = [rig]
-    materials = {} if zombie else {key: material(key, color(key)) for key in SWATCHES}
-    palette = material("zombie_palette", (1, 1, 1, 1), True) if zombie else None
-    combined = SkinnedParts()
+    near = []
+    soles = []
+    vertex_colors = zombie
+    materials = {} if vertex_colors else {key: material(key, color(key)) for key in SWATCHES}
+    palette = material("zombie_palette", (1, 1, 1, 1), True) if vertex_colors else None
+    combined = {}
 
-    def add_mesh(label, part):
+    def add_mesh(label, part, sole=False):
         part.mesh.vertices = [resize(vertex) for vertex in part.mesh.vertices]
-        obj = mesh_object(label, part.mesh, materials, palette)
+        obj = mesh_object(label, part.mesh, materials, palette, cloth_wear=not zombie)
         obj.parent = rig
-        deform = obj.modifiers.new("Skeleton", "ARMATURE")
-        deform.object = rig
-        for label, indices in part.weights.items():
-            group = obj.vertex_groups.new(name="b_" + label)
+        for bone, indices in part.weights.items():
+            group = obj.vertex_groups.new(name="b_" + bone)
             for index, weight in indices:
                 if weight > 0:
                     group.add([index], weight, "REPLACE")
-        polish_mesh(obj, weighted=False, budget_fraction=.48)
-        objects.append(obj)
+        low = make_lod(obj)
+        for mesh in (obj, low):
+            deform = mesh.modifiers.new("Skeleton", "ARMATURE")
+            deform.object = rig
+            objects.append(mesh)
+        near.append(obj)
+        if sole:
+            soles.append(obj)
 
-    def add(label, part):
-        if not zombie:
-            add_mesh(label, part)
-            return
-        offset = len(combined.mesh.vertices)
-        combined.add("root", part.mesh, 0)
-        for bone, weights in part.weights.items():
-            combined.weights.setdefault(bone, []).extend((offset + index, weight) for index, weight in weights)
+    def add(label, part, sole=False):
+        if legacy:
+            for slot, chunk in part.chunks():
+                combined.setdefault(slot, SkinnedParts()).merge(chunk)
+        elif zombie:
+            combined.setdefault("outfit", SkinnedParts()).merge(part)
+        else:
+            add_mesh(label, part, sole)
 
     def rigid(label, piece, bone):
         part = SkinnedParts()
-        part.add(bone, piece)
+        part.add(bone, piece, slot=label)
         add(label, part)
 
     rigid("head", make_head(zombie, scar), "head")
-    add("hands", make_hands(zombie))
+    add("hands", make_hands(zombie or legacy, zombie), False)
     for style in ((hairstyle,) if zombie and hairstyle else () if zombie else HAIR_STYLES):
         mesh = MeshParts()
         hair(mesh, style)
         rigid("hair_" + style, mesh, "head")
-    for style in ((top,) if zombie else TOPS):
-        add("top_" + style, make_top(style, scar))
-    for style in ((bottom,) if zombie else BOTTOMS):
-        add("bottom_" + style, make_bottom(style, scar))
-    for style in ((footwear,) if zombie else SHOES):
-        add("shoes_" + style, make_shoes(style))
-    for style in ((headwear,) if zombie and headwear else () if zombie else HATS):
+    for style in ((top,) if zombie else ("hoodie",) if legacy else TOPS):
+        add("top_" + style, make_top(style, scar, zombie))
+    for style in ((bottom,) if zombie else ("pants",) if legacy else BOTTOMS):
+        add("bottom_" + style, make_bottom(style, scar, zombie))
+    for style in ((footwear,) if zombie else ("boots",) if legacy else SHOES):
+        add("shoes_" + style, make_shoes(style), True)
+    for style in ((headwear,) if zombie and headwear else () if zombie or legacy else HATS):
         rigid("hat_" + style, make_hat(style), "head")
-    if zombie:
-        add_mesh("outfit", combined)
-    animate(rig, zombie, lean)
-    return objects
+    for label, part in combined.items():
+        add_mesh(label, part, label.startswith("leg_") or label == "outfit")
+    animate(rig, zombie, lean, near, soles)
+    # Export order keeps every original mesh ahead of the lower-detail meshes.
+    return [rig, *near, *(obj for obj in objects[1:] if obj not in near)]
+
+
+def make_lod(source):
+    """Collapse geometry before adding the armature, preserving skin and palette layers."""
+    low = source.copy()
+    low.data = source.data.copy()
+    low.name = "lod_" + source.name
+    bpy.context.scene.collection.objects.link(low)
+    modifier = low.modifiers.new("Distance geometry", "DECIMATE")
+    modifier.ratio = .29 if source.name == "outfit" else .32
+    modifier.use_collapse_triangulate = True
+    with bpy.context.temp_override(object=low, active_object=low):
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+    return low
 
 
 def lighten(value, factor):
     return "".join(f"{min(255, round(int(value[i:i + 2], 16) * factor)):02x}" for i in (0, 2, 4))
 
 
-def animate(rig, zombie, lean):
-    """Store sampled loops and one-shots as named NLA strips for glTF."""
+
+def animate(rig, zombie, lean, meshes, soles):
+    """Bake the new rest proportions into the existing clip names and timing."""
     def pose(frame, angles, lift, clip):
+        root = rig.pose.bones["b_root"]
+        root.location = (0, 0, 0)
         for bone in rig.pose.bones:
             bone.rotation_mode = "XYZ"
             name = bone.name.removeprefix("b_")
             pitch, yaw, roll = angles.get(name, (0, 0, 0))
-            # The source poses placed the right side at +X. Mirror their
-            # yaw and roll to keep the same motion with anatomical sides.
             roll = -roll
             if zombie and clip != "lie":
-                roll += lean if name == "torso" else -lean * 0.6 if name == "head" else 0
+                roll += lean if name == "torso" else -lean * .45 if name == "head" else 0
             bone.rotation_euler = tuple(map(math.radians, (pitch, -yaw, roll)))
-            if bone.name == "b_root":
-                bone.location = (0, lift, 0)
-                bone.keyframe_insert(data_path="location", frame=frame)
             bone.keyframe_insert(data_path="rotation_euler", frame=frame)
+
+        settling = clip in ("lie", "prone")
+        stepping = clip in ("walk", "run")
+        if settling or stepping:
+            bpy.context.view_layer.update()
+            graph = bpy.context.evaluated_depsgraph_get()
+            support = meshes if settling else soles
+            lift += -min(v.co.z for obj in support for v in obj.evaluated_get(graph).data.vertices)
+        root.location = (0, lift, 0)
+        root.keyframe_insert(data_path="location", frame=frame)
 
     def cycle(duration, stride, arm_swing):
         keys = []
-        for step, amount in enumerate((0, 1, 0, -1, 0)):
-            angles = {"torso": (19 if zombie else stride / 7, 0, 0), "head": (-10 if zombie else 0, 0, 0)}
+        for frame in range(duration + 1):
+            phase = math.tau * frame / duration
+            sway = math.sin(phase)
+            angles = {"torso": (24 if zombie else stride / 5, 5 * sway, 1.8 * sway),
+                      "head": (-16 if zombie else -stride / 12, -2 * sway, -sway)}
             for side, sign in (("l", -1), ("r", 1)):
-                phase = sign * amount
-                angles["leg_" + side] = (stride * phase, 0, 0)
-                angles["shin_" + side] = (max(0, -phase) * stride * 0.86, 0, 0)
-                angles["arm_" + side] = ((-37 if zombie else 0) - arm_swing * phase, 0, 0)
-                angles["forearm_" + side] = ((-15 if zombie else -8) - max(0, -phase) * arm_swing / 2, 0, 0)
-            keys.append((round(step * duration / 4), angles, 0.035 if step % 2 == 0 else 0.0))
+                step = sign * sway
+                passing = max(0, math.cos(phase) * sign)
+                angles["leg_" + side] = (stride * step, 0, 0)
+                angles["shin_" + side] = ((.45 * max(0, -step) + .63 * passing) * stride, 0, 0)
+                angles["arm_" + side] = ((-24 if zombie else 0) - arm_swing * step,
+                                          0, -3 * sign)
+                angles["forearm_" + side] = ((-18 if zombie else -9) -
+                                              max(0, -step) * arm_swing * .6, 0, 0)
+            flight = max(0, math.cos(phase * 2)) * .037 if duration == 16 else 0
+            keys.append((frame, angles, flight))
         return keys
 
-    base = {"torso": (24, 0, 0), "head": (-10, 0, 0), "arm_r": (-29, 0, -7), "forearm_r": (-20, 0, 0)} if zombie else {}
-    breathe = dict(base, torso=(26 if zombie else 2, 0, 0))
-    clips = {"idle": [(0, base, 0), (24, breathe, 0.005), (48, base, 0)],
-             "walk": cycle(32 if zombie else 24, 21 if zombie else 30, 15 if zombie else 29),
-             "lie": [(0, {"root": (-90, 0, 0), "arm_l": (0, 0, 9), "arm_r": (0, 0, -9)}, 0.14),
-                     (1, {"root": (-90, 0, 0), "arm_l": (0, 0, 9), "arm_r": (0, 0, -9)}, 0.14)]}
+    base = {"torso": (26, 0, 0), "head": (-16, -4, 4), "arm_l": (-12, 0, 5),
+            "arm_r": (-28, 0, -7), "forearm_r": (-19, 0, 0)} if zombie else {}
+    breathe = dict(base, torso=(28 if zombie else 1.8, 0, 0))
+    lie = {"root": (-90, 0, 0), "arm_l": (5, 0, -13), "arm_r": (6, 0, 8),
+           "forearm_l": (-14, 0, 0), "forearm_r": (-11, 0, 0), "head": (-2, 0, 7)}
+    clips = {"idle": [(0, base, 0), (24, breathe, .004), (48, base, 0)],
+             "walk": cycle(32 if zombie else 24, 22 if zombie else 28, 18 if zombie else 27),
+             "lie": [(frame, lie, .008) for frame in (0, 1)]}
     if zombie:
-        clips["attack"] = [(0, base, 0), (4, {"torso": (-9, 0, 0), "arm_l": (-48, 0, 8), "arm_r": (-52, 0, -8)}, 0),
-                           (9, {"torso": (36, 0, 0), "arm_l": (-85, 0, 0), "arm_r": (-94, 0, 0)}, 0),
-                           (16, base, 0)]
+        clips["attack"] = [
+            (0, base, 0),
+            (4, {"torso": (9, -8, 0), "head": (-5, 5, -3), "arm_l": (-49, 0, 10),
+                 "arm_r": (-54, 0, -9), "forearm_l": (-27, 0, 0), "forearm_r": (-37, 0, 0)}, 0),
+            (9, {"torso": (37, 8, 0), "head": (-14, 0, 0), "arm_l": (-88, 0, 1),
+                 "arm_r": (-99, 0, -3), "forearm_l": (-8, 0, 0), "forearm_r": (-13, 0, 0)}, 0),
+            (16, base, 0),
+        ]
     else:
-        clips["run"] = cycle(16, 54, 46)
-        clips["swing"] = [(0, {}, 0), (4, {"torso": (0, -35, 0), "arm_r": (-56, 24, -45), "forearm_r": (-70, 0, 0)}, 0),
-                          (8, {"torso": (12, 42, 0), "arm_r": (-82, -22, 25), "forearm_r": (-12, 0, 0)}, 0),
-                          (14, {}, 0)]
-        clips["prone"] = [(frame, {"root": (90, 0, 0), "arm_l": (-85, 0, 17), "arm_r": (-85, 0, -17),
-                                   "forearm_l": (-30, 0, 0), "forearm_r": (-30, 0, 0)}, 0.14) for frame in (0, 1)]
+        clips["run"] = cycle(16, 38, 37)
+        clips["swing"] = [
+            (0, {}, 0),
+            (4, {"torso": (-6, -32, -7), "head": (2, 20, 1), "arm_l": (-19, 0, 12),
+                 "arm_r": (-57, 15, -35), "forearm_r": (-63, 0, 0)}, 0),
+            (8, {"torso": (12, 37, 4), "head": (-5, -18, 0), "arm_l": (12, 0, 8),
+                 "arm_r": (-78, -16, 22), "forearm_r": (-22, 0, 0)}, 0),
+            (11, {"torso": (7, 14, 0), "arm_r": (-41, -10, 12), "forearm_r": (-26, 0, 0)}, 0),
+            (14, {}, 0),
+        ]
+        prone = {"root": (90, 0, 0), "arm_l": (34, 0, -25), "arm_r": (31, 0, 26),
+                 "forearm_l": (-76, 0, 0), "forearm_r": (-73, 0, 0), "head": (-14, 0, -4)}
+        clips["prone"] = [(frame, prone, .006) for frame in (0, 1)]
 
     data = rig.animation_data_create()
     for name, keys in clips.items():
@@ -695,6 +1035,7 @@ def export_asset(name, objects, directory, animated=False):
     result = bpy.ops.export_scene.gltf(filepath=str(directory / (name + ".glb")),
                                        export_format="GLB", use_selection=True,
                                        export_texcoords=False, export_animations=animated,
+                                       export_vertex_color="ACTIVE",
                                        export_animation_mode="NLA_TRACKS", export_frame_range=False)
     if result != {"FINISHED"}:
         raise RuntimeError(f"Export failed for {name}: {result}")
@@ -757,6 +1098,9 @@ def preview_actor(directory, name, x, yaw, clip="idle", frame=0, look=None):
     rig = next(obj for obj in objects if obj.type == "ARMATURE")
     rig.location = (x, 0, 0)
     rig.rotation_euler.z = math.radians(yaw)
+    for obj in objects:
+        if obj.name.startswith("lod_"):
+            obj.hide_render = True
     if look:
         top, bottom, shoes, hat, style, shirt, trousers, skin, hair_tone, width, height = look
         rig.scale = (width, width, height)
@@ -905,6 +1249,7 @@ def verify(directory, renders):
                     *("top_" + key for key in TOPS), *("bottom_" + key for key in BOTTOMS),
                     *("shoes_" + key for key in SHOES), *("hat_" + key for key in HATS)} if name == "person" else {"outfit"}
         actual = {obj.name.split(".")[0] for obj in meshes}
+        expected |= {"lod_" + label for label in expected}
         assert actual == expected, (name, actual - expected, expected - actual)
         assert len(bones) == (12 if name == "person" else 11), name
         if name == "person":
@@ -933,10 +1278,15 @@ def main():
     parser.add_argument("--renders", type=Path, default=Path("art/samples/assets_style_a_actors"))
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--models-only", action="store_true")
+    parser.add_argument("--legacy-out", type=Path, default=Path("assets/models/style_a"))
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     directory, renders = args.out.resolve(), args.renders.resolve()
     if not args.verify_only:
         export_actors(directory)
+        legacy = args.legacy_out.resolve()
+        legacy.mkdir(parents=True, exist_ok=True)
+        for name in ("person", "zombie"):
+            export_asset(name, make_actor(name, legacy=True), legacy, animated=True)
         if args.models_only:
             return
         render_lineups(directory, renders)

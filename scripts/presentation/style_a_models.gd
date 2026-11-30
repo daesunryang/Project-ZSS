@@ -7,12 +7,23 @@ const ITEM_DIRECTORY: String = "items/"
 
 static var _meshes: Dictionary[String, Mesh] = {}
 static var _actors: Dictionary[String, PackedScene] = {}
+static var _actor_lod_distance_m: float = 0.0
 
 
 static func actor_scene_for(asset: String) -> PackedScene:
 	if not _actors.has(asset):
 		_actors[asset] = _load_scene(asset)
 	return _actors[asset]
+
+
+## Read display tuning once for the shared actor assets.
+static func actor_lod_distance_m() -> float:
+	if _actor_lod_distance_m <= 0.0:
+		var distance_m: float = ClientPresentationSettings.load_or_default().actor_lod_distance_m
+		if not is_finite(distance_m) or distance_m <= 0.0:
+			distance_m = ClientPresentationSettings.new().actor_lod_distance_m
+		_actor_lod_distance_m = distance_m
+	return _actor_lod_distance_m
 
 
 static func _load_scene(asset: String) -> PackedScene:

@@ -3,6 +3,9 @@ extends Node3D
 ## A presentation-only actor. The mirror owns its metre-space position and yaw.
 
 const MODEL_HEIGHT_M: float = 1.75
+const LOD_PREFIX: String = "lod_"
+# A shared bound lets all outfit parts switch at one distance and encloses floor poses.
+const LOD_BOUNDS := AABB(Vector3(-1.25, -0.50, -2.0), Vector3(2.50, 2.75, 4.0))
 const MOVING_MIN_MPS: float = 0.09
 const BLEND_SEC: float = 0.10
 const MOVEMENT_HOLD_SEC: float = 0.46
@@ -119,11 +122,13 @@ static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 		var part: MeshInstance3D = node as MeshInstance3D
 		if part.mesh != null:
 			actor._parts.append(part)
-	if zombie and asset.begins_with("actors/") and not actor._parts.is_empty():
-		var palette: StandardMaterial3D = actor._parts[0].mesh.surface_get_material(0) as StandardMaterial3D
-		if palette != null:
-			palette.vertex_color_use_as_albedo = true
-	elif not zombie:
+	actor._configure_lod()
+	if zombie:
+		for part: MeshInstance3D in actor._parts:
+			var palette: StandardMaterial3D = part.mesh.surface_get_material(0) as StandardMaterial3D
+			if palette != null:
+				palette.vertex_color_use_as_albedo = true
+	else:
 		var skeletons: Array[Node] = model.find_children("*", "Skeleton3D", true, false)
 		if not skeletons.is_empty():
 			actor._skeleton = skeletons[0] as Skeleton3D
@@ -134,6 +139,26 @@ static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 	# The GLB faces +Z. Gameplay yaw zero faces -Z.
 	actor.rotation.y = PI
 	return actor
+
+
+func _configure_lod() -> void:
+	var near_by_name: Dictionary[String, MeshInstance3D] = {}
+	for part: MeshInstance3D in _parts:
+		if not str(part.name).begins_with(LOD_PREFIX):
+			near_by_name[str(part.name)] = part
+	var distance_m: float = StyleAModels.actor_lod_distance_m()
+	for far: MeshInstance3D in _parts:
+		var name_text: String = str(far.name)
+		if not name_text.begins_with(LOD_PREFIX):
+			continue
+		var near: MeshInstance3D = near_by_name.get(name_text.trim_prefix(LOD_PREFIX))
+		if near == null:
+			far.hide()
+			continue
+		near.custom_aabb = LOD_BOUNDS
+		far.custom_aabb = LOD_BOUNDS
+		near.visibility_range_end = distance_m
+		far.visibility_range_begin = distance_m
 
 
 ## The snapshot tick advances for position updates. Duplicate mirror signals
@@ -376,7 +401,7 @@ func _select_outfit(entity_id: String, job_outfit: String) -> void:
 
 func _show_parts(hairstyle: String) -> void:
 	for part: MeshInstance3D in _parts:
-		var part_name: String = str(part.name)
+		var part_name: String = str(part.name).trim_prefix(LOD_PREFIX)
 		var slot: String = part_name.get_slice("_", 0)
 		if slot == "hair":
 			part.visible = part_name == "hair_" + hairstyle

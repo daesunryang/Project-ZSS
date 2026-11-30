@@ -9,6 +9,8 @@ const DEFAULT_PATH: String = "res://data/tuning/client_presentation_settings.tre
 @export_range(0.2, 10.0) var zombie_capsule_height_m: float = 1.70
 @export_range(0.0, PI) var dead_tilt_rad: float = PI * 0.5
 @export var dead_player_color: Color = Color(0.25, 0.28, 0.32, 1.0)
+## Camera distance from the centre of a Style A actor to its simpler mesh.
+@export_range(1.0, 100.0, 0.5, "or_greater") var actor_lod_distance_m: float = 18.0
 
 @export var zombie_idle_color: Color = Color(0.30, 0.68, 0.30, 1.0)
 @export var zombie_investigate_color: Color = Color(0.78, 0.72, 0.22, 1.0)
@@ -287,6 +289,8 @@ const DEFAULT_PATH: String = "res://data/tuning/client_presentation_settings.tre
 
 func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
+	if not is_finite(actor_lod_distance_m) or actor_lod_distance_m <= 0.0:
+		errors.append("actor_lod_distance_m must be finite and > 0")
 	if zombie_capsule_radius_m <= 0.0 or zombie_capsule_height_m < zombie_capsule_radius_m * 2.0:
 		errors.append("zombie capsule height must be at least twice its radius")
 	if npc_capsule_radius_m <= 0.0 or npc_capsule_height_m < npc_capsule_radius_m * 2.0:

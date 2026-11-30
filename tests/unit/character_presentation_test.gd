@@ -299,6 +299,62 @@ func test_style_a_character_uses_selected_parts_and_private_materials() -> void:
 	other.free()
 
 
+func _style_a_triangles(part: MeshInstance3D) -> int:
+	var count: int = 0
+	for surface: int in range(part.mesh.get_surface_count()):
+		var arrays: Array = part.mesh.surface_get_arrays(surface)
+		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		count += indices.size()
+	return int(count / 3.0)
+
+
+func test_style_a_lod_shares_rig_and_appearance_with_the_near_mesh() -> void:
+	var actor: StyleAActor = StyleAActor.create("person")
+	assert_not_null(actor)
+	if actor == null:
+		return
+	tree.root.add_child(actor)
+	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
+	actor.apply_appearance(catalog, {"hair_style": "bob", "top_color": "brown"}, BASE_HEIGHT, 0.55)
+	var counts: Dictionary[String, int] = {}
+	var hat_hair_triangles: int = 0
+	for node: Node in actor.find_children("lod_*", "MeshInstance3D", true, false):
+		var far: MeshInstance3D = node as MeshInstance3D
+		var near: MeshInstance3D = actor.find_child(str(far.name).trim_prefix(StyleAActor.LOD_PREFIX), true, false) as MeshInstance3D
+		assert_not_null(near, str(far.name))
+		if near == null:
+			continue
+		assert_not_null(far.skin, str(far.name))
+		assert_eq(near.skeleton, far.skeleton)
+		assert_eq(near.custom_aabb, far.custom_aabb)
+		assert_eq(near.visibility_range_end, StyleAModels.actor_lod_distance_m())
+		assert_eq(far.visibility_range_begin, near.visibility_range_end)
+		assert_eq(far.visible, near.visible, str(near.name))
+		var near_count: int = _style_a_triangles(near)
+		var far_count: int = _style_a_triangles(far)
+		assert_true(far_count > 0 and far_count < near_count * 0.5, str(far.name))
+		var slot: String = str(near.name).get_slice("_", 0)
+		counts[slot] = maxi(near_count, counts.get(slot, 0))
+		if slot == "hair" and StyleAActor.HAT_HAIR.has(str(near.name).trim_prefix("hair_")):
+			hat_hair_triangles = maxi(hat_hair_triangles, near_count)
+		if slot == "top":
+			var tinted: bool = false
+			for surface: int in range(far.mesh.get_surface_count()):
+				var source: Material = far.mesh.surface_get_material(surface)
+				var material: StandardMaterial3D = far.get_surface_override_material(surface) as StandardMaterial3D
+				if source.resource_name == "jacket" and material != null:
+					tinted = is_equal_approx(material.albedo_color.a, 0.55)
+			assert_true(tinted, str(far.name))
+	assert_eq(counts.size(), 7)
+	var body_triangles: int = 0
+	for slot: String in ["head", "hands", "top", "bottom", "shoes"]:
+		body_triangles += counts.get(slot, 0)
+	var uncovered: int = counts.get("hair", 0)
+	var covered: int = counts.get("hat", 0) + hat_hair_triangles
+	assert_true(body_triangles + maxi(uncovered, covered) <= 6000, "the heaviest wearable combination fits the triangle budget")
+	actor.free()
+
+
 func test_style_a_actor_plays_snapshot_motion_attack_and_lying_pose() -> void:
 	for asset: String in ["person", "zombie"]:
 		var actor: StyleAActor = StyleAActor.create(asset)
@@ -331,6 +387,11 @@ func test_style_a_actor_plays_snapshot_motion_attack_and_lying_pose() -> void:
 		assert_true(absf(skeleton.get_bone_pose_rotation(root_bone).get_angle()) > 1.0, "the lying keyframes rotate the skeleton")
 		actor.play_attack(attack, 0.1)
 		assert_eq(animation.assigned_animation, StyleAActor.LIE)
+		if asset == "person":
+			actor.sync_pose(Vector3.ZERO, 0.0, 5, 20.0, 5.0, StyleAActor.PRONE)
+			animation.advance(0.2)
+			assert_eq(animation.assigned_animation, StyleAActor.PRONE)
+			assert_true(skeleton.get_bone_pose_position(root_bone).y < 0.30, "the prone clip stays near the ground")
 		actor.free()
 
 
@@ -353,6 +414,16 @@ func test_style_a_zombies_use_all_seven_stable_outfits() -> void:
 		if outfit != null:
 			assert_eq(outfit.mesh.get_surface_count(), 1)
 			assert_true((outfit.mesh.surface_get_material(0) as StandardMaterial3D).vertex_color_use_as_albedo)
+			var far: MeshInstance3D = actor.find_child("lod_outfit", true, false) as MeshInstance3D
+			assert_not_null(far)
+			if far != null:
+				assert_not_null(far.skin)
+				assert_eq(outfit.skeleton, far.skeleton)
+				assert_eq(outfit.visibility_range_end, far.visibility_range_begin)
+				assert_eq(far.mesh.get_surface_count(), 1)
+				assert_true((far.mesh.surface_get_material(0) as StandardMaterial3D).vertex_color_use_as_albedo)
+				assert_true(_style_a_triangles(outfit) <= 6000)
+				assert_true(_style_a_triangles(far) >= 1000 and _style_a_triangles(far) <= 1900)
 		actor.free()
 	var id: String = ids.get(0, "zombie_000000")
 	var first: StyleAActor = StyleAActor.create("zombie", id)
