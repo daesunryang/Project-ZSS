@@ -86,7 +86,9 @@ static func create(asset: String, entity_id: String = "", job_outfit: String = "
 	var variant: String = asset
 	if asset == "zombie":
 		variant = ZOMBIE_VARIANTS[CharacterCapsuleLook.cosmetic_index(entity_id, "zombie", ZOMBIE_VARIANTS.size())]
-	var actor: StyleAActor = _instantiate("actors/" + variant, asset == "zombie")
+	var actor: StyleAActor = _instantiate_scene(StyleAModels.pilot_actor_scene_for(asset), asset == "zombie")
+	if actor == null:
+		actor = _instantiate("actors/" + variant, asset == "zombie")
 	if actor == null:
 		actor = _instantiate(asset, asset == "zombie")
 	if actor != null and asset == "person":
@@ -96,7 +98,10 @@ static func create(asset: String, entity_id: String = "", job_outfit: String = "
 
 
 static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
-	var scene: PackedScene = StyleAModels.actor_scene_for(asset)
+	return _instantiate_scene(StyleAModels.actor_scene_for(asset), zombie)
+
+
+static func _instantiate_scene(scene: PackedScene, zombie: bool) -> StyleAActor:
 	if scene == null:
 		return null
 	var actor: StyleAActor = StyleAActor.new()

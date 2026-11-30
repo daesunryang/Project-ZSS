@@ -4,10 +4,13 @@ extends RefCounted
 
 const DIRECTORY: String = "res://assets/models/style_a/"
 const ITEM_DIRECTORY: String = "items/"
+## Step 2 comparison pilot (one textured person, one textured zombie).
+const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
 
 static var _meshes: Dictionary[String, Mesh] = {}
 static var _actors: Dictionary[String, PackedScene] = {}
 static var _actor_lod_distance_m: float = 0.0
+static var _actor_model_set: String = ""
 
 
 static func actor_scene_for(asset: String) -> PackedScene:
@@ -24,6 +27,30 @@ static func actor_lod_distance_m() -> float:
 			distance_m = ClientPresentationSettings.new().actor_lod_distance_m
 		_actor_lod_distance_m = distance_m
 	return _actor_lod_distance_m
+
+
+## The model set is read once. Unknown values fall back to Style A.
+static func actor_model_set() -> String:
+	if _actor_model_set.is_empty():
+		use_actor_model_set(ClientPresentationSettings.load_or_default().actor_model_set)
+	return _actor_model_set
+
+
+## Development tools and tests switch the set without editing the settings file.
+static func use_actor_model_set(model_set: String) -> void:
+	var known: bool = ClientPresentationSettings.ACTOR_MODEL_SETS.has(model_set)
+	_actor_model_set = model_set if known else ClientPresentationSettings.ACTOR_MODEL_SET_STYLE_A
+
+
+## The pilot has exactly "person" and "zombie". Null when the set is Style A or the file is missing.
+static func pilot_actor_scene_for(asset: String) -> PackedScene:
+	if actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
+		return null
+	var key: String = "pilot/" + asset
+	if not _actors.has(key):
+		var path: String = PILOT_DIRECTORY + asset + ".glb"
+		_actors[key] = load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
+	return _actors[key]
 
 
 static func _load_scene(asset: String) -> PackedScene:
