@@ -294,7 +294,7 @@ Mixamo 뼈대(52개)로 바꾼 뒤에도 GPU 중앙값은 11뼈 때(1.16~1.41ms)
 
 ### 검사
 
-`tools/run_tests.sh --files=actor,visual,presentation,combat_feel,project_scripts_compile,test_tiers`: 13개 파일, 137개 통과, 실패 0. `person.glb`는 다시 만들어도 바이트가 같았고 `zombie.glb`만 바뀌었다(4.5MB). GPU 측정과 실제 게임 창 촬영은 이번에 다시 하지 않았다.
+`tools/run_tests.sh --files=actor,visual,presentation,combat_feel,project_scripts_compile,test_tiers`: 13개 파일, 137개 통과, 실패 0. `person.glb`는 다시 만들어도 바이트가 같았고 `zombie.glb`만 바뀌었다(4.3MB). GPU 측정과 실제 게임 창 촬영은 이번에 다시 하지 않았다.
 
 ### 사용자가 정하거나 받아 주면 좋을 것
 
