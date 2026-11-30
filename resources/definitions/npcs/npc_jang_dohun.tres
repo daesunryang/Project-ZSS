@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="NpcDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/npc/npc_definition.gd" id="1_npc"]
+
+[resource]
+script = ExtResource("1_npc")
+definition_id = "npc_jang_dohun"
+display_name = "장도훈"
+appearance = {
+"body_type": "sturdy",
+"bottom_color": "charcoal",
+"hair_color": "black",
+"hair_style": "short",
+"height": "below_average",
+"skin_tone": "tone_4",
+"top_color": "navy"
+}
+age_group = "young_adult"
+background_tags = PackedStringArray("mechanic", "garage_owner", "friend_trio")
+extraversion = 0.6
+agreeableness = 0.7
+conscientiousness = 0.9
+openness = 0.4
+neuroticism = 0.8
+impulsivity = 0.3
+self_interest = 0.3
+courage = 0.9
+jealousy_proneness = 0.3
+animal_affinity = 0.6
+risk_tolerance = 0.5
+skill_combat = 0.75
+skill_medical = 0.2
+skill_farming = 0.1
+skill_cooking = 0.75
+skill_construction = 0.75
+skill_maintenance = 0.9
+skill_crafting = 0.6
+skill_social = 0.4
+job_role = "maintenance"
+bedtime_hour = 22.5

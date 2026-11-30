@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="NpcDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/npc/npc_definition.gd" id="1_npc"]
+
+[resource]
+script = ExtResource("1_npc")
+definition_id = "npc_choi_yeongrak"
+display_name = "최영락"
+appearance = {
+"body_type": "heavy",
+"bottom_color": "denim",
+"hair_color": "black",
+"hair_style": "medium",
+"height": "short",
+"skin_tone": "tone_2",
+"top_color": "gray"
+}
+age_group = "young_adult"
+background_tags = PackedStringArray("programmer", "rooftop_gardener", "radio_tinkerer", "friend_trio")
+extraversion = 0.4
+agreeableness = 0.8
+conscientiousness = 0.8
+openness = 0.8
+neuroticism = 0.5
+impulsivity = 0.3
+self_interest = 0.5
+courage = 0.5
+jealousy_proneness = 0.3
+animal_affinity = 0.6
+risk_tolerance = 0.3
+skill_combat = 0.5
+skill_medical = 0.3
+skill_farming = 0.75
+skill_cooking = 0.6
+skill_construction = 0.3
+skill_maintenance = 0.5
+skill_crafting = 0.5
+skill_social = 0.5
+job_role = "farming"
+bedtime_hour = 1.5
