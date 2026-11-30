@@ -1,8 +1,10 @@
 class_name CharacterProfile
 extends RefCounted
-## Who a character is to the eye: its name and its appearance selection
-## (docs/00 ADR-015, docs/09 §14.24). Part of PlayerState; saved in the
-## player file as {"name": String, "appearance": {slot_id: option_id}}.
+## Who a character is: its name, its appearance selection (docs/00 ADR-015,
+## docs/09 §14.24) and the traits it was created with (notes/skills-traits.md
+## §5). Part of PlayerState; saved in the player file as
+## {"name": String, "appearance": {slot_id: option_id}, "traits": [trait_id]}.
+## A profile saved before traits existed has no "traits" key: no traits.
 ##
 ## This class checks the document's shape only. Whether the name satisfies
 ## the name rules and the ids exist in the appearance data is decided by
@@ -11,25 +13,34 @@ extends RefCounted
 
 const KEY_NAME: String = "name"
 const KEY_APPEARANCE: String = "appearance"
+const KEY_TRAITS: String = "traits"
 
 var name: String = ""
 ## slot id -> option id.
 var appearance: Dictionary = {}
+## Trait ids (TraitDefinition.trait_id), sorted. Chosen at creation and
+## fixed for the character's life; a character nobody created has none.
+var traits: PackedStringArray = []
 
 
-static func create(character_name: String, selection: Dictionary) -> CharacterProfile:
+static func create(character_name: String, selection: Dictionary, trait_ids: PackedStringArray = PackedStringArray()) -> CharacterProfile:
 	var profile: CharacterProfile = CharacterProfile.new()
 	profile.name = character_name
 	profile.appearance = selection.duplicate()
+	profile.traits = trait_ids.duplicate()
 	return profile
 
 
 func copy() -> CharacterProfile:
-	return create(name, appearance)
+	return create(name, appearance, traits)
+
+
+func has_trait(trait_id: String) -> bool:
+	return traits.has(trait_id)
 
 
 func to_dict() -> Dictionary:
-	return {KEY_NAME: name, KEY_APPEARANCE: appearance.duplicate()}
+	return {KEY_NAME: name, KEY_APPEARANCE: appearance.duplicate(), KEY_TRAITS: Array(traits)}
 
 
 ## Returns null when `data` is malformed.
@@ -37,7 +48,10 @@ static func from_dict(data: Variant) -> CharacterProfile:
 	if not validate_dict(data).is_empty():
 		return null
 	var document: Dictionary = data
-	return create(str(document[KEY_NAME]), document[KEY_APPEARANCE] as Dictionary)
+	var trait_ids: PackedStringArray = []
+	for trait_id: Variant in (document.get(KEY_TRAITS, []) as Array):
+		trait_ids.append(str(trait_id))
+	return create(str(document[KEY_NAME]), document[KEY_APPEARANCE] as Dictionary, trait_ids)
 
 
 static func validate_dict(data: Variant) -> PackedStringArray:
@@ -64,4 +78,14 @@ static func validate_dict(data: Variant) -> PackedStringArray:
 		if (key as String).length() > AppearanceSlot.ID_MAX_LENGTH or (value as String).length() > AppearanceSlot.ID_MAX_LENGTH:
 			errors.append("character appearance ids are too long")
 			break
+	# Optional: profiles saved before traits existed do not have the key.
+	if document.has(KEY_TRAITS):
+		var trait_ids: Variant = document[KEY_TRAITS]
+		if typeof(trait_ids) != TYPE_ARRAY or (trait_ids as Array).size() > TraitSettings.HARD_MAX_TRAITS:
+			errors.append("character traits must be an array of at most %d ids" % TraitSettings.HARD_MAX_TRAITS)
+			return errors
+		for trait_id: Variant in (trait_ids as Array):
+			if typeof(trait_id) != TYPE_STRING or (trait_id as String).is_empty() or (trait_id as String).length() > TraitDefinition.ID_MAX_LENGTH:
+				errors.append("character traits must be ids of 1..%d characters" % TraitDefinition.ID_MAX_LENGTH)
+				break
 	return errors

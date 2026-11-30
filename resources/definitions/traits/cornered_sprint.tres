@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "cornered_sprint"
+display_name = "벼랑 끝 질주"
+description = "겁에 질릴수록 더 빨리 달린다."
+kind = "good"
+point_cost = 2
+excludes = PackedStringArray()
+effects = {
+"panic_speed": 0.1
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

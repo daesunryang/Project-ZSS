@@ -7,7 +7,7 @@ extends RefCounted
 ## before anything changes.
 ##
 ## Presentation reads: has_character(), character_name(), appearance(),
-## character_generation(), player_ids(), can_create_character(),
+## character_generation(), own_traits(), player_ids(), can_create_character(),
 ## creation_block_reason(); and listens to the signals below.
 
 signal changed
@@ -25,9 +25,12 @@ const KEY_PLAYER_ID: String = "player_id"
 const KEY_NAME: String = "name"
 const KEY_APPEARANCE: String = "appearance"
 const KEY_GENERATION: String = "character_generation"
+## Only in the row of the local player's own character (owner-only data).
+const KEY_TRAITS: String = "traits"
 const KEY_CAN_CREATE: String = "can_create"
 const KEY_REASON: String = "reason"
 const ROW_KEYS: PackedStringArray = [KEY_PLAYER_ID, KEY_NAME, KEY_APPEARANCE, KEY_GENERATION]
+const OWN_ROW_KEYS: PackedStringArray = [KEY_PLAYER_ID, KEY_NAME, KEY_APPEARANCE, KEY_GENERATION, KEY_TRAITS]
 ## creation_block_reason() before the server said anything.
 const REASON_NOT_JOINED: String = "not_joined"
 ## Value of character_generation() when the server did not tell.
@@ -45,7 +48,8 @@ var rejected_payload_count: int = 0
 
 var _settings: CharacterSettings
 var _catalog: AppearanceCatalog
-## player_id -> {"name": String, "appearance": Dictionary, "character_generation": int}
+## player_id -> {"name": String, "appearance": Dictionary,
+## "character_generation": int, "traits": PackedStringArray (own row only)}
 var _characters: Dictionary[String, Dictionary] = {}
 var _can_create: bool = false
 var _creation_reason: String = REASON_NOT_JOINED
@@ -78,6 +82,12 @@ func appearance(player_id: String) -> Dictionary:
 ## tells a player its own; others only by configuration (docs/00 ADR-009).
 func character_generation(player_id: String) -> int:
 	return int(_characters.get(player_id, {}).get(KEY_GENERATION, GENERATION_NOT_SHARED))
+
+
+## The trait ids of the local player's own character (empty when it has
+## none or no character is known). Other players' traits are never told.
+func own_traits() -> PackedStringArray:
+	return PackedStringArray(_characters.get(local_player_id, {}).get(KEY_TRAITS, PackedStringArray()))
 
 
 ## Players whose character is known, sorted.
@@ -118,7 +128,7 @@ func apply_join(player_id: String, fragment: Dictionary) -> bool:
 		return _reject("join_rows")
 	var characters: Dictionary[String, Dictionary] = {}
 	for value: Variant in rows:
-		if not _valid_row(value) or characters.has(str((value as Dictionary)[KEY_PLAYER_ID])):
+		if not _valid_row(value, player_id) or characters.has(str((value as Dictionary)[KEY_PLAYER_ID])):
 			return _reject("join_row")
 		characters[str((value as Dictionary)[KEY_PLAYER_ID])] = _stored(value as Dictionary)
 	local_player_id = player_id
@@ -139,7 +149,7 @@ func apply_rows(rows: Array) -> int:
 		return 0
 	var accepted: int = 0
 	for value: Variant in rows:
-		if not _valid_row(value):
+		if not _valid_row(value, local_player_id):
 			_reject("row")
 			continue
 		var row: Dictionary = value
@@ -186,7 +196,15 @@ func _stored(row: Dictionary) -> Dictionary:
 		KEY_NAME: str(row[KEY_NAME]),
 		KEY_APPEARANCE: (row[KEY_APPEARANCE] as Dictionary).duplicate(),
 		KEY_GENERATION: int(row[KEY_GENERATION]),
+		KEY_TRAITS: _traits_of(row),
 	}
+
+
+func _traits_of(row: Dictionary) -> PackedStringArray:
+	var trait_ids: PackedStringArray = []
+	for trait_id: Variant in (row.get(KEY_TRAITS, []) as Array):
+		trait_ids.append(str(trait_id))
+	return trait_ids
 
 
 ## "" exactly when the player may create.
@@ -196,15 +214,21 @@ func _valid_creation_state(can_create: Variant, reason: Variant) -> bool:
 	return (reason as String).length() <= REASON_MAX_LENGTH and bool(can_create) == (reason as String).is_empty()
 
 
-## A row as the server sends it: exactly the four keys, a usable player id,
-## a displayable name, a complete selection of this client's appearance
+## A row as the server sends it: exactly the four keys (plus "traits" in
+## the row of `own_id`, the local player, and only there), a usable player
+## id, a displayable name, a complete selection of this client's appearance
 ## data and a generation >= 0. The name rules themselves (allowed scripts,
 ## length range) are the server's: a client only refuses what it could not
 ## show safely.
-func _valid_row(value: Variant) -> bool:
-	if typeof(value) != TYPE_DICTIONARY or not _has_exact_keys(value as Dictionary, ROW_KEYS):
+func _valid_row(value: Variant, own_id: String) -> bool:
+	if typeof(value) != TYPE_DICTIONARY:
 		return false
 	var row: Dictionary = value
+	if row.has(KEY_TRAITS):
+		if not _has_exact_keys(row, OWN_ROW_KEYS) or typeof(row[KEY_PLAYER_ID]) != TYPE_STRING or str(row[KEY_PLAYER_ID]) != own_id or not _valid_traits(row[KEY_TRAITS]):
+			return false
+	elif not _has_exact_keys(row, ROW_KEYS):
+		return false
 	if typeof(row[KEY_PLAYER_ID]) != TYPE_STRING or not _valid_player_id(str(row[KEY_PLAYER_ID])):
 		return false
 	if typeof(row[KEY_NAME]) != TYPE_STRING or not _displayable_name(row[KEY_NAME] as String):
@@ -212,6 +236,17 @@ func _valid_row(value: Variant) -> bool:
 	if not _catalog.is_complete_selection(row[KEY_APPEARANCE]):
 		return false
 	return typeof(row[KEY_GENERATION]) == TYPE_INT and int(row[KEY_GENERATION]) >= GENERATION_NOT_SHARED
+
+
+## A list of at most the protocol's number of ids of a possible length.
+## Whether the ids exist is the server's business.
+func _valid_traits(value: Variant) -> bool:
+	if typeof(value) != TYPE_ARRAY or (value as Array).size() > TraitSettings.HARD_MAX_TRAITS:
+		return false
+	for trait_id: Variant in (value as Array):
+		if typeof(trait_id) != TYPE_STRING or (trait_id as String).is_empty() or (trait_id as String).length() > TraitDefinition.ID_MAX_LENGTH:
+			return false
+	return true
 
 
 func _displayable_name(character_name: String) -> bool:

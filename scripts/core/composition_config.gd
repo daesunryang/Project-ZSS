@@ -64,6 +64,12 @@ var skills: SkillSettings
 ## Status indicators (docs/02 "상태 지표"): level thresholds, rates and
 ## penalties (servers only; a client is told levels, never values).
 var status: StatusSettings
+## Character traits (notes/skills-traits.md §5): the rules of choosing them
+## (points, how many) and the trait definitions (servers check creation
+## requests with them, clients build the creation screen from them, NPC
+## definitions name them).
+var trait_settings: TraitSettings
+var traits: TraitCatalog
 ## P3-3 (containers, docs/09 §15.3): the container rules, the container
 ## definitions (servers and client mirrors) and the loot tables (servers).
 var containers: ContainerSettings
@@ -176,6 +182,8 @@ static func from_defaults() -> CompositionConfig:
 	config.navigation = NavigationSettings.load_or_default()
 	config.skills = SkillSettings.load_or_default()
 	config.status = StatusSettings.load_or_default()
+	config.trait_settings = TraitSettings.load_or_default()
+	config.traits = TraitCatalog.load_directory()
 	config.containers = ContainerSettings.load_or_default()
 	config.container_definitions = ContainerCatalog.load_directory()
 	config.loot_tables = LootTableCatalog.load_directory()
@@ -212,7 +220,7 @@ func _validate_npcs() -> PackedStringArray:
 		return errors
 	errors.append_array(npc.validate())
 	errors.append_array(npc_mind.validate())
-	errors.append_array(npc_definitions.validate_against(appearance))
+	errors.append_array(npc_definitions.validate_against(appearance, traits))
 	errors.append_array(npc_needs.validate())
 	errors.append_array(npc_net.validate())
 	errors.append_array(npc_debug.validate())
@@ -300,6 +308,11 @@ func validate() -> PackedStringArray:
 		errors.append("composition config is incomplete (status)")
 		return errors
 	errors.append_array(status.validate())
+	if trait_settings == null or traits == null:
+		errors.append("composition config is incomplete (traits)")
+		return errors
+	errors.append_array(trait_settings.validate())
+	errors.append_array(traits.validate())
 	errors.append_array(building.validate())
 	errors.append_array(structures.validate_against(catalog))
 	errors.append_array(structure_net.validate())
@@ -353,3 +366,9 @@ func _validate_containers() -> PackedStringArray:
 		errors.append_array(procedural_map.validate())
 		errors.append_array(procedural_map.validate_against(structures, container_definitions, loot_tables, StructureGrid.new(building.grid_module_m), world_cells.cell_size_m, map_content))
 	return errors
+
+
+## The trait rules built from this config (never null; without trait data
+## no trait can be chosen).
+func trait_rules() -> TraitRules:
+	return TraitRules.new(trait_settings, traits)

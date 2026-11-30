@@ -39,47 +39,51 @@ theme_override_constants/margin_top = 20
 theme_override_constants/margin_right = 24
 theme_override_constants/margin_bottom = 20
 
-[node name="Rows" type="VBoxContainer" parent="Center/Panel/Margin"]
+[node name="Columns" type="HBoxContainer" parent="Center/Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 28
+
+[node name="Rows" type="VBoxContainer" parent="Center/Panel/Margin/Columns"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="Title" type="Label" parent="Center/Panel/Margin/Rows"]
+[node name="Title" type="Label" parent="Center/Panel/Margin/Columns/Rows"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "캐릭터 만들기"
 horizontal_alignment = 1
 
-[node name="HintLabel" type="Label" parent="Center/Panel/Margin/Rows"]
+[node name="HintLabel" type="Label" parent="Center/Panel/Margin/Columns/Rows"]
 unique_name_in_owner = true
 layout_mode = 2
 horizontal_alignment = 1
 
-[node name="NameRow" type="HBoxContainer" parent="Center/Panel/Margin/Rows"]
+[node name="NameRow" type="HBoxContainer" parent="Center/Panel/Margin/Columns/Rows"]
 layout_mode = 2
 
-[node name="NameLabel" type="Label" parent="Center/Panel/Margin/Rows/NameRow"]
+[node name="NameLabel" type="Label" parent="Center/Panel/Margin/Columns/Rows/NameRow"]
 custom_minimum_size = Vector2(110, 0)
 layout_mode = 2
 text = "이름"
 
-[node name="NameEdit" type="LineEdit" parent="Center/Panel/Margin/Rows/NameRow"]
+[node name="NameEdit" type="LineEdit" parent="Center/Panel/Margin/Columns/Rows/NameRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(260, 0)
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "캐릭터 이름"
 
-[node name="NameRuleLabel" type="Label" parent="Center/Panel/Margin/Rows"]
+[node name="NameRuleLabel" type="Label" parent="Center/Panel/Margin/Columns/Rows"]
 unique_name_in_owner = true
 modulate = Color(1, 1, 1, 0.7)
 layout_mode = 2
 
-[node name="SlotRows" type="VBoxContainer" parent="Center/Panel/Margin/Rows"]
+[node name="SlotRows" type="VBoxContainer" parent="Center/Panel/Margin/Columns/Rows"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="ErrorLabel" type="Label" parent="Center/Panel/Margin/Rows"]
+[node name="ErrorLabel" type="Label" parent="Center/Panel/Margin/Columns/Rows"]
 unique_name_in_owner = true
 modulate = Color(1, 0.45, 0.4, 1)
 custom_minimum_size = Vector2(0, 26)
@@ -87,26 +91,61 @@ layout_mode = 2
 horizontal_alignment = 1
 autowrap_mode = 3
 
-[node name="Buttons" type="HBoxContainer" parent="Center/Panel/Margin/Rows"]
+[node name="Buttons" type="HBoxContainer" parent="Center/Panel/Margin/Columns/Rows"]
 layout_mode = 2
 theme_override_constants/separation = 16
 alignment = 1
 
-[node name="RandomButton" type="Button" parent="Center/Panel/Margin/Rows/Buttons"]
+[node name="RandomButton" type="Button" parent="Center/Panel/Margin/Columns/Rows/Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 0)
 layout_mode = 2
 text = "무작위"
 
-[node name="ConfirmButton" type="Button" parent="Center/Panel/Margin/Rows/Buttons"]
+[node name="ConfirmButton" type="Button" parent="Center/Panel/Margin/Columns/Rows/Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 0)
 layout_mode = 2
 text = "만들기"
 
-[node name="DonateButton" type="Button" parent="Center/Panel/Margin/Rows/Buttons"]
+[node name="DonateButton" type="Button" parent="Center/Panel/Margin/Columns/Rows/Buttons"]
 unique_name_in_owner = true
 visible = false
 custom_minimum_size = Vector2(120, 0)
 layout_mode = 2
 text = "후원하기"
+
+[node name="TraitColumn" type="VBoxContainer" parent="Center/Panel/Margin/Columns"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TraitTitle" type="Label" parent="Center/Panel/Margin/Columns/TraitColumn"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "특성"
+horizontal_alignment = 1
+
+[node name="TraitPointsLabel" type="Label" parent="Center/Panel/Margin/Columns/TraitColumn"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_alignment = 1
+
+[node name="TraitHintLabel" type="Label" parent="Center/Panel/Margin/Columns/TraitColumn"]
+unique_name_in_owner = true
+modulate = Color(1, 0.45, 0.4, 1)
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="TraitScroll" type="ScrollContainer" parent="Center/Panel/Margin/Columns/TraitColumn"]
+custom_minimum_size = Vector2(440, 430)
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="TraitRows" type="VBoxContainer" parent="Center/Panel/Margin/Columns/TraitColumn/TraitScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8

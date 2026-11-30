@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "night_vision"
+display_name = "야간 시력"
+description = "어두운 밤에도 주변이 더 잘 보인다."
+kind = "good"
+point_cost = 2
+excludes = PackedStringArray("short_sighted")
+effects = {
+"night_vision": 0.3
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

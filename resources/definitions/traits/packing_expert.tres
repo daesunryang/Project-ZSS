@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "packing_expert"
+display_name = "수납의 달인"
+description = "가방에 물건을 더 많이 넣는다."
+kind = "good"
+point_cost = 4
+excludes = PackedStringArray()
+effects = {
+"inventory_capacity": 2.0
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

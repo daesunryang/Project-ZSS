@@ -1768,8 +1768,8 @@ func _sync_creation_screen() -> void:
 
 
 ## The screen's confirm button: only the intent is sent; the server decides.
-func _on_create_requested(character_name: String, appearance: Dictionary) -> void:
-	if _character_module == null or _character_module.request_create_character(character_name, appearance) == CharacterNetModule.NO_REQUEST:
+func _on_create_requested(character_name: String, appearance: Dictionary, traits: PackedStringArray) -> void:
+	if _character_module == null or _character_module.request_create_character(character_name, appearance, traits) == CharacterNetModule.NO_REQUEST:
 		_creation_screen.show_server_reason(NetworkService.NOT_JOINED)
 
 

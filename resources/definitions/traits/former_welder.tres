@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "former_welder"
+display_name = "용접공 출신"
+description = "쇠를 자르고 붙이는 일을 했다."
+kind = "skill"
+point_cost = 2
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"welding": 3
+}
+skill_xp_multipliers = {
+"welding": 1.25
+}

@@ -39,5 +39,6 @@ skill_values = {
 "medical": 0.2,
 "social": 0.4
 }
+traits = PackedStringArray("cooks_touch", "grease_monkey", "steady_nerves")
 job_role = "maintenance"
 bedtime_hour = 22.5

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "frail"
+display_name = "허약 체질"
+description = "병과 감염에 약하다."
+kind = "bad"
+point_cost = -4
+excludes = PackedStringArray()
+effects = {
+"infection_chance": 1.3,
+"food_sickness_chance": 1.15
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

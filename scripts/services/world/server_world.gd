@@ -275,10 +275,11 @@ func character_creation_block_reason(player_id: String) -> String:
 	return ""
 
 
-## The player creates a character with this name and appearance (docs/00
-## ADR-015, docs/09 §14.24). The arguments are untrusted (Variant): they are
-## checked by CharacterRules. Order of checks: the player's state
-## (character_creation_block_reason), the request (types, name, appearance),
+## The player creates a character with this name, appearance and traits
+## (docs/00 ADR-015, docs/09 §14.24, notes/skills-traits.md §5). The
+## arguments are untrusted (Variant): they are checked by CharacterRules.
+## Order of checks: the player's state (character_creation_block_reason),
+## the request (types, name, appearance, traits: TraitRules.REASON_*),
 ## then the name of other players' characters when duplicates are not
 ## allowed ("name_taken", compared without case; all known players count,
 ## also those who are away).
@@ -287,14 +288,15 @@ func character_creation_block_reason(player_id: String) -> String:
 ##   - After a death: start_new_character() with the new profile.
 ## Success event:
 ##   {event_type: "character_created", player_id, character_generation,
-##    name, appearance: {slot_id: option_id}, position: [x, y, z],
-##    first_character: bool, dropped_item_instance_ids: Array of String}
+##    name, appearance: {slot_id: option_id}, traits: Array of String,
+##    position: [x, y, z], first_character: bool,
+##    dropped_item_instance_ids: Array of String}
 ## A refused request changes nothing.
-func create_character(player_id: String, raw_name: Variant, raw_appearance: Variant) -> ActionResult:
+func create_character(player_id: String, raw_name: Variant, raw_appearance: Variant, raw_traits: Variant = []) -> ActionResult:
 	var blocked: String = character_creation_block_reason(player_id)
 	if not blocked.is_empty():
 		return ActionResult.failure(blocked)
-	var checked: ActionResult = character_rules.check_request(raw_name, raw_appearance)
+	var checked: ActionResult = character_rules.check_request(raw_name, raw_appearance, raw_traits)
 	if not checked.ok:
 		return checked
 	var profile: CharacterProfile = CharacterRules.profile_of(checked)
@@ -321,6 +323,7 @@ func create_character(player_id: String, raw_name: Variant, raw_appearance: Vari
 		"character_generation": state.character_generation,
 		"name": state.character.name,
 		"appearance": state.character.appearance.duplicate(),
+		"traits": Array(state.character.traits),
 		"position": [state.position.x, state.position.y, state.position.z],
 		"first_character": first_character,
 		"dropped_item_instance_ids": dropped_ids,
@@ -340,9 +343,10 @@ func get_player(player_id: String) -> PlayerState:
 ##   - the transform returns to the configured spawn and pending movement
 ##     intent is discarded;
 ##   - the character generation goes up by one;
-##   - the character gets `profile` (name and appearance, P2-T9). Without
+##   - the character gets `profile` (name, appearance and traits). Without
 ##     one (a character that starts by itself where creation is not
-##     required) the previous profile carries over;
+##     required) the previous name and appearance carry over, without the
+##     traits: those end with the character that had them;
 ##   - every system is told (ServerSystem.on_character_started).
 ## The player id and the inventory container stay. Success event:
 ##   {event_type: "character_started", player_id, character_generation,
@@ -363,6 +367,8 @@ func start_new_character(player_id: String, profile: CharacterProfile = null) ->
 		state.character = profile.copy()
 	elif not state.has_character():
 		state.character = character_rules.default_profile()
+	else:
+		state.character = CharacterRules.without_traits(state.character)
 	for system: ServerSystem in _system_order:
 		system.on_character_started(self, player_id)
 	GameLogger.info("world", "new character started", {"world_id": world_id, "player_id": player_id, "character_generation": state.character_generation})

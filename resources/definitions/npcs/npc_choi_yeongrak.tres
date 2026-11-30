@@ -38,5 +38,6 @@ skill_values = {
 "medical": 0.3,
 "social": 0.5
 }
+traits = PackedStringArray("electrician_certificate", "farm_raised", "faint_hearted")
 job_role = "farming"
 bedtime_hour = 1.5

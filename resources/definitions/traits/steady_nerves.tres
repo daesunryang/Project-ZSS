@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "steady_nerves"
+display_name = "담력"
+description = "무서운 상황에서도 공포가 천천히 오른다."
+kind = "good"
+point_cost = 3
+excludes = PackedStringArray("faint_hearted")
+effects = {
+"fear_gain": 0.75
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

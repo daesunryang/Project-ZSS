@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "camping_expert"
+display_name = "야영 전문가"
+description = "산과 들에서 먹을 것을 찾고 덫을 놓을 줄 안다."
+kind = "skill"
+point_cost = 3
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"foraging": 2,
+"trapping": 2
+}
+skill_xp_multipliers = {
+"foraging": 1.25,
+"trapping": 1.25
+}

@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "needlework"
+display_name = "바느질 솜씨"
+description = "옷을 짓고 고치는 손이 야무지다."
+kind = "skill"
+point_cost = 2
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"tailoring": 3
+}
+skill_xp_multipliers = {
+"tailoring": 1.25
+}

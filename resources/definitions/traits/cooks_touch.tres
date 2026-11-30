@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "cooks_touch"
+display_name = "손맛"
+description = "같은 재료로도 음식을 잘 만든다."
+kind = "skill"
+point_cost = 2
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"cooking": 3
+}
+skill_xp_multipliers = {
+"cooking": 1.25
+}

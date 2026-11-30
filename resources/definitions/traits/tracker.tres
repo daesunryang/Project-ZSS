@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "tracker"
+display_name = "추적꾼"
+description = "발자국과 흔적을 읽을 줄 안다."
+kind = "skill"
+point_cost = 2
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"tracking": 3
+}
+skill_xp_multipliers = {
+"tracking": 1.25
+}

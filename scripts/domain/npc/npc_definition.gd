@@ -6,6 +6,10 @@ extends Resource
 ## state (NpcState) references it by `definition_id`; Resources are never
 ## stored in saves. Nothing here changes while the game runs.
 ##
+## Traits (notes/skills-traits.md §5) are the ids of the same TraitDefinition
+## data a player character chooses from; an NPC has them without the point
+## rule. Nothing reads an NPC's traits yet (docs/15 §34.3).
+##
 ## Personality (docs/05 §3) and skills (docs/05 §2.2) are 0..1. The skills
 ## are those of SkillCatalog, the list players use too
 ## (notes/skills-traits.md): `skill_values` holds the ones this NPC has
@@ -56,6 +60,12 @@ const MAX_BACKGROUND_TAGS: int = 16
 @export_group("Skills (docs/05 §2.2, 0..1)")
 ## {SkillCatalog skill id: 0..1}. A skill that is not listed is 0.
 @export var skill_values: Dictionary = {}
+
+@export_group("Traits (notes/skills-traits.md §5)")
+## Trait ids (TraitDefinition.trait_id). Checked against the trait data by
+## validate_against(): known ids, none twice, no pair that excludes each
+## other. No point rule for NPCs.
+@export var traits: PackedStringArray = []
 
 @export_group("Work and places")
 ## One of JOB_ROLES, or "" for none. What the NPC does all day is decided by
@@ -124,6 +134,8 @@ func validate() -> PackedStringArray:
 		if not ItemInstance.is_valid_definition_id(tag) or seen_tags.has(tag):
 			errors.append("npc %s: background_tags must be different snake_case labels ('%s')" % [definition_id, tag])
 		seen_tags[tag] = true
+	if traits.size() > TraitSettings.HARD_MAX_TRAITS:
+		errors.append("npc %s: at most %d traits" % [definition_id, TraitSettings.HARD_MAX_TRAITS])
 	for trait_name: String in PERSONALITY_TRAITS:
 		if not _is_unit_value(float(get(trait_name))):
 			errors.append("npc %s: %s must be within 0..1" % [definition_id, trait_name])
@@ -147,12 +159,26 @@ func validate() -> PackedStringArray:
 	return errors
 
 
-## Errors of the appearance against the appearance data: it must name an
-## option of every slot, like a player character's.
-func validate_against(appearance_catalog: AppearanceCatalog) -> PackedStringArray:
+## Errors of the appearance against the appearance data (it must name an
+## option of every slot, like a player character's) and of the traits
+## against the trait data (null = traits are not checked).
+func validate_against(appearance_catalog: AppearanceCatalog, trait_catalog: TraitCatalog = null) -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if appearance_catalog != null and not appearance_catalog.is_complete_selection(appearance):
 		errors.append("npc %s: appearance must name an existing option of every appearance slot" % definition_id)
+	if trait_catalog == null:
+		return errors
+	var seen: Dictionary[String, bool] = {}
+	for trait_id: String in traits:
+		if not trait_catalog.has(trait_id):
+			errors.append("npc %s: unknown trait '%s'" % [definition_id, trait_id])
+			continue
+		if seen.has(trait_id):
+			errors.append("npc %s: trait '%s' is listed twice" % [definition_id, trait_id])
+		for other_id: String in seen:
+			if trait_catalog.conflicts(trait_id, other_id):
+				errors.append("npc %s: traits '%s' and '%s' cannot go together" % [definition_id, other_id, trait_id])
+		seen[trait_id] = true
 	return errors
 
 

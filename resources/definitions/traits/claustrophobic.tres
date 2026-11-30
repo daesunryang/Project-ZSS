@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "claustrophobic"
+display_name = "폐소 공포"
+description = "좁고 막힌 실내에 있으면 공포가 오른다."
+kind = "bad"
+point_cost = -2
+excludes = PackedStringArray()
+effects = {
+"enclosed_fear": 2.0
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

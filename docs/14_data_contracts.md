@@ -203,3 +203,71 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 ### 설정
 
 `StatusSettings`(`data/tuning/status_settings.tres`). 서버만 쓴다. `CompositionConfig.status`.
+
+## 10. 특성 (2026-11-30, 임시. 메모 notes/skills-traits.md §5, 임시값 docs/15 §34.3)
+
+### TraitDefinition (`resources/definitions/traits/<trait_id>.tres`, 47개)
+
+| 필드 | 뜻 |
+|---|---|
+| `trait_id` | snake_case, 48자 이하. 저장과 네트워크의 키다. 한번 정하면 바꾸지 않는다 |
+| `display_name`, `description` | 화면에 보이는 이름과 한 줄 설명 |
+| `kind` | `good`(좋은 특성), `skill`(능력 특성), `bad`(나쁜 특성) |
+| `point_cost` | 정수. 좋은·능력 특성은 0보다 크고(포인트를 쓴다), 나쁜 특성은 0보다 작다(포인트를 받는다) |
+| `excludes` | 같이 고를 수 없는 특성 id. 짝은 양쪽에 모두 적는다(카탈로그가 검사한다) |
+| `effects` | `{효과 키: 실수}`. 키는 `TraitEffect`에 있는 것만 쓴다 |
+| `skill_start_levels` | `{능력 id: 시작 레벨}`. 능력 id는 `SkillCatalog`(§8)의 것 |
+| `skill_xp_multipliers` | `{능력 id: 경험치 배율}` |
+| `job_ids` | 이 특성을 처음부터 가진 직업. 플레이어 직업 시스템이 없어서 칸만 있고 모두 비어 있다 |
+
+효과 키는 두 종류다. 배율 키는 1.0이 "효과 없음"이고 여러 특성의 값을 곱한다. 더하기 키는 0.0이 "효과 없음"이고 여러 특성의 값을 더한다. `TraitCatalog.combined_effect(특성 id들, 키)`가 그 값을 돌려준다. 능력은 `skill_start_levels(특성 id들)`(능력마다 가장 높은 값)과 `skill_xp_multiplier(특성 id들, 능력 id)`로 읽는다.
+
+| 키 | 종류 | 뜻 |
+|---|---|---|
+| `hunger_rate` | 배율 | 허기가 오르는 속도 |
+| `fatigue_rate` | 배율 | 깨어 있을 때 피로가 오르는 속도 |
+| `fatigue_recovery` | 배율 | 쉴 때 피로가 풀리는 속도 |
+| `food_sickness_chance` | 배율 | 음식을 먹고 탈이 날 확률 |
+| `fear_gain` | 배율 | 공포가 오르는 속도 |
+| `wound_severity` | 배율 | 새로 생긴 상처의 심각도 |
+| `wound_healing` | 배율 | 상처가 아무는 속도 |
+| `infection_chance` | 배율 | 노출됐을 때 감염될 확률 |
+| `zombie_visibility` | 배율 | 좀비가 이 캐릭터를 알아보는 거리 |
+| `footstep_loudness` | 배율 | 발소리 크기 |
+| `xp_gain` | 배율 | 모든 능력의 경험치 |
+| `combat_xp_gain` | 배율 | 싸움 능력(근접, 사격)의 경험치 |
+| `sprint_stamina_cost` | 배율 | 달릴 때 드는 지구력 |
+| `search_speed` | 배율 | 상자를 뒤지고 물건을 옮기는 속도 |
+| `work_speed` | 배율 | 제작·수리·건축 작업 속도 |
+| `view_angle`, `far_vision`, `hearing_range` | 배율 | 본인 화면의 시야 폭, 먼 곳이 또렷한 거리, 소리가 들리는 거리 |
+| `trip_chance` | 더하기 | 걸음마다 발이 걸려 소리를 낼 확률(0~1) |
+| `attack_stress` | 더하기 | 공격 한 번에 오르는 스트레스 |
+| `inventory_capacity` | 더하기 | 인벤토리 칸 수 |
+| `blood_fear`, `blood_nausea` | 더하기 | 자신이 피를 흘리는 동안 실제 1초에 오르는 공포, 메스꺼움 |
+| `enclosed_fear` | 더하기 | 좁고 막힌 실내에서 실제 1초에 오르는 공포 |
+| `panic_speed` | 더하기 | 공포가 최대일 때 더해지는 이동 속도 비율 |
+| `night_vision` | 더하기 | 본인 화면에서 밤의 어둠을 덜어내는 정도(0~1) |
+
+키가 목록에 있다는 것은 이름이 정해졌다는 뜻일 뿐이다. 어느 키를 어느 시스템이 실제로 읽는지는 docs/15 §34.3에 적는다.
+
+### 캐릭터의 특성 (플레이어 파일 `character.traits`)
+
+`CharacterProfile`은 `{"name", "appearance", "traits": [특성 id]}`로 저장한다. `traits`는 id 순으로 정렬된 목록이다. 플레이어 파일의 schema_version은 4 그대로다. 특성이 생기기 전에 쓴 파일에는 `traits` 키가 없고, 그 캐릭터는 특성이 없는 것으로 읽는다. 읽을 때 데이터에 없는 id와 겹친 id는 경고와 함께 버린다(`CharacterRules.restore_profile`). 포인트와 충돌은 다시 따지지 않는다. 만들 때의 규칙으로 만든 캐릭터는 그대로 둔다.
+
+특성은 캐릭터의 것이다. 캐릭터가 죽고 새 캐릭터를 만들면 새 요청의 특성을 갖는다. 서버가 캐릭터를 스스로 시작하는 곳(만들기를 요구하지 않는 조립: 테스트, 도구)에서는 이름과 외형만 이어지고 특성은 없다.
+
+### 만들기 요청과 복제 (CharacterNet, 프로토콜 25)
+
+- 요청: `_rpc_request_create_character(request_id, name, appearance, traits)`. `traits`는 특성 id 문자열의 배열이다. 클라이언트는 id만 보낸다. 포인트와 효과는 보내지 않는다.
+- 서버 확인 순서: 형식(배열이 아니거나 문자열이 아닌 것이 있으면 `bad_type`) → 크기(32개 초과, 48자 초과 id는 `payload_too_large`) → 요청 빈도 → 캐릭터 상태 → 이름 → 외형 → 특성(`trait_too_many`, `trait_unknown`, `trait_duplicate`, `trait_conflict`, `trait_points_negative`) → `name_taken`. 거절하면 아무것도 바뀌지 않는다.
+- 포인트 규칙: 남은 포인트 = `TraitSettings.start_points` − 고른 특성의 `point_cost` 합. 0 이상이어야 한다.
+- 복제: 특성은 본인에게만 간다. 본인 캐릭터의 행에만 `traits` 키가 하나 더 있다(참가 스냅숏의 행과 그 뒤의 행 모두). 다른 플레이어의 행에는 없고, 클라이언트는 남의 행에 `traits`가 있으면 그 행을 버린다. 클라이언트 거울은 `ClientCharacterState.own_traits()`로 읽는다.
+- 화면 없이 만드는 클라이언트(`--character-name=`)는 특성을 보내지 않는다.
+
+### NPC의 특성
+
+`NpcDefinition.traits`(특성 id 목록). `validate_against(외형, 특성 데이터)`가 id가 있는지, 겹치지 않는지, 서로 못 고르는 짝이 없는지 본다. NPC에는 포인트 규칙이 없다.
+
+### 설정
+
+`TraitSettings`(`data/tuning/trait_settings.tres`): `start_points` 0, `max_traits` 12. 프로토콜 상한은 32개다. `CompositionConfig.trait_settings`, `CompositionConfig.traits`(카탈로그), `CompositionConfig.trait_rules()`.

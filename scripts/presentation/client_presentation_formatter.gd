@@ -484,6 +484,8 @@ static func format_creation_reason(reason: String, settings: CharacterSettings) 
 			return "요청이 너무 잦습니다. 잠시 뒤 다시 시도하세요."
 		CharacterNetModule.REASON_PAYLOAD_TOO_LARGE, IntentValidator.REASON_BAD_TYPE, IntentValidator.REASON_BAD_SEQUENCE:
 			return "요청 형식이 잘못되었습니다."
+	if TraitRules.REASONS.has(reason):
+		return TraitPresentationFormatter.format_reason(reason)
 	return "서버가 거부했습니다: %s" % reason
 
 

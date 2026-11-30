@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "clumsy"
+display_name = "덜렁이"
+description = "자주 발이 걸리고 걸을 때 소리가 크다."
+kind = "bad"
+point_cost = -3
+excludes = PackedStringArray("cat_step")
+effects = {
+"footstep_loudness": 1.25,
+"trip_chance": 0.02
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

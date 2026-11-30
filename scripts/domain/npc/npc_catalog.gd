@@ -40,12 +40,12 @@ func size() -> int:
 	return _definitions.size()
 
 
-## Errors of every definition against the appearance data. (Each definition
-## itself was validated when it was added.)
-func validate_against(appearance_catalog: AppearanceCatalog) -> PackedStringArray:
+## Errors of every definition against the appearance data and, when given,
+## the trait data. (Each definition itself was validated when it was added.)
+func validate_against(appearance_catalog: AppearanceCatalog, trait_catalog: TraitCatalog = null) -> PackedStringArray:
 	var errors: PackedStringArray = []
 	for definition_id: String in definition_ids():
-		errors.append_array(_definitions[definition_id].validate_against(appearance_catalog))
+		errors.append_array(_definitions[definition_id].validate_against(appearance_catalog, trait_catalog))
 	return errors
 
 

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "hard_of_hearing"
+display_name = "가는 귀"
+description = "가까운 소리만 들린다."
+kind = "bad"
+point_cost = -2
+excludes = PackedStringArray("keen_ears")
+effects = {
+"hearing_range": 0.7
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

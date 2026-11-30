@@ -15,7 +15,7 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	world.clock = config.clock.create_clock()
 	# P2-T9 (docs/09 §14.24): name rules, appearance data and whether players
 	# create their characters themselves (false unless the caller says so).
-	world.character_rules = CharacterRules.new(config.character, config.appearance)
+	world.character_rules = CharacterRules.new(config.character, config.appearance, config.trait_rules())
 	world.require_character_creation = config.require_character_creation
 	# --- systems (registration order = step order = save order) ---
 	# P3-1 (docs/09 §15.1): world cells. The grid is set before anything is
@@ -348,7 +348,7 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 		inventory_net.free()
 		return inventory_net_error
 	# P2-T9: character creation intent + replication of names and appearance.
-	var character_net: CharacterNetModule = CharacterNetModule.new(config.character, config.appearance)
+	var character_net: CharacterNetModule = CharacterNetModule.new(config.character, config.appearance, config.trait_rules())
 	var character_net_error: Error = service.register_module(character_net)
 	if character_net_error != OK:
 		character_net.free()

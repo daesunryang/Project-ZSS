@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "quick_healer"
+display_name = "회복 체질"
+description = "상처가 빨리 아문다."
+kind = "good"
+point_cost = 3
+excludes = PackedStringArray("slow_healer")
+effects = {
+"wound_healing": 1.25
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

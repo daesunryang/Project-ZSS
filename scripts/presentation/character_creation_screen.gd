@@ -3,6 +3,11 @@ extends Control
 ## The character creation screen (docs/00 ADR-015, docs/09 §14.24, docs/11
 ## §2.8): a name field, one row per appearance slot (previous / next), a
 ## random button, a confirm button and a line for the reason of a refusal.
+## Beside them the trait picker (docs/11 "특성 고르기", notes/skills-traits.md
+## §5): the traits of the data in three groups, each with its name, what it
+## does, what it costs or gives, and a toggle; the points that are left; a
+## trait a chosen one excludes is disabled and says why; the confirm button
+## is disabled while the points are below 0.
 ##
 ## The rows are built from the AppearanceCatalog the server uses, so a slot
 ## or an option added to the data shows up here without code changes; the
@@ -14,9 +19,9 @@ extends Control
 ##
 ## Client only. Never loaded by a server.
 
-## The player confirmed: the cleaned name and a copy of the selection
-## {slot_id: option_id} for every slot.
-signal create_requested(character_name: String, appearance: Dictionary)
+## The player confirmed: the cleaned name, a copy of the selection
+## {slot_id: option_id} for every slot and the chosen trait ids (sorted).
+signal create_requested(character_name: String, appearance: Dictionary, traits: PackedStringArray)
 
 const SCENE_PATH: String = "res://scenes/ui/character_creation_screen.tscn"
 ## Child names of a slot row (tests and tools find widgets by these).
@@ -31,6 +36,22 @@ const NEXT_TEXT: String = "▶"
 const SLOT_NAME_MIN_WIDTH: float = 110.0
 const VALUE_MIN_WIDTH: float = 170.0
 const SWATCH_SIZE: Vector2 = Vector2(28.0, 28.0)
+## Trait picker: node names (tests and tools find widgets by these).
+const TRAIT_ROW_PREFIX: String = "Trait_"
+const TRAIT_GROUP_PREFIX: String = "TraitGroup_"
+const NODE_TRAIT_HEAD: String = "Head"
+const NODE_TRAIT_TOGGLE: String = "Toggle"
+const NODE_TRAIT_COST: String = "Cost"
+const NODE_TRAIT_DESCRIPTION: String = "Description"
+const TRAIT_COST_MIN_WIDTH: float = 40.0
+const TRAIT_DESCRIPTION_FONT_SIZE: int = 13
+const TRAIT_GROUP_FONT_SIZE: int = 18
+const TRAIT_DESCRIPTION_COLOR: Color = Color(1.0, 1.0, 1.0, 0.65)
+const TRAIT_BLOCKED_COLOR: Color = Color(1.0, 0.6, 0.45, 0.95)
+const TRAIT_COST_COLOR: Color = Color(1.0, 0.75, 0.55)
+const TRAIT_GAIN_COLOR: Color = Color(0.6, 0.9, 0.65)
+const POINTS_OK_COLOR: Color = Color(1.0, 1.0, 1.0)
+const POINTS_SHORT_COLOR: Color = Color(1.0, 0.45, 0.4)
 ## setup() argument: seed the random button from the clock.
 const RANDOM_SEED: int = -1
 
@@ -42,6 +63,9 @@ const RANDOM_SEED: int = -1
 @onready var _random_button: Button = %RandomButton
 @onready var _confirm_button: Button = %ConfirmButton
 @onready var _donate_button: Button = %DonateButton
+@onready var _trait_points_label: Label = %TraitPointsLabel
+@onready var _trait_hint_label: Label = %TraitHintLabel
+@onready var _trait_rows: VBoxContainer = %TraitRows
 
 var _model: CharacterCreationModel = null
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -109,6 +133,17 @@ func setup(rules: CharacterRules, rng_seed: int = RANDOM_SEED) -> void:
 	for slot: AppearanceSlot in rules.catalog.slots():
 		_slot_rows.add_child(_build_row(slot))
 	_refresh_rows()
+	for child: Node in _trait_rows.get_children():
+		_trait_rows.remove_child(child)
+		child.queue_free()
+	for kind: String in TraitDefinition.KINDS:
+		var definitions: Array[TraitDefinition] = rules.traits.catalog.definitions_of_kind(kind)
+		if definitions.is_empty():
+			continue
+		_trait_rows.add_child(_build_trait_group(kind))
+		for definition: TraitDefinition in definitions:
+			_trait_rows.add_child(_build_trait_row(definition))
+	_refresh_traits()
 
 
 ## Shows the screen. The name and look of the last time are kept (a player
@@ -163,6 +198,123 @@ func selection() -> Dictionary:
 	return _model.selection() if _model != null else {}
 
 
+## Trait ids of the picker's rows, top to bottom.
+func trait_ids() -> PackedStringArray:
+	var ids: PackedStringArray = []
+	for row: Node in _trait_rows.get_children():
+		if not row.is_queued_for_deletion() and str(row.name).begins_with(TRAIT_ROW_PREFIX):
+			ids.append(str(row.name).trim_prefix(TRAIT_ROW_PREFIX))
+	return ids
+
+
+## The row of a trait (children: Head/Toggle, Head/Cost, Description), or
+## null.
+func trait_row(trait_id: String) -> Control:
+	return _trait_rows.get_node_or_null(TRAIT_ROW_PREFIX + trait_id) as Control
+
+
+## The toggle of a trait, or null.
+func trait_toggle(trait_id: String) -> CheckBox:
+	var row: Control = trait_row(trait_id)
+	return row.get_node(NODE_TRAIT_HEAD).get_node(NODE_TRAIT_TOGGLE) as CheckBox if row != null else null
+
+
+## A copy of the chosen trait ids, in the order they were chosen.
+func chosen_traits() -> PackedStringArray:
+	return _model.chosen_traits() if _model != null else PackedStringArray()
+
+
+## Points left with the current choice.
+func remaining_points() -> int:
+	return _model.remaining_points() if _model != null else 0
+
+
+## True while the confirm button cannot be pressed.
+func is_confirm_disabled() -> bool:
+	return _confirm_button.disabled
+
+
+func _build_trait_group(kind: String) -> Label:
+	var title: Label = Label.new()
+	title.name = TRAIT_GROUP_PREFIX + kind
+	title.text = TraitPresentationFormatter.group_title(kind)
+	title.add_theme_font_size_override("font_size", TRAIT_GROUP_FONT_SIZE)
+	return title
+
+
+func _build_trait_row(definition: TraitDefinition) -> VBoxContainer:
+	var row: VBoxContainer = VBoxContainer.new()
+	row.name = TRAIT_ROW_PREFIX + definition.trait_id
+	row.add_theme_constant_override("separation", 0)
+	var head: HBoxContainer = HBoxContainer.new()
+	head.name = NODE_TRAIT_HEAD
+	row.add_child(head)
+	var toggle: CheckBox = CheckBox.new()
+	toggle.name = NODE_TRAIT_TOGGLE
+	toggle.text = definition.display_name
+	toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toggle.toggled.connect(_on_trait_toggled.bind(definition.trait_id))
+	head.add_child(toggle)
+	var cost: Label = Label.new()
+	cost.name = NODE_TRAIT_COST
+	cost.text = TraitPresentationFormatter.format_cost(definition.point_cost)
+	cost.custom_minimum_size.x = TRAIT_COST_MIN_WIDTH
+	cost.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	cost.modulate = TRAIT_COST_COLOR if definition.point_cost > 0 else TRAIT_GAIN_COLOR
+	head.add_child(cost)
+	var description: Label = Label.new()
+	description.name = NODE_TRAIT_DESCRIPTION
+	description.add_theme_font_size_override("font_size", TRAIT_DESCRIPTION_FONT_SIZE)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	row.add_child(description)
+	return row
+
+
+## Makes the picker show the model's choice: the toggles, which traits are
+## blocked and why, the points and whether the character can be created.
+func _refresh_traits() -> void:
+	if _model == null:
+		return
+	var catalog: TraitCatalog = _model.rules.traits.catalog
+	for trait_id: String in trait_ids():
+		var definition: TraitDefinition = catalog.get_definition(trait_id)
+		var row: Control = trait_row(trait_id)
+		if definition == null or row == null:
+			continue
+		var toggle: CheckBox = trait_toggle(trait_id)
+		var description: Label = row.get_node(NODE_TRAIT_DESCRIPTION) as Label
+		var blocked: String = _model.trait_block_reason(trait_id)
+		toggle.set_pressed_no_signal(_model.is_trait_chosen(trait_id))
+		toggle.disabled = not blocked.is_empty()
+		description.modulate = TRAIT_DESCRIPTION_COLOR if blocked.is_empty() else TRAIT_BLOCKED_COLOR
+		match blocked:
+			CharacterCreationModel.BLOCK_CONFLICT:
+				var other: TraitDefinition = catalog.get_definition(_model.blocking_trait(trait_id))
+				description.text = TraitPresentationFormatter.format_conflict(other.display_name if other != null else "")
+			CharacterCreationModel.BLOCK_TOO_MANY:
+				description.text = TraitPresentationFormatter.format_too_many(_model.rules.traits.max_traits())
+			_:
+				description.text = definition.description
+	var remaining: int = _model.remaining_points()
+	_trait_points_label.text = TraitPresentationFormatter.format_points(remaining)
+	_trait_points_label.modulate = POINTS_OK_COLOR if remaining >= 0 else POINTS_SHORT_COLOR
+	_trait_hint_label.text = TraitPresentationFormatter.format_points_problem(remaining)
+	_refresh_confirm()
+
+
+## The confirm button is off while a request waits for its answer and while
+## the trait points are below 0.
+func _refresh_confirm() -> void:
+	_confirm_button.disabled = _busy or (_model != null and not _model.has_enough_points())
+
+
+func _on_trait_toggled(_pressed: bool, trait_id: String) -> void:
+	if _model == null:
+		return
+	_model.toggle_trait(trait_id)
+	_refresh_traits()
+
+
 func _build_row(slot: AppearanceSlot) -> HBoxContainer:
 	var row: HBoxContainer = HBoxContainer.new()
 	row.name = ROW_PREFIX + slot.slot_id
@@ -207,7 +359,7 @@ func _refresh_rows() -> void:
 
 func _set_busy(busy: bool) -> void:
 	_busy = busy
-	_confirm_button.disabled = busy
+	_refresh_confirm()
 
 
 func _on_cycle_pressed(slot_id: String, step: int) -> void:
@@ -229,7 +381,7 @@ func _on_name_submitted(_text: String) -> void:
 
 
 func _on_confirm_pressed() -> void:
-	if _model == null or _busy:
+	if _model == null or _busy or not _model.has_enough_points():
 		return
 	var checked: ActionResult = _model.check(_name_edit.text)
 	if not checked.ok:
@@ -237,4 +389,4 @@ func _on_confirm_pressed() -> void:
 		return
 	_error_label.text = ""
 	_set_busy(true)
-	create_requested.emit(str(checked.event[CharacterProfile.KEY_NAME]), (checked.event[CharacterProfile.KEY_APPEARANCE] as Dictionary).duplicate())
+	create_requested.emit(str(checked.event[CharacterProfile.KEY_NAME]), (checked.event[CharacterProfile.KEY_APPEARANCE] as Dictionary).duplicate(), PackedStringArray(checked.event[CharacterProfile.KEY_TRAITS]))

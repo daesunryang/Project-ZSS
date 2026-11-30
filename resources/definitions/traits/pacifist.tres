@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "pacifist"
+display_name = "평화주의자"
+description = "싸움에서 배우는 것이 적고 공격하면 스트레스를 받는다."
+kind = "bad"
+point_cost = -4
+excludes = PackedStringArray()
+effects = {
+"combat_xp_gain": 0.5,
+"attack_stress": 2.0
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

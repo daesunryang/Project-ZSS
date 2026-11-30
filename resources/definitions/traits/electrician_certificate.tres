@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "electrician_certificate"
+display_name = "전기기능사"
+description = "전기 설비를 다루는 자격이 있다."
+kind = "skill"
+point_cost = 2
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"electrical": 3
+}
+skill_xp_multipliers = {
+"electrical": 1.25
+}

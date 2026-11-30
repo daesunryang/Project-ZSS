@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "farm_raised"
+display_name = "시골 농장 출신"
+description = "가축을 기르고 잡는 일을 보며 자랐다."
+kind = "skill"
+point_cost = 3
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"husbandry": 2,
+"butchery": 2
+}
+skill_xp_multipliers = {
+"husbandry": 1.25,
+"butchery": 1.25
+}

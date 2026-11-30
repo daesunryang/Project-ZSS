@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "regular_exercise"
+display_name = "꾸준한 운동"
+description = "평소 운동을 해 와서 체력이 높은 채로 시작한다."
+kind = "good"
+point_cost = 4
+excludes = PackedStringArray("asthmatic")
+effects = {}
+skill_start_levels = {
+"fitness": 3
+}
+skill_xp_multipliers = {}

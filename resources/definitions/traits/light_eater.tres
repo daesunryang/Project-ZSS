@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "light_eater"
+display_name = "소식 체질"
+description = "배가 천천히 고파진다."
+kind = "good"
+point_cost = 3
+excludes = PackedStringArray("bottomless_stomach")
+effects = {
+"hunger_rate": 0.8
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "blood_squeamish"
+display_name = "피 울렁증"
+description = "피를 흘리면 겁이 나고 속이 울렁거린다."
+kind = "bad"
+point_cost = -2
+excludes = PackedStringArray()
+effects = {
+"blood_fear": 2.0,
+"blood_nausea": 1.0
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

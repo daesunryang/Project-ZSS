@@ -5,14 +5,16 @@ extends NetModule
 ## ServerWorld.create_character / CharacterRules / SurvivalService.
 ##
 ## RPC table (channel 0 = reliable ordered):
-##   client -> server  _rpc_request_create_character(request_id:int, name:String, appearance:Dictionary)  reliable, ch0
+##   client -> server  _rpc_request_create_character(request_id:int, name:String, appearance:Dictionary, traits:Array[String])  reliable, ch0
 ##   server -> owner   _rpc_create_result(request_id:int, ok:bool, reason:String)                         reliable, ch0
 ##   server -> clients _rpc_character_rows(rows:Array[Dictionary])                                        reliable, ch0
 ##   server -> owner   _rpc_creation_state(can_create:bool, reason:String)                                reliable, ch0
 ##
-## Request: "I want a character with this name and this appearance". There
-## is no player argument: the actor is the player of the sending peer.
-## `appearance` is {slot_id: option_id}; colours are palette ids, never RGB.
+## Request: "I want a character with this name, this appearance and these
+## traits". There is no player argument: the actor is the player of the
+## sending peer. `appearance` is {slot_id: option_id}; colours are palette
+## ids, never RGB. `traits` is a list of trait ids (notes/skills-traits.md
+## §5); the client sends ids only, never points or effects.
 ## Server checks, in order: joined (`not_joined`), argument types
 ## (`bad_type`), request id >= 0 (`bad_sequence`), size (`payload_too_large`:
 ## a name longer than the protocol limit, more entries than the protocol
@@ -21,7 +23,11 @@ extends NetModule
 ## `respawn_wait`), the name (`name_empty`, `name_too_short`, `name_too_long`,
 ## `name_bad_characters`, `name_banned`), the appearance
 ## (`appearance_too_large`, `unknown_appearance_slot`,
-## `unknown_appearance_option`) and `name_taken`. Every refusal is counted
+## `unknown_appearance_option`), the traits (`trait_too_many`,
+## `trait_unknown`, `trait_duplicate`, `trait_conflict`,
+## `trait_points_negative`) and `name_taken`. A trait list that is not an
+## Array of Strings is `bad_type`; more ids than the protocol allows or an
+## id longer than an id can be is `payload_too_large`. Every refusal is counted
 ## (NetworkService.rejected_intent_count) and changes nothing. The result
 ## goes to the requester only, for every request of a joined peer whose
 ## request id is usable (int >= 0); `reason` is "" exactly when ok.
@@ -36,6 +42,10 @@ extends NetModule
 ##     server tick). The generation is the real one for the owner
 ##     and 0 for everybody else unless
 ##     CharacterSettings.share_character_generation is on.
+##   - Traits are owner-only: the row a peer gets of ITS OWN character
+##     carries one more key, `traits` (Array of trait ids). The rows of
+##     other players never have it, and a client refuses a foreign row that
+##     does.
 ##   - A player without a character is not in the world and appears in no
 ##     row. A joined peer without a character still receives the rows of the
 ##     others.
@@ -81,6 +91,7 @@ var rejected_payload_count: int = 0
 
 var _settings: CharacterSettings
 var _catalog: AppearanceCatalog
+var _trait_rules: TraitRules
 # --- server state ---
 var _world: ServerWorld = null
 var _limiter: RateLimiter = null
@@ -91,17 +102,18 @@ var _sent_generations: Dictionary[String, int] = {}
 # --- client state ---
 var _last_request_id: int = NO_REQUEST
 ## Client without a creation screen: the character to create whenever the
-## server allows it ("" = off).
+## server allows it ("" = off). Such a character has no traits.
 var _auto_name: String = ""
 var _auto_appearance: Dictionary = {}
 ## Request id of the automatic request that is waiting for its answer.
 var _auto_request_id: int = NO_REQUEST
 
 
-func _init(settings: CharacterSettings, catalog: AppearanceCatalog) -> void:
+func _init(settings: CharacterSettings, catalog: AppearanceCatalog, trait_rules: TraitRules = null) -> void:
 	name = MODULE_NAME
 	_settings = settings
 	_catalog = catalog
+	_trait_rules = trait_rules if trait_rules != null else TraitRules.new()
 	client_state = ClientCharacterState.new(settings, catalog)
 	client_state.creation_state_changed.connect(_on_creation_state_changed)
 
@@ -111,10 +123,11 @@ func _ready() -> void:
 		network.player_left.connect(_on_network_player_left)
 
 
-## The rules this module was built with (name rules + appearance data): the
-## creation screen builds its widgets from them and checks names with them.
+## The rules this module was built with (name rules, appearance data and
+## trait data): the creation screen builds its widgets from them and checks
+## what the player chose with them.
 func character_rules() -> CharacterRules:
-	return CharacterRules.new(_settings, _catalog)
+	return CharacterRules.new(_settings, _catalog, _trait_rules)
 
 
 # ------------------------------------------------------------ pure rules
@@ -122,9 +135,12 @@ func character_rules() -> CharacterRules:
 ## "" when the arguments of a creation request are usable, otherwise a
 ## reason code. Types first, so wrongly typed input never reaches a
 ## conversion; then the sizes, so nothing huge reaches the rules. The name
-## rules and the appearance ids are checked by ServerWorld.create_character.
-static func validate_create_request(request_id: Variant, character_name: Variant, appearance: Variant) -> String:
+## rules, the appearance ids and the trait rules are checked by
+## ServerWorld.create_character.
+static func validate_create_request(request_id: Variant, character_name: Variant, appearance: Variant, traits: Variant = []) -> String:
 	if typeof(request_id) != TYPE_INT or typeof(character_name) != TYPE_STRING or typeof(appearance) != TYPE_DICTIONARY:
+		return IntentValidator.REASON_BAD_TYPE
+	if typeof(traits) != TYPE_ARRAY and typeof(traits) != TYPE_PACKED_STRING_ARRAY:
 		return IntentValidator.REASON_BAD_TYPE
 	if int(request_id) < 0:
 		return IntentValidator.REASON_BAD_SEQUENCE
@@ -136,6 +152,13 @@ static func validate_create_request(request_id: Variant, character_name: Variant
 		if typeof(key) != TYPE_STRING or typeof(value) != TYPE_STRING:
 			return IntentValidator.REASON_BAD_TYPE
 		if (key as String).length() > AppearanceSlot.ID_MAX_LENGTH or (value as String).length() > AppearanceSlot.ID_MAX_LENGTH:
+			return REASON_PAYLOAD_TOO_LARGE
+	if traits.size() > TraitSettings.HARD_MAX_TRAITS:
+		return REASON_PAYLOAD_TOO_LARGE
+	for trait_id: Variant in traits:
+		if typeof(trait_id) != TYPE_STRING:
+			return IntentValidator.REASON_BAD_TYPE
+		if (trait_id as String).length() > TraitDefinition.ID_MAX_LENGTH:
 			return REASON_PAYLOAD_TOO_LARGE
 	return ""
 
@@ -204,7 +227,7 @@ func server_physics(_delta: float) -> void:
 # ------------------------------------------------------------ server side
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_request_create_character(request_id: Variant, character_name: Variant, appearance: Variant) -> void:
+func _rpc_request_create_character(request_id: Variant, character_name: Variant, appearance: Variant, traits: Variant) -> void:
 	if network == null or not network.is_server():
 		return
 	var peer_id: int = multiplayer.get_remote_sender_id()
@@ -213,7 +236,7 @@ func _rpc_request_create_character(request_id: Variant, character_name: Variant,
 	if player_id.is_empty():
 		network.reject_intent(peer_id, INTENT_CREATE, NetworkService.NOT_JOINED)
 		return
-	var reason: String = validate_create_request(request_id, character_name, appearance)
+	var reason: String = validate_create_request(request_id, character_name, appearance, traits)
 	if not reason.is_empty():
 		network.reject_intent(peer_id, INTENT_CREATE, reason, player_id)
 		if typeof(request_id) == TYPE_INT and int(request_id) >= 0:
@@ -224,7 +247,7 @@ func _rpc_request_create_character(request_id: Variant, character_name: Variant,
 		_send_result(peer_id, int(request_id), false, NetworkService.RATE_LIMITED)
 		return
 	var was_in_world: bool = _world.is_online(player_id)
-	var result: ActionResult = _world.create_character(player_id, character_name, appearance)
+	var result: ActionResult = _world.create_character(player_id, character_name, appearance, traits)
 	if not result.ok:
 		# Refusals by the rules are normal play (a name that is too short, a
 		# request while the wait still runs): counted, not logged as warnings.
@@ -254,12 +277,16 @@ func _make_row(player_id: String, viewer_id: String) -> Dictionary:
 	if state == null or not state.has_character():
 		return {}
 	var shared: bool = viewer_id == player_id or _settings.share_character_generation
-	return {
+	var row: Dictionary = {
 		ClientCharacterState.KEY_PLAYER_ID: player_id,
 		ClientCharacterState.KEY_NAME: state.character.name,
 		ClientCharacterState.KEY_APPEARANCE: state.character.appearance.duplicate(),
 		ClientCharacterState.KEY_GENERATION: state.character_generation if shared else ClientCharacterState.GENERATION_NOT_SHARED,
 	}
+	# Traits are owner-only: nobody else is told what a character is made of.
+	if viewer_id == player_id:
+		row[ClientCharacterState.KEY_TRAITS] = Array(state.character.traits)
+	return row
 
 
 func _send_row_to_everybody(player_id: String) -> void:
@@ -302,20 +329,21 @@ func _on_network_player_left(player_id: String) -> void:
 
 ## Asks the server to create the local player's character. Returns the
 ## request id the `create_result` signal will carry, or NO_REQUEST when
-## nothing was sent (not a joined client). Nothing is decided here.
-func request_create_character(character_name: String, appearance: Dictionary) -> int:
+## nothing was sent (not a joined client). `traits` are the chosen trait
+## ids (none by default). Nothing is decided here.
+func request_create_character(character_name: String, appearance: Dictionary, traits: PackedStringArray = PackedStringArray()) -> int:
 	if network == null or not network.is_client() or network.client_state.local_player_id.is_empty():
 		return NO_REQUEST
 	_last_request_id += 1
-	send_raw_create_request(_last_request_id, character_name, appearance)
+	send_raw_create_request(_last_request_id, character_name, appearance, Array(traits))
 	return _last_request_id
 
 
 ## Sends an arbitrary request without any client-side check (tests:
 ## malformed or premature input through the real RPC path).
-func send_raw_create_request(request_id: Variant, character_name: Variant, appearance: Variant) -> void:
+func send_raw_create_request(request_id: Variant, character_name: Variant, appearance: Variant, traits: Variant = []) -> void:
 	if network != null and network.is_client():
-		_rpc_request_create_character.rpc_id(NetworkService.SERVER_PEER_ID, request_id, character_name, appearance)
+		_rpc_request_create_character.rpc_id(NetworkService.SERVER_PEER_ID, request_id, character_name, appearance, traits)
 
 
 ## Client without a creation screen (headless clients, `--character-name=`):

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "wide_view"
+display_name = "넓은 시야"
+description = "한눈에 보이는 범위가 넓다."
+kind = "good"
+point_cost = 2
+excludes = PackedStringArray("short_sighted")
+effects = {
+"view_angle": 1.15
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}

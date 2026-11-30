@@ -401,10 +401,10 @@ func test_manipulated_creation_requests_are_rejected_and_change_nothing() -> voi
 	assert_true(_knows_nothing_about(b, alice_id))
 
 	# A request cannot name the player to create a character for: the handler
-	# takes three arguments and the engine refuses a call with more (reported
+	# takes four arguments (the last one the trait list) and the engine refuses a call with more (reported
 	# as an engine error, the expected outcome, so printing is off).
 	Engine.print_error_messages = false
-	module._rpc_request_create_character.rpc_id(NetworkService.SERVER_PEER_ID, FORGED_REQUEST_ID, "Mallory", {}, bob_id)
+	module._rpc_request_create_character.rpc_id(NetworkService.SERVER_PEER_ID, FORGED_REQUEST_ID, "Mallory", {}, [], bob_id)
 	await _settle()
 	Engine.print_error_messages = true
 	assert_false(_world.has_character(bob_id), "bob got no character from alice's request")
@@ -445,7 +445,7 @@ func test_manipulated_creation_requests_are_rejected_and_change_nothing() -> voi
 	_module(b)._rpc_character_rows([forged_row])
 	_module(b)._rpc_creation_state(false, SurvivalService.REASON_CHARACTER_ALIVE)
 	_module(b)._rpc_create_result(FORGED_REQUEST_ID, true, "")
-	_module(b)._rpc_request_create_character(FORGED_REQUEST_ID, "Forged", {})
+	_module(b)._rpc_request_create_character(FORGED_REQUEST_ID, "Forged", {}, [])
 	await _settle()
 	assert_eq(b_results.size() + server_results.size(), 0, "nothing forged was delivered")
 	assert_eq(_mirror(b).character_name(alice_id), ALICE_NAME, "bob's mirror was not changed")
@@ -584,7 +584,7 @@ func test_characters_survive_a_server_restart() -> void:
 	var saved: Dictionary = save.load_world(WORLD)
 	assert_eq(saved["error"], OK)
 	var saved_alice: Dictionary = (saved["players"] as Dictionary)[alice_id]
-	assert_eq(saved_alice[PlayerState.KEY_CHARACTER], {"name": ALICE_NAME, "appearance": _full_look(ALICE_LOOK)}, "name and appearance are in the player file")
+	assert_eq(saved_alice[PlayerState.KEY_CHARACTER], {"name": ALICE_NAME, "appearance": _full_look(ALICE_LOOK), "traits": []}, "name, appearance and (no) traits are in the player file")
 	assert_null(((saved["players"] as Dictionary)[bob_id] as Dictionary)[PlayerState.KEY_CHARACTER], "bob has none yet")
 	assert_eq(await _create(b, BOB_NAME, BOB_LOOK), [true, ""])
 	# Alice dies and creates her second character; carol never creates one.

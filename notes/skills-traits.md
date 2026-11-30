@@ -63,3 +63,82 @@
 - 지표가 "오르는" 양은 모두 `StatusService._gain_scale(player_id, status_id)`를 지난다(지금은 1.0). 공포 오름 속도, 스트레스·지루함·우울 오름 속도, 메스꺼움·취함의 한 번 오름이 다 여기다. 내리는 속도는 지나지 않는다.
 - 다른 규칙이 값을 직접 바꾸려면 `StatusService.set_stored_value()`와 `value_of()`를 쓴다(예: 공격할 때 스트레스).
 - 좁은 실내 판정, 피를 봤는지 판정은 없다. 출혈 단계(`level_of(player, "bleeding")`)는 있다.
+
+## 5. 특성 단계 (데이터·고르기) (2026-11-30)
+
+이 단계는 특성의 데이터, 고르는 규칙, 서버 확인, 저장, 본인에게 알리기, 만들기 화면, NPC 칸까지다. 효과를 다른 시스템에 붙이는 일은 다음 단계다.
+
+정한 것과 이유.
+
+- **특성 하나에 파일 하나.** `resources/definitions/traits/<id>.tres`(`TraitDefinition`) 47개를 `TraitCatalog`가 읽는다. NPC·무기 카탈로그와 같은 방식이다. 포인트와 효과 값을 Godot 편집기에서 고칠 수 있다.
+- **효과는 키와 값.** 특성은 `effects`(`{키: 값}`)만 갖고, 키 이름은 `TraitEffect` 한 곳에 있다. 규칙을 가진 시스템이 `TraitCatalog.combined_effect(특성들, 키)`로 값을 읽는다. 배율 키는 곱하고 더하기 키는 더한다.
+- **꾸준한 운동과 장사 체격은 능력 시작 레벨로.** 따로 효과 키를 두지 않고 `skill_start_levels`의 `fitness`, `strength`에 적었다.
+- **포인트.** 남은 포인트 = 시작 포인트(0) − 고른 특성의 포인트 합. 0 이상이어야 한다. 사용자 말 "좋은 특성은 포인트를 쓰고 나쁜 특성은 포인트를 받음, 합계 0 이상" 그대로다.
+- **서버 확인.** `TraitRules.check_selection`이 형식 → 개수 → 모르는 id → 겹침 → 충돌 → 포인트 순으로 본다. `CharacterRules.check_request`가 이름, 외형 다음에 부른다. 화면도 같은 객체를 쓴다.
+- **저장.** `CharacterProfile.traits`. 플레이어 파일 schema는 그대로(4)이고 `traits` 키가 없으면 특성 없음이다. 옛 파일을 고쳐 쓰는 이전 단계는 필요 없었다.
+- **본인에게만.** 본인 캐릭터의 행에만 `traits`가 붙는다. 프로토콜 번호는 25 그대로다(능력 단계에서 한 번 올린 것을 같이 쓴다). 만들기 RPC는 인자가 하나 늘었다.
+- **화면.** 만들기 화면 오른쪽 칸. 충돌하는 특성은 꺼지고 이유가 나온다. 포인트가 0 아래면 "만들기"가 꺼진다.
+- **NPC.** `NpcDefinition.traits`. 친구 셋에 사용자가 정한 특성을 붙였다. 효과는 없다.
+- **id.** 영어 snake_case로 뜻을 적었다. 참고 문서의 이름을 옮기지 않았다.
+
+다음 단계(효과 붙이기)가 알아둘 것.
+
+- 서버에서 플레이어의 특성 읽기: `world.get_player(player_id).character.traits`(`PackedStringArray`, 캐릭터가 없으면 `character`가 null). 카탈로그는 `world.character_rules.traits.catalog`(`TraitCatalog`), 조립할 때는 `config.traits`.
+- 값 읽기: `catalog.combined_effect(traits, TraitEffect.HUNGER_RATE)`, `catalog.skill_xp_multiplier(traits, skill_id)`, `catalog.skill_start_levels(traits)`.
+- 시작 레벨을 넣을 때: 첫 캐릭터는 `ServerWorld.create_character` → `_enter_world` → 시스템의 `on_player_online`, 다음 캐릭터는 `start_new_character` → `on_character_started`. 두 경우 모두 그때 `state.character`에는 이미 새 특성이 들어 있다. `SkillService.on_character_started`가 능력을 비우므로 그 뒤에 넣어야 한다. 첫 캐릭터는 `on_character_started`가 불리지 않는다.
+- 저장에서 돌아온 캐릭터에 시작 레벨을 다시 넣으면 안 된다(재접속 때도 `on_player_online`이 불린다).
+- `zombie_visibility`가 1보다 큰 특성(존재감 과다 1.2)은 지금 훅으로는 못 건다. `ServerWorld`가 눈에 띔 배율의 곱을 0~1로 자른다. 발소리 배율은 자르지 않는다.
+- `panic_speed`도 같은 이유로 이동 속도 훅(0~1)으로는 못 올린다.
+- 본인 화면 쪽 키(`night_vision`, `view_angle`, `far_vision`, `hearing_range`)는 클라이언트에 받을 곳이 없다.
+
+특성 표(포인트는 쓰는 양. 음수는 받는 양). 모두 임시값이다.
+
+| id | 이름 | 종류 | 포인트 | 효과 (키 값) | 같이 못 고름 |
+|---|---|---|---|---|---|
+| `night_vision` | 야간 시력 | 좋은 | 2 | night_vision 0.3 | `short_sighted` |
+| `cat_step` | 고양이 걸음 | 좋은 | 3 | footstep_loudness 0.75 | `clumsy` |
+| `grey_presence` | 무채색 인간 | 좋은 | 4 | zombie_visibility 0.85 | `loud_presence` |
+| `steady_nerves` | 담력 | 좋은 | 3 | fear_gain 0.75 | `faint_hearted` |
+| `iron_gut` | 강철 내장 | 좋은 | 2 | food_sickness_chance 0.6 | `sensitive_gut` |
+| `short_sleeper` | 단잠 | 좋은 | 2 | fatigue_recovery 1.25 | `heavy_sleeper`, `restless_sleeper` |
+| `light_eater` | 소식 체질 | 좋은 | 3 | hunger_rate 0.8 | `bottomless_stomach` |
+| `quick_hands` | 날랜 손 | 좋은 | 2 | search_speed 1.25 | `clumsy_hands` |
+| `packing_expert` | 수납의 달인 | 좋은 | 4 | inventory_capacity 2 |  |
+| `fast_learner` | 빠른 습득 | 좋은 | 5 | xp_gain 1.2 | `late_bloomer` |
+| `quick_healer` | 회복 체질 | 좋은 | 3 | wound_healing 1.25 | `slow_healer` |
+| `tough_skin` | 질긴 피부 | 좋은 | 4 | wound_severity 0.85 | `thin_skin` |
+| `keen_ears` | 밝은 귀 | 좋은 | 2 | hearing_range 1.3 | `hard_of_hearing` |
+| `wide_view` | 넓은 시야 | 좋은 | 2 | view_angle 1.15 | `short_sighted` |
+| `regular_exercise` | 꾸준한 운동 | 좋은 | 4 | 시작 레벨: fitness 3 | `asthmatic` |
+| `strong_build` | 장사 체격 | 좋은 | 4 | 시작 레벨: strength 3 |  |
+| `cornered_sprint` | 벼랑 끝 질주 | 좋은 | 2 | panic_speed 0.1 |  |
+| `camping_expert` | 야영 전문가 | 능력 | 3 | 시작 레벨: foraging 2, trapping 2 / 경험치 배율: foraging 1.25, trapping 1.25 |  |
+| `angler` | 강태공 | 능력 | 2 | 시작 레벨: fishing 3 / 경험치 배율: fishing 1.25 |  |
+| `handy` | 손재주꾼 | 능력 | 4 | 시작 레벨: carpentry 2, construction 2 / 경험치 배율: carpentry 1.25, construction 1.25 |  |
+| `cooks_touch` | 손맛 | 능력 | 2 | 시작 레벨: cooking 3 / 경험치 배율: cooking 1.25 |  |
+| `first_aid_course` | 응급구조 수료 | 능력 | 3 | 시작 레벨: medical 3 / 경험치 배율: medical 1.25 |  |
+| `farm_raised` | 시골 농장 출신 | 능력 | 3 | 시작 레벨: husbandry 2, butchery 2 / 경험치 배율: husbandry 1.25, butchery 1.25 |  |
+| `reserve_marksman` | 예비군 사격 우수 | 능력 | 4 | 시작 레벨: shooting 3 / 경험치 배율: shooting 1.25 |  |
+| `electrician_certificate` | 전기기능사 | 능력 | 2 | 시작 레벨: electrical 3 / 경험치 배율: electrical 1.25 |  |
+| `grease_monkey` | 기름밥 10년 | 능력 | 3 | 시작 레벨: vehicle_mechanics 3 / 경험치 배율: vehicle_mechanics 1.25 |  |
+| `tracker` | 추적꾼 | 능력 | 2 | 시작 레벨: tracking 3 / 경험치 배율: tracking 1.25 |  |
+| `needlework` | 바느질 솜씨 | 능력 | 2 | 시작 레벨: tailoring 3 / 경험치 배율: tailoring 1.25 |  |
+| `former_welder` | 용접공 출신 | 능력 | 2 | 시작 레벨: welding 3 / 경험치 배율: welding 1.25 |  |
+| `faint_hearted` | 새가슴 | 나쁜 | -3 | fear_gain 1.3 | `steady_nerves` |
+| `clumsy` | 덜렁이 | 나쁜 | -3 | footstep_loudness 1.25, trip_chance 0.02 | `cat_step` |
+| `loud_presence` | 존재감 과다 | 나쁜 | -4 | zombie_visibility 1.2 | `grey_presence` |
+| `heavy_sleeper` | 잠꾸러기 | 나쁜 | -2 | fatigue_rate 1.2 | `short_sleeper` |
+| `restless_sleeper` | 선잠 | 나쁜 | -2 | fatigue_recovery 0.8 | `short_sleeper` |
+| `bottomless_stomach` | 밑 빠진 위 | 나쁜 | -3 | hunger_rate 1.25 | `light_eater` |
+| `sensitive_gut` | 예민한 장 | 나쁜 | -2 | food_sickness_chance 1.5 | `iron_gut` |
+| `late_bloomer` | 늦깎이 | 나쁜 | -5 | xp_gain 0.8 | `fast_learner` |
+| `blood_squeamish` | 피 울렁증 | 나쁜 | -2 | blood_fear 2, blood_nausea 1 |  |
+| `claustrophobic` | 폐소 공포 | 나쁜 | -2 | enclosed_fear 2 |  |
+| `short_sighted` | 근시 | 나쁜 | -2 | far_vision 0.7 | `night_vision`, `wide_view` |
+| `hard_of_hearing` | 가는 귀 | 나쁜 | -2 | hearing_range 0.7 | `keen_ears` |
+| `frail` | 허약 체질 | 나쁜 | -4 | infection_chance 1.3, food_sickness_chance 1.15 |  |
+| `slow_healer` | 더딘 회복 | 나쁜 | -3 | wound_healing 0.75 | `quick_healer` |
+| `thin_skin` | 얇은 피부 | 나쁜 | -4 | wound_severity 1.2 | `tough_skin` |
+| `pacifist` | 평화주의자 | 나쁜 | -4 | combat_xp_gain 0.5, attack_stress 2 |  |
+| `asthmatic` | 천식 | 나쁜 | -4 | sprint_stamina_cost 1.3 | `regular_exercise` |
+| `clumsy_hands` | 곰손 | 나쁜 | -3 | work_speed 0.8, search_speed 0.8 | `quick_hands` |

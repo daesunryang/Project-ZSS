@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "reserve_marksman"
+display_name = "예비군 사격 우수"
+description = "사격장에서 늘 좋은 점수를 받았다."
+kind = "skill"
+point_cost = 4
+excludes = PackedStringArray()
+effects = {}
+skill_start_levels = {
+"shooting": 3
+}
+skill_xp_multipliers = {
+"shooting": 1.25
+}

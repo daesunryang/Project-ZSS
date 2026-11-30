@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TraitDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/traits/trait_definition.gd" id="1_trait"]
+
+[resource]
+script = ExtResource("1_trait")
+trait_id = "short_sleeper"
+display_name = "단잠"
+description = "짧게 자도 피로가 빨리 풀린다."
+kind = "good"
+point_cost = 2
+excludes = PackedStringArray("heavy_sleeper", "restless_sleeper")
+effects = {
+"fatigue_recovery": 1.25
+}
+skill_start_levels = {}
+skill_xp_multipliers = {}
