@@ -1,35 +1,20 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/client_view.gd" id="1_view"]
 [ext_resource type="PackedScene" path="res://scenes/ui/character_creation_screen.tscn" id="2_creation"]
 
-[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_1"]
-sky_top_color = Color(0.43, 0.59, 0.68, 1)
-sky_horizon_color = Color(0.72, 0.77, 0.73, 1)
-ground_horizon_color = Color(0.72, 0.77, 0.73, 1)
-
-[sub_resource type="Sky" id="Sky_1"]
-sky_material = SubResource("SkyMaterial_1")
-
-[sub_resource type="Environment" id="Environment_1"]
-background_mode = 2
-sky = SubResource("Sky_1")
-ambient_light_source = 2
-ambient_light_color = Color(0.80, 0.88, 1, 1)
-ambient_light_sky_contribution = 0.0
-ambient_light_energy = 0.65
-tonemap_mode = 4
+[ext_resource type="Environment" path="res://data/tuning/environment_mood_settings.tres" id="3_mood"]
 
 [node name="ClientView" type="Node3D"]
 script = ExtResource("1_view")
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Environment_1")
+unique_name_in_owner = true
+environment = ExtResource("3_mood")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
+unique_name_in_owner = true
 transform = Transform3D(0.777511, 0, 0.628869, 0.440923, 0.713027, -0.545141, -0.448401, 0.701136, 0.554387, 0, 10, 0)
-light_color = Color(1, 0.89, 0.75, 1)
-light_energy = 1.25
 shadow_enabled = true
 directional_shadow_max_distance = 64.0
 

@@ -17,6 +17,11 @@ import bpy
 from mathutils import Vector
 
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from assets_style_a import ROUGHNESS, aged_color, polish_mesh, weather_color  # noqa: E402
+
+
 # Palette from the original Style A kit, with matching muted fabric and enamel.
 SWATCHES = {
     "wall": "d3b47d", "trim": "f1d9a9", "backdrop": "b2bdb6",
@@ -31,6 +36,11 @@ SWATCHES = {
     "cream": "e9d7ba", "linen": "c8bca2", "ochre": "d19a56",
     "hay": "b89e58", "leaf": "547f54", "leaf_light": "779855",
 }
+
+
+FACADES = {base + suffix for base in ("house_siding", "villa_brick", "apartment_panel",
+                                     "trailer_metal", "cabin_logs", "workshop_metal")
+           for suffix in ("", "_window")}
 
 
 class Parts:
@@ -71,15 +81,11 @@ class Parts:
         self.add(vertices, faces, swatch)
 
 
-def linear(channel):
-    return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
-
-
 def palette_material():
     mat = bpy.data.materials.new("Style A building palette")
     nodes = mat.node_tree.nodes
     shader = nodes.get("Principled BSDF")
-    shader.inputs["Roughness"].default_value = 0.87
+    shader.inputs["Roughness"].default_value = ROUGHNESS
     colors = nodes.new("ShaderNodeVertexColor")
     colors.layer_name = "Palette"
     mat.node_tree.links.new(colors.outputs["Color"], shader.inputs["Base Color"])
@@ -92,11 +98,12 @@ def mesh_object(name, parts, material):
     mesh.update()
     mesh.materials.append(material)
     corners = mesh.color_attributes.new(name="Palette", type="BYTE_COLOR", domain="CORNER")
-    palette = {key: (*(linear(int(value[i:i + 2], 16) / 255) for i in (0, 2, 4)), 1.0)
-               for key, value in SWATCHES.items()}
+    palette = {key: aged_color(value) for key, value in SWATCHES.items()}
+    exposure = "roof" if name.startswith("roof_") else "wall" if name in FACADES else None
     for polygon, key in zip(mesh.polygons, parts.colors):
         for index in polygon.loop_indices:
-            corners.data[index].color = palette[key]
+            point = mesh.vertices[mesh.loops[index].vertex_index].co
+            corners.data[index].color = weather_color(palette[key], point, exposure)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
     return obj
@@ -518,6 +525,9 @@ def export(directory):
         parts = Parts()
         build(parts)
         obj = mesh_object(name, parts, material)
+        # These unit kits are stretched and instanced across the terrain.
+        budget = .55 if name.startswith(("roof_", "floor_")) and len(parts.faces) > 6 else 1.0
+        polish_mesh(obj, budget_fraction=budget)
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
         result = bpy.ops.export_scene.gltf(filepath=str(directory / (name + ".glb")),
@@ -544,11 +554,10 @@ def verify(directory):
     for name in MODELS:
         obj, objects = import_mesh(directory / (name + ".glb"))
         mesh = obj.data
-        if not mesh.color_attributes or any(
-            mesh.corner_normals[i].vector.dot(face.normal) < .999
-            for face in mesh.polygons for i in face.loop_indices
+        if len(mesh.color_attributes) != 1 or mesh.uv_layers or not all(
+            math.isclose(normal.vector.length, 1.0, abs_tol=1e-4) for normal in mesh.corner_normals
         ):
-            raise RuntimeError(f"Expected flat vertex colors: {name}")
+            raise RuntimeError(f"Expected a vertex palette and valid normals: {name}")
         if any(node.type == "TEX_IMAGE" for node in mesh.materials[0].node_tree.nodes):
             raise RuntimeError(f"Unexpected texture: {name}")
         polygons += len(mesh.polygons)

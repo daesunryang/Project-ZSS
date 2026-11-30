@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from assets_style_a_buildings import (  # noqa: E402
     Parts, SWATCHES, bed, floor_concrete, floor_tile, floor_wood, flat_roof,
-    gable, import_mesh, kitchen, mesh_object, palette_material, remove_objects,
+    gable, import_mesh, kitchen, mesh_object, palette_material, polish_mesh, remove_objects,
     studio, table,
 )
 
@@ -86,7 +86,12 @@ def cladding(p, name, window):
                 if name == "trailer_metal" and course in (2, 3):
                     shade = "sage" if course == 2 else "ocean"
                 quad(p, -.5, .5, z, upper, CLADDING_FRONT, shade)
-    quad(p, -.5, .5, .025, bottom, CLADDING_FRONT, base)
+    # A folded lower lip on the open cladding sheet catches light and dirt.
+    lip = min(.02, (bottom - .025) * .4)
+    p.add([(-.5, CLADDING_FRONT + lip / 2, .025), (.5, CLADDING_FRONT + lip / 2, .025),
+           (-.5, CLADDING_FRONT, .025 + lip), (.5, CLADDING_FRONT, .025 + lip),
+           (-.5, CLADDING_FRONT, bottom), (.5, CLADDING_FRONT, bottom)],
+          [(0, 1, 3, 2), (2, 3, 5, 4)], base)
     if name in ("villa_brick", "apartment_panel", "trailer_metal"):
         p.box((0, CLADDING_FRONT, EAVE - .045), (1, .065, .09), trim)
     if window:
@@ -290,6 +295,8 @@ def export_models(directory):
         parts = Parts()
         build(parts)
         obj = mesh_object(name, parts, material)
+        budget = .55 if name.startswith("roof_") or name in WALL_THEMES or name.endswith("_window") else 1.0
+        polish_mesh(obj, budget_fraction=budget)
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
         result = bpy.ops.export_scene.gltf(filepath=str(directory / (name + ".glb")),
@@ -307,11 +314,10 @@ def verify_models(directory):
         path = directory / (name + ".glb")
         obj, objects = import_mesh(path)
         mesh = obj.data
-        if not mesh.color_attributes or any(
-            mesh.corner_normals[i].vector.dot(face.normal) < .999
-            for face in mesh.polygons for i in face.loop_indices
+        if len(mesh.color_attributes) != 1 or mesh.uv_layers or not all(
+            math.isclose(normal.vector.length, 1.0, abs_tol=1e-4) for normal in mesh.corner_normals
         ):
-            raise RuntimeError(f"Expected flat vertex colors: {name}")
+            raise RuntimeError(f"Expected a vertex palette and valid normals: {name}")
         size = " x ".join(f"{extent:.3f}" for extent in obj.dimensions)
         print(f"[verify] {name}: {path.stat().st_size} B, {size} m, {len(mesh.polygons)} triangles")
         count += len(mesh.polygons)

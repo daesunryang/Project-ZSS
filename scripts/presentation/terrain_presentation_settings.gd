@@ -35,14 +35,14 @@ const MAX_TREE_SIDES: int = 32
 @export_range(0.0, 2.0) var bridge_height_m: float = 0.14
 
 @export_group("Colours")
-@export var water_color: Color = Color(0.14, 0.34, 0.62, 1.0)
-@export var bridge_color: Color = Color(0.46, 0.37, 0.27, 1.0)
-@export var road_color: Color = Color(0.23, 0.23, 0.24, 1.0)
-@export var forest_ground_color: Color = Color(0.17, 0.3, 0.15, 1.0)
-@export var field_ground_color: Color = Color(0.56, 0.5, 0.26, 1.0)
-@export var town_ground_color: Color = Color(0.37, 0.37, 0.35, 1.0)
-@export var tree_trunk_color: Color = Color(0.33, 0.23, 0.14, 1.0)
-@export var tree_crown_color: Color = Color(0.13, 0.36, 0.16, 1.0)
+@export var water_color: Color = Color(0.28, 0.36, 0.38, 1.0)
+@export var bridge_color: Color = Color(0.46, 0.39, 0.33, 1.0)
+@export var road_color: Color = Color(0.48, 0.45, 0.39, 1.0)
+@export var forest_ground_color: Color = Color(0.35, 0.39, 0.30, 1.0)
+@export var field_ground_color: Color = Color(0.47, 0.49, 0.37, 1.0)
+@export var town_ground_color: Color = Color(0.43, 0.44, 0.40, 1.0)
+@export var tree_trunk_color: Color = Color(0.29, 0.25, 0.21, 1.0)
+@export var tree_crown_color: Color = Color(0.23, 0.30, 0.22, 1.0)
 
 @export_group("Trees")
 @export_range(0.01, 2.0) var tree_trunk_radius_m: float = 0.18

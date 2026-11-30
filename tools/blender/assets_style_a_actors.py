@@ -13,6 +13,11 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector
 
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from assets_style_a import ROUGHNESS, aged_color, polish_mesh  # noqa: E402
+
 # Palette, mesh helpers, base clips and lighting adapted from assets_style_a.py.
 WIDTH, HEIGHT = 1600, 900
 FPS = 24
@@ -121,16 +126,12 @@ def area_light(collection, name, position, power, size, color, target):
     point_at(obj, target)
 
 
-def linear(value):
-    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-
-
 def color(key):
     return hex_color(SWATCHES[key])
 
 
 def hex_color(value):
-    return (*(linear(int(value[i:i + 2], 16) / 255) for i in (0, 2, 4)), 1.0)
+    return aged_color(value, saturation=.78, brightness=.93)
 
 
 def material(name, base, vertex_colors=False):
@@ -139,7 +140,7 @@ def material(name, base, vertex_colors=False):
     nodes = result.node_tree.nodes
     shader = nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = base
-    shader.inputs["Roughness"].default_value = 0.87
+    shader.inputs["Roughness"].default_value = ROUGHNESS
     if vertex_colors:
         attribute = nodes.new("ShaderNodeVertexColor")
         attribute.layer_name = "Palette"
@@ -328,7 +329,7 @@ def make_top(style, scar=""):
     shoulder_w = 0.23 if bulky else 0.207
     body.rings([(0, 0.012, hem, 0.170, 0.106), (0, 0.014, 0.969, 0.174, 0.112),
                 (0, 0.002, 1.165, 0.194, 0.128), (0, 0, 1.323, shoulder_w, 0.124),
-                (0, -0.015, 1.414, 0.111, 0.083)], "jacket", 10)
+                (0, -0.015, 1.414, 0.111, 0.083)], "jacket", 12)
     neck_size = 0.072 if style == "hoodie" else 0.060
     body.rings([(0, -0.01, 1.371, neck_size, 0.063), (0, -0.013, 1.505, 0.052, 0.056)], "skin", 8)
     if style in ("jacket", "suit", "uniform", "security", "coveralls"):
@@ -394,18 +395,18 @@ def make_top(style, scar=""):
         ragged = (scar, side) in (("forearm", "r"), ("sleeve", "l"))
         short_sleeve = shoulder.lerp(elbow, 0.42 if style == "vest" else 0.52)
         if short:
-            upper.limb(shoulder, short_sleeve, 0.076, 0.070, "jacket", sides=7)
-            upper.limb(short_sleeve, elbow, 0.062, 0.054, "skin", sides=7)
+            upper.limb(shoulder, short_sleeve, 0.076, 0.070, "jacket", sides=9)
+            upper.limb(short_sleeve, elbow, 0.062, 0.054, "skin", sides=9)
         else:
-            upper.limb(shoulder, elbow, 0.083 if bulky else 0.074, 0.064, "jacket", sides=7)
+            upper.limb(shoulder, elbow, 0.083 if bulky else 0.074, 0.064, "jacket", sides=9)
         end = elbow.lerp(wrist, 0.43 if ragged else 0.90)
         if short:
-            lower.limb(elbow, wrist, 0.056, 0.035, "skin", sides=7)
+            lower.limb(elbow, wrist, 0.056, 0.035, "skin", sides=9)
         else:
-            lower.limb(elbow, end, 0.065, 0.052 if ragged else 0.046, "jacket", sides=7)
-            lower.limb(end, wrist, 0.046, 0.034, "skin" if ragged else "jacket_light", sides=7)
+            lower.limb(elbow, end, 0.065, 0.052 if ragged else 0.046, "jacket", sides=9)
+            lower.limb(end, wrist, 0.046, 0.034, "skin" if ragged else "jacket_light", sides=9)
         if style == "firefighter" and not ragged:
-            lower.limb(wrist.lerp(elbow, 0.16), wrist.lerp(elbow, 0.34), 0.052, 0.055, "reflector", sides=7)
+            lower.limb(wrist.lerp(elbow, 0.16), wrist.lerp(elbow, 0.34), 0.052, 0.055, "reflector", sides=9)
         if style in ("security", "police"):
             upper.box((elbow.lerp(shoulder, 0.74).x, -0.062, 1.257), (0.057, 0.021, 0.069), "badge")
         if ragged:
@@ -453,16 +454,16 @@ def make_bottom(style, scar=""):
         shin_top = knee.lerp(hip, 0.036)
         ankle_end = ankle - Vector((0, 0.012, 0.052 if style == "gown" else 0.024))
         if style == "pants":
-            thigh.limb(hip, knee, 0.099, 0.075, "pants", sides=8)
-            leg.limb(shin_top, ankle_end, 0.077, 0.053, "pants", sides=8)
+            thigh.limb(hip, knee, 0.099, 0.075, "pants", sides=10)
+            leg.limb(shin_top, ankle_end, 0.077, 0.053, "pants", sides=10)
         elif style == "shorts":
             end = hip.lerp(knee, 0.73)
-            thigh.limb(hip, end, 0.1, 0.084, "pants", sides=8)
-            thigh.limb(end, knee, 0.067, 0.058, "skin", sides=7)
+            thigh.limb(hip, end, 0.1, 0.084, "pants", sides=10)
+            thigh.limb(end, knee, 0.067, 0.058, "skin", sides=9)
         else:
-            thigh.limb(hip.lerp(knee, 0.40), knee, 0.074, 0.058, "skin", sides=7)
+            thigh.limb(hip.lerp(knee, 0.40), knee, 0.074, 0.058, "skin", sides=9)
         if style != "pants":
-            leg.limb(shin_top, ankle_end, 0.060, 0.037, "skin", sides=7)
+            leg.limb(shin_top, ankle_end, 0.060, 0.037, "skin", sides=9)
         if (scar, side) in (("knee", "r"), ("shin", "l")):
             tear(leg, (ankle.x, -0.088 if scar == "knee" else -0.063, 0.437 if scar == "knee" else 0.293),
                  (0.085, 0.105))
@@ -580,6 +581,7 @@ def make_actor(name):
             for index, weight in indices:
                 if weight > 0:
                     group.add([index], weight, "REPLACE")
+        polish_mesh(obj, weighted=False, budget_fraction=.48)
         objects.append(obj)
 
     def add(label, part):

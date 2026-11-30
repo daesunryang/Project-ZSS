@@ -167,6 +167,9 @@ var _dialogue_hud_key: String = ""
 
 
 func _ready() -> void:
+	var mood: EnvironmentMoodSettings = %WorldEnvironment.environment as EnvironmentMoodSettings
+	if mood != null:
+		mood.apply_to_sun(%Sun)
 	%VersionLabel.text = BuildInfo.summary()
 	_settings = CameraSettings.load_or_default()
 	var errors: PackedStringArray = _settings.validate()

@@ -599,3 +599,30 @@ func test_survival_hud_shows_which_character_and_the_permanent_death_notice() ->
 	assert_not_contains("\n".join(ClientPresentationFormatter.build_survival_lines(vitals, settings)), "캐릭터 #")
 	vitals["character_generation"] = 0
 	assert_not_contains("\n".join(ClientPresentationFormatter.build_survival_lines(vitals, settings)), "캐릭터 #")
+
+
+func test_client_scene_uses_overcast_settings_with_independent_effect_switches() -> void:
+	var packed: PackedScene = load("res://scenes/main/client_view.tscn") as PackedScene
+	var view: Node = packed.instantiate()
+	var sky: WorldEnvironment = view.get_node("WorldEnvironment") as WorldEnvironment
+	var sun: DirectionalLight3D = view.get_node("Sun") as DirectionalLight3D
+	var mood: EnvironmentMoodSettings = sky.environment as EnvironmentMoodSettings
+	assert_not_null(mood)
+	if mood != null:
+		assert_eq(mood.resource_path, "res://data/tuning/environment_mood_settings.tres")
+		assert_eq(mood.tonemap_mode, Environment.TONE_MAPPER_ACES)
+		assert_eq(mood.fog_mode, Environment.FOG_MODE_DEPTH)
+		assert_true(mood.fog_depth_begin > 16.0 and mood.fog_depth_end > mood.fog_depth_begin)
+		assert_true(mood.fog_density > 0.0 and mood.fog_density < 0.5)
+		assert_true(mood.fog_enabled and mood.ssao_enabled)
+		var toggled: EnvironmentMoodSettings = mood.duplicate() as EnvironmentMoodSettings
+		toggled.fog_enabled = false
+		assert_true(toggled.ssao_enabled)
+		toggled.ssao_enabled = false
+		assert_false(toggled.fog_enabled or toggled.ssao_enabled)
+		assert_true(mood.fog_enabled and mood.ssao_enabled)
+		mood.apply_to_sun(sun)
+		assert_true(is_equal_approx(sun.light_energy, mood.sun_energy))
+		assert_true(is_equal_approx(sun.shadow_opacity, mood.sun_shadow_opacity))
+		assert_eq(sun.light_color, mood.sun_color)
+	view.free()

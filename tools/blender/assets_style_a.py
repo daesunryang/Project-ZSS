@@ -24,7 +24,7 @@ WIDTH, HEIGHT = 1600, 900
 FPS = 24
 KEY_DIRECTION = Vector((-0.55, -0.68, 0.86)).normalized()
 
-# The A column of the approved style comparison, in sRGB.
+# Style A base swatches in sRGB. Model colours are aged at export.
 SWATCHES = {
     "backdrop": "b2bdb6",
     "earth_cut": "78604b",
@@ -191,18 +191,134 @@ def linear(value):
     return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
 
 
+# Bend the silhouette where it pays off and keep one vertex-colour surface.
+BEVEL_MIN_M, BEVEL_MAX_M = .01, .04
+BEVEL_ANGLE = math.radians(55)
+SMOOTH_ANGLE = math.radians(55)
+ROUGHNESS = .92
+
+
+def aged_color(value, saturation=.70, brightness=.88):
+    """Convert a dusty sRGB swatch to linear vertex or material colour."""
+    rgb = [int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    gray = sum(channel * weight for channel, weight in zip(rgb, (.2126, .7152, .0722)))
+    return (*(linear((gray + (channel - gray) * saturation) * brightness) for channel in rgb), 1.0)
+
+
+def weather_color(color, point, exposure):
+    """Bake ground dirt or eave deposits into existing corner colours."""
+    if exposure == "wall":
+        amount = .31 * max(0, 1 - point.z / .78) ** 1.5
+        deposit = (.071, .064, .048)
+    elif exposure == "roof":
+        amount = .20 * max(0, 1 - max(0, point.z) / .33)
+        deposit = (.073, .086, .059)
+    else:
+        return color
+    return tuple(a + (b - a) * amount for a, b in zip(color[:3], deposit)) + (color[3],)
+
+
+def _closed_edges(bm):
+    """Return each disconnected closed piece and its local sharp edges."""
+    unvisited = set(bm.verts)
+    for seed in bm.verts:
+        if seed not in unvisited:
+            continue
+        pending = [seed]
+        unvisited.remove(seed)
+        edges = set()
+        while pending:
+            vertex = pending.pop()
+            for edge in vertex.link_edges:
+                edges.add(edge)
+                neighbor = edge.other_vert(vertex)
+                if neighbor in unvisited:
+                    unvisited.remove(neighbor)
+                    pending.append(neighbor)
+        if edges and all(edge.is_manifold for edge in edges):
+            sharp = [edge for edge in edges if edge.is_convex and edge.calc_face_angle() > BEVEL_ANGLE]
+            if sharp:
+                yield sorted(sharp, key=lambda edge: (-edge.calc_length(), edge.index))
+
+
+def _bevel_cost(edges):
+    # A one-segment bevel splits a corner into up to one more vertex per
+    # incident bevel, or one point per face when all its edges are selected.
+    counts = {}
+    for edge in edges:
+        for vertex in edge.verts:
+            counts[vertex] = counts.get(vertex, 0) + 1
+    return 2 * sum(min(count, len(vertex.link_edges) - 1) for vertex, count in counts.items())
+
+
+def polish_mesh(obj, *, weighted=True, budget_fraction=1.0):
+    """Bake small bevels and angle-based smooth shading into an export mesh."""
+    import bmesh
+
+    mesh = obj.data
+    mesh.calc_loop_triangles()
+    budget = int(len(mesh.loop_triangles) * budget_fraction)
+    geometry = bmesh.new()
+    geometry.from_mesh(mesh)
+    geometry.edges.index_update()
+    geometry.normal_update()
+    groups = sorted(_closed_edges(geometry),
+                    key=lambda edges: (-sum(edge.calc_length() for edge in edges), edges[0].index))
+    beveled = False
+    for edges in groups:
+        if budget < 4:
+            break
+        selected = []
+        cost = 0
+        for edge in edges:
+            if edge.calc_length() < BEVEL_MIN_M:
+                continue
+            proposed_cost = _bevel_cost([*selected, edge])
+            if proposed_cost <= budget:
+                selected.append(edge)
+                cost = proposed_cost
+        if not selected:
+            continue
+        target_width = min(BEVEL_MAX_M, max(BEVEL_MIN_M, selected[0].calc_length() * .025))
+        # Stay below Blender’s overlap limit to keep very thin panels from
+        # collapsing into zero-area triangles at the ends of long bevels.
+        shortest = min(adjacent.calc_length() for edge in selected for vertex in edge.verts
+                       for adjacent in vertex.link_edges)
+        width = min(target_width, shortest * .24)
+        bevel = bmesh.ops.bevel(geometry, geom=selected, offset=width, segments=1,
+                               clamp_overlap=True, affect="EDGES")
+        if bevel["faces"]:
+            budget -= cost
+            beveled = True
+
+    geometry.normal_update()
+    for face in geometry.faces:
+        face.smooth = True
+    for edge in geometry.edges:
+        edge.smooth = edge.is_manifold and edge.calc_face_angle() <= SMOOTH_ANGLE
+    geometry.to_mesh(mesh)
+    geometry.free()
+    mesh.update()
+
+    if weighted and beveled:
+        normal = obj.modifiers.new("Weighted bevel normals", "WEIGHTED_NORMAL")
+        normal.keep_sharp = True
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.modifier_apply(modifier=normal.name)
+
+
 def color(key):
-    value = SWATCHES[key]
-    return (*(linear(int(value[i:i + 2], 16) / 255) for i in (0, 2, 4)), 1.0)
+    return aged_color(SWATCHES[key])
 
 
-def material(name, base, vertex_colors=False):
+def material(name, base, vertex_colors=False, metallic=0.0):
     result = bpy.data.materials.new(name)
     result.diffuse_color = base
     nodes = result.node_tree.nodes
     shader = nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = base
-    shader.inputs["Roughness"].default_value = 0.87
+    shader.inputs["Roughness"].default_value = ROUGHNESS
+    shader.inputs["Metallic"].default_value = metallic
     if vertex_colors:
         attribute = nodes.new("ShaderNodeVertexColor")
         attribute.layer_name = "Palette"
@@ -220,8 +336,11 @@ def mesh_object(name, parts, materials, palette=None):
         corners = mesh.color_attributes.new(name="Palette", type="BYTE_COLOR", domain="CORNER")
         for polygon, key in zip(mesh.polygons, parts.material_keys):
             swatch = color(key)
+            exposure = {"dev_wall": "wall", "dev_door": "wall", "window_wall": "wall",
+                        "roof_tile": "roof"}.get(name)
             for index in polygon.loop_indices:
-                corners.data[index].color = swatch
+                point = mesh.vertices[mesh.loops[index].vertex_index].co
+                corners.data[index].color = weather_color(swatch, point, exposure)
     else:
         keys = list(dict.fromkeys(parts.material_keys))
         index_of = {key: index for index, key in enumerate(keys)}
@@ -348,7 +467,7 @@ def broadleaf(mesh):
     for x, y, z, key in ((-0.83, -0.1, 3.24, "leaf_dark"), (0.77, -0.26, 3.39, "leaf"),
                           (0.11, -0.66, 3.68, "leaf"), (-0.40, 0.47, 3.86, "leaf"),
                           (0.56, 0.48, 4.01, "leaf_dark"), (-0.17, -0.09, 4.46, "leaf_light")):
-        poly_oval(mesh, (x, y, z), (0.99, 0.84, 0.84), key, 2 if z > 4.3 else 1)
+        poly_oval(mesh, (x, y, z), (0.99, 0.84, 0.84), key, 2 if z > 3.85 else 1)
 
 
 def conifer(mesh):
@@ -357,18 +476,22 @@ def conifer(mesh):
                                   (2.99, 0.76, 1.65, "leaf_dark"), (3.84, 0.47, 1.51, "leaf_light")):
         mesh.rings([(0, 0, z, radius * 0.83, radius * 0.83),
                     (0, 0, z + 0.14, radius, radius),
-                    (0.055, 0, z + rise, 0.015, 0.015)], key, 7)
+                    (0.038, 0, z + rise * .72, radius * .38, radius * .38),
+                    (0.055, 0, z + rise, radius * .11, radius * .11)], key, 8)
 
 
 def bush(mesh):
     for x, y, z, key in ((-0.27, 0, 0.34, "leaf_dark"), (0.33, 0.06, 0.37, "leaf"),
                           (0, -0.14, 0.52, "leaf_light"), (0.04, 0.24, 0.38, "leaf")):
-        poly_oval(mesh, (x, y, z), (0.46, 0.40, 0.41), key, 2)
+        if key == "leaf_light":
+            mesh.oval((x, y, z), (0.46, 0.40, 0.37), key, sides=11)
+        else:
+            poly_oval(mesh, (x, y, z), (0.46, 0.40, 0.41), key, 2)
 
 
 def rock(mesh):
     mesh.rings([(0, 0, 0, 0.45, 0.32), (-0.04, 0.013, 0.13, 0.54, 0.37),
-                (0.047, -0.036, 0.39, 0.35, 0.27), (0.13, 0.03, 0.51, 0.22, 0.21)], "stone", 6)
+                (0.047, -0.036, 0.39, 0.35, 0.27), (0.13, 0.03, 0.51, 0.19, 0.17)], "stone", 8)
     poly_oval(mesh, (0.43, 0.18, 0.13), (0.23, 0.20, 0.14), "foundation")
 
 
@@ -431,6 +554,9 @@ def pipe(mesh):
     mesh.limb((-0.37, 0, 0.038), (0.36, 0, 0.038), 0.030, 0.030, "flashing", sides=7)
     for x in (-0.341, 0.33):
         mesh.limb((x - 0.024, 0, 0.038), (x + 0.024, 0, 0.038), 0.037, 0.037, "iron", sides=7)
+
+
+ORGANIC_ASSETS = {"tree_broadleaf", "tree_conifer", "bush", "rock"}
 
 
 STATIC_ASSETS = {
@@ -515,6 +641,7 @@ def make_actor(name, materials):
         deform.object = rig
         for bone, indices in weights.items():
             obj.vertex_groups.new(name="b_" + bone).add(list(indices), 1, "REPLACE")
+        polish_mesh(obj, weighted=False, budget_fraction=.50)
         objects.append(obj)
 
     skin, shirt, pants = ("z_skin", "z_shirt", "z_pants") if zombie else ("skin", "jacket", "pants")
@@ -522,7 +649,7 @@ def make_actor(name, materials):
     body = MeshParts()
     body.rings([(0, 0.012, 0.805, 0.165, 0.103), (0, 0.014, 0.947, 0.166, 0.103),
                 (0, 0.002, 1.16, 0.186, 0.121), (0, 0, 1.33, 0.22, 0.121),
-                (0, -0.015, 1.419, 0.111, 0.083)], shirt, 10)
+                (0, -0.015, 1.419, 0.111, 0.083)], shirt, 12)
     if zombie:
         body.add([(-0.155, -0.084, 0.93), (-0.124, -0.095, 0.825), (-0.068, -0.098, 0.763),
                   (-0.040, -0.098, 0.833), (0.016, -0.088, 0.781), (0.062, -0.089, 0.925)],
@@ -557,11 +684,11 @@ def make_actor(name, materials):
 
     for side, (shoulder, elbow, wrist, hip, knee, ankle) in limbs.items():
         arm = MeshParts()
-        arm.limb(shoulder, elbow, 0.081, 0.061, shirt, sides=7)
+        arm.limb(shoulder, elbow, 0.081, 0.061, shirt, sides=9)
         split = len(arm.vertices)
         end = Vector(elbow).lerp(Vector(wrist), 0.35 if zombie and side == "r" else 0.88)
-        arm.limb(elbow, end, 0.063, 0.045, shirt, sides=7)
-        arm.limb(end, wrist, 0.044, 0.033, skin if zombie else detail, sides=7)
+        arm.limb(elbow, end, 0.063, 0.045, shirt, sides=9)
+        arm.limb(end, wrist, 0.044, 0.033, skin if zombie else detail, sides=9)
         if zombie and side == "r":
             arm.add([end + Vector(offset) for offset in ((-0.038, -0.027, 0.025),
                     (0.028, -0.033, 0.028), (0.035, -0.036, -0.046),
@@ -570,9 +697,9 @@ def make_actor(name, materials):
         part("arm_" + side, arm, {"arm_" + side: range(split), "forearm_" + side: range(split, len(arm.vertices))})
 
         leg = MeshParts()
-        leg.limb(hip, knee, 0.097, 0.073, pants, sides=7)
+        leg.limb(hip, knee, 0.097, 0.073, pants, sides=9)
         split = len(leg.vertices)
-        leg.limb(knee, ankle, 0.075, 0.055, pants, sides=7)
+        leg.limb(knee, ankle, 0.075, 0.055, pants, sides=9)
         x = ankle[0]
         if zombie and side == "l":
             leg.rings([(x, -0.010, 0.255, 0.058, 0.062), (x, -0.017, 0.355, 0.066, 0.075)], skin, 7)
@@ -664,12 +791,17 @@ def export_all(directory):
     bpy.context.scene.render.fps = FPS
     materials = {key: material(key, color(key)) for key in SWATCHES}
     palette = material("Style A face palette", (1, 1, 1, 1), vertex_colors=True)
-    for item in [palette, *materials.values()]:
+    metal = material("Weathered iron", (1, 1, 1, 1), vertex_colors=True, metallic=.16)
+    for item in [palette, metal, *materials.values()]:
         item.use_fake_user = True
     for name, builder in STATIC_ASSETS.items():
         mesh = MeshParts()
         builder(mesh)
-        export_asset(name, [mesh_object(name, mesh, materials, palette)], directory)
+        obj = mesh_object(name, mesh, materials, metal if name == "item_pipe" else palette)
+        organic = name in ORGANIC_ASSETS
+        bevel_budget = .28 if organic else 1.0
+        polish_mesh(obj, weighted=not organic, budget_fraction=bevel_budget)
+        export_asset(name, [obj], directory)
     for name in ("person", "zombie"):
         export_asset(name, make_actor(name, materials), directory, animated=True)
 

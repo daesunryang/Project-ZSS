@@ -11,6 +11,11 @@ import bpy
 from mathutils import Matrix, Vector
 
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from assets_style_a import aged_color, material, polish_mesh  # noqa: E402
+
+
 ROOT = Path(__file__).resolve().parents[2]
 WIDTH, HEIGHT = 1600, 900
 WEAPON_EXPORT_ROTATION = Matrix.Rotation(math.pi / 2, 3, "X")
@@ -82,7 +87,7 @@ class MeshParts:
         offset = len(self.vertices)
         self.vertices.extend(Vector(vertex) for vertex in vertices)
         self.faces.extend(tuple(offset + index for index in face) for face in faces)
-        self.material_keys.extend([material] * len(faces))
+        self.material_keys.extend([material] * len(faces) if isinstance(material, str) else material)
 
     def box(self, center, dimensions, material, rotation=None):
         x, y, z = (extent / 2 for extent in dimensions)
@@ -154,27 +159,9 @@ def area_light(collection, name, position, power, size, color, target):
     point_at(obj, target)
 
 
-def linear(value):
-    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-
-
 def color(key):
-    value = SWATCHES[key]
-    return (*(linear(int(value[i:i + 2], 16) / 255) for i in (0, 2, 4)), 1.0)
-
-
-def material(name, base, vertex_colors=False):
-    result = bpy.data.materials.new(name)
-    result.diffuse_color = base
-    nodes = result.node_tree.nodes
-    shader = nodes.get("Principled BSDF")
-    shader.inputs["Base Color"].default_value = base
-    shader.inputs["Roughness"].default_value = 0.87
-    if vertex_colors:
-        attribute = nodes.new("ShaderNodeVertexColor")
-        attribute.layer_name = "Palette"
-        result.node_tree.links.new(attribute.outputs["Color"], shader.inputs["Base Color"])
-    return result
+    # Keep paper labels and medical markings legible on a dark ground.
+    return aged_color(SWATCHES[key], saturation=.76, brightness=.92)
 
 
 def mesh_object(name, parts, palette):
@@ -668,16 +655,22 @@ def wrench(mesh):
 def pipe(mesh):
     sides = 10
     outer, inner, length = 0.025, 0.019, 0.675
-    rings = [(outer, 0), (outer, length), (inner, length), (inner, 0)]
+    # Retain both open ends and round the thin lip without filling the bore.
+    rim = .002
+    rings = [(outer - rim, 0), (outer, rim), (outer, length - rim), (outer - rim, length),
+             (inner + rim, length), (inner, length - rim), (inner, rim), (inner + rim, 0)]
     vertices = [(r * math.cos(math.tau * i / sides), y, r * math.sin(math.tau * i / sides))
                 for r, y in rings for i in range(sides)]
-    for row, key in enumerate(("gunmetal", "steel_edge", "iron", "steel_edge")):
-        faces = []
+    faces, colors = [], []
+    band_colors = ("steel_edge", "gunmetal", "steel_edge", "steel_edge",
+                   "steel_edge", "iron", "steel_edge", "steel_edge")
+    for row, key in enumerate(band_colors):
+        low, high = row * sides, ((row + 1) % len(rings)) * sides
         for i in range(sides):
             a, b = i, (i + 1) % sides
-            low, high = row * sides, ((row + 1) % 4) * sides
             faces.append((low + a, high + a, high + b, low + b))
-        mesh.add(vertices, faces, key)
+            colors.append(key)
+    mesh.add(vertices, faces, colors)
     for y in (0.019, length - 0.042):
         # The lip remains open at both ends.
         for side in range(sides):
@@ -858,18 +851,22 @@ def export_all(directory):
     scene.unit_settings.system = "METRIC"
     bpy.ops.object.select_all(action="DESELECT")
     palette = material("Style A item palette", (1, 1, 1, 1), vertex_colors=True)
+    metal = material("Weathered steel", (1, 1, 1, 1), vertex_colors=True, metallic=.16)
+    bare_metal = {"dev_melee_pipe", "melee_crowbar", "melee_wrench"}
     for item_id, builder in MODELS.items():
         parts = MeshParts()
         builder(parts)
-        low, high = bounds(parts.vertices)
         if item_id in MELEE:
             # Blender +Z exports as glTF +Y. Keep the butt's centre at the origin.
             # Shovel/crowbar curves can project just behind the drawn butt plane.
             parts.vertices = [WEAPON_EXPORT_ROTATION @ p for p in parts.vertices]
-        else:
+        obj = mesh_object(item_id, parts, metal if item_id in bare_metal else palette)
+        polish_mesh(obj, budget_fraction=.78)
+        if item_id not in MELEE:
+            low, high = bounds([vertex.co for vertex in obj.data.vertices])
             origin = Vector(((low.x + high.x) / 2, (low.y + high.y) / 2, low.z))
-            parts.vertices = [p - origin for p in parts.vertices]
-        obj = mesh_object(item_id, parts, palette)
+            for vertex in obj.data.vertices:
+                vertex.co -= origin
         obj.select_set(True)
         bpy.context.view_layer.objects.active = obj
         result = bpy.ops.export_scene.gltf(filepath=str(directory / f"{item_id}.glb"),
