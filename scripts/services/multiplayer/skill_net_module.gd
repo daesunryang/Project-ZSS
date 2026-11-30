@@ -9,8 +9,10 @@ extends NetModule
 ## Replication: a player's skills are owner-only (nobody else sees them).
 ## The owner gets them in the join snapshot ("SkillNet" fragment) and again
 ## whenever they changed (experience gained, reset for a new character) or
-## its player entered the world. Snapshot = {"schema_version": 1,
-## "skills": SkillService.rows_of(player)}. No client -> server RPC: a
+## its player entered the world. Snapshot = {"schema_version": 2,
+## "skills": SkillService.rows_of(player)}: one row per skill that has
+## experience (the ids of SkillCatalog), so a snapshot stays small with 25
+## skills in the game. No client -> server RPC: a
 ## client never sends experience, levels or costs.
 ##
 ## Client surface (presentation): the mirror `client_state`. No authority.

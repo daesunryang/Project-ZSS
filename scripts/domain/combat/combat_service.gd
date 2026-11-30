@@ -203,6 +203,11 @@ func request_melee_attack(world: ServerWorld, player_id: String, aim_yaw: float)
 	if bool(event["hit"]) and weapon_item != null:
 		_wear(world, player, weapon, weapon_item, event)
 	_make_noise(world, player, weapon)
+	# Skills (notes/skills-traits.md): strength for the swing, melee
+	# experience for a hit. The levels change nothing here.
+	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
+	if skills != null:
+		skills.record_melee_swing(player_id, bool(event["hit"]))
 	_push_event(event)
 	GameLogger.info("combat", "melee attack", {
 		"player_id": player_id, "entity_id": str(event["target_id"]), "weapon_id": weapon.weapon_id,

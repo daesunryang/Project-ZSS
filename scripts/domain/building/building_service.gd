@@ -57,7 +57,7 @@ extends ServerSystem
 ##   - A placement makes a `blueprint`: it takes its slot, blocks nothing,
 ##     costs nothing yet and has no work done. `inventory_costs` is what it
 ##     needs: the definition's build_costs when it was placed, lowered by
-##     the building skill level of the player who placed it (F-9, FD-8:
+##     the construction skill level of the player who placed it (F-9, FD-8:
 ##     SkillService.reduced_costs; each material rounded up, never below
 ##     1). A piece placed by a server rule pays the full costs.
 ##     BuildingSettings.instant_completion (off by default; tests and
@@ -999,7 +999,7 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 	var costs: Dictionary[String, int] = definition.build_costs
 	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
 	if skills != null and not placed_by.is_empty():
-		costs = skills.reduced_costs(placed_by, SkillService.SKILL_BUILDING, definition.build_costs)
+		costs = skills.reduced_costs(placed_by, SkillService.SKILL_CONSTRUCTION, definition.build_costs)
 	for item_id: String in costs:
 		structure.inventory_costs[item_id] = costs[item_id]
 	structure.last_modified_at = _clock.world_time_sec

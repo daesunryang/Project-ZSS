@@ -9,7 +9,7 @@ const NEVER: float = 1.0e9
 const WAIT_MSEC: int = 8000
 const SETTLE_TICKS: int = 20
 const FROZEN_NEED_HOURS: float = 100000.0
-const BUILDING: String = SkillService.SKILL_BUILDING
+const BUILDING: String = SkillService.SKILL_CONSTRUCTION
 const REPAIR: String = SkillService.SKILL_REPAIR
 
 var _cluster: NetTestCluster = null
@@ -71,7 +71,9 @@ func test_each_owner_mirrors_its_own_skills_and_nobody_else_sees_them() -> void:
 		return
 	var alice_id: String = a.client_state.local_player_id
 	var bob_id: String = b.client_state.local_player_id
-	assert_true(await _wait(func() -> bool: return _mirror(a).rows.size() == 2 and _mirror(b).rows.size() == 2), "both got their rows with the join")
+	# A row exists only for a skill that has experience: nobody has any yet.
+	await _cluster.wait_ticks(SETTLE_TICKS)
+	assert_eq(_mirror(a).rows.size() + _mirror(b).rows.size(), 0, "new characters have no rows")
 	assert_eq(_mirror(a).rows, _skills().rows_of(alice_id))
 	assert_eq(_mirror(a).level_of(BUILDING), 1)
 
@@ -82,6 +84,13 @@ func test_each_owner_mirrors_its_own_skills_and_nobody_else_sees_them() -> void:
 	assert_true(_skills().record_repair_done(alice_id).ok)
 	assert_true(await _wait(func() -> bool: return _mirror(a).level_of(BUILDING) == 3), "alice's mirror follows the server")
 	assert_eq(_mirror(a).rows, _skills().rows_of(alice_id), "the same rows as the server")
+	# The ids of the one skill list travel too, fitness (which can fall) included.
+	assert_true(_skills().add_xp(alice_id, SkillCatalog.SHOOTING, 120).ok)
+	assert_true(_skills().change_condition(alice_id, SkillCatalog.FITNESS, 40).ok)
+	assert_true(await _wait(func() -> bool: return _mirror(a).level_of(SkillCatalog.SHOOTING) == 2 and _mirror(a).rows.size() == 4), "new skill ids reach the owner")
+	assert_true(_skills().change_condition(alice_id, SkillCatalog.FITNESS, -40).ok)
+	assert_true(await _wait(func() -> bool: return _mirror(a).rows.size() == 3), "a skill back at 0 loses its row")
+	assert_eq(_mirror(a).rows, _skills().rows_of(alice_id), "the same rows as the server again")
 	await _cluster.wait_ticks(SETTLE_TICKS)
 	assert_eq(b_changes[0], 0, "bob was told nothing about alice")
 	assert_eq(_mirror(b).rows, _skills().rows_of(bob_id), "bob's mirror holds his own rows only")

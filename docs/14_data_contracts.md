@@ -146,3 +146,38 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 ## 7. 설정 값
 
 밸런스 수치는 코드에 하드코딩하지 않는다. 가능한 경우 Resource/config로 분리하고, 변수 이름/단위/범위/기본값/설명/튜닝 담당을 문서화한다.
+
+## 8. 능력 목록 하나 (2026-11-30, 임시. 메모 notes/skills-traits.md, 임시값 docs/15 §34.1)
+
+### SkillCatalog (정적, `scripts/domain/skills/skill_catalog.gd`)
+
+게임의 능력은 이 표 한 곳에만 있다. NPC 정의와 플레이어 능력이 같은 id를 쓴다. id는 저장과 전송의 키라서 바꾸지 않는다. 바꿔야 하면 아래 "옛 id" 표에 한 줄을 더한다.
+
+| 묶음(`group`) | 능력 id (표시 이름) |
+|---|---|
+| `body` 몸 | `fitness`(체력), `strength`(근력), `running`(달리기), `stealth`(은신) |
+| `combat` 싸움 | `melee`(근접), `shooting`(사격) |
+| `survival` 생존 | `foraging`(채집), `fishing`(낚시), `trapping`(함정), `tracking`(추적), `butchery`(도축), `husbandry`(축산), `farming`(농사) |
+| `handcraft` 손기술 | `carpentry`(목공), `construction`(건축), `welding`(금속용접), `jewelcraft`(세공), `tailoring`(재봉술), `electrical`(전기), `vehicle_mechanics`(차량정비), `repair`(설비 수리), `crafting`(제작), `cooking`(요리), `medical`(의료) |
+| `people` 사람 | `social`(사교) |
+
+- 종류(`kind`): `trained`는 행동으로 경험치가 쌓이고 줄지 않는다. `conditioned`는 체력과 근력 둘뿐이고, 운동·노동으로 오르고 굶으면 내린다.
+- 표시 이름은 화면 쪽(`SkillPresentationFormatter.SKILL_NAMES`)에 있다.
+- 옛 id: 플레이어 저장의 `building` → `construction`(`LEGACY_PLAYER_IDS`). NPC 정의의 `combat` → `melee`, `maintenance` → `repair`(`LEGACY_NPC_IDS`).
+- 목록에 있다고 게임이 그 능력을 쓰는 것은 아니다. 쓰는 곳은 docs/15 §34.1의 SK-003, SK-005에 적는다.
+
+### 플레이어 능력 조각 (players/<id>.json의 `systems.skills`)
+
+`{"schema_version": 2, "xp": {능력 id: 정수 경험치}}`. 경험치가 0인 능력은 적지 않는다. 능력이 하나도 없으면 조각 자체가 없다.
+
+- schema 1(F-9)은 모양이 같고 id만 옛것이다. 읽을 때 `building`을 `construction`으로 옮긴다. 한 조각에 옛 id와 새 id가 함께 있으면 더하고 최대 경험치에서 자른다. 다시 저장하면 schema 2다.
+- schema 2에서는 이름을 옮기지 않는다. 목록에 없는 id는 경고를 남기고 버린다(없어진 능력 때문에 저장을 못 읽는 일이 없게).
+- 플레이어 파일 자체의 schema(v4)는 그대로다.
+
+### NPCDefinition의 능력
+
+`skill_values`: `{능력 id: 0~1}`. 적지 않은 능력은 0이다. `skills()`는 목록의 25개를 목록 순서로 돌려주고, `skill(id)`는 하나를 돌려준다. 목록에 없는 id나 0~1을 벗어난 값은 `validate()`가 거부한다. 전에 있던 `skill_combat` 같은 속성 8개는 없어졌다. NPC 능력은 정의 데이터라서 저장에는 들어가지 않는다(저장에는 `definition_id`만 있다).
+
+### SkillNet 스냅숏 (프로토콜 25)
+
+`{"schema_version": 2, "skills": [행]}`. 행은 `{skill_id, level, xp, level_start_xp, next_level_xp}`이고 **경험치가 있는 능력만** 보낸다. 행이 없는 능력은 1레벨, 경험치 0이다. 본인에게만 간다. 클라이언트가 보내는 것은 없다.

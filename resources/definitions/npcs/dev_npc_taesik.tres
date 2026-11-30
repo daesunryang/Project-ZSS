@@ -28,14 +28,16 @@ courage = 0.75
 jealousy_proneness = 0.2
 animal_affinity = 0.4
 risk_tolerance = 0.5
-skill_combat = 0.5
-skill_medical = 0.15
-skill_farming = 0.2
-skill_cooking = 0.2
-skill_construction = 0.85
-skill_maintenance = 0.6
-skill_crafting = 0.55
-skill_social = 0.3
+skill_values = {
+"melee": 0.5,
+"farming": 0.2,
+"construction": 0.85,
+"repair": 0.6,
+"crafting": 0.55,
+"cooking": 0.2,
+"medical": 0.15,
+"social": 0.3
+}
 job_role = "construction"
 home_building_id = "house_b"
 home_tile_offset = Vector2i(1, 1)

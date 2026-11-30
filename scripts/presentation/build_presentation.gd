@@ -70,7 +70,7 @@ func shown_costs(definition: StructureDefinition) -> Dictionary[String, int]:
 		return {}
 	if _skill_state == null or _skill_settings == null:
 		return definition.build_costs
-	return SkillRules.reduced_costs(definition.build_costs, _skill_state.level_of(SkillService.SKILL_BUILDING), _skill_settings)
+	return SkillRules.reduced_costs(definition.build_costs, _skill_state.level_of(SkillService.SKILL_CONSTRUCTION), _skill_settings)
 
 
 ## Returns whether this frame's attack and pickup actions were consumed.

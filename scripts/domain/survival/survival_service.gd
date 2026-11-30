@@ -121,6 +121,12 @@ signal rest_changed(player_id: String, resting: bool)
 ## hunger, thirst, infection).
 signal player_damaged(player_id: String)
 
+## A running step of this player was accepted and paid for (try_sprint):
+## `action_sec` real seconds of running. Server-side hook for other systems,
+## connected by ServerComposition (the skill system: running experience and
+## fitness). Emitted synchronously from try_sprint.
+signal player_sprinted(player_id: String, action_sec: float)
+
 const SYSTEM_ID: String = "survival"
 const ENTITY_KIND_WOUND: String = "wound"
 
@@ -317,6 +323,7 @@ func try_sprint(player_id: String, action_delta: float) -> bool:
 	if not try_spend_stamina(player_id, cost):
 		return false
 	_sprinting_this_step[player_id] = true
+	player_sprinted.emit(player_id, action_delta)
 	return true
 
 

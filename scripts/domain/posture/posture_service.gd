@@ -62,6 +62,12 @@ extends ServerSystem
 ## Save: nothing. Postures are session state like resting: leaving ends
 ## them and nobody is prone after a restart.
 
+## A prone player was moved by the server in this tick: `action_sec` real
+## seconds of crawling. Server-side hook for other systems, connected by
+## ServerComposition (the skill system: stealth experience). Emitted from
+## step(), at most once per player and tick.
+signal player_crawled(player_id: String, action_sec: float)
+
 const SYSTEM_ID: String = "posture"
 const EVENT_POSTURE_CHANGED: String = "player_posture_changed"
 ## Why a prone player's attack is refused (player_attack_block_reason).
@@ -234,6 +240,8 @@ func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 		_last_position[player_id] = player.position
 		if action_delta > 0.0 and is_finite(moved_m) and moved_m > 0.0 and moved_m / action_delta >= _settings.moving_min_speed_mps:
 			_moved_at[player_id] = now
+			if _prone.has(player_id):
+				player_crawled.emit(player_id, action_delta)
 
 
 func player_movement_multiplier(player_id: String) -> float:

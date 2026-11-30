@@ -55,9 +55,15 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# owns both systems, and the connection holds no reference to either.
 	survival.player_died.connect(zombies.on_player_died)
 	# F-9: player skill levels. Before building, which reads the levels for
-	# material costs and gives building experience. It does not step.
-	if world.register_system(SkillService.new(config.skills)) != OK:
+	# material costs and gives building experience. Its step only looks at
+	# hunger once per calendar hour (fitness and strength). Running and
+	# crawling reach it through the signals of survival and posture, which
+	# do not know it; combat and item use call it like building does.
+	var skills: SkillService = SkillService.new(config.skills)
+	if world.register_system(skills) != OK:
 		return null
+	survival.player_sprinted.connect(skills.record_sprint)
+	posture.player_crawled.connect(skills.record_crawl)
 	# P3-4a (docs/09 §15.4): grid structures. After the zombies, whose
 	# positions a placement looks at. It constrains the movement of players
 	# and zombies. P3-5 (docs/09 §15.5): its step() advances the work on

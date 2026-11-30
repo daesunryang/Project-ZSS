@@ -18,7 +18,7 @@ const NAIL: String = ConstructionTestKit.NAIL
 const WALL: String = ConstructionTestKit.WALL
 const FREE_WALL: String = ConstructionTestKit.FREE_WALL
 const WALL_WORK_SEC: float = ConstructionTestKit.WALL_WORK_SEC
-const BUILDING: String = SkillService.SKILL_BUILDING
+const BUILDING: String = SkillService.SKILL_CONSTRUCTION
 const REPAIR: String = SkillService.SKILL_REPAIR
 
 var _settings: SkillSettings = null
@@ -107,10 +107,16 @@ func test_the_shipped_settings_are_valid_and_broken_ones_are_refused() -> void:
 	assert_eq(shipped.max_level, 10, "FD-8: 10 levels")
 	assert_eq(shipped.max_cost_reduction_percent, 50, "FD-8: at most 50%")
 	assert_true(shipped.has_skill(BUILDING) and shipped.has_skill(REPAIR))
+	assert_eq(shipped.skill_ids, SkillCatalog.ids(), "players have every skill of the one list")
+	assert_eq(_settings.skill_ids, SkillCatalog.ids(), "the script default too")
 	assert_eq(_settings.validate().size(), 0, "the script defaults are valid too")
 	var breakers: Array[Callable] = [
 		func(s: SkillSettings) -> void: s.skill_ids = PackedStringArray(),
-		func(s: SkillSettings) -> void: s.skill_ids = PackedStringArray(["building", "building"]),
+		func(s: SkillSettings) -> void: s.skill_ids = PackedStringArray(["repair", "repair"]),
+		func(s: SkillSettings) -> void: s.skill_ids = PackedStringArray(["building"]),
+		func(s: SkillSettings) -> void: s.melee_xp_per_hit = -1,
+		func(s: SkillSettings) -> void: s.sprint_sec_per_fitness_xp = -1.0,
+		func(s: SkillSettings) -> void: s.condition_check_period_world_hours = NAN,
 		func(s: SkillSettings) -> void: s.skill_ids = PackedStringArray(["Not Snake"]),
 		func(s: SkillSettings) -> void: s.level_xp = PackedInt32Array([100, 200]),
 		func(s: SkillSettings) -> void: s.level_xp = PackedInt32Array([100, 100, 450, 700, 1000, 1400, 1900, 2500, 3200]),
@@ -202,7 +208,8 @@ func test_the_server_adds_experience_up_to_the_cap_and_refuses_bad_requests() ->
 	assert_eq(skills.level_of(alice.player_id, REPAIR), 1, "skills are separate")
 	assert_eq(skills.drain_changed_players(), PackedStringArray([alice.player_id]))
 	assert_eq(skills.drain_changed_players().size(), 0, "drained")
-	assert_eq(skills.add_xp(alice.player_id, "cooking", 10).reason, SkillService.REASON_UNKNOWN_SKILL)
+	assert_eq(skills.add_xp(alice.player_id, "juggling", 10).reason, SkillService.REASON_UNKNOWN_SKILL)
+	assert_eq(skills.add_xp(alice.player_id, "building", 10).reason, SkillService.REASON_UNKNOWN_SKILL, "the old id is gone")
 	assert_eq(skills.add_xp(alice.player_id, BUILDING, 0).reason, SkillService.REASON_BAD_AMOUNT)
 	assert_eq(skills.add_xp(alice.player_id, BUILDING, -50).reason, SkillService.REASON_BAD_AMOUNT)
 	assert_eq(skills.add_xp("not a player", BUILDING, 10).reason, SkillService.REASON_INVALID_PLAYER)
@@ -216,7 +223,7 @@ func test_the_server_adds_experience_up_to_the_cap_and_refuses_bad_requests() ->
 	assert_true(skills.record_repair_done(alice.player_id).ok, "the repair hook for F-10")
 	assert_eq(skills.xp_of(alice.player_id, REPAIR), _settings.repair_xp_per_repair)
 	var rows: Array[Dictionary] = skills.rows_of(alice.player_id)
-	assert_eq(rows.size(), 2)
+	assert_eq(rows.size(), 2, "only the skills that have experience")
 	assert_eq(rows[0], {"skill_id": BUILDING, "level": 10, "xp": 3200, "level_start_xp": 3200, "next_level_xp": SkillRules.NO_NEXT_LEVEL})
 	assert_eq(rows[1], {"skill_id": REPAIR, "level": 1, "xp": 10, "level_start_xp": 0, "next_level_xp": 100})
 	var repair_costs: Dictionary[String, int] = {NAIL: 3}
@@ -331,7 +338,7 @@ func test_skills_are_saved_with_the_player_and_come_back() -> void:
 
 
 func test_a_broken_skills_fragment_is_refused_and_old_or_removed_skills_are_handled() -> void:
-	var ok: Array = PlayerSkills.from_dict({"schema_version": 1, "xp": {"building": 50.0, "gone_skill": 9, "repair": 999999}}, _settings)
+	var ok: Array = PlayerSkills.from_dict({"schema_version": 2, "xp": {"construction": 50.0, "gone_skill": 9, "repair": 999999}}, _settings)
 	assert_eq((ok[1] as PackedStringArray).size(), 0)
 	var skills: PlayerSkills = ok[0]
 	assert_eq(skills.xp_of(BUILDING), 50, "a JSON number reads as an integer")
@@ -339,18 +346,20 @@ func test_a_broken_skills_fragment_is_refused_and_old_or_removed_skills_are_hand
 	assert_eq(skills.xp_of(REPAIR), _settings.max_xp(), "above the cap is lowered to it")
 	for broken: Dictionary in [
 		{"xp": {}},
-		{"schema_version": 2, "xp": {}},
-		{"schema_version": 1},
-		{"schema_version": 1, "xp": []},
+		{"schema_version": 3, "xp": {}},
+		{"schema_version": 0, "xp": {}},
+		{"schema_version": 2},
+		{"schema_version": 2, "xp": []},
+		{"schema_version": 2, "xp": {"construction": -1}},
+		{"schema_version": 2, "xp": {"construction": 1.5}},
+		{"schema_version": 2, "xp": {"construction": "10"}},
 		{"schema_version": 1, "xp": {"building": -1}},
-		{"schema_version": 1, "xp": {"building": 1.5}},
-		{"schema_version": 1, "xp": {"building": "10"}},
 	]:
 		var parsed: Array = PlayerSkills.from_dict(broken, _settings)
 		assert_null(parsed[0], str(broken))
 		assert_true((parsed[1] as PackedStringArray).size() > 0, str(broken))
 	var world: ServerWorld = _world()
-	assert_true(_skills(world).restore_player_fragment("player_1", {"schema_version": 1, "xp": {"building": -3}}).size() > 0, "the world refuses it")
+	assert_true(_skills(world).restore_player_fragment("player_1", {"schema_version": 2, "xp": {"construction": -3}}).size() > 0, "the world refuses it")
 
 
 # ------------------------------------------------------------ client mirror and HUD
@@ -368,13 +377,16 @@ func test_the_client_mirror_takes_only_valid_snapshots() -> void:
 	var row: Dictionary = (good["skills"] as Array)[0]
 	var forged_rows: Array = [
 		[row, row],
-		[{"skill_id": "cooking", "level": 1, "xp": 0, "level_start_xp": 0, "next_level_xp": 100}],
+		[{"skill_id": "juggling", "level": 1, "xp": 0, "level_start_xp": 0, "next_level_xp": 100}],
 		[{"skill_id": BUILDING, "level": 11, "xp": 0, "level_start_xp": 0, "next_level_xp": 100}],
 		[{"skill_id": BUILDING, "level": 3, "xp": 260.0, "level_start_xp": 250, "next_level_xp": 450}],
 		[{"skill_id": BUILDING, "level": 3, "xp": 99999, "level_start_xp": 250, "next_level_xp": 450}],
 		[{"skill_id": BUILDING, "level": 3, "xp": 260, "level_start_xp": 250}],
-		[row, (good["skills"] as Array)[1], row],
 	]
+	var too_many: Array = []
+	for index: int in range(_settings.skill_ids.size() + 1):
+		too_many.append({"skill_id": _settings.skill_ids[index % _settings.skill_ids.size()], "level": 1, "xp": 1, "level_start_xp": 0, "next_level_xp": 100})
+	forged_rows.append(too_many)
 	for rows: Array in forged_rows:
 		assert_false(mirror.apply_snapshot({"schema_version": ClientSkillState.SCHEMA_VERSION, "skills": rows}), str(rows))
 	assert_false(mirror.apply_snapshot({"schema_version": 99, "skills": []}))
@@ -389,4 +401,14 @@ func test_the_hud_shows_each_level_and_its_experience() -> void:
 		{"skill_id": REPAIR, "level": 10, "xp": 3200, "level_start_xp": 3200, "next_level_xp": SkillRules.NO_NEXT_LEVEL},
 	]
 	var lines: PackedStringArray = SkillPresentationFormatter.build_skill_lines(rows)
-	assert_eq(lines, PackedStringArray(["건축 Lv 3 (경험치 260/450) | 수리 Lv 10 (최고)"]))
+	assert_eq(lines, PackedStringArray(["건축 Lv 3 (경험치 260/450) | 설비 수리 Lv 10 (최고)"]))
+	# A skill without experience is not shown; more than three wrap.
+	rows.append({"skill_id": SkillCatalog.COOKING, "level": 1, "xp": 0, "level_start_xp": 0, "next_level_xp": 100})
+	rows.append({"skill_id": SkillCatalog.MELEE, "level": 1, "xp": 4, "level_start_xp": 0, "next_level_xp": 100})
+	rows.append({"skill_id": SkillCatalog.FITNESS, "level": 2, "xp": 100, "level_start_xp": 100, "next_level_xp": 250})
+	assert_eq(SkillPresentationFormatter.build_skill_lines(rows), PackedStringArray([
+		"건축 Lv 3 (경험치 260/450) | 설비 수리 Lv 10 (최고) | 근접 Lv 1 (경험치 4/100)",
+		"체력 Lv 2 (경험치 100/250)",
+	]))
+	for skill_id: String in SkillCatalog.ids():
+		assert_ne(SkillPresentationFormatter.skill_name(skill_id), skill_id, "%s has a display name" % skill_id)

@@ -28,13 +28,15 @@ courage = 0.5
 jealousy_proneness = 0.3
 animal_affinity = 0.6
 risk_tolerance = 0.3
-skill_combat = 0.5
-skill_medical = 0.3
-skill_farming = 0.75
-skill_cooking = 0.6
-skill_construction = 0.3
-skill_maintenance = 0.5
-skill_crafting = 0.5
-skill_social = 0.5
+skill_values = {
+"melee": 0.5,
+"farming": 0.75,
+"construction": 0.3,
+"repair": 0.5,
+"crafting": 0.5,
+"cooking": 0.6,
+"medical": 0.3,
+"social": 0.5
+}
 job_role = "farming"
 bedtime_hour = 1.5

@@ -157,7 +157,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    kinds). The TerrainNet join fragment got "legacy_cells_2": the cells
 ##    that keep the plan of generator version 2. A client of protocol 23
 ##    would work out another map.
-const PROTOCOL_VERSION: int = 24
+## 25: one skill list for players and NPCs (notes/skills-traits.md). The
+##    SkillNet snapshot carries the ids of SkillCatalog ("building" became
+##    "construction") and only the skills that have experience.
+const PROTOCOL_VERSION: int = 25
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

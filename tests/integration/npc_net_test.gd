@@ -65,7 +65,7 @@ func before_each() -> void:
 	definition.appearance = _config.appearance.default_selection()
 	definition.background_tags = PackedStringArray(["private_background_sentinel"])
 	definition.courage = 0.123456
-	definition.skill_medical = 0.654321
+	definition.skill_values = {SkillCatalog.MEDICAL: 0.654321}
 	_config.npc_definitions.add(definition)
 	_config.npc_net = NpcNetSettings.new()
 	_cluster = NetTestCluster.new(tree, network_settings, _config)
@@ -166,7 +166,7 @@ func test_two_clients_follow_one_public_row_then_receive_left_outside_interest()
 
 
 func test_rpc_channels_and_modes_are_the_budgeted_ones() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 24, "NpcNet join/events/snapshots are protocol 16")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 25, "NpcNet join/events/snapshots are protocol 16")
 	var script: Script = NpcNetModule
 	var config: Dictionary = script.get_rpc_config()
 	var snapshot: Dictionary = config[&"_rpc_npc_snapshot"]

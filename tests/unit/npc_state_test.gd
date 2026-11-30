@@ -236,7 +236,7 @@ func test_the_shipped_dev_roster_is_ten_valid_npcs_in_test_map_buildings() -> vo
 		for trait_name: String in definition.personality():
 			var value: float = float(definition.personality()[trait_name])
 			assert_true(value >= 0.0 and value <= 1.0, "%s.%s is within 0..1" % [definition_id, trait_name])
-		assert_eq(definition.skills().size(), NpcDefinition.SKILL_NAMES.size())
+		assert_eq(definition.skills().size(), SkillCatalog.ENTRIES.size(), "every skill of the one list")
 		assert_true(NpcDefinition.JOB_ROLES.has(definition.job_role), "%s has a job role" % definition_id)
 		assert_false(definition.work_building_id.is_empty(), "%s has a work spot" % definition_id)
 		var home: Variant = NpcRoster.spot_position(config.map_content, grid, definition.home_building_id, definition.home_tile_offset)
@@ -255,12 +255,12 @@ func test_definition_and_roster_validation_refuses_bad_data() -> void:
 	var definition: NpcDefinition = _definition("Bad Id", "")
 	definition.age_group = "ancient"
 	definition.courage = 1.5
-	definition.skill_medical = -0.1
+	definition.skill_values = {SkillCatalog.MEDICAL: -0.1, "juggling": 0.5}
 	definition.job_role = "wizard"
 	definition.background_tags = PackedStringArray(["nurse", "nurse", "Not Snake"])
 	definition.home_tile_offset = Vector2i(-1, 0)
 	var errors: String = "; ".join(definition.validate())
-	for expected: String in ["definition_id", "display_name", "age_group", "courage", "skill_medical", "job_role", "background_tags", "home_tile_offset"]:
+	for expected: String in ["definition_id", "display_name", "age_group", "courage", "skill_values medical", "unknown skill 'juggling'", "job_role", "background_tags", "home_tile_offset"]:
 		assert_contains(errors, expected)
 	assert_eq(_definition(NURSE, "간호사").validate().size(), 0, "the defaults of a named definition are valid")
 	# A catalog refuses invalid and duplicate definitions.

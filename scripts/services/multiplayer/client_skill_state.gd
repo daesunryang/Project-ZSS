@@ -6,15 +6,17 @@ extends RefCounted
 
 signal changed
 
-## Same value as SkillNetModule.SCHEMA_VERSION.
-const SCHEMA_VERSION: int = 1
+## Same value as SkillNetModule.SCHEMA_VERSION. 2 (protocol 25): the skill
+## ids of SkillCatalog, and a row only for a skill that has experience.
+const SCHEMA_VERSION: int = 2
 const ROW_KEYS: Array[String] = [
 	SkillService.KEY_SKILL_ID, SkillService.KEY_LEVEL, SkillService.KEY_XP,
 	SkillService.KEY_LEVEL_START_XP, SkillService.KEY_NEXT_LEVEL_XP,
 ]
 
 ## Rows exactly as the server sent them (see SkillService.rows_of), in its
-## order. Empty until the first valid message.
+## order: one per skill that has experience. Empty until the first valid
+## message and for a character that has learned nothing yet.
 var rows: Array[Dictionary] = []
 ## Messages that failed validation.
 var rejected_count: int = 0
@@ -26,7 +28,7 @@ func _init(settings: SkillSettings) -> void:
 	_settings = settings
 
 
-## Level of one skill as last told (1 when unknown).
+## Level of one skill as last told (1 when unknown or without a row).
 func level_of(skill_id: String) -> int:
 	for row: Dictionary in rows:
 		if str(row[SkillService.KEY_SKILL_ID]) == skill_id:

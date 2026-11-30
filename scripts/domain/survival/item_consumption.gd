@@ -181,6 +181,7 @@ static func _use_on_npc(world: ServerWorld, npc_health: NpcHealth, user_id: Stri
 	var treated: ActionResult = npc_health.apply_treatment(npc_id, definition, user_id)
 	if not treated.ok:
 		return _effect_lost(user_id, item_instance_id, treated.reason)
+	_record_treatment(world, user_id)
 	var event: Dictionary = {
 		"event_type": EVENT_ITEM_USED_ON_NPC,
 		"player_id": user_id,
@@ -296,6 +297,8 @@ static func _use(world: ServerWorld, survival: SurvivalService, user_id: String,
 		if not cured.ok:
 			return _effect_lost(user_id, item_instance_id, cured.reason)
 		cured_from = str(cured.event.get("from", NOT_CURED))
+	if bandages or cures:
+		_record_treatment(world, user_id)
 	var on_other: bool = treated_id != user_id
 	var event: Dictionary = {
 		"event_type": EVENT_ITEM_USED_ON_PLAYER if on_other else EVENT_ITEM_CONSUMED,
@@ -318,6 +321,14 @@ static func _use(world: ServerWorld, survival: SurvivalService, user_id: String,
 		event["target_id"] = treated_id
 	GameLogger.info("survival", "item used on another player" if on_other else "item consumed", event)
 	return ActionResult.success(event)
+
+
+## Medical experience of the player whose treatment worked (a bandage that
+## stopped bleeding, a cure). Nothing where the world has no skill system.
+static func _record_treatment(world: ServerWorld, user_id: String) -> void:
+	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
+	if skills != null:
+		skills.record_treatment(user_id)
 
 
 ## Unreachable while the preflight checks and the effects agree: the unit is

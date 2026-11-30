@@ -6,16 +6,20 @@ extends Resource
 ## state (NpcState) references it by `definition_id`; Resources are never
 ## stored in saves. Nothing here changes while the game runs.
 ##
-## Personality (docs/05 §3) and skills (docs/05 §2.2) are 0..1. Personality
+## Personality (docs/05 §3) and skills (docs/05 §2.2) are 0..1. The skills
+## are those of SkillCatalog, the list players use too
+## (notes/skills-traits.md): `skill_values` holds the ones this NPC has
+## anything of, every other skill is 0. Personality
 ## never forces a behaviour: later tickets read it as a weight. The trait
 ## names are data labels, not diagnoses. Every value of the dev NPCs is
 ## hand-written and PROVISIONAL (docs/15 §17.1).
 
 ## docs/05 §3, in the order of that list.
 const PERSONALITY_TRAITS: PackedStringArray = ["extraversion", "agreeableness", "conscientiousness", "openness", "neuroticism", "impulsivity", "self_interest", "courage", "jealousy_proneness", "animal_affinity", "risk_tolerance"]
-## docs/05 §2.2. The exported property of a skill is "skill_" + its name.
-const SKILL_NAMES: PackedStringArray = ["combat", "medical", "farming", "cooking", "construction", "maintenance", "crafting", "social"]
-const SKILL_PROPERTY_PREFIX: String = "skill_"
+## docs/05 §2.2: the skill ids of SkillCatalog, in its order. (Until
+## 2026-11-30 an NPC had eight "skill_<name>" properties; "combat" is now
+## "melee" and "maintenance" is "repair", SkillCatalog.LEGACY_NPC_IDS.)
+## There is no list of skills here any more: see skill_ids().
 const AGE_GROUPS: PackedStringArray = ["young_adult", "adult", "middle_aged", "elder"]
 ## docs/05 §12. "" = no job.
 const JOB_ROLES: PackedStringArray = ["guard", "farming", "cooking", "medical", "construction", "maintenance", "cleaning", "gathering", "hunting", "research", "animal_care"]
@@ -50,14 +54,8 @@ const MAX_BACKGROUND_TAGS: int = 16
 @export_range(0.0, 1.0) var risk_tolerance: float = 0.5
 
 @export_group("Skills (docs/05 §2.2, 0..1)")
-@export_range(0.0, 1.0) var skill_combat: float = 0.0
-@export_range(0.0, 1.0) var skill_medical: float = 0.0
-@export_range(0.0, 1.0) var skill_farming: float = 0.0
-@export_range(0.0, 1.0) var skill_cooking: float = 0.0
-@export_range(0.0, 1.0) var skill_construction: float = 0.0
-@export_range(0.0, 1.0) var skill_maintenance: float = 0.0
-@export_range(0.0, 1.0) var skill_crafting: float = 0.0
-@export_range(0.0, 1.0) var skill_social: float = 0.0
+## {SkillCatalog skill id: 0..1}. A skill that is not listed is 0.
+@export var skill_values: Dictionary = {}
 
 @export_group("Work and places")
 ## One of JOB_ROLES, or "" for none. What the NPC does all day is decided by
@@ -91,12 +89,24 @@ func personality() -> Dictionary:
 	return values
 
 
-## {skill name: value} of every skill, in SKILL_NAMES order.
+## The skills an NPC has: every id of SkillCatalog, in its order.
+static func skill_ids() -> PackedStringArray:
+	return SkillCatalog.ids()
+
+
+## {skill id: value} of every skill of SkillCatalog, in its order.
 func skills() -> Dictionary:
 	var values: Dictionary = {}
-	for skill_name: String in SKILL_NAMES:
-		values[skill_name] = float(get(SKILL_PROPERTY_PREFIX + skill_name))
+	for skill_id: String in SkillCatalog.ids():
+		values[skill_id] = skill(skill_id)
 	return values
+
+
+## The value of one skill (0 for a skill the NPC has nothing of, for an
+## unknown id and for a value that is not a number).
+func skill(skill_id: String) -> float:
+	var value: Variant = skill_values.get(skill_id, 0.0)
+	return float(value) if typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT else 0.0
 
 
 func validate() -> PackedStringArray:
@@ -117,9 +127,12 @@ func validate() -> PackedStringArray:
 	for trait_name: String in PERSONALITY_TRAITS:
 		if not _is_unit_value(float(get(trait_name))):
 			errors.append("npc %s: %s must be within 0..1" % [definition_id, trait_name])
-	for skill_name: String in SKILL_NAMES:
-		if not _is_unit_value(float(get(SKILL_PROPERTY_PREFIX + skill_name))):
-			errors.append("npc %s: %s%s must be within 0..1" % [definition_id, SKILL_PROPERTY_PREFIX, skill_name])
+	for key: Variant in skill_values:
+		var value: Variant = skill_values[key]
+		if typeof(key) != TYPE_STRING or not SkillCatalog.has_skill(key as String):
+			errors.append("npc %s: skill_values names an unknown skill '%s'" % [definition_id, str(key)])
+		elif not (typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT) or not _is_unit_value(float(value)):
+			errors.append("npc %s: skill_values %s must be within 0..1" % [definition_id, str(key)])
 	if not job_role.is_empty() and not JOB_ROLES.has(job_role):
 		errors.append("npc %s: unknown job_role '%s'" % [definition_id, job_role])
 	for row: Array in [["home", home_building_id, home_tile_offset], ["work", work_building_id, work_tile_offset]]:

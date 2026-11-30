@@ -7,16 +7,23 @@ extends Resource
 ## PROVISIONAL (docs/15 §19, F9-001..F9-006) except the reduction rule the
 ## user set: "10레벨, 최대 50% 감소", "소수점은 올림".
 ##
-## Every skill uses the same level curve. A new skill is one more id in
-## `skill_ids` (and the action that gives it experience); saves and the
-## network carry skills by id.
+## Every skill uses the same level curve. The skills themselves are listed
+## once for the whole game in SkillCatalog (NPC definitions use the same
+## ids); `skill_ids` says which of them players have, by default all.
+## Saves and the network carry skills by id.
+##
+## Skills of this list (notes/skills-traits.md, 2026-11-30): the numbers of
+## the experience per action and of fitness and strength are PROVISIONAL
+## (docs/15 §34.1, SK-001..). A level of a skill other than construction and
+## repair changes nothing yet.
 
 const DEFAULT_PATH: String = "res://data/tuning/skill_settings.tres"
 const SKILL_ID_PATTERN: String = "^[a-z][a-z0-9_]*$"
 const MIN_LEVEL: int = 1
 
 ## The skills a player has, by stable id (save and network key).
-@export var skill_ids: PackedStringArray = PackedStringArray(["building", "repair"])
+## Every id must be one of SkillCatalog; by default every skill of it.
+@export var skill_ids: PackedStringArray = SkillCatalog.ids()
 ## Highest level of every skill (FD-8: 10).
 @export_range(2, 100) var max_level: int = 10
 ## Total experience needed to REACH level 2, 3, ... max_level (so
@@ -28,12 +35,40 @@ const MIN_LEVEL: int = 1
 ## level with 10 levels). Each reduced quantity is rounded UP and never
 ## drops below 1 (SkillRules.reduced_quantity).
 @export_range(0, 99) var max_cost_reduction_percent: int = 50
-## Experience of the building skill for each worker who finishes the work
-## on a structure. PROVISIONAL (docs/15 F9-003).
+## Experience of the construction skill for each worker who finishes the
+## work on a structure. PROVISIONAL (docs/15 F9-003).
 @export_range(0, 100000) var building_xp_per_structure: int = 10
 ## Experience of the repair skill for one finished repair (F-10 calls
 ## SkillService.record_repair_done). PROVISIONAL (docs/15 F9-004).
 @export_range(0, 100000) var repair_xp_per_repair: int = 10
+
+@export_group("Experience per action (docs/15 SK-003, PROVISIONAL)")
+## Melee experience for a swing that hits something.
+@export_range(0, 100000) var melee_xp_per_hit: int = 2
+## Medical experience for one treatment that worked (a bandage that stopped
+## bleeding, a cure), on oneself, another player or an NPC.
+@export_range(0, 100000) var medical_xp_per_treatment: int = 5
+## Seconds of accepted running (action time) that give 1 running
+## experience. 0 = running gives none.
+@export_range(0.0, 86400.0, 0.1, "suffix:s") var sprint_sec_per_running_xp: float = 10.0
+## Seconds of moving while lying prone (action time) that give 1 stealth
+## experience. 0 = crawling gives none.
+@export_range(0.0, 86400.0, 0.1, "suffix:s") var crawl_sec_per_stealth_xp: float = 10.0
+
+@export_group("Fitness and strength (docs/15 SK-004, PROVISIONAL)")
+## Seconds of accepted running (action time) that raise fitness by 1.
+## 0 = running does not raise it.
+@export_range(0.0, 86400.0, 0.1, "suffix:s") var sprint_sec_per_fitness_xp: float = 30.0
+## Strength gained by each worker who finishes the work on a structure.
+@export_range(0, 100000) var strength_xp_per_structure: int = 2
+## Strength gained by one melee swing (hit or miss: the effort counts).
+@export_range(0, 100000) var strength_xp_per_swing: int = 1
+## How often (calendar hours) the server looks at every online player's
+## hunger for the loss below. 0 = fitness and strength never fall.
+@export_range(0.0, 240.0, 0.25, "suffix:h") var condition_check_period_world_hours: float = 1.0
+## Fitness and strength each lose this much at a check at which the
+## player's hunger is in the DANGER category (1 per hour = 24 per day).
+@export_range(0, 100000) var condition_loss_xp_per_check: int = 1
 
 
 func validate() -> PackedStringArray:
@@ -45,6 +80,8 @@ func validate() -> PackedStringArray:
 	for skill_id: String in skill_ids:
 		if pattern.search(skill_id) == null:
 			errors.append("skill id '%s' must be snake_case" % skill_id)
+		elif not SkillCatalog.has_skill(skill_id):
+			errors.append("skill id '%s' is not in the skill catalog" % skill_id)
 		if seen.has(skill_id):
 			errors.append("skill id '%s' is listed twice" % skill_id)
 		seen[skill_id] = true
@@ -60,8 +97,14 @@ func validate() -> PackedStringArray:
 		previous = value
 	if max_cost_reduction_percent < 0 or max_cost_reduction_percent > 99:
 		errors.append("skill max_cost_reduction_percent must be 0..99")
-	if building_xp_per_structure < 0 or repair_xp_per_repair < 0:
-		errors.append("skill experience per action must be >= 0")
+	for amount: int in [building_xp_per_structure, repair_xp_per_repair, melee_xp_per_hit, medical_xp_per_treatment, strength_xp_per_structure, strength_xp_per_swing, condition_loss_xp_per_check]:
+		if amount < 0:
+			errors.append("skill experience per action must be >= 0")
+			break
+	for seconds: float in [sprint_sec_per_running_xp, crawl_sec_per_stealth_xp, sprint_sec_per_fitness_xp, condition_check_period_world_hours]:
+		if not is_finite(seconds) or seconds < 0.0:
+			errors.append("skill time amounts must be finite and >= 0")
+			break
 	return errors
 
 

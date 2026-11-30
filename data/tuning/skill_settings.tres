@@ -4,9 +4,17 @@
 
 [resource]
 script = ExtResource("1_skill_settings")
-skill_ids = PackedStringArray("building", "repair")
 max_level = 10
 level_xp = PackedInt32Array(100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200)
 max_cost_reduction_percent = 50
 building_xp_per_structure = 10
 repair_xp_per_repair = 10
+melee_xp_per_hit = 2
+medical_xp_per_treatment = 5
+sprint_sec_per_running_xp = 10.0
+crawl_sec_per_stealth_xp = 10.0
+sprint_sec_per_fitness_xp = 30.0
+strength_xp_per_structure = 2
+strength_xp_per_swing = 1
+condition_check_period_world_hours = 1.0
+condition_loss_xp_per_check = 1
