@@ -7,6 +7,7 @@ extends ServerSystem
 ##
 ## Public API:
 ##   spawn_zombie(world, position, yaw = 0.0) -> ActionResult
+##   spawn_room_at(world, position) -> int, has_spawn_room(), area_count(world)
 ##   apply_damage_to_zombie(zombie_id, amount, source_id) -> ActionResult
 ##   has_zombie(id), get_zombie(id) -> ZombieState (read-only), zombie_ids(),
 ##   zombie_count(), living_count()
@@ -77,6 +78,28 @@ extends ServerSystem
 ## "already_infected" / "player_dead".
 ## State change causes: sight, in_range, attacked, noise, target_lost,
 ## investigated, search_timeout.
+##
+## The zombie limit (F-38, docs/09 §15.3.4). `max_active_zombies` is the
+## limit of one AREA: the surroundings of the online players who are near
+## each other (their cells at most `area_link_distance_m` apart, directly
+## or through other players). A zombie in memory counts in the area of the
+## player whose cell is nearest to its cell (the larger of the x and z
+## distance; at the same distance the player whose id sorts first).
+##   - No player or one area (one player, or everybody together): the limit
+##     is `max_active_zombies` zombies in memory, exactly as before F-38.
+##   - Two or more areas: every area may hold ZombieSettings.area_budget()
+##     zombies (the full `max_active_zombies` for up to
+##     `full_budget_area_count` areas, an equal share of the ceiling beyond
+##     that), and all areas together ZombieSettings.zombie_ceiling().
+##   - Only spawn_zombie() is refused. Zombies that come back with a saved
+##     cell are never refused (as before, docs/15 P3-022), and nothing is
+##     removed when areas join or a share shrinks: the area is then over its
+##     budget and gets no new zombie until it is under it again.
+##   - Players and cells decide the areas, so the same world state gives
+##     the same answer; nothing of it is saved or sent.
+## A refused spawn is not kept here. The generated map keeps the zombies of
+## a cell it could not place and tries again (ProceduralMapService); the
+## zombie of a dead player or NPC is skipped for good (docs/15 P2-133).
 ##
 ## Failure reasons: bad_zombie_position, zombie_limit, zombie_id_failed,
 ## unknown_zombie, zombie_dead, bad_damage_amount, bad_damage_source.
@@ -191,6 +214,19 @@ var _awake: Dictionary[String, bool] = {}
 ## zombie_id -> cell coordinates of its position (to notice a border
 ## crossing without building a cell id every tick).
 var _zombie_cells: Dictionary[String, Vector2i] = {}
+## F-38: cell coordinates -> zombies in memory in that cell (the sum of
+## `_zombie_cells`), so an area is counted over cells, not over zombies.
+var _cell_population: Dictionary[Vector2i, int] = {}
+## F-38: the areas as of the last question, kept while the online players
+## stay in the same cells. `_area_key` = x, z of every player's cell in id
+## order; `_area_of_player` = area index per player; `_area_counts` =
+## zombies per area, kept up to date by _add_population (only filled while
+## there are two or more areas).
+var _areas_valid: bool = false
+var _area_key: PackedInt32Array = []
+var _area_player_cells: Array[Vector2i] = []
+var _area_of_player: PackedInt32Array = []
+var _area_counts: PackedInt32Array = []
 ## Zombies that walked into a non-active cell during this step.
 var _falling_asleep: PackedStringArray = []
 var _scheduler: BucketScheduler
@@ -261,12 +297,13 @@ func add_target_source(source: ZombieTargetSource) -> Error:
 
 
 ## Creates a zombie at `position` (clamped into the world) facing `yaw`.
-## Success event: zombie_spawned. Fails on non-finite input or when
-## `max_active_zombies` is reached.
+## Success event: zombie_spawned. Fails on non-finite input or when the
+## area of `position` has no room (spawn_room_at, "The zombie limit" in the
+## header).
 func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0) -> ActionResult:
 	if world == null or not position.is_finite() or not is_finite(yaw):
 		return _reject("spawn_zombie", "", REASON_BAD_POSITION)
-	if _zombies.size() >= _settings.max_active_zombies:
+	if spawn_room_at(world, position) <= 0:
 		return _reject("spawn_zombie", "", REASON_LIMIT)
 	var zombie_id: String = _ids.next_id(ENTITY_KIND_ZOMBIE)
 	if zombie_id.is_empty() or _registry.register(zombie_id, ENTITY_KIND_ZOMBIE) != OK:
@@ -321,10 +358,58 @@ func apply_damage_to_zombie(zombie_id: String, amount: float, source_id: String)
 	return ActionResult.success(event)
 
 
-## True while spawn_zombie() would not be refused for `max_active_zombies`
-## (F-33: the generated map asks before it gives a cell its zombies).
+## True while a spawn somewhere could still succeed: with one area the
+## zombies in memory are under `max_active_zombies`, with several they are
+## under the ceiling (F-38). Whether a spawn at one place succeeds is
+## spawn_room_at().
 func has_spawn_room() -> bool:
-	return _zombies.size() < _settings.max_active_zombies
+	var world: ServerWorld = _world()
+	if world == null or area_count(world) < 2:
+		return _zombies.size() < _settings.max_active_zombies
+	return _zombies.size() < _settings.zombie_ceiling()
+
+
+## How many zombies spawn_zombie() would still accept at `position` now
+## (F-38, "The zombie limit" in the header): what is left of the budget of
+## the area `position` is in, and of the ceiling. Never negative.
+func spawn_room_at(world: ServerWorld, position: Vector3) -> int:
+	if world == null or not position.is_finite():
+		return 0
+	_refresh_areas(world)
+	if _area_counts.size() < 2:
+		return maxi(_settings.max_active_zombies - _zombies.size(), 0)
+	var area: int = _area_of_cell(world.cell_coords_at(world.clamp_to_world(position)))
+	var area_room: int = _settings.area_budget(_area_counts.size()) - _area_counts[area]
+	return maxi(mini(area_room, _settings.zombie_ceiling() - _zombies.size()), 0)
+
+
+## Separate areas of online players right now (F-38); 0 without a player.
+func area_count(world: ServerWorld) -> int:
+	if world == null:
+		return 0
+	_refresh_areas(world)
+	return _area_counts.size() if _area_counts.size() >= 2 else mini(_area_player_cells.size(), 1)
+
+
+## Zombies in memory that count in the area of `position` (F-38): all of
+## them while there is at most one area.
+func area_population_at(world: ServerWorld, position: Vector3) -> int:
+	if world == null or not position.is_finite():
+		return 0
+	_refresh_areas(world)
+	if _area_counts.size() < 2:
+		return _zombies.size()
+	return _area_counts[_area_of_cell(world.cell_coords_at(world.clamp_to_world(position)))]
+
+
+## What one area may hold right now (ZombieSettings.area_budget).
+func area_budget_now(world: ServerWorld) -> int:
+	return _settings.area_budget(area_count(world))
+
+
+## How often the generated map retries the zombies it could not place.
+func deferred_spawn_retry_sec() -> float:
+	return _settings.deferred_spawn_retry_sec
 
 
 func has_zombie(zombie_id: String) -> bool:
@@ -663,7 +748,7 @@ func release_cell(world: ServerWorld, cell_id: String) -> void:
 		_sleep(zombie_id)
 		_zombies.erase(zombie_id)
 		_navigation_states.erase(zombie_id)
-		_zombie_cells.erase(zombie_id)
+		_untrack_cell(zombie_id)
 		world.cell_index.remove(zombie_id)
 		_registry.release(zombie_id)
 
@@ -681,7 +766,7 @@ func _place(world: ServerWorld, zombie: ZombieState) -> void:
 		return
 	var cell: Vector2i = world.cell_coords_at(zombie.position)
 	var cell_id: String = world.cell_id_of(cell)
-	_zombie_cells[zombie.zombie_id] = cell
+	_track_cell(zombie.zombie_id, cell)
 	world.cell_index.put(zombie.zombie_id, ENTITY_KIND_ZOMBIE, cell_id)
 	if world.is_cell_simulated(cell_id):
 		_wake(zombie)
@@ -715,10 +800,111 @@ func _cross_border(world: ServerWorld, zombie: ZombieState, previous: Vector3, c
 			zombie.has_move_target = false
 		blocked_move_count += 1
 		return
-	_zombie_cells[zombie.zombie_id] = cell
+	_track_cell(zombie.zombie_id, cell)
 	world.cell_index.put(zombie.zombie_id, ENTITY_KIND_ZOMBIE, cell_id)
 	if not world.is_cell_simulated(cell_id):
 		_falling_asleep.append(zombie.zombie_id)
+
+
+# ------------------------------------------------------------ areas (F-38)
+
+## Records the cell a zombie in memory is in (`_zombie_cells`) and counts it
+## there.
+func _track_cell(zombie_id: String, cell: Vector2i) -> void:
+	if _zombie_cells.has(zombie_id):
+		if _zombie_cells[zombie_id] == cell:
+			return
+		_add_population(_zombie_cells[zombie_id], -1)
+	_zombie_cells[zombie_id] = cell
+	_add_population(cell, 1)
+
+
+## The zombie left memory (or was removed): it is no longer counted.
+func _untrack_cell(zombie_id: String) -> void:
+	if not _zombie_cells.has(zombie_id):
+		return
+	_add_population(_zombie_cells[zombie_id], -1)
+	_zombie_cells.erase(zombie_id)
+
+
+func _add_population(cell: Vector2i, change: int) -> void:
+	var count: int = int(_cell_population.get(cell, 0)) + change
+	if count > 0:
+		_cell_population[cell] = count
+	else:
+		_cell_population.erase(cell)
+	if _areas_valid and _area_counts.size() >= 2:
+		_area_counts[_area_of_cell(cell)] += change
+
+
+## Works out the areas of the online players again when a player is in
+## another cell than at the last question (or came, or left): which players
+## are linked, and, when there are two or more areas, the zombies of each.
+## Cost: players x players, plus occupied cells x players for the count.
+func _refresh_areas(world: ServerWorld) -> void:
+	var player_ids: PackedStringArray = world.online_player_ids().duplicate()
+	player_ids.sort()
+	var cells: Array[Vector2i] = []
+	var key: PackedInt32Array = []
+	for player_id: String in player_ids:
+		var player: PlayerState = world.get_player(player_id)
+		if player == null:
+			continue
+		var cell: Vector2i = world.cell_coords_at(player.position)
+		cells.append(cell)
+		key.append(cell.x)
+		key.append(cell.y)
+	if _areas_valid and key == _area_key:
+		return
+	_areas_valid = true
+	_area_key = key
+	_area_player_cells = cells
+	_area_of_player = PackedInt32Array()
+	_area_counts = PackedInt32Array()
+	if cells.size() < 2:
+		_area_of_player.resize(cells.size())
+		_area_of_player.fill(0)
+		return
+	var link_cells: int = ceili(_settings.area_link_distance_m / maxf(world.cell_grid.cell_size_m, 0.001))
+	# Linked players get the lowest player index of their group.
+	var group: PackedInt32Array = []
+	for index: int in range(cells.size()):
+		group.append(index)
+	var changed: bool = true
+	while changed:
+		changed = false
+		for a: int in range(cells.size()):
+			for b: int in range(a + 1, cells.size()):
+				if group[a] != group[b] and WorldCellGrid.distance(cells[a], cells[b]) <= link_cells:
+					var low: int = mini(group[a], group[b])
+					group[a] = low
+					group[b] = low
+					changed = true
+	# Area indices in the order of the first player of each group.
+	var area_of_group: Dictionary[int, int] = {}
+	for index: int in range(cells.size()):
+		if not area_of_group.has(group[index]):
+			area_of_group[group[index]] = area_of_group.size()
+		_area_of_player.append(area_of_group[group[index]])
+	if area_of_group.size() < 2:
+		return
+	_area_counts.resize(area_of_group.size())
+	_area_counts.fill(0)
+	for cell: Vector2i in _cell_population:
+		_area_counts[_area_of_cell(cell)] += _cell_population[cell]
+
+
+## The area a cell counts in: that of the player whose cell is nearest (at
+## the same distance the first in id order). Only with a player online.
+func _area_of_cell(cell: Vector2i) -> int:
+	var best: int = 0
+	var best_distance: int = WorldCellGrid.distance(cell, _area_player_cells[0])
+	for index: int in range(1, _area_player_cells.size()):
+		var distance: int = WorldCellGrid.distance(cell, _area_player_cells[index])
+		if distance < best_distance:
+			best = index
+			best_distance = distance
+	return _area_of_player[best]
 
 
 # ------------------------------------------------------------ AI decision
@@ -1313,7 +1499,7 @@ func _remove_old_corpses(now: float) -> void:
 	for zombie_id: String in expired:
 		_sleep(zombie_id)
 		_zombies.erase(zombie_id)
-		_zombie_cells.erase(zombie_id)
+		_untrack_cell(zombie_id)
 		if world != null:
 			world.cell_index.remove(zombie_id)
 		_registry.remove(zombie_id)

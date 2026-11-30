@@ -20,8 +20,28 @@ const DEFAULT_PATH: String = "res://data/tuning/zombie_settings.tres"
 enum PlayerDeathZombieRule { NEVER = 0, INFECTION_DEATH = 1, INFECTED_AT_DEATH = 2 }
 
 @export_group("Population")
-## Zombies (alive or corpses) that may exist at once; spawns beyond fail.
+## Zombies (alive or corpses) that may be in memory at once in ONE area;
+## spawns beyond fail. An area is the surroundings of the online players
+## who are near each other (F-38, docs/09 §15.3.4, see
+## area_link_distance_m). With one player, or with all players together,
+## there is one area and this is the limit of the whole server, as it was
+## before F-38.
 @export_range(1, 100000) var max_active_zombies: int = 64
+## F-38: how many separate areas get the full max_active_zombies. The
+## ceiling of the whole server is max_active_zombies x this (zombie_ceiling):
+## 64 x 4 = 256. With more separate areas than this each area gets an equal
+## share of the ceiling (area_budget). PROVISIONAL (docs/15 F38-002).
+@export_range(1, 1000) var full_budget_area_count: int = 4
+## F-38: online players whose cells are at most this far apart (the larger
+## of the x and z distance, rounded up to whole cells) share one area, and
+## so does everybody linked through them. 400 m: the cells in memory around
+## a player reach 175 m, so two areas never share a cell that is in memory.
+## PROVISIONAL (docs/15 F38-003).
+@export_range(0.0, 100000.0) var area_link_distance_m: float = 400.0
+## F-38: how often (action time) the generated map looks whether the zombies
+## it could not place for the limit have room now. PROVISIONAL (docs/15
+## F38-005).
+@export_range(0.01, 1000000.0) var deferred_spawn_retry_sec: float = 1.0
 ## Development zombies placed in a brand-new world (docs/13: 10~20).
 @export_range(0, 100000) var dev_spawn_count: int = 12
 ## Dev zombies are placed on a ring around this point.
@@ -107,6 +127,12 @@ func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if max_active_zombies < 1:
 		errors.append("zombie max_active_zombies must be >= 1")
+	if full_budget_area_count < 1:
+		errors.append("zombie full_budget_area_count must be >= 1")
+	if not is_finite(area_link_distance_m) or area_link_distance_m < 0.0:
+		errors.append("zombie area_link_distance_m must be finite and >= 0")
+	if not is_finite(deferred_spawn_retry_sec) or deferred_spawn_retry_sec <= 0.0:
+		errors.append("zombie deferred_spawn_retry_sec must be finite and > 0")
 	if dev_spawn_count < 0 or dev_spawn_count > max_active_zombies:
 		errors.append("zombie dev_spawn_count must be within [0, max_active_zombies]")
 	if not dev_spawn_center.is_finite():
@@ -145,6 +171,21 @@ func validate() -> PackedStringArray:
 	if max_pending_events < 1:
 		errors.append("zombie max_pending_events must be >= 1")
 	return errors
+
+
+## F-38: the most zombies spawns may bring into memory on the whole server.
+func zombie_ceiling() -> int:
+	return max_active_zombies * full_budget_area_count
+
+
+## F-38: the most zombies one area may hold while there are `area_count`
+## separate areas: max_active_zombies, or an equal share of the ceiling when
+## there are more areas than full_budget_area_count (never less than 1).
+func area_budget(area_count: int) -> int:
+	if area_count <= full_budget_area_count:
+		return max_active_zombies
+	@warning_ignore("integer_division")
+	return maxi(zombie_ceiling() / area_count, 1)
 
 
 ## Sight range after the lighting factor.

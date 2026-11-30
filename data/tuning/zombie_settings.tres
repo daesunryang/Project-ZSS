@@ -5,6 +5,9 @@
 [resource]
 script = ExtResource("1_zombie")
 max_active_zombies = 64
+full_budget_area_count = 4
+area_link_distance_m = 400.0
+deferred_spawn_retry_sec = 1.0
 dev_spawn_count = 12
 dev_spawn_center = Vector3(0, 0, 0)
 dev_spawn_min_radius_m = 40.0

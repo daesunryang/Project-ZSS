@@ -868,6 +868,10 @@ func test_soak_hours_of_action_time_stay_within_limits() -> void:
 	_clock_settings.time_scale = 1.0
 	_settings.dev_spawn_count = 20
 	_settings.max_active_zombies = 24
+	# F-38: bob jumps all over the map. The soak is about the one limit of
+	# one area, so the two players always count as one area (the limit of
+	# separate areas: zombie_area_budget_test.gd).
+	_settings.area_link_distance_m = 100000.0
 	_settings.dev_spawn_min_radius_m = 5.0
 	_settings.dev_spawn_max_radius_m = 120.0
 	_settings.wander_pause_min_sec = 2.0

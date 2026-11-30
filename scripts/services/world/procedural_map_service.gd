@@ -68,8 +68,25 @@ extends ServerSystem
 ## the entities: BuildingService.place_completed_structure,
 ## ContainerService.create_container (with a source key, so one placement is
 ## never two containers) and ZombieService.spawn_zombie. A piece whose slot
-## is taken or whose edge somebody stands in is left out and counted; so is
-## a zombie the zombie limit has no room for.
+## is taken or whose edge somebody stands in is left out and counted.
+##
+## Zombies and the zombie limit (F-38, docs/09 §15.3.4). A cell gets all of
+## its zombies at once or none of them yet. When the area of the cell
+## (ZombieService.spawn_room_at) has no room for all of them, the cell is
+## built but stays "not complete" in its record and waits:
+##   - while it is in memory, this system looks again every
+##     ZombieSettings.deferred_spawn_retry_sec, the cells in the order they
+##     began to wait, and places the zombies of a waiting cell when there is
+##     room AND the cell is not simulated (no player within the active
+##     radius: nobody sees a zombie appear);
+##   - a waiting cell that leaves memory is saved as built but not complete
+##     (the record that always existed; nothing new is saved), so it tries
+##     again when it is loaded the next time, like a cell whose last
+##     building was just finished.
+## Nothing is placed twice: a cell is marked complete in the same step that
+## gives it its zombies. A cell that asks for more zombies than one area can
+## ever hold gets as many as an area holds; the rest is counted in
+## `skipped_zombies`.
 
 const SYSTEM_ID: String = "procedural_map"
 const SCHEMA_VERSION: int = 1
@@ -113,6 +130,10 @@ var skipped_structures: int = 0
 var refused_structures: int = 0
 var skipped_containers: int = 0
 var skipped_zombies: int = 0
+## F-38: times a cell had to wait for its zombies (the area was full), and
+## zombies that were placed after such a wait.
+var deferred_zombie_cells: int = 0
+var deferred_zombies_placed: int = 0
 ## Wall-clock microseconds spent placing, and the longest single step().
 var placing_usec: int = 0
 var max_step_usec: int = 0
@@ -140,6 +161,11 @@ var _pieces: Dictionary[String, Array] = {}
 ## The legacy cells of this world and the generator version each keeps
 ## (see the header).
 var _legacy_cells: Dictionary[Vector2i, int] = {}
+## F-38: built cells in memory that wait for room for their zombies, in the
+## order they began to wait, and what they wait for.
+var _zombie_waiting: Array[String] = []
+var _zombie_waiting_positions: Dictionary[String, PackedVector3Array] = {}
+var _zombie_retry_wait_sec: float = 0.0
 ## False until this world knows its legacy cells: a new world has none, a
 ## saved one has them in its document or finds them once in its cell store.
 var _legacy_known: bool = false
@@ -216,9 +242,20 @@ func pending_cell_count() -> int:
 
 
 ## True when the cell is in memory and everything the generator gives it was
-## placed (also true for a loaded cell that gets nothing).
+## placed (also true for a loaded cell that gets nothing, and for a built
+## cell that only waits for room for its zombies, F-38).
 func is_cell_complete(cell_id: String) -> bool:
 	return not _plans.has(cell_id)
+
+
+## Built cells in memory that wait for room for their zombies (F-38).
+func waiting_zombie_cell_count() -> int:
+	return _zombie_waiting.size()
+
+
+## True while the built cell waits for room for its zombies (F-38).
+func is_cell_waiting_for_zombies(cell_id: String) -> bool:
+	return _zombie_waiting_positions.has(cell_id)
 
 
 ## Builds everything that is queued and can be built now (tests, tools).
@@ -264,7 +301,9 @@ func seed_new_world(world: ServerWorld) -> Error:
 	return OK
 
 
-func step(world: ServerWorld, _action_delta: float, _world_delta: float) -> void:
+func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
+	if not _zombie_waiting.is_empty():
+		_step_waiting_zombies(world, action_delta)
 	if _queue.is_empty():
 		return
 	var started_usec: int = Time.get_ticks_usec()
@@ -326,6 +365,8 @@ func release_cell(world_arg: ServerWorld, cell_id: String) -> void:
 		building.clear_static_blockers(cell_id)
 	_records.erase(cell_id)
 	_pieces.erase(cell_id)
+	if _zombie_waiting_positions.erase(cell_id):
+		_zombie_waiting.erase(cell_id)
 	if _plans.erase(cell_id):
 		_queue.erase(cell_id)
 
@@ -542,13 +583,19 @@ func _advance(world: ServerWorld, cell_id: String, budget: int) -> int:
 			record[KEY_PIECES_DONE] = 0
 			_pieces.erase(cell_id)
 	if int(record[KEY_BUILDINGS_DONE]) >= plan.buildings.size():
-		_place_zombies(world, plan)
-		record[KEY_COMPLETE] = true
 		_plans.erase(cell_id)
 		_pieces.erase(cell_id)
 		_queue.erase(cell_id)
-		cells_completed += 1
-		GameLogger.debug("map", "generated cell complete", {"world_id": world.world_id, "cell_id": cell_id, "buildings": plan.buildings.size(), "zombies": plan.zombie_positions.size()})
+		if _place_zombies(world, PackedVector3Array(plan.zombie_positions)):
+			record[KEY_COMPLETE] = true
+			cells_completed += 1
+			GameLogger.debug("map", "generated cell complete", {"world_id": world.world_id, "cell_id": cell_id, "buildings": plan.buildings.size(), "zombies": plan.zombie_positions.size()})
+		else:
+			# F-38: built, but its area is full. It stays "not complete".
+			_zombie_waiting.append(cell_id)
+			_zombie_waiting_positions[cell_id] = PackedVector3Array(plan.zombie_positions)
+			deferred_zombie_cells += 1
+			GameLogger.debug("map", "generated cell waits for room for its zombies", {"world_id": world.world_id, "cell_id": cell_id, "zombies": plan.zombie_positions.size()})
 	mark_cell_save_dirty(cell_id)
 	placing_usec += Time.get_ticks_usec() - started_usec
 	return maxi(used, 1)
@@ -585,13 +632,57 @@ func _place_containers(world: ServerWorld, building: BuildingService, containers
 				GameLogger.error("map", "a container of a generated building was refused", {"world_id": world.world_id, "building_id": definition.building_id, "definition_id": placement.definition_id, "reason": created.reason, "operation": "generate_cell"})
 
 
-func _place_zombies(world: ServerWorld, plan: ProceduralCellPlan) -> void:
+## Gives a built cell its zombies: all of them, or none when the area has
+## no room for all of them yet (F-38; false = the cell has to wait). A cell
+## that asks for more than an area can ever hold gets what an area holds.
+func _place_zombies(world: ServerWorld, positions: PackedVector3Array) -> bool:
 	var zombies: ZombieService = world.get_system(ZombieService.SYSTEM_ID) as ZombieService
-	for position: Vector3 in plan.zombie_positions:
-		if zombies != null and zombies.has_spawn_room() and zombies.spawn_zombie(world, position).ok:
+	if zombies == null:
+		skipped_zombies += positions.size()
+		return true
+	if positions.is_empty():
+		return true
+	var wanted: int = mini(positions.size(), zombies.area_budget_now(world))
+	if zombies.spawn_room_at(world, positions[0]) < wanted:
+		return false
+	for index: int in range(positions.size()):
+		if index < wanted and zombies.spawn_zombie(world, positions[index]).ok:
 			zombies_placed += 1
 		else:
 			skipped_zombies += 1
+	return true
+
+
+## F-38: looks every deferred_spawn_retry_sec whether the waiting cells
+## have room now (see the header). A cell that is simulated, or being
+## saved, waits on.
+func _step_waiting_zombies(world: ServerWorld, action_delta: float) -> void:
+	var zombies: ZombieService = world.get_system(ZombieService.SYSTEM_ID) as ZombieService
+	if zombies == null:
+		return
+	_zombie_retry_wait_sec += action_delta
+	if _zombie_retry_wait_sec < zombies.deferred_spawn_retry_sec():
+		return
+	_zombie_retry_wait_sec = 0.0
+	var cells: WorldCellService = world.get_system(WorldCellService.SYSTEM_ID) as WorldCellService
+	for cell_id: String in _zombie_waiting.duplicate():
+		if not world.is_cell_loaded(cell_id) or not _records.has(cell_id):
+			_zombie_waiting.erase(cell_id)
+			_zombie_waiting_positions.erase(cell_id)
+			continue
+		if world.is_cell_simulated(cell_id) or (cells != null and cells.state_of(cell_id) == WorldCellLifecycle.State.SAVING):
+			continue
+		var positions: PackedVector3Array = _zombie_waiting_positions[cell_id]
+		var placed_before: int = zombies_placed
+		if not _place_zombies(world, positions):
+			continue
+		deferred_zombies_placed += zombies_placed - placed_before
+		_records[cell_id][KEY_COMPLETE] = true
+		_zombie_waiting.erase(cell_id)
+		_zombie_waiting_positions.erase(cell_id)
+		cells_completed += 1
+		mark_cell_save_dirty(cell_id)
+		GameLogger.debug("map", "generated cell got its zombies after waiting", {"world_id": world.world_id, "cell_id": cell_id, "zombies": positions.size()})
 
 
 ## True when an online player's cell is at most FINISH_NOW_RADIUS_CELLS

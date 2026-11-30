@@ -425,4 +425,7 @@ func test_generated_cells_get_their_zombies_once_and_within_the_limit() -> void:
 	_move(world, world.join("alice").player_id, _corner_position(crossing))
 	_drain(world)
 	assert_eq(zombies.zombie_count(), 20, "never more than max_active_zombies")
-	assert_true(map.skipped_zombies > 0, "the others are left out and counted: %d" % map.skipped_zombies)
+	# F-38: the others are not given up; their cells wait for room
+	# (tests/unit/zombie_deferred_spawn_test.gd).
+	assert_true(map.deferred_zombie_cells > 0, "the cells of the others wait: %d" % map.deferred_zombie_cells)
+	assert_eq(map.skipped_zombies, 0)
