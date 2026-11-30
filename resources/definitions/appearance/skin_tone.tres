@@ -7,19 +7,19 @@
 script = ExtResource("2_option")
 option_id = "tone_1"
 display_name = "아주 밝은 톤"
-color = Color(0.9843, 0.8902, 0.8314, 1)
+color = Color(0.9529, 0.7569, 0.6706, 1)
 
 [sub_resource type="Resource" id="option_tone_2"]
 script = ExtResource("2_option")
 option_id = "tone_2"
 display_name = "밝은 톤"
-color = Color(0.9529, 0.8157, 0.7098, 1)
+color = Color(0.9255, 0.7294, 0.6157, 1)
 
 [sub_resource type="Resource" id="option_tone_3"]
 script = ExtResource("2_option")
 option_id = "tone_3"
 display_name = "밝은 웜 톤"
-color = Color(0.9098, 0.7255, 0.5961, 1)
+color = Color(0.8824, 0.6824, 0.5490, 1)
 
 [sub_resource type="Resource" id="option_tone_4"]
 script = ExtResource("2_option")

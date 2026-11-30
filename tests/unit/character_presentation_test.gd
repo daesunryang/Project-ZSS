@@ -9,6 +9,11 @@ const BASE_RADIUS: float = 0.4
 const BASE_HEIGHT: float = 1.8
 const FALLBACK: Color = Color(0.1, 0.2, 0.3, 1.0)
 const EPSILON: float = 0.0001
+const INFECTED_SKIN: Dictionary[String, Color] = {
+	"workwear": Color("8b9178"), "suit": Color("a19883"), "patient": Color("b3b295"),
+	"police": Color("87948a"), "firefighter": Color("8a7a68"), "student": Color("9baa91"),
+	"delivery": Color("9a8b82"), "zombie": Color("899486"),
+}
 
 
 func _option(option_id: String, color: Color = Color.WHITE, scale: float = 1.0) -> AppearanceOption:
@@ -306,6 +311,95 @@ func _style_a_triangles(part: MeshInstance3D) -> int:
 		var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 		count += indices.size()
 	return int(count / 3.0)
+
+
+func test_style_a_skin_stays_warm_on_each_tone_and_mesh() -> void:
+	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
+	var tones: AppearanceSlot = catalog.get_slot("skin_tone")
+	for asset: String in ["actors/person", "person"]:
+		var actor: StyleAActor = StyleAActor._instantiate(asset, false)
+		assert_not_null(actor, asset)
+		if actor == null:
+			continue
+		var skin_surfaces: Dictionary[MeshInstance3D, int] = {}
+		for node: Node in actor.find_children("*", "MeshInstance3D", true, false):
+			var part: MeshInstance3D = node as MeshInstance3D
+			for surface: int in range(part.mesh.get_surface_count()):
+				var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
+				if source.resource_name != "skin":
+					continue
+				skin_surfaces[part] = surface
+				assert_true(_style_a_is_skin(source.albedo_color), asset + ":" + part.name)
+				if source.vertex_color_use_as_albedo and (part.mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_COLOR) != 0:
+					var colors: PackedColorArray = part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]
+					var neutral: bool = colors.size() > 0
+					for color: Color in colors:
+						neutral = neutral and color.r >= 0.98 and color.g >= 0.98 and color.b >= 0.98
+					assert_true(neutral, "cloth tint leaves skin vertices neutral: " + part.name)
+		assert_true(skin_surfaces.size() >= (10 if asset == "actors/person" else 8), asset)
+		for tone: AppearanceOption in tones.options:
+			actor.apply_appearance(catalog, {"skin_tone": tone.option_id}, BASE_HEIGHT)
+			for part: MeshInstance3D in skin_surfaces:
+				var active: StandardMaterial3D = part.get_active_material(skin_surfaces[part]) as StandardMaterial3D
+				var label: String = "%s/%s/%s" % [asset, part.name, tone.option_id]
+				assert_true(active.albedo_color.is_equal_approx(tone.color), label)
+				assert_true(_style_a_is_skin(active.albedo_color), label)
+		actor.free()
+
+
+func _style_a_is_skin(color: Color) -> bool:
+	return color.h > 0.03 and color.h < 0.12 and color.s >= 0.29 and color.s <= 0.71 and color.v >= 0.26 and color.v <= 0.96
+
+
+func test_style_a_infected_each_have_skin_vertex_colors_at_both_distances() -> void:
+	for variant: String in INFECTED_SKIN:
+		var legacy: bool = variant == "zombie"
+		var actor: StyleAActor = StyleAActor._instantiate(variant if legacy else "actors/" + variant, true)
+		assert_not_null(actor, variant)
+		if actor == null:
+			continue
+		# The Blender palette desaturates and darkens the source swatch before converting it to linear RGB.
+		var swatch: Color = INFECTED_SKIN[variant]
+		var gray: float = swatch.get_luminance()
+		var expected: Color = (Color(gray, gray, gray).lerp(swatch, 0.78) * 0.93).srgb_to_linear()
+		var name: String = "head" if legacy else "outfit"
+		for prefix: String in ["", StyleAActor.LOD_PREFIX]:
+			var node: MeshInstance3D = actor.find_child(prefix + name, true, false) as MeshInstance3D
+			assert_not_null(node, variant + ":" + prefix + name)
+			if node == null:
+				continue
+			var colors: PackedColorArray = node.mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+			var count: int = 0
+			for vertex: Color in colors:
+				if absf(vertex.r - expected.r) < 0.009 and absf(vertex.g - expected.g) < 0.009 and absf(vertex.b - expected.b) < 0.009:
+					count += 1
+			assert_true(count >= 75, "%s/%s skin vertices: %d" % [variant, node.name, count])
+		actor.free()
+
+
+func test_style_a_prone_extends_all_shoes_and_resets_on_standing() -> void:
+	for asset: String in ["actors/person", "person"]:
+		var actor: StyleAActor = StyleAActor._instantiate(asset, false)
+		assert_not_null(actor, asset)
+		if actor == null:
+			continue
+		tree.root.add_child(actor)
+		var shoes: Dictionary[MeshInstance3D, int] = {}
+		var pattern: String = "*shoes_*" if asset == "actors/person" else "*leg_*"
+		for node: Node in actor.find_children(pattern, "MeshInstance3D", true, false):
+			var part: MeshInstance3D = node as MeshInstance3D
+			var shape: int = part.find_blend_shape_by_name(StyleAActor.PRONE_FEET_SHAPE)
+			assert_true(shape >= 0, part.name)
+			if shape >= 0:
+				shoes[part] = shape
+		assert_eq(shoes.size(), 6 if asset == "actors/person" else 4, asset)
+		actor.sync_pose(Vector3.ZERO, 0.0, 1, 20.0, 5.0, StyleAActor.PRONE)
+		for part: MeshInstance3D in shoes:
+			assert_eq(part.get_blend_shape_value(shoes[part]), 1.0, part.name)
+		actor.sync_pose(Vector3.ZERO, 0.0, 2, 20.0, 5.0)
+		for part: MeshInstance3D in shoes:
+			assert_eq(part.get_blend_shape_value(shoes[part]), 0.0, part.name)
+		actor.free()
 
 
 func test_style_a_lod_shares_rig_and_appearance_with_the_near_mesh() -> void:

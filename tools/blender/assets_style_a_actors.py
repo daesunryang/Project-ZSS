@@ -34,10 +34,16 @@ BASE_PALETTE = {
     "strap": "474f47",
     "skin": "ca9273",
     "skin_light": "daaa88",
-    "hair": "44392e",
+    "hair": "503b30",
+    "hair_ridge": "624b3d",
+    "brow": "62483a",
+    "eyelid": "9c6659",
+    "sclera": "d5cfc2",
+    "iris": "53423a",
+    "lip_upper": "a6665c",
+    "lip_lower": "b9796d",
     "eye": "514644",
     "eye_light": "b8bdab",
-    "mouth": "72534a",
 }
 SWATCHES = BASE_PALETTE.copy()
 
@@ -166,19 +172,23 @@ def mesh_object(name, parts, materials, palette=None, cloth_wear=False):
             for index in polygon.loop_indices:
                 corners.data[index].color = swatch
     else:
-        keys = list(dict.fromkeys(parts.material_keys))
+        surface_keys = ["hair" if key == "hair_ridge" else key for key in parts.material_keys]
+        keys = list(dict.fromkeys(surface_keys))
         index_of = {key: index for index, key in enumerate(keys)}
         for key in keys:
             mesh.materials.append(materials[key])
-        for polygon, key in zip(mesh.polygons, parts.material_keys):
+        for polygon, key in zip(mesh.polygons, surface_keys):
             polygon.material_index = index_of[key]
-        if cloth_wear and any(key in ("jacket", "jacket_light", "pants") for key in keys):
+        if cloth_wear and any(key in ("jacket", "jacket_light", "pants", "hair") for key in keys):
             corners = mesh.color_attributes.new(name="FabricWear", type="BYTE_COLOR", domain="CORNER")
             for polygon, key in zip(mesh.polygons, parts.material_keys):
                 worn = key in ("jacket", "jacket_light", "pants")
                 for index in polygon.loop_indices:
                     v = mesh.vertices[mesh.loops[index].vertex_index].co
                     fade = .62 + .11 * math.sin(v.z * 9 + v.x * 6) if worn else 1.0
+                    if key == "hair":
+                        angle = math.atan2(v.y - .015, v.x)
+                        fade = .74 + .16 * math.cos(7 * angle + 18 * (v.z - 1.60))
                     corners.data[index].color = (fade, fade, fade, 1.0)
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.scene.collection.objects.link(obj)
@@ -209,7 +219,7 @@ ZOMBIES = {
     "patient": ("gown", "gown", "slippers", "", "", 0.86, 0.96,
                 "b3b295", "a3bbad", "a3bbad", "shin", -8),
     "police": ("police", "pants", "boots", "patrol", "", 1.05, 1.06,
-               "87948a", "3e5265", "495866", "neck", 4),
+               "87948a", "556c82", "536477", "neck", 4),
     "firefighter": ("firefighter", "pants", "boots", "fire_helmet", "", 1.19, 1.04,
                     "8a7a68", "947455", "756149", "sleeve", -6),
     "student": ("uniform", "skirt", "sneakers", "", "bob", 0.87, 0.92,
@@ -221,7 +231,7 @@ RENDERS = ("zombie_lineup.png", "survivor_lineup.png", "weapon_grips.png")
 NEUTRALS = {
     "rubber": "383e43", "canvas": "c3b6a3", "paper": "ded8b7", "badge": "bda269",
     "reflector": "e0ca65", "wound": "5d3838", "clotted": "392c2b", "glove": "434341",
-    "lining": "c9c2ad", "rust": "8b4941", "white": "e5e2d5",
+    "lining": "c9c2ad", "rust": "8b4941", "white": "e5e2d5", "uniform_trim": "637080",
 }
 
 # Actor faces -Y in Blender and +Z after glTF conversion. Right is -X.
@@ -456,6 +466,10 @@ def make_top(style, scar="", zombie=False):
             stripe(.930, 1.351, sign * .134, sign * .123, .010, "reflector")
     if style in ("police", "security", "scrubs", "delivery", "coveralls"):
         patch(.087, 1.282, .053, .031, "lining" if style in ("scrubs", "coveralls") else "badge", .011)
+    if style in ("police", "security"):
+        for sign in (-1, 1):
+            panel([(sign * x, z) for x, z in ((.094, 1.361), (.157, 1.343),
+                                              (.174, 1.351), (.109, 1.374))], "uniform_trim", .014)
     if style == "scrubs":
         patch(-.086, 1.187, .082, .073, "jacket_light")
         patch(-.086, 1.194, .032, .008, "white", .014)
@@ -611,24 +625,38 @@ def make_head(zombie=False, scar=""):
             ear.faces = [face[::-1] for face in ear.faces]
         head.add(ear.vertices, ear.faces, "skin", True)
 
-        eye = [(sign * (.037 + x), 1.601 + z * .68 + (sign * .002 if zombie else 0))
-               for x, z in ((-.016, -.001), (-.009, -.0045), (.003, -.005), (.015, 0),
-                            (.008, .004), (-.004, .0045))]
-        face_patch(head, eye if sign > 0 else eye[::-1],
-                   "eye_light" if zombie else "eye", zombie, .0032)
-        # Short dark upper eyelid/brow and a small nostril under the bridge.
-        if not zombie:
-            brow = [(sign * x, z) for x, z in ((.019, 1.619), (.041, 1.623), (.057, 1.619),
-                                                (.042, 1.625), (.028, 1.624))]
-            face_patch(head, brow if sign > 0 else brow[::-1], "hair", zombie, .002)
+        def eye_patch(outline, key, offset):
+            points = [(sign * (.038 + x), 1.601 + z) for x, z in outline]
+            face_patch(head, points if sign > 0 else points[::-1], key, zombie, offset)
+
+        if zombie:
+            eye = [(sign * (.037 + x), 1.601 + z * .68 + sign * .002)
+                   for x, z in ((-.016, -.001), (-.009, -.0045), (.003, -.005), (.015, 0),
+                                (.008, .004), (-.004, .0045))]
+            face_patch(head, eye if sign > 0 else eye[::-1], "eye_light", True, .0032)
+        else:
+            eye_patch(((-.017, -.001), (-.010, -.005), (.003, -.0058), (.017, -.0005),
+                       (.011, .0034), (.001, .0055), (-.009, .0037)), "sclera", .0046)
+            eye_patch(tuple((.001 + .0052 * math.cos(a), .0007 + .0047 * math.sin(a))
+                            for a in (math.tau * i / 8 for i in range(8))), "iris", .0057)
+            eye_patch(((-.017, -.001), (-.009, .0037), (.001, .0055), (.011, .0034),
+                       (.017, -.0005), (.012, .0055), (.001, .0074), (-.010, .0056)),
+                      "eyelid", .0051)
+            eye_patch(((-.019, .014), (-.010, .017), (.005, .018), (.019, .014),
+                       (.009, .020), (-.002, .021), (-.014, .019)), "brow", .0033)
         nostril = [(sign * x, z) for x, z in ((.014, 1.562), (.020, 1.560), (.024, 1.562), (.019, 1.564))]
         face_patch(head, nostril if sign > 0 else nostril[::-1], "eye", zombie, .0024)
 
-    width = .023 if zombie else .026
-    lower = .007 if zombie else .0016
-    face_patch(head, [(-width, 1.537), (-.013, 1.536 - lower), (.013, 1.536 - lower),
-                      (width, 1.537), (.007, 1.538), (0, 1.539), (-.009, 1.538)],
-               "clotted" if zombie else "mouth", zombie, .002)
+    if zombie:
+        face_patch(head, [(-.023, 1.537), (-.013, 1.529), (.013, 1.529),
+                          (.023, 1.537), (.007, 1.538), (0, 1.539), (-.009, 1.538)],
+                   "clotted", zombie, .002)
+    else:
+        seam = [(-.024, 1.537), (-.010, 1.536), (0, 1.5357), (.010, 1.536), (.024, 1.537)]
+        face_patch(head, seam + [(.012, 1.5395), (.006, 1.5415), (0, 1.5405),
+                                (-.006, 1.5415), (-.012, 1.5395)], "lip_upper", False, .0035)
+        face_patch(head, [(-.024, 1.537), (-.013, 1.532), (0, 1.531),
+                          (.013, 1.532), *seam[:0:-1]], "lip_lower", False, .0035)
     if scar == "cheek":
         face_patch(head, [(x, z) for x, z in ((.029, 1.57), (.037, 1.542), (.049, 1.548),
                                               (.060, 1.561), (.055, 1.578))],
@@ -637,39 +665,61 @@ def make_head(zombie=False, scar=""):
 
 
 def hair(mesh, style):
-    """Build a scalp-following cap, then add a few broad locks."""
+    """Shape the temple, nape and crown into a continuous head of hair."""
     sides = 20
-    crown_lift = .006 if style == "buzz" else .016
-    volume = .007 if style == "buzz" else .013
+    buzz = style == "buzz"
+    gathered = style in ("ponytail", "bun")
+    swept = style in ("short", "medium", "bob")
+    crown_lift = .003 if buzz else .008 if gathered else .012
+    volume = .004 if buzz else .008 if gathered else .012
     rings = []
-    for row, fraction in enumerate((0, .21, .43, .63, .81, .94, 1)):
-        ring = []
-        for i in range(sides):
-            angle = math.tau * i / sides
-            front = max(0, -math.sin(angle))
-            back = max(0, math.sin(angle))
-            hairline = 1.593 + .063 * front - .015 * back
-            if style in ("short", "bob", "medium", "curly"):
-                hairline -= .019 * front * max(0, 1 - abs(math.cos(angle) + .28) * 2.2)
-            scalp_z = hairline + (1.736 - hairline) * fraction
-            z = scalp_z + crown_lift * math.sin(math.pi * fraction / 2)
-            rx, cy, ry_front, ry_back = section(HEAD_PROFILE, scalp_z)
-            lift = volume * math.sin(math.pi * (.28 + .71 * fraction))
-            if style == "curly":
-                lift *= 1.15 + .37 * math.cos(9 * angle + row)
-            y = cy + (ry_front if front else ry_back) * math.sin(angle)
-            y -= facial_depth(rx * math.cos(angle), z, False) * front
-            ring.append(((rx + lift) * math.cos(angle), y + lift * math.sin(angle), z))
-        rings.append(ring)
+    def scalp(angle, fraction):
+        across, around = math.cos(angle), math.sin(angle)
+        front, back = max(0, -around), max(0, around)
+        temple = math.exp(-((around + .30) / .19) ** 2)
+        hairline = 1.628 + .041 * front - .061 * back - (.021 if buzz else .037) * temple
+        if swept:
+            # One edge follows the part while the fringe extends across the forehead.
+            fringe = .027 if style == "bob" else .021 if style == "medium" else .015
+            hairline -= fringe * front * math.exp(-((across - .33) / .56) ** 2)
+            hairline += .010 * front * math.exp(-((across + .43) / .19) ** 2)
+        scalp_z = hairline + (1.736 - hairline) * fraction
+        rx, cy, _, ry_back = section(HEAD_PROFILE, scalp_z)
+        ridge = math.cos((7 if style == "curly" else 5) * angle + 2.5 * fraction)
+        band = math.sin(math.pi * fraction)
+        lift = .004 * (1 - fraction) + volume * band
+        lift += (0 if buzz else .004 if gathered else .007) * ridge * band
+        if style == "curly":
+            lift += .004 * band
+        y = face_y(rx * across, scalp_z, False) if front else cy + ry_back * around
+        z = scalp_z + crown_lift * fraction + (0 if buzz else .004 * ridge * band)
+        return Vector(((rx + lift) * across, y + lift * around, z))
+
+    for fraction in (0, .16, .36, .57, .76, .91, 1):
+        rings.append([scalp(math.tau * i / sides, fraction) for i in range(sides)])
     cap_between(mesh, rings, "hair")
+    if swept:
+        for start, sweep in ((4.05, -.47), (4.60, .32), (5.11, .48)):
+            points = []
+            rows = ((.06, .35), (.23, 1.0), (.46, .95), (.69, .74), (.88, .22))
+            for fraction, width in rows:
+                center = start + sweep * fraction
+                for edge in (-1, 0, 1):
+                    angle = center + .16 * width * edge
+                    outward = Vector((math.cos(angle), math.sin(angle), .75 * fraction))
+                    lift = .001 if edge else .009 * width
+                    points.append(scalp(angle, fraction) + outward * lift)
+            mesh.add(points, [(i, i + 1, i + 4, i + 3) for i in range(len(points) - 3)
+                              if i % 3 != 2], "hair_ridge", True)
 
     if style in ("bob", "medium", "long"):
-        end = {"bob": 1.508, "medium": 1.438, "long": 1.317}[style]
+        end = {"bob": 1.505, "medium": 1.467, "long": 1.324}[style]
         for sign in (-1, 1):
-            mesh.rings([(sign * .087, .018, end + .018, .012, .030),
-                        (sign * .081, .023, end + .062, .026, .059),
-                        (sign * .062, .042, 1.608, .034, .070),
-                        (sign * .052, .045, 1.669, .031, .052)], "hair", 10)
+            offset = .011 * sign if swept else 0
+            mesh.rings([(sign * .078, .033, end + .012 + offset, .012, .028),
+                        (sign * .083, .028, end + .054 + offset, .022, .061),
+                        (sign * .069, .038, 1.609, .029, .067),
+                        (sign * .052, .040, 1.664, .028, .053)], "hair", 10)
         mesh.rings([(0, .091, end, .042, .010), (0, .091, end + .036, .078, .025),
                     (0, .077, 1.618, .088, .049), (0, .065, 1.690, .067, .049)], "hair", 12)
     elif style == "ponytail":
@@ -677,7 +727,7 @@ def hair(mesh, style):
         mesh.rings([(.020, .139, 1.434, .011, .012), (.012, .156, 1.474, .028, .024),
                     (0, .151, 1.545, .038, .029), (0, .116, 1.638, .023, .026)], "hair", 10)
     elif style == "bun":
-        mesh.oval((0, .092, 1.694), (.052, .051, .050), "hair", 14)
+        mesh.oval((0, .109, 1.699), (.044, .049, .038), "hair", 12)
 
 
 
@@ -873,6 +923,8 @@ def make_actor(name, legacy=False):
                     group.add([index], weight, "REPLACE")
         low = make_lod(obj)
         for mesh in (obj, low):
+            if sole and not zombie:
+                add_prone_foot_shape(mesh)
             deform = mesh.modifiers.new("Skeleton", "ARMATURE")
             deform.object = rig
             objects.append(mesh)
@@ -929,6 +981,22 @@ def make_lod(source):
     return low
 
 
+def add_prone_foot_shape(obj):
+    """Extend the ankle in the prone pose without changing the shared rig."""
+    obj.shape_key_add(name="Basis")
+    prone = obj.shape_key_add(name="prone_feet")
+    rotation = Matrix.Rotation(math.radians(108), 3, "X")
+    for vertex in obj.data.vertices:
+        point = vertex.co
+        ankle = Vector(LIMBS["l" if point.x > 0 else "r"][-1])
+        # Keep the shoe rigid below the ankle and blend only into the high boot cuff.
+        weight = min(1, max(0, (.203 - point.z) / .068))
+        weight = weight * weight * (3 - 2 * weight)
+        target = ankle + rotation @ (point - ankle)
+        target.y -= .027
+        prone.data[vertex.index].co = point.lerp(target, weight)
+
+
 def lighten(value, factor):
     return "".join(f"{min(255, round(int(value[i:i + 2], 16) * factor)):02x}" for i in (0, 2, 4))
 
@@ -936,6 +1004,8 @@ def lighten(value, factor):
 
 def animate(rig, zombie, lean, meshes, soles):
     """Bake the new rest proportions into the existing clip names and timing."""
+    foot_shapes = [] if zombie else [obj.data.shape_keys.key_blocks["prone_feet"] for obj in soles]
+
     def pose(frame, angles, lift, clip):
         root = rig.pose.bones["b_root"]
         root.location = (0, 0, 0)
@@ -951,6 +1021,8 @@ def animate(rig, zombie, lean, meshes, soles):
 
         settling = clip in ("lie", "prone")
         stepping = clip in ("walk", "run")
+        for shape in foot_shapes:
+            shape.value = float(clip == "prone")
         if settling or stepping:
             bpy.context.view_layer.update()
             graph = bpy.context.evaluated_depsgraph_get()
@@ -1008,7 +1080,8 @@ def animate(rig, zombie, lean, meshes, soles):
             (14, {}, 0),
         ]
         prone = {"root": (90, 0, 0), "arm_l": (34, 0, -25), "arm_r": (31, 0, 26),
-                 "forearm_l": (-76, 0, 0), "forearm_r": (-73, 0, 0), "head": (-14, 0, -4)}
+                 "forearm_l": (-76, 0, 0), "forearm_r": (-73, 0, 0), "head": (-14, 0, -4),
+                 "leg_l": (-15, 0, 0), "leg_r": (-15, 0, 0), "shin_l": (-7, 0, 0), "shin_r": (-7, 0, 0)}
         clips["prone"] = [(frame, prone, .006) for frame in (0, 1)]
 
     data = rig.animation_data_create()
@@ -1025,6 +1098,8 @@ def animate(rig, zombie, lean, meshes, soles):
     for bone in rig.pose.bones:
         bone.rotation_euler = (0, 0, 0)
         bone.location = (0, 0, 0)
+    for shape in foot_shapes:
+        shape.value = 0
 
 
 def export_asset(name, objects, directory, animated=False):

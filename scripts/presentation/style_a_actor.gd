@@ -23,6 +23,8 @@ const BOTTOMS: PackedStringArray = ["pants", "shorts", "skirt"]
 const SHOES: PackedStringArray = ["boots", "sneakers", "work_shoes"]
 const HATS: PackedStringArray = ["", "", "", "cap", "beanie"]
 const HAT_HAIR: PackedStringArray = ["short", "buzz", "bald"]
+const PRONE_FEET_SHAPE: StringName = &"prone_feet"
+const DARK_UNIFORM_TINT: Color = Color("68788c")
 const JOB_OUTFITS: Dictionary[String, PackedStringArray] = {
 	"scrubs": ["scrubs", "pants", "work_shoes", ""],
 	"coveralls": ["coveralls", "pants", "boots", ""],
@@ -63,6 +65,7 @@ var _combat_speed: float = 1.0
 var _combat_falling: bool = false
 var _combat_process_mode: AnimationMixer.AnimationCallbackModeProcess
 var _parts: Array[MeshInstance3D] = []
+var _prone_feet: Dictionary[MeshInstance3D, int] = {}
 var _locomotion: StringName = IDLE
 var _one_shot: StringName = &""
 var _last_tick: int = -1
@@ -122,6 +125,9 @@ static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 		var part: MeshInstance3D = node as MeshInstance3D
 		if part.mesh != null:
 			actor._parts.append(part)
+			var shape: int = part.find_blend_shape_by_name(PRONE_FEET_SHAPE)
+			if shape >= 0:
+				actor._prone_feet[part] = shape
 	actor._configure_lod()
 	if zombie:
 		for part: MeshInstance3D in actor._parts:
@@ -264,6 +270,7 @@ func begin_combat_fall(duration: float) -> bool:
 		return false
 	_combat_falling = true
 	_posture = LIE
+	_set_prone_feet(false)
 	_one_shot = &""
 	_clear_weapon()
 	_combat_process_mode = _animation.callback_mode_process
@@ -363,12 +370,18 @@ func _clear_weapon() -> void:
 func _play(clip: StringName) -> void:
 	if _animation.assigned_animation == clip:
 		return
+	_set_prone_feet(clip == PRONE)
 	# The imported poses are one frame long. Apply the full pose before it stops.
 	if clip == LIE or clip == PRONE:
 		_animation.play(clip, 0.0)
 		_animation.advance(0.0)
 	else:
 		_animation.play(clip, BLEND_SEC)
+
+
+func _set_prone_feet(active: bool) -> void:
+	for part: MeshInstance3D in _prone_feet:
+		part.set_blend_shape_value(_prone_feet[part], 1.0 if active else 0.0)
 
 
 # Release the instance-specific overrides while every mesh is still alive.
@@ -422,6 +435,8 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 		var option: AppearanceOption = _option(catalog, selection, slot_id)
 		if option != null:
 			colors[slot_id] = option.color
+	if _outfit.get("top") == "security" and colors.has("top_color") and colors["top_color"].v < 0.25:
+		colors["top_color"] = colors["top_color"].lerp(DARK_UNIFORM_TINT, 0.48)
 	_show_parts(hairstyle)
 	var materials: Dictionary[Material, Material] = {}
 	for part: MeshInstance3D in _parts:
@@ -466,4 +481,10 @@ static func _tint(source: StandardMaterial3D, colors: Dictionary[String, Color])
 			return colors.get("bottom_color", source.albedo_color)
 		"hair":
 			return colors.get("hair_color", source.albedo_color)
+		"brow":
+			if colors.has("hair_color"):
+				return colors["hair_color"].lerp(Color("826451"), 0.23)
+		"eyelid", "lip_upper", "lip_lower":
+			if colors.has("skin_tone"):
+				return colors["skin_tone"].lerp(source.albedo_color, 0.40)
 	return source.albedo_color
