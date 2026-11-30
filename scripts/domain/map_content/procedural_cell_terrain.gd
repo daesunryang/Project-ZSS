@@ -93,6 +93,13 @@ func blocked_tile_keys() -> PackedInt64Array:
 	return keys
 
 
+## Of blocked_edge_keys(): the edges a structure may stand on all the same
+## (BuildingService.set_static_blockers). None here: nothing is built in
+## water or in a tree. BusanCellTerrain gives the steps in the ground.
+func buildable_edge_keys() -> PackedInt64Array:
+	return PackedInt64Array()
+
+
 ## StructureGrid edge slot keys of every edge of this cell's tiles that
 ## cannot be crossed (see the header). Edges on the cell border are worked
 ## out with the neighbours' rivers, so both cells of a border give the same

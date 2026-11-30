@@ -791,7 +791,7 @@ func test_a_gift_moves_the_item_the_mirror_follows_and_it_is_saved_at_once() -> 
 # ------------------------------------------------------------ 5. the wire
 
 func test_the_rpcs_are_reliable_on_channel_zero_and_the_protocol_is_twenty_three() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 25, "F-32 adds a stance index and NPC swing events in protocol 23; 24 since the terrain fragment got legacy_cells_2 (F-35)")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 26, "F-32 adds a stance index and NPC swing events in protocol 23; 24 since the terrain fragment got legacy_cells_2 (F-35); 25 since the skill list (skills-traits); 26 since it got map_id and regions (busan-phase0)")
 	assert_true(_start())
 	var module: NpcDialogueNetModule = _module(_cluster.server)
 	assert_not_null(module, "the module is installed on servers and clients")

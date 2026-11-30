@@ -114,6 +114,9 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# Without settings (config.procedural_map null: tests, tools) it places
 	# nothing and saves nothing.
 	var procedural_map: ProceduralMapService = ProceduralMapService.new(config.procedural_map, config.building.grid_module_m)
+	# busan-phase0: what a new world is made as (the procedural map, or the
+	# real Busan map from its region packs). A saved world keeps its kind.
+	procedural_map.configure_map(config.busan_map, config.map_id, config.map_region_ids)
 	if world.register_system(procedural_map) != OK:
 		return null
 	# P4-1 (docs/09 §17.1): NPCs. After the map content, in whose buildings
@@ -322,7 +325,7 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 	# F-34 (docs/09 §15.3.2): what a client needs to work out the rivers,
 	# trees and streets of the generated map by itself. After the world cell
 	# module, whose map layout the client combines it with. No RPC.
-	var terrain_net: TerrainNetModule = TerrainNetModule.new()
+	var terrain_net: TerrainNetModule = TerrainNetModule.new(null, config.busan_map)
 	error = service.register_module(terrain_net)
 	if error != OK:
 		terrain_net.free()

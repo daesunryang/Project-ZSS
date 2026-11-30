@@ -77,3 +77,32 @@ func test_rejects_bad_network_arguments() -> void:
 	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--connect=h", "--player-key=a"]), false).errors.size(), 1)
 	assert_eq(LaunchConfig.parse(PackedStringArray(["--save-root=/etc"]), false).errors.size(), 1)
 	assert_eq(LaunchConfig.parse(PackedStringArray(["--save-root=user://../x"]), false).errors.size(), 1)
+
+
+## busan-phase0: what a NEW world of a server is made as.
+func test_parses_the_map_of_a_new_world() -> void:
+	var plain: LaunchConfig = LaunchConfig.parse(PackedStringArray(["--server"]), false)
+	assert_eq(plain.map_id, "", "no option: the Busan map settings decide")
+	assert_eq(plain.map_region_ids.size(), 0)
+	var busan: LaunchConfig = LaunchConfig.parse(PackedStringArray(["--server", "--map=busan_namgu", "--map-regions=namgu_yongho_south,another_region"]), false)
+	assert_true(busan.errors.is_empty(), ", ".join(busan.errors))
+	assert_eq(busan.map_id, BusanMapSettings.MAP_ID_BUSAN)
+	assert_eq(busan.map_region_ids, PackedStringArray(["namgu_yongho_south", "another_region"]))
+	var procedural: LaunchConfig = LaunchConfig.parse(PackedStringArray(["--server", "--map=procedural"]), false)
+	assert_true(procedural.errors.is_empty(), ", ".join(procedural.errors))
+	assert_eq(procedural.map_id, BusanMapSettings.MAP_ID_PROCEDURAL)
+	# Regions alone are for a world that is the Busan map by its settings or its save.
+	assert_true(LaunchConfig.parse(PackedStringArray(["--server", "--map-regions=namgu_yongho_south"]), false).errors.is_empty())
+	assert_true(LaunchConfig.parse(PackedStringArray(["--map=busan_namgu"]), true).errors.is_empty(), "a dedicated build is a server")
+
+
+func test_rejects_bad_map_arguments() -> void:
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map=atlantis"]), false).errors.size(), 1)
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map="]), false).errors.size(), 1)
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map=busan_namgu", "--map-regions="]), false).errors.size(), 1)
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map=busan_namgu", "--map-regions=Bad Region"]), false).errors.size(), 1)
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map=busan_namgu", "--map-regions=../x"]), false).errors.size(), 1)
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map=busan_namgu", "--map-regions=one,one"]), false).errors.size(), 1, "a region twice")
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--server", "--map=procedural", "--map-regions=one"]), false).errors.size(), 1, "regions need the Busan map")
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--client", "--map=busan_namgu"]), false).errors.size(), 1, "only a server makes worlds")
+	assert_eq(LaunchConfig.parse(PackedStringArray(["--map-regions=one"]), false).errors.size(), 1)

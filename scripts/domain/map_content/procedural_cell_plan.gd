@@ -37,6 +37,14 @@ func is_empty() -> bool:
 	return buildings.is_empty() and zombie_positions.is_empty()
 
 
+## What ProceduralMapService places in this cell, in placing order (the
+## cell record counts along this list). Here: the buildings of the cell. A
+## plan whose buildings can cross cell borders (BusanCellPlan) gives one
+## part per building that has structure slots in this cell instead.
+func placed_buildings() -> Array[ProceduralBuilding]:
+	return buildings
+
+
 ## Number of structure pieces of all buildings.
 func piece_count(place_floors: bool = true) -> int:
 	var total: int = 0

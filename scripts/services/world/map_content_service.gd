@@ -103,8 +103,13 @@ func seeded_building_ids(map_id: String) -> PackedStringArray:
 	return ids
 
 
-## A brand-new world gets the map content at once.
+## A brand-new world gets the map content at once. (busan-phase0: not a
+## world that is about to be made as a map without the hand-made start
+## town; ProceduralMapService, which is seeded after this system, decides.)
 func seed_new_world(world: ServerWorld) -> Error:
+	var generated: ProceduralMapService = world.get_system(ProceduralMapService.SYSTEM_ID) as ProceduralMapService if world != null else null
+	if generated != null and not generated.new_world_has_hand_made_start():
+		return OK
 	return ensure_seeded(world)
 
 
@@ -116,6 +121,11 @@ func seed_new_world(world: ServerWorld) -> Error:
 ## goes on where this one stopped.
 func ensure_seeded(world: ServerWorld) -> Error:
 	if _content == null:
+		return OK
+	# busan-phase0: a world whose map has nothing at the origin (the real
+	# Busan map) does not get the hand-made start town.
+	var generated: ProceduralMapService = world.get_system(ProceduralMapService.SYSTEM_ID) as ProceduralMapService if world != null else null
+	if generated != null and not generated.has_hand_made_start():
 		return OK
 	var map_id: String = _content.map_id
 	var record: Dictionary = _maps.get(map_id, {})

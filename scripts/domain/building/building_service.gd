@@ -278,6 +278,10 @@ var _blocking: Dictionary[int, bool] = {}
 var _static_owners: Dictionary[String, Array] = {}
 var _static_edges: Dictionary[int, int] = {}
 var _static_tiles: Dictionary[int, int] = {}
+## Of the static edges: those a structure may stand on (busan-phase0: a
+## retaining wall under the wall of a building), and how many owners gave
+## each as such.
+var _static_buildable: Dictionary[int, int] = {}
 ## Mover kinds that slide along a blocking edge (from the settings).
 var _sliding_kinds: Dictionary[String, bool] = {}
 var _events: Array[Dictionary] = []
@@ -636,13 +640,25 @@ func blocking_edge_count() -> int:
 ## asks this system about movement (resolve_movement_step, is_edge_blocked,
 ## path searches, lines of sight) sees these edges like walls; nothing here
 ## is saved or sent.
-func set_static_blockers(owner_id: String, edge_keys: PackedInt64Array, tile_keys: PackedInt64Array) -> void:
+## `buildable_edge_keys` (busan-phase0): edges that block movement in the
+## same way but that a structure may stand on (a step in the ground under
+## the wall of a building: the wall is placed, and when it is taken away
+## the step still cannot be crossed). They may be named in `edge_keys` as
+## well. An edge every owner gave as buildable is no "terrain" for a
+## placement.
+func set_static_blockers(owner_id: String, edge_keys: PackedInt64Array, tile_keys: PackedInt64Array, buildable_edge_keys: PackedInt64Array = PackedInt64Array()) -> void:
 	clear_static_blockers(owner_id)
-	if edge_keys.is_empty() and tile_keys.is_empty():
+	if edge_keys.is_empty() and tile_keys.is_empty() and buildable_edge_keys.is_empty():
 		return
 	var edges: Dictionary[int, bool] = {}
 	for key: int in edge_keys:
 		edges[key] = true
+	var buildable: Dictionary[int, bool] = {}
+	for key: int in buildable_edge_keys:
+		buildable[key] = true
+	for key: int in buildable:
+		edges[key] = true
+		_static_buildable[key] = int(_static_buildable.get(key, 0)) + 1
 	var tiles: Dictionary[int, bool] = {}
 	for key: int in tile_keys:
 		tiles[key] = true
@@ -651,7 +667,7 @@ func set_static_blockers(owner_id: String, edge_keys: PackedInt64Array, tile_key
 		_blocking[key] = true
 	for key: int in tiles:
 		_static_tiles[key] = int(_static_tiles.get(key, 0)) + 1
-	_static_owners[owner_id] = [PackedInt64Array(edges.keys()), PackedInt64Array(tiles.keys())]
+	_static_owners[owner_id] = [PackedInt64Array(edges.keys()), PackedInt64Array(tiles.keys()), PackedInt64Array(buildable.keys())]
 
 
 ## Takes back what set_static_blockers() gave for this owner.
@@ -674,6 +690,12 @@ func clear_static_blockers(owner_id: String) -> void:
 			_static_tiles[key] = left
 		else:
 			_static_tiles.erase(key)
+	for key: int in (owned[2] as PackedInt64Array):
+		var left: int = int(_static_buildable.get(key, 0)) - 1
+		if left > 0:
+			_static_buildable[key] = left
+		else:
+			_static_buildable.erase(key)
 
 
 ## True when an edge slot is blocked without a structure (water, a tree).
@@ -1162,7 +1184,8 @@ func _structure_blocks(key: int) -> bool:
 func _is_on_static(slot: Vector3i) -> bool:
 	if slot.z == StructureGrid.Layer.TILE:
 		return _static_tiles.has(StructureGrid.slot_key(slot))
-	if _static_edges.has(StructureGrid.slot_key(slot)):
+	var edge_key: int = StructureGrid.slot_key(slot)
+	if _static_edges.has(edge_key) and int(_static_edges[edge_key]) > int(_static_buildable.get(edge_key, 0)):
 		return true
 	var other: Vector2i = Vector2i(slot.x - 1, slot.y) if slot.z == StructureGrid.Layer.EDGE_LOW_X else Vector2i(slot.x, slot.y - 1)
 	return is_static_tile(Vector2i(slot.x, slot.y)) or is_static_tile(other)

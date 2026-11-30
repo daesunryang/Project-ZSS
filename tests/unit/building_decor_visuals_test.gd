@@ -34,6 +34,8 @@ func before_each() -> void:
 		ClientTerrain.KEY_HALF_EXTENT: HALF_M,
 		ClientTerrain.KEY_MODULE: MODULE_M,
 		ClientTerrain.KEY_FINGERPRINT: source.layout_fingerprint(),
+		ClientTerrain.KEY_MAP_ID: BusanMapSettings.MAP_ID_PROCEDURAL,
+		ClientTerrain.KEY_REGIONS: [],
 	}))
 
 

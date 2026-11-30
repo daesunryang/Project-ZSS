@@ -1129,6 +1129,13 @@ func _place_roster_npc(world: ServerWorld, cells: WorldCellService, definition_i
 	if layout != null:
 		home = _grid.tile_center(layout.home_tile())
 	elif definition != null:
+		# busan-phase0: in a world without the hand-made start town (the real
+		# Busan map) the spots of that town do not exist. An NPC that got no
+		# generated home is not placed; a later start tries again.
+		var generated: ProceduralMapService = world.get_system(ProceduralMapService.SYSTEM_ID) as ProceduralMapService
+		if generated != null and not generated.has_hand_made_start():
+			GameLogger.warning("npc", "an NPC of the roster got no home on this map and is not placed", {"world_id": world.world_id, "definition_id": definition_id, "operation": "seed_roster"})
+			return OK
 		home = NpcRoster.spot_position(_map_content, _grid, definition.home_building_id, definition.home_tile_offset)
 	if not (home is Vector3):
 		GameLogger.error("npc", "an NPC of the roster has no home spot on this map", {"world_id": world.world_id, "definition_id": definition_id, "operation": "seed_roster"})

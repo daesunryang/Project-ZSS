@@ -6,7 +6,8 @@ extends NetModule
 ##
 ## The join fragment is ProceduralMapService.describe_for_clients() (the
 ## world seed as text, the generator version, the legacy cells, the size of
-## the play area and of a building tile, the generator's fingerprint), or
+## the play area and of a building tile, the generator's fingerprint, the
+## kind of map and the region packs of a Busan world), or
 ## {} when the server has no generated map. It is the same for every
 ## joining peer, with or without a character: it is no secret (whoever
 ## walks the map sees it) and decides nothing.
@@ -30,9 +31,11 @@ var _map_bound: bool = false
 
 ## `settings`: the generator settings the client works the terrain out
 ## with; null = the shipped ones (tests give their own).
-func _init(settings: ProceduralMapSettings = null) -> void:
+## `busan_settings`: the Busan map settings of this process (a client reads
+## its own region packs from there); null = the shipped ones.
+func _init(settings: ProceduralMapSettings = null, busan_settings: BusanMapSettings = null) -> void:
 	name = MODULE_NAME
-	client_terrain = ClientTerrain.new(settings)
+	client_terrain = ClientTerrain.new(settings, busan_settings)
 
 
 # ------------------------------------------------------------ server side

@@ -27,6 +27,13 @@ const ARG_SAVE_ROOT: String = "--save-root="
 ## appearance without showing the creation screen (headless clients, quick
 ## starts). The server still checks the name.
 const ARG_CHARACTER_NAME: String = "--character-name="
+## Server (busan-phase0): what a NEW world is made as, "procedural" or
+## "busan_namgu" (BusanMapSettings.MAP_IDS), and the Busan regions it uses
+## besides the default ones ("a,b"). A saved world keeps the kind it was
+## made as; regions can be added to a saved Busan world.
+const ARG_MAP: String = "--map="
+const ARG_MAP_REGIONS: String = "--map-regions="
+const REGION_SEPARATOR: String = ","
 ## Saves may only be redirected inside the user data directory.
 const SAVE_ROOT_PREFIX: String = "user://"
 const MIN_PORT: int = 1
@@ -60,6 +67,10 @@ var save_root_override: String = ""
 ## Client: name of the character to create without a creation screen
 ## ("" = show the screen).
 var character_name: String = ""
+## Server: the map of a new world ("" = what BusanMapSettings.enabled says)
+## and extra Busan regions.
+var map_id: String = ""
+var map_region_ids: PackedStringArray = []
 ## Parse problems. A non-empty list means the launch must be aborted.
 var errors: PackedStringArray = []
 
@@ -123,6 +134,20 @@ static func parse(user_args: PackedStringArray, is_dedicated_build: bool) -> Lau
 				config.errors.append("character name must have 1..%d characters" % CharacterNameRules.HARD_MAX_LENGTH)
 			else:
 				config.character_name = given_name
+		elif arg.begins_with(ARG_MAP):
+			var wanted_map: String = arg.substr(ARG_MAP.length())
+			if BusanMapSettings.is_map_id(wanted_map):
+				config.map_id = wanted_map
+			else:
+				config.errors.append("unknown map '%s' (known: %s)" % [wanted_map, ", ".join(BusanMapSettings.MAP_IDS)])
+		elif arg.begins_with(ARG_MAP_REGIONS):
+			for region_id: String in arg.substr(ARG_MAP_REGIONS.length()).split(REGION_SEPARATOR, false):
+				if not BusanMapIndex.is_region_id(region_id) or config.map_region_ids.has(region_id):
+					config.errors.append("invalid map region '%s'" % region_id)
+				else:
+					config.map_region_ids.append(region_id)
+			if config.map_region_ids.is_empty() and config.errors.is_empty():
+				config.errors.append("--map-regions needs at least one region id")
 		else:
 			config.errors.append("unknown argument '%s'" % arg)
 
@@ -143,6 +168,10 @@ static func parse(user_args: PackedStringArray, is_dedicated_build: bool) -> Lau
 		config.errors.append("--connect is only valid for clients")
 	if config.role == Role.SERVER and not config.character_name.is_empty():
 		config.errors.append("--character-name is only valid for clients")
+	if config.role != Role.SERVER and (not config.map_id.is_empty() or not config.map_region_ids.is_empty()):
+		config.errors.append("--map and --map-regions are only valid for servers")
+	if config.map_id == BusanMapSettings.MAP_ID_PROCEDURAL and not config.map_region_ids.is_empty():
+		config.errors.append("--map-regions needs the Busan map")
 	if not config.connect_address.is_empty() and config.player_key.is_empty():
 		config.errors.append("--connect requires --player-key")
 	return config

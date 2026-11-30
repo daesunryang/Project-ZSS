@@ -99,6 +99,17 @@ func _start_network(config: LaunchConfig, settings: AppSettings, world_id: Strin
 		# F-33: and the generated map around it (towns and farms, placed cell by
 		# cell the first time a cell is loaded, docs/09 §15.3.1).
 		composition.procedural_map = ProceduralMapSettings.load_or_null()
+		# busan-phase0: what a NEW world is made as (--map=, --map-regions=;
+		# without them data/tuning/busan_map_settings.tres decides, which
+		# ships with the procedural map). A saved world keeps its kind.
+		composition.map_id = config.map_id
+		composition.map_region_ids = config.map_region_ids
+		# A new Busan world has nothing at the origin (it lies outside the
+		# baked area): no development items and no development zombies there.
+		if composition.busan_map != null and (config.map_id == BusanMapSettings.MAP_ID_BUSAN or (config.map_id.is_empty() and composition.busan_map.enabled)):
+			composition.dev_seed = DevWorldSeed.new()
+			composition.zombie = composition.zombie.duplicate() as ZombieSettings
+			composition.zombie.dev_spawn_count = 0
 		# P4-1: and the dev NPCs, once (docs/09 §17.1). F-28: with the generated
 		# map each lives alone in a generated building chosen with the world
 		# seed (docs/09 §17.13); without it, in the buildings of the test map

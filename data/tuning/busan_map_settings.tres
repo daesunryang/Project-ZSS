@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="BusanMapSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/map_content/busan/busan_map_settings.gd" id="1_busan"]
+
+[resource]
+script = ExtResource("1_busan")
+enabled = false
+packs_path = "res://data/maps/busan"
+extra_region_ids = PackedStringArray()
+height_scale_permille = 1000
+wall_step_cm = 100
+cliff_step_cm = 150
+forest_tree_per_10000 = 1200
+green_tree_per_10000 = 200
+lot_margin_tiles = 1
+chain_sign_percent = 15

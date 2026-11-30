@@ -57,6 +57,8 @@ func _fragment(generator: ProceduralMapGenerator) -> Dictionary:
 		"world_half_extent_m": HALF_M,
 		"grid_module_m": MODULE_M,
 		"fingerprint": generator.layout_fingerprint(),
+		ClientTerrain.KEY_MAP_ID: BusanMapSettings.MAP_ID_PROCEDURAL,
+		ClientTerrain.KEY_REGIONS: [],
 	})
 
 
@@ -124,7 +126,9 @@ func test_the_fragment_is_the_servers_description_with_the_legacy_cells_as_plain
 	assert_eq(ClientTerrain.describe({}), {}, "no generated map, nothing to describe")
 	var fragment: Dictionary = _fragment(_server_generator({Vector2i(3, -4): true, Vector2i(-7, 12): VERSION_2, Vector2i(60, -70): VERSION_2}))
 	assert_eq(fragment.size(), ClientTerrain.FRAGMENT_KEY_COUNT)
-	assert_eq(ClientTerrain.FRAGMENT_KEY_COUNT, 7, "F-35: the cells of generator version 2 have a list of their own")
+	assert_eq(ClientTerrain.FRAGMENT_KEY_COUNT, 9, "F-35: the cells of generator version 2 have a list of their own; busan-phase0: the kind of map and its regions")
+	assert_eq(fragment[ClientTerrain.KEY_MAP_ID], BusanMapSettings.MAP_ID_PROCEDURAL)
+	assert_eq(fragment[ClientTerrain.KEY_REGIONS], [], "a procedural world has no region packs")
 	assert_eq(fragment[ClientTerrain.KEY_WORLD_SEED], "20261123", "the seed travels as text: it does not fit a wire float")
 	assert_eq(typeof(fragment[ClientTerrain.KEY_LEGACY_CELLS]), TYPE_ARRAY)
 	assert_eq(fragment[ClientTerrain.KEY_LEGACY_CELLS], ["cell_3_-4"], "the cells that keep the plan of version 1")
@@ -211,8 +215,31 @@ func test_a_fragment_that_is_not_a_description_is_refused() -> void:
 	# What a server of protocol 23 sent: one list of legacy cells.
 	var one_list: Dictionary = good.duplicate(true)
 	one_list.erase(ClientTerrain.KEY_LEGACY_CELLS_2)
+	# What a server of protocol 24 sent: no kind of map, no regions.
+	var no_map: Dictionary = good.duplicate(true)
+	no_map.erase(ClientTerrain.KEY_MAP_ID)
+	no_map.erase(ClientTerrain.KEY_REGIONS)
+	var sha: String = "a".repeat(64)
 	var cases: Dictionary[String, Array] = {
-		ClientTerrain.REASON_BAD_FRAGMENT: [missing, one_list, _with(good, "extra", 1), {"world_seed": "5"}],
+		ClientTerrain.REASON_BAD_FRAGMENT: [missing, one_list, no_map, _with(good, "extra", 1), {"world_seed": "5"}],
+		ClientTerrain.REASON_BAD_MAP: [
+			_with(good, ClientTerrain.KEY_MAP_ID, "atlantis"),
+			_with(good, ClientTerrain.KEY_MAP_ID, ""),
+			_with(good, ClientTerrain.KEY_MAP_ID, 3),
+		],
+		ClientTerrain.REASON_BAD_REGIONS: [
+			_with(good, ClientTerrain.KEY_REGIONS, [["some_region", 1, sha]]),
+			_with(good, ClientTerrain.KEY_REGIONS, "none"),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, []),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["some_region", 1]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["Some Region", 1, sha]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["some_region", 0, sha]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["some_region", 1.0, sha]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["some_region", 1, "abc"]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["some_region", 1, sha.to_upper()]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [["some_region", 1, sha], ["some_region", 1, sha]]),
+			_with(_with(good, ClientTerrain.KEY_MAP_ID, BusanMapSettings.MAP_ID_BUSAN), ClientTerrain.KEY_REGIONS, [{"id": "some_region"}]),
+		],
 		ClientTerrain.REASON_BAD_SEED: [
 			_with(good, ClientTerrain.KEY_WORLD_SEED, SEED),
 			_with(good, ClientTerrain.KEY_WORLD_SEED, float(SEED)),

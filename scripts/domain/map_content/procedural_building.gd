@@ -53,6 +53,18 @@ func pieces(place_floors: bool = true) -> Array[Dictionary]:
 	return all
 
 
+## The containers of `definition.containers` (their indices) that are
+## placed together with pieces(): all of them. A part of a building that
+## crosses a cell border (BusanBuildingPart) places only those that stand
+## in its cell; the index stays the one of the whole building, so the
+## source key of a container never depends on which cell placed it.
+func placed_container_indices() -> PackedInt32Array:
+	var indices: PackedInt32Array = []
+	for index: int in range(definition.containers.size()):
+		indices.append(index)
+	return indices
+
+
 ## The extra door that stands where this outer wall piece would, or the
 ## piece itself.
 func _extra_door_at(piece: Dictionary) -> Dictionary:

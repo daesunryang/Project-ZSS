@@ -113,6 +113,10 @@ var _line_blockers: Array[ServerSystem] = []
 var _modifier_sources: Array[ServerSystem] = []
 ## Microsecond breakdown of the most recent to_documents() call.
 var last_document_build_usec: Dictionary[String, int] = {}
+## Who says where a new character starts instead of
+## GameplaySettings.player_spawn_position (busan-phase0: a map whose origin
+## is empty land). Returns a Vector3, or null for "the configured place".
+var _spawn_position_source: Callable = Callable()
 
 
 func _init(id: String, gameplay_settings: GameplaySettings, catalog: ItemCatalog) -> void:
@@ -313,7 +317,7 @@ func create_character(player_id: String, raw_name: Variant, raw_appearance: Vari
 	if first_character:
 		state.character = profile
 		state.character_generation = PlayerState.FIRST_CHARACTER_GENERATION
-		state.position = clamp_to_world(gameplay.player_spawn_position)
+		state.position = new_character_position()
 		_move_inputs.erase(player_id)
 		_enter_world(state)
 	else:
@@ -368,7 +372,7 @@ func start_new_character(player_id: String, profile: CharacterProfile = null) ->
 	var dropped: ActionResult = drop_all_player_items(player_id)
 	if not dropped.ok:
 		return dropped
-	state.position = clamp_to_world(gameplay.player_spawn_position)
+	state.position = new_character_position()
 	_move_inputs.erase(player_id)
 	state.character_generation += 1
 	if profile != null:
@@ -648,6 +652,22 @@ func is_player_dead(player_id: String) -> bool:
 	return false
 
 
+## Gives the world a source for new_character_position() (see
+## _spawn_position_source; ProceduralMapService sets it).
+func set_spawn_position_source(source: Callable) -> void:
+	_spawn_position_source = source
+
+
+## Where a new character starts: what the map says (a Busan world: the
+## pack's spawn tile), otherwise GameplaySettings.player_spawn_position.
+func new_character_position() -> Vector3:
+	if _spawn_position_source.is_valid():
+		var given: Variant = _spawn_position_source.call()
+		if typeof(given) == TYPE_VECTOR3:
+			return clamp_to_world(given as Vector3)
+	return clamp_to_world(gameplay.player_spawn_position)
+
+
 ## Clamps a position into the playable square.
 func clamp_to_world(position: Vector3) -> Vector3:
 	var limit: float = gameplay.world_half_extent_m
@@ -846,7 +866,7 @@ func _create_player(player_key: String) -> PlayerState:
 	var state: PlayerState = PlayerState.new()
 	state.player_id = ids.next_id(ENTITY_KIND_PLAYER)
 	state.player_key = player_key
-	state.position = clamp_to_world(gameplay.player_spawn_position)
+	state.position = new_character_position()
 	state.inventory_id = inventory_id
 	if registry.register(state.player_id, ENTITY_KIND_PLAYER) != OK:
 		return null

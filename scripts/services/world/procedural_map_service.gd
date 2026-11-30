@@ -64,6 +64,23 @@ extends ServerSystem
 ## 4 km square is new. Towns, roads and rivers of the old square stay where
 ## they were.
 ##
+## The real Busan map (busan-phase0, notes/busan-phase0.md §3): a world is
+## made as ONE kind of map and stays that kind. configure_map() says what a
+## NEW world becomes ("procedural", or "busan_namgu" with its region
+## packs); the world document then keeps `map_id` (a document without it is
+## a procedural world) and, for Busan, the regions it uses as
+## [{id, content_version, sha256}]. On restore the saved kind wins over
+## what was asked for: a procedural world never becomes Busan and the other
+## way round. A Busan world starts only when every saved region is still in
+## the index with the same content version and sha256 (otherwise the
+## restore fails with an error); regions that are in use now and not in the
+## save are added behind the saved ones and saved from then on. A Busan
+## world has no legacy cells. Its generator is a BusanMapGenerator; its
+## cells place BusanCellPlan.placed_buildings() (a building can cross cell
+## borders, each cell places its own part), new characters start on the
+## pack's spawn tile (spawn_position_or_null, a seam ServerWorld asks), and
+## the hand-made start town is not placed (has_hand_made_start).
+##
 ## Everything is placed through the server rules of the systems that own
 ## the entities: BuildingService.place_completed_structure,
 ## ContainerService.create_container (with a source key, so one placement is
@@ -103,6 +120,11 @@ const KEY_LEGACY_CELLS: String = "legacy_cells"
 ## version 2 planned them (F-35), sorted. KEY_LEGACY_CELLS names those of
 ## version 1.
 const KEY_LEGACY_CELLS_2: String = "legacy_cells_2"
+## World document and describe_for_clients(): what kind of map the world is
+## (BusanMapSettings.MAP_IDS; absent = "procedural") and, for Busan, its
+## regions in the world's order.
+const KEY_MAP_ID: String = "map_id"
+const KEY_REGIONS: String = "regions"
 ## describe_for_clients(): the play area, the size of a building tile and
 ## the generator's layout fingerprint.
 const KEY_HALF_EXTENT: String = "world_half_extent_m"
@@ -172,6 +194,14 @@ var _legacy_known: bool = false
 ## The generator version the saved cells this world has not listed yet were
 ## made by (the version of its world document).
 var _unlisted_cells_version: int = ProceduralMapGenerator.FIRST_VERSION
+## The Busan map (see the header): its settings (null = this server has
+## none), what a new world is made as, the kind this world is ("" = not
+## decided: neither seeded nor restored with a map), and its region packs.
+var _busan: BusanMapSettings = null
+var _new_world_map_id: String = BusanMapSettings.MAP_ID_PROCEDURAL
+var _new_world_extra_regions: PackedStringArray = []
+var _map_id: String = ""
+var _regions: BusanRegionSet = null
 
 
 ## `settings` null = this world gets no generated map (tests, tools).
@@ -185,6 +215,57 @@ func get_system_id() -> String:
 
 
 # ------------------------------------------------------------ public API
+
+## What a NEW world of this server is made as (before it is seeded or
+## restored; ServerComposition). `map_id`: one of BusanMapSettings.MAP_IDS,
+## "" = what `busan_settings.enabled` says. `extra_region_ids`: regions
+## used besides the default ones of the index and the settings' own.
+func configure_map(busan_settings: BusanMapSettings, map_id: String = "", extra_region_ids: PackedStringArray = PackedStringArray()) -> void:
+	_busan = busan_settings
+	_new_world_map_id = map_id
+	if map_id.is_empty():
+		_new_world_map_id = BusanMapSettings.MAP_ID_BUSAN if busan_settings != null and busan_settings.enabled else BusanMapSettings.MAP_ID_PROCEDURAL
+	_new_world_extra_regions = extra_region_ids.duplicate()
+	if busan_settings != null:
+		for region_id: String in busan_settings.extra_region_ids:
+			if not _new_world_extra_regions.has(region_id):
+				_new_world_extra_regions.append(region_id)
+
+
+## The kind of map this world is (BusanMapSettings.MAP_IDS).
+func map_id() -> String:
+	return _map_id if not _map_id.is_empty() else BusanMapSettings.MAP_ID_PROCEDURAL
+
+
+func is_busan() -> bool:
+	return _map_id == BusanMapSettings.MAP_ID_BUSAN
+
+
+## The region packs of a Busan world (null otherwise).
+func regions() -> BusanRegionSet:
+	return _regions
+
+
+## False for a world whose map has nothing at the origin (Busan): the
+## hand-made start town is not placed there (MapContentService) and nobody
+## is put on its spots (NpcService).
+func has_hand_made_start() -> bool:
+	return not is_busan()
+
+
+## The same for a world that is being made right now and is not seeded yet
+## (MapContentService is seeded before this system).
+func new_world_has_hand_made_start() -> bool:
+	return _new_world_map_id != BusanMapSettings.MAP_ID_BUSAN
+
+
+## Where a new character starts when the map says so (Vector3), or null:
+## the configured spawn position then (ServerWorld.new_character_position).
+func spawn_position_or_null() -> Variant:
+	if not is_busan():
+		return null
+	var maker: BusanMapGenerator = generator() as BusanMapGenerator
+	return maker.spawn_position() if maker != null and maker.is_usable() else null
 
 func is_enabled() -> bool:
 	return _settings != null
@@ -210,6 +291,11 @@ func generator() -> ProceduralMapGenerator:
 		var signature: Dictionary = world.cell_grid.signature()
 		var low: Array = signature[WorldCellGrid.KEY_BOUNDS_MIN]
 		var high: Array = signature[WorldCellGrid.KEY_BOUNDS_MAX]
+		if is_busan():
+			_generator = BusanMapGenerator.new(_settings, _busan, _regions, _seed, world.cell_grid.cell_size_m, Vector2(float(low[0]), float(low[1])), Vector2(float(high[0]), float(high[1])), world.gameplay.world_half_extent_m, _grid_module_m)
+			if not _generator.is_usable():
+				GameLogger.error("map", "the Busan map cannot be used in this world (region packs, cell size or tile size do not fit)", {"world_id": world.world_id, "regions": ",".join(_regions.region_ids()) if _regions != null else "", "operation": "make_generator"})
+			return _generator
 		_generator = ProceduralMapGenerator.new(_settings, _seed, world.cell_grid.cell_size_m, Vector2(float(low[0]), float(low[1])), Vector2(float(high[0]), float(high[1])), world.gameplay.world_half_extent_m, _grid_module_m, _legacy_cells)
 	return _generator
 
@@ -233,7 +319,7 @@ func describe_for_clients() -> Dictionary:
 	var world: ServerWorld = _world()
 	if maker == null or world == null:
 		return {}
-	return {KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: legacy_cell_ids(), KEY_LEGACY_CELLS_2: legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION), KEY_HALF_EXTENT: world.gameplay.world_half_extent_m, KEY_GRID_MODULE: _grid_module_m, KEY_FINGERPRINT: maker.layout_fingerprint()}
+	return {KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: legacy_cell_ids(), KEY_LEGACY_CELLS_2: legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION), KEY_HALF_EXTENT: world.gameplay.world_half_extent_m, KEY_GRID_MODULE: _grid_module_m, KEY_FINGERPRINT: maker.layout_fingerprint(), KEY_MAP_ID: map_id(), KEY_REGIONS: _regions.rows() if is_busan() and _regions != null else []}
 
 
 ## Number of cells that are in memory and still being built.
@@ -285,6 +371,7 @@ func finish_cell_now(world: ServerWorld, cell_id: String) -> bool:
 
 func on_registered(world: ServerWorld) -> void:
 	_world_ref = weakref(world)
+	world.set_spawn_position_source(Callable(self, "spawn_position_or_null"))
 	var cells: WorldCellService = world.get_system(WorldCellService.SYSTEM_ID) as WorldCellService
 	if _settings != null and cells != null:
 		cells.cell_state_changed.connect(_on_cell_state_changed)
@@ -297,7 +384,14 @@ func seed_new_world(world: ServerWorld) -> Error:
 	_ensure_seed()
 	# A new world has no cell of an older generator.
 	_legacy_known = true
-	GameLogger.info("map", "generated map: seed decided", {"world_id": world.world_id, "world_seed": str(_seed), "generator_version": ProceduralMapGenerator.GENERATOR_VERSION})
+	_map_id = _new_world_map_id if BusanMapSettings.is_map_id(_new_world_map_id) else BusanMapSettings.MAP_ID_PROCEDURAL
+	_generator = null
+	if is_busan():
+		var problem: String = _open_regions(PackedStringArray())
+		if not problem.is_empty():
+			GameLogger.error("map", "a new world cannot be made as the Busan map", {"world_id": world.world_id, "reason": problem, "operation": "seed_world"})
+			return ERR_INVALID_DATA
+	GameLogger.info("map", "generated map: seed decided", {"world_id": world.world_id, "world_seed": str(_seed), "generator_version": ProceduralMapGenerator.GENERATOR_VERSION, "map_id": map_id(), "regions": ",".join(_regions.region_ids()) if _regions != null else ""})
 	return OK
 
 
@@ -379,7 +473,10 @@ func to_world_document() -> Dictionary:
 		_ensure_seed()
 	if not _legacy_known and _world() != null:
 		_find_legacy_cells(_world())
-	return {"schema_version": SCHEMA_VERSION, KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: Array(legacy_cell_ids()), KEY_LEGACY_CELLS_2: Array(legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION))}
+	var document: Dictionary = {"schema_version": SCHEMA_VERSION, KEY_WORLD_SEED: str(_seed), KEY_GENERATOR_VERSION: ProceduralMapGenerator.GENERATOR_VERSION, KEY_LEGACY_CELLS: Array(legacy_cell_ids()), KEY_LEGACY_CELLS_2: Array(legacy_cell_ids(ProceduralMapGenerator.FIRST_TERRAIN_VERSION)), KEY_MAP_ID: map_id()}
+	if is_busan() and _regions != null:
+		document[KEY_REGIONS] = Array(_regions.describe())
+	return document
 
 
 func restore_world_document(document: Dictionary) -> PackedStringArray:
@@ -416,6 +513,24 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 	var document_version: int = int(saved_version) if ItemInstance.is_integer_value(saved_version) else ProceduralMapGenerator.FIRST_VERSION
 	if legacy == null:
 		document_version = ProceduralMapGenerator.FIRST_VERSION
+	# What kind of map the world is: the saved kind, whatever a new world
+	# of this server would be. A document without it is a procedural world.
+	var saved_map_id: Variant = document.get(KEY_MAP_ID, BusanMapSettings.MAP_ID_PROCEDURAL)
+	if typeof(saved_map_id) != TYPE_STRING or not BusanMapSettings.is_map_id(str(saved_map_id)):
+		errors.append("procedural_map: unknown map_id")
+		return errors
+	if str(saved_map_id) == BusanMapSettings.MAP_ID_BUSAN:
+		var problem: String = _restore_regions(document.get(KEY_REGIONS, null))
+		if not problem.is_empty():
+			errors.append("procedural_map: " + problem)
+			return errors
+		cells.clear()
+		document_version = ProceduralMapGenerator.GENERATOR_VERSION
+	else:
+		_regions = null
+	if str(saved_map_id) != _new_world_map_id:
+		GameLogger.info("map", "the world keeps the kind of map it was made as", {"map_id": str(saved_map_id), "asked_for": _new_world_map_id, "operation": "restore_world"})
+	_map_id = str(saved_map_id)
 	_seed = (seed_text as String).to_int()
 	_legacy_cells = cells
 	_unlisted_cells_version = clampi(document_version, ProceduralMapGenerator.FIRST_VERSION, ProceduralMapGenerator.GENERATOR_VERSION)
@@ -434,6 +549,53 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 
 func _world() -> ServerWorld:
 	return _world_ref.get_ref() as ServerWorld if _world_ref != null else null
+
+
+## Opens the region packs of a Busan world: the saved regions (their order
+## stays), then the default regions of the index and the configured extra
+## ones that are not among them. "" or why the map cannot be used.
+func _open_regions(saved_ids: PackedStringArray) -> String:
+	_regions = null
+	if _busan == null:
+		return "this server has no Busan map settings"
+	var index: BusanMapIndex = BusanMapIndex.load_directory(_busan.packs_path)
+	if not index.is_usable():
+		return "region index of %s: %s" % [_busan.packs_path, index.error]
+	var opened: BusanRegionSet = BusanRegionSet.open(index, BusanRegionSet.ordered_ids(index, saved_ids, _new_world_extra_regions), _busan.tile_cache_cells)
+	if not opened.is_usable():
+		return opened.error
+	_regions = opened
+	return ""
+
+
+## The regions of a saved Busan world ([{id, content_version, sha256}]):
+## every one of them must be in the index as it was saved. "" or what is
+## wrong.
+func _restore_regions(saved: Variant) -> String:
+	if typeof(saved) != TYPE_ARRAY or (saved as Array).is_empty() or (saved as Array).size() > BusanMapSettings.MAX_REGIONS:
+		return "regions must list the regions of a Busan world"
+	var ids: PackedStringArray = []
+	for raw: Variant in (saved as Array):
+		if typeof(raw) != TYPE_DICTIONARY:
+			return "a saved region is no object"
+		var row: Dictionary = raw
+		var region_id: Variant = row.get(BusanRegionSet.KEY_ID, null)
+		var sha256: Variant = row.get(BusanRegionSet.KEY_SHA256, null)
+		if typeof(region_id) != TYPE_STRING or not BusanMapIndex.is_region_id(str(region_id)) or ids.has(str(region_id)) or typeof(sha256) != TYPE_STRING or not BusanMapIndex.is_sha256(str(sha256)) or not ItemInstance.is_integer_value(row.get(BusanRegionSet.KEY_CONTENT_VERSION, null)):
+			return "a saved region needs id, content_version and sha256"
+		ids.append(str(region_id))
+	var problem: String = _open_regions(ids)
+	if not problem.is_empty():
+		return "the Busan map this world was made with cannot be opened (%s)" % problem
+	for index: int in range(ids.size()):
+		var row: Dictionary = (saved as Array)[index]
+		if _regions.hashes[index] != str(row[BusanRegionSet.KEY_SHA256]) or _regions.packs[index].content_version != int(row[BusanRegionSet.KEY_CONTENT_VERSION]):
+			var changed: String = ids[index]
+			_regions = null
+			return "region %s is not the one this world was made with (its content version or sha256 changed)" % changed
+	if _regions.size() > ids.size():
+		GameLogger.info("map", "regions joined the Busan map of this world", {"regions": ",".join(_regions.region_ids().slice(ids.size())), "operation": "restore_world"})
+	return ""
 
 
 ## Decides the seed of a world that has none yet: the configured one, or a
@@ -461,7 +623,9 @@ func _on_cell_state_changed(cell_id: String, from: int, to: int) -> void:
 	var maker: ProceduralMapGenerator = generator()
 	if cell == null or maker == null:
 		return
-	if not record.is_empty() and int(record[KEY_GENERATOR_VERSION]) < ProceduralMapGenerator.GENERATOR_VERSION and not maker.is_legacy_cell(cell as Vector2i):
+	# (A Busan world has no legacy cells: its cell versions are of another
+	# kind, BusanMapGenerator.CELL_VERSION_BASE.)
+	if not is_busan() and not record.is_empty() and int(record[KEY_GENERATOR_VERSION]) < ProceduralMapGenerator.GENERATOR_VERSION and not maker.is_legacy_cell(cell as Vector2i):
 		# A cell of an older generator the list did not name: it joins it.
 		_legacy_cells[cell as Vector2i] = maxi(int(record[KEY_GENERATOR_VERSION]), ProceduralMapGenerator.FIRST_VERSION)
 		_generator = null
@@ -494,7 +658,7 @@ func _install_terrain(world: ServerWorld, cell_id: String, terrain: ProceduralCe
 	if edges.is_empty() and terrain.is_plain():
 		building.clear_static_blockers(cell_id)
 		return
-	building.set_static_blockers(cell_id, edges, terrain.blocked_tile_keys())
+	building.set_static_blockers(cell_id, edges, terrain.blocked_tile_keys(), terrain.buildable_edge_keys())
 	terrain_cells_installed += 1
 	for player_id: String in world.online_player_ids():
 		if world.get_player(player_id) != null and world.cell_id_at(world.get_player(player_id).position) == cell_id:
@@ -520,6 +684,8 @@ func _move_off_terrain(world: ServerWorld, building: BuildingService, player_id:
 ## none (its cells join the list as they are restored, by their records).
 func _find_legacy_cells(world: ServerWorld) -> void:
 	_legacy_known = true
+	if is_busan():
+		return
 	var cells: WorldCellService = world.get_system(WorldCellService.SYSTEM_ID) as WorldCellService
 	var store: WorldCellStore = cells.get_store() if cells != null else null
 	if store == null:
@@ -564,8 +730,10 @@ func _advance(world: ServerWorld, cell_id: String, budget: int) -> int:
 	var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
 	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
 	var used: int = 0
-	while int(record[KEY_BUILDINGS_DONE]) < plan.buildings.size() and (budget == NO_BUDGET_LIMIT or used < budget):
-		var current: ProceduralBuilding = plan.buildings[int(record[KEY_BUILDINGS_DONE])]
+	# What this cell places (a building that crosses a cell border: its part).
+	var placing: Array[ProceduralBuilding] = plan.placed_buildings()
+	while int(record[KEY_BUILDINGS_DONE]) < placing.size() and (budget == NO_BUDGET_LIMIT or used < budget):
+		var current: ProceduralBuilding = placing[int(record[KEY_BUILDINGS_DONE])]
 		if not _pieces.has(cell_id):
 			_pieces[cell_id] = current.pieces(_settings.place_floors)
 		var pieces: Array = _pieces[cell_id]
@@ -582,7 +750,7 @@ func _advance(world: ServerWorld, cell_id: String, budget: int) -> int:
 			record[KEY_BUILDINGS_DONE] = int(record[KEY_BUILDINGS_DONE]) + 1
 			record[KEY_PIECES_DONE] = 0
 			_pieces.erase(cell_id)
-	if int(record[KEY_BUILDINGS_DONE]) >= plan.buildings.size():
+	if int(record[KEY_BUILDINGS_DONE]) >= placing.size():
 		_plans.erase(cell_id)
 		_pieces.erase(cell_id)
 		_queue.erase(cell_id)
@@ -621,7 +789,7 @@ func _place_pieces(world: ServerWorld, building: BuildingService, plan: Procedur
 ## Places the containers of one building whose structure pieces stand.
 func _place_containers(world: ServerWorld, building: BuildingService, containers: ContainerService, plan: ProceduralBuilding) -> void:
 	var definition: MapBuildingDefinition = plan.definition
-	for index: int in range(definition.containers.size()):
+	for index: int in plan.placed_container_indices():
 		var placement: MapContainerPlacement = definition.containers[index]
 		var created: ActionResult = containers.create_container(world, placement.definition_id, MapBuildingPlan.container_position(definition, placement, building.grid), definition.loot_table_of(placement), MapBuildingPlan.container_source_key(ProceduralMapGenerator.MAP_ID, definition.building_id, index))
 		if created.ok:

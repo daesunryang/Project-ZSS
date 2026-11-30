@@ -46,6 +46,8 @@ func _fragment(generator: ProceduralMapGenerator) -> Dictionary:
 		"world_half_extent_m": HALF_M,
 		"grid_module_m": MODULE_M,
 		"fingerprint": generator.layout_fingerprint(),
+		ClientTerrain.KEY_MAP_ID: BusanMapSettings.MAP_ID_PROCEDURAL,
+		ClientTerrain.KEY_REGIONS: [],
 	})
 
 

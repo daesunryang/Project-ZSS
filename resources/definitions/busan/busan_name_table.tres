@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="BusanNameTable" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/map_content/busan/busan_name_table.gd" id="1_names"]
+
+[resource]
+script = ExtResource("1_names")
+prefixes = PackedStringArray("새벽", "해오름", "솔바람", "파도소리", "동백골", "물빛", "청마루", "솔내음", "한결", "윤슬", "갈매기", "금빛", "은하수", "오름", "큰나무", "다솜", "바다향", "등대", "번개", "별빛", "달무리", "노을", "아침", "햇살", "가람", "누리봄", "미르내", "다온", "새솔", "마루", "나래", "도담", "보람", "슬기", "아람", "이슬", "단비", "꽃내음", "푸른솔", "맑은샘", "고운", "하늘빛", "은가람", "참나무", "솔밭", "대숲", "물결", "갯바람", "섬마을", "늘봄", "새봄", "두루", "소담", "여울", "초롱", "달빛", "봄날", "샘터", "돌담", "버들")
+trades = PackedStringArray("store:슈퍼", "store:상회", "store:식당", "store:반점", "store:분식", "store:돼지국밥", "store:밀면", "store:횟집", "store:세탁소", "store:미용실", "store:문구", "store:철물", "store:공인중개사사무소", "store:노래연습장", "store:PC방", "store:꽃집", "store:방앗간", "store:정육점", "store:빵집", "store:칼국수", "store:김밥", "store:사진관", "store:안경원", "store:이발관", "store:서점", "store:떡집", "store:과일가게", "store:반찬", "store:낚시프라자", "store:쌀상회", "clinic:의원", "clinic:내과의원", "clinic:치과의원", "clinic:한의원", "pharmacy:약국", "supermarket:마트", "supermarket:슈퍼마켓", "supermarket:식자재마트", "gas_station:주유소", "garage:카센터", "garage:정비소", "workshop:공업사", "workshop:공방", "materials_warehouse:건재", "materials_warehouse:철물건재", "hospital:병원", "warehouse:물류창고", "warehouse:냉동창고")
+chains = PackedStringArray("store:하루온 편의점:점", "store:별바다24:점", "store:오솔길 편의점:점", "store:솔내음 커피:점", "store:달마중 커피:점", "store:청마루 치킨호프:점", "store:남녘은행:지점", "store:물마루은행:지점", "gas_station:갯마루오일 주유소:점")
+branch_places = PackedStringArray("용호", "용호2호", "용호시장", "분포")
+banned_words = PackedStringArray("GS25", "GS칼텍스", "칼텍스", "CU편의점", "씨유", "세븐일레븐", "이마트", "미니스톱", "홈플러스", "롯데", "스타벅스", "이디야", "투썸", "메가커피", "컴포즈", "빽다방", "파리바게뜨", "뚜레쥬르", "배스킨", "던킨", "맥도날드", "버거킹", "KFC", "맘스터치", "BBQ", "비비큐", "교촌", "BHC", "굽네", "네네치킨", "페리카나", "처갓집", "삼성", "현대", "엘지", "에스케이", "에쓰오일", "S-OIL", "오일뱅크", "국민은행", "신한", "우리은행", "하나은행", "농협", "기업은행", "부산은행", "BNK", "새마을금고", "카카오", "네이버", "쿠팡", "올리브영", "다이소", "하이마트", "코스트코", "농심", "오뚜기", "김밥천국", "본죽", "놀부", "원할머니", "한솥", "이삭토스트", "온누리", "메가박스", "CGV", "대웅", "종근당", "아모레", "코카콜라", "펩시", "나이키", "아디다스", "유니클로", "하이트", "한빛", "풍년")

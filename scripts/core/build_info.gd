@@ -160,7 +160,13 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 25: one skill list for players and NPCs (notes/skills-traits.md). The
 ##    SkillNet snapshot carries the ids of SkillCatalog ("building" became
 ##    "construction") and only the skills that have experience.
-const PROTOCOL_VERSION: int = 25
+## 26: busan-phase0 (the real Busan map). The TerrainNet join fragment got
+##    "map_id" ("procedural" or "busan_namgu") and "regions" ([[region id,
+##    content version, sha256], ...], empty for a procedural world): a
+##    client works a Busan world out from its own region packs and only
+##    when every listed pack is the same file. A client of protocol 25
+##    would refuse the fragment.
+const PROTOCOL_VERSION: int = 26
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

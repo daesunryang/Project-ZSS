@@ -276,6 +276,8 @@ func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float,
 		if typeof(cell) == TYPE_VECTOR2I:
 			var made_by: Variant = legacy_cells[cell]
 			_legacy[cell as Vector2i] = int(made_by) if typeof(made_by) == TYPE_INT and int(made_by) > FIRST_VERSION and int(made_by) < _version else FIRST_VERSION
+	if not _lays_out_procedural_map():
+		return
 	_build_towns()
 	_build_roads()
 	if not is_usable():
@@ -290,6 +292,15 @@ func _init(settings: ProceduralMapSettings, seed_value: int, cell_size_m: float,
 		_rivers.add_outer(settings, outer_rng, grid_module_m, settings.outer_river_count, core_usable_m, minf(minf(-low.x, -low.y), minf(high.x, high.y)))
 	_build_forests()
 	_build_landmarks()
+
+
+## False for a generator whose map comes from somewhere else (a subclass:
+## BusanMapGenerator reads baked region packs). It then makes no towns,
+## roads, rivers, forests or landmarks here and answers every question of
+## the public API itself; the archetype machinery (_add_building, _build)
+## stays in use.
+func _lays_out_procedural_map() -> bool:
+	return true
 
 
 # ------------------------------------------------------------ public API
@@ -1328,9 +1339,20 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 	var short_side: int = rng.randi_range(chosen.min_size_tiles.y, mini(chosen.max_size_tiles.y, short_room))
 	var size: Vector2i = Vector2i(long_side, short_side) if along_x else Vector2i(short_side, long_side)
 	var local: Vector2i = rect.position + Vector2i(margin + rng.randi_range(0, room.x - size.x), margin + rng.randi_range(0, room.y - size.y))
-	var sides: Array[int] = lot["sides"]
 	if not plan.river.is_empty() and _touches_river(plan.river, Rect2i(local, size).grow(1)):
 		return
+	var lot_sides: Array[int] = lot["sides"]
+	var building: ProceduralBuilding = _make_building(plan.cell, building_id_of(plan.cell, plan.buildings.size()), rng, chosen, plan.cell * _tiles_per_cell + local, size, along_x, lot_sides)
+	plan.buildings.append(building)
+	plan.edge_pieces += 2 * (size.x + size.y) + building.interior_pieces.size()
+
+
+## One building of the archetype `chosen` whose place is decided: its first
+## tile (a tile of the world), its size and which axis its long side lies
+## on. `sides`: the outer sides (edge rotations) that face a street. Draws
+## the door, the rooms and the containers from `rng`.
+func _make_building(cell: Vector2i, building_id: String, rng: RandomNumberGenerator, chosen: ProceduralBuildingArchetype, origin_tile: Vector2i, size: Vector2i, along_x: bool, lot_sides: Array[int]) -> ProceduralBuilding:
+	var sides: Array[int] = lot_sides
 	if chosen.layout == ProceduralBuildingArchetype.Layout.MARKET or chosen.layout == ProceduralBuildingArchetype.Layout.BAYS or chosen.door_on_long_side:
 		# Its front is a long side, when the lot has a street on one.
 		var fronts: Array[int] = []
@@ -1344,9 +1366,9 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 			sides.append(MapBuildingPlan.SIDE_LOW_Z if along_x else MapBuildingPlan.SIDE_HIGH_X)
 			sides.append(MapBuildingPlan.SIDE_HIGH_Z if along_x else MapBuildingPlan.SIDE_LOW_X)
 	var definition: MapBuildingDefinition = MapBuildingDefinition.new()
-	definition.building_id = building_id_of(plan.cell, plan.buildings.size())
+	definition.building_id = building_id
 	definition.building_type = chosen.building_type
-	definition.origin_tile = plan.cell * _tiles_per_cell + local
+	definition.origin_tile = origin_tile
 	definition.size_tiles = size
 	definition.floor_definition_id = chosen.floor_definition_id
 	definition.wall_definition_id = chosen.wall_definition_id
@@ -1364,7 +1386,7 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 			definition.door_offset = offsets[rng.randi_range(0, offsets.size() - 1)]
 	definition.loot_table_id = chosen.loot_table_id
 	var building: ProceduralBuilding = ProceduralBuilding.new()
-	building.cell = plan.cell
+	building.cell = cell
 	building.archetype_id = chosen.archetype_id
 	building.definition = definition
 	if chosen.layout == ProceduralBuildingArchetype.Layout.ROOMS:
@@ -1380,8 +1402,7 @@ func _build(plan: ProceduralCellPlan, rng: RandomNumberGenerator, chosen: Proced
 		building.interior_pieces = layout.interior
 		building.extra_doors = layout.extra_doors
 		definition.containers = _layout_containers(rng, chosen, definition, layout)
-	plan.buildings.append(building)
-	plan.edge_pieces += 2 * (size.x + size.y) + building.interior_pieces.size()
+	return building
 
 
 ## The containers of a home of ProceduralHouseLayout: on tiles of the

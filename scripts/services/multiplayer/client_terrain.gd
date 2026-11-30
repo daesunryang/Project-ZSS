@@ -17,7 +17,16 @@ extends RefCounted
 ##      most MAX_LEGACY_CELLS,
 ##    world_half_extent_m: finite number > 0,
 ##    grid_module_m: finite number > 0,
-##    fingerprint: String of FINGERPRINT_LENGTH hex digits}
+##    fingerprint: String of FINGERPRINT_LENGTH hex digits,
+##    map_id: one of BusanMapSettings.MAP_IDS,
+##    regions: [] for the procedural map; for the Busan map 1 ..
+##      BusanMapSettings.MAX_REGIONS rows [region id, content version (int
+##      >= 1), sha256 (64 lower-case hex digits)], no id twice}
+## busan-phase0: a Busan world is worked out from this client's OWN region
+## packs (BusanMapSettings.packs_path), and only when every listed region
+## is there with the same content version and the same sha256 (the file is
+## hashed again when it is opened). Otherwise the terrain stays unknown
+## (REASON_MAP_PACK_MISMATCH) and a warning is logged.
 ## An EMPTY fragment means the server has no generated map: the terrain is
 ## unknown and that is no error. Anything else is refused.
 ##
@@ -45,7 +54,12 @@ const KEY_MODULE: String = "grid_module_m"
 const KEY_FINGERPRINT: String = "fingerprint"
 ## The cells that keep the plan of generator version 2 (F-35).
 const KEY_LEGACY_CELLS_2: String = ProceduralMapService.KEY_LEGACY_CELLS_2
-const FRAGMENT_KEY_COUNT: int = 7
+## busan-phase0: the kind of map and the region packs of a Busan world.
+const KEY_MAP_ID: String = ProceduralMapService.KEY_MAP_ID
+const KEY_REGIONS: String = ProceduralMapService.KEY_REGIONS
+const FRAGMENT_KEY_COUNT: int = 9
+## A row of `regions`: [id, content version, sha256].
+const REGION_ROW_SIZE: int = 3
 const LEGACY_LISTS: Dictionary[String, int] = {KEY_LEGACY_CELLS: ProceduralMapGenerator.FIRST_VERSION, KEY_LEGACY_CELLS_2: ProceduralMapGenerator.FIRST_TERRAIN_VERSION}
 ## MAX_WORLD_SEED has 16 digits.
 const MAX_SEED_TEXT_LENGTH: int = 16
@@ -66,6 +80,8 @@ const REASON_BAD_VERSION: String = "bad_generator_version"
 const REASON_BAD_LEGACY_CELLS: String = "bad_legacy_cells"
 const REASON_BAD_SIZE: String = "bad_world_size"
 const REASON_BAD_FINGERPRINT: String = "bad_fingerprint"
+const REASON_BAD_MAP: String = "bad_map_id"
+const REASON_BAD_REGIONS: String = "bad_regions"
 ## No error:
 const REASON_NO_GENERATED_MAP: String = "no_generated_map"
 const REASON_WAITING_FOR_MAP: String = "waiting_for_map_layout"
@@ -77,6 +93,10 @@ const REASON_BAD_TILE_SIZE: String = "bad_tile_size"
 const REASON_TOO_MANY_LEGACY_CELLS: String = "too_many_legacy_cells"
 const REASON_GENERATOR_UNUSABLE: String = "generator_unusable"
 const REASON_FINGERPRINT_MISMATCH: String = "fingerprint_mismatch"
+## busan-phase0: this client has no region index, or a region pack the
+## server names is missing here or is another file.
+const REASON_NO_MAP_PACKS: String = "no_map_packs"
+const REASON_MAP_PACK_MISMATCH: String = "map_pack_mismatch"
 
 ## Diagnostics: counts every change of the terrain (known or not).
 var revision: int = 0
@@ -88,6 +108,9 @@ var generator_build_count: int = 0
 
 var _settings: ProceduralMapSettings = null
 var _settings_given: bool = false
+## The Busan map settings of this client (null = the shipped ones, loaded
+## when a Busan world is first described).
+var _busan: BusanMapSettings = null
 var _map: ClientWorldMap = null
 ## The last usable description ({} = none).
 var _description: Dictionary = {}
@@ -100,9 +123,12 @@ var _built_layout: String = ""
 
 ## `settings`: the generator settings of this client; null = the shipped
 ## ones (ProceduralMapSettings.load_or_null()), loaded when first needed.
-func _init(settings: ProceduralMapSettings = null) -> void:
+## `busan_settings`: the Busan map settings of this client (where its
+## region packs are); null = the shipped ones.
+func _init(settings: ProceduralMapSettings = null, busan_settings: BusanMapSettings = null) -> void:
 	_settings = settings
 	_settings_given = settings != null
+	_busan = busan_settings
 
 
 ## True when this client works out the same land as the server.
@@ -168,6 +194,22 @@ static func fragment_error(fragment: Variant) -> String:
 	var text: Variant = data.get(KEY_FINGERPRINT, null)
 	if typeof(text) != TYPE_STRING or (text as String).length() != FINGERPRINT_LENGTH or not (text as String).is_valid_hex_number():
 		return REASON_BAD_FINGERPRINT
+	var map_id: Variant = data.get(KEY_MAP_ID, null)
+	if typeof(map_id) != TYPE_STRING or not BusanMapSettings.is_map_id(map_id as String):
+		return REASON_BAD_MAP
+	var regions: Variant = data.get(KEY_REGIONS, null)
+	if typeof(regions) != TYPE_ARRAY or (regions as Array).size() > BusanMapSettings.MAX_REGIONS or ((regions as Array).is_empty() != (str(map_id) != BusanMapSettings.MAP_ID_BUSAN)):
+		return REASON_BAD_REGIONS
+	var region_ids: Dictionary[String, bool] = {}
+	for row: Variant in (regions as Array):
+		if typeof(row) != TYPE_ARRAY or (row as Array).size() != REGION_ROW_SIZE:
+			return REASON_BAD_REGIONS
+		var region_id: Variant = (row as Array)[0]
+		var content_version: Variant = (row as Array)[1]
+		var sha256: Variant = (row as Array)[2]
+		if typeof(region_id) != TYPE_STRING or not BusanMapIndex.is_region_id(region_id as String) or region_ids.has(region_id as String) or typeof(content_version) != TYPE_INT or int(content_version) < 1 or typeof(sha256) != TYPE_STRING or not BusanMapIndex.is_sha256(sha256 as String):
+			return REASON_BAD_REGIONS
+		region_ids[region_id as String] = true
 	var seen: Dictionary[Vector2i, bool] = {}
 	for key: String in LEGACY_LISTS:
 		var legacy: Variant = data.get(key, null)
@@ -281,7 +323,14 @@ func _build() -> void:
 	for key: String in LEGACY_LISTS:
 		for cell_id: String in (_description[key] as Array):
 			legacy[WorldCellGrid.parse_id(cell_id) as Vector2i] = LEGACY_LISTS[key]
-	var maker: ProceduralMapGenerator = ProceduralMapGenerator.new(_settings, seed_of(_description[KEY_WORLD_SEED]), _map.cell_size_m, _map.bounds_min, _map.bounds_max, float(_description[KEY_HALF_EXTENT]), module_m, legacy)
+	var maker: ProceduralMapGenerator = null
+	if str(_description[KEY_MAP_ID]) == BusanMapSettings.MAP_ID_BUSAN:
+		var regions: BusanRegionSet = _open_regions()
+		if regions == null:
+			return
+		maker = BusanMapGenerator.new(_settings, _busan, regions, seed_of(_description[KEY_WORLD_SEED]), _map.cell_size_m, _map.bounds_min, _map.bounds_max, float(_description[KEY_HALF_EXTENT]), module_m)
+	else:
+		maker = ProceduralMapGenerator.new(_settings, seed_of(_description[KEY_WORLD_SEED]), _map.cell_size_m, _map.bounds_min, _map.bounds_max, float(_description[KEY_HALF_EXTENT]), module_m, legacy)
 	generator_build_count += 1
 	if not maker.is_usable():
 		_refuse(REASON_GENERATOR_UNUSABLE)
@@ -294,6 +343,30 @@ func _build() -> void:
 	_reason = ""
 	revision += 1
 	changed.emit()
+
+
+## busan-phase0: this client's own packs of the regions the server names,
+## in the server's order, or null (refused, see the header) when one of
+## them is missing here or is not the same file.
+func _open_regions() -> BusanRegionSet:
+	if _busan == null:
+		_busan = BusanMapSettings.load_or_default()
+	var index: BusanMapIndex = BusanMapIndex.load_directory(_busan.packs_path)
+	if not index.is_usable():
+		_refuse(REASON_NO_MAP_PACKS)
+		return null
+	var ids: PackedStringArray = []
+	for row: Array in (_description[KEY_REGIONS] as Array):
+		var known: Dictionary = index.region(str(row[0]))
+		if known.is_empty() or int(known[BusanMapIndex.KEY_CONTENT_VERSION]) != int(row[1]) or str(known[BusanMapIndex.KEY_SHA256]) != str(row[2]):
+			_refuse(REASON_MAP_PACK_MISMATCH)
+			return null
+		ids.append(str(row[0]))
+	var regions: BusanRegionSet = BusanRegionSet.open(index, ids, _busan.tile_cache_cells)
+	if not regions.is_usable():
+		_refuse(REASON_MAP_PACK_MISMATCH)
+		return null
+	return regions
 
 
 ## A usable description this client cannot draw: unknown, and a warning.

@@ -1,0 +1,33 @@
+{
+ "map_id": "busan_namgu",
+ "format_version": 1,
+ "projection": {
+  "kind": "equirect_v1",
+  "lat0": 35.12,
+  "lon0": 129.105,
+  "radius_m": 6378137
+ },
+ "attribution": "Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright)",
+ "regions": [
+  {
+   "id": "namgu_yongho_p0",
+   "file": "namgu_yongho_p0.lhmap",
+   "content_version": 1,
+   "sha256": "8ac4e973b1942c00c0f28c0e71448bf8af4f56a9e2de58ef3a923a5ad4418ca4",
+   "cell_min": [5,9],
+   "cell_max": [14,18],
+   "margin_cells": 4,
+   "default": true
+  },
+  {
+   "id": "namgu_yongho_south",
+   "file": "namgu_yongho_south.lhmap",
+   "content_version": 1,
+   "sha256": "34e0800d82cf3445a39a2c78ef7650af86288cf1c8a994818f6368bfd0cd3c11",
+   "cell_min": [9,19],
+   "cell_max": [14,39],
+   "margin_cells": 4,
+   "default": false
+  }
+ ]
+}

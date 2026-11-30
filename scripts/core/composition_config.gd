@@ -87,6 +87,16 @@ var map_content: MapContentDefinition = null
 ## tools) = nothing is generated. A dedicated server sets the shipped
 ## settings (ProceduralMapSettings.DEFAULT_PATH, GameBootstrap).
 var procedural_map: ProceduralMapSettings = null
+## busan-phase0 (notes/busan-phase0.md §3): the real Busan map. `busan_map`
+## is its tuning (also on clients, which work the same land out from their
+## own region packs). `map_id` says what a NEW world of this server is made
+## as: "" = what busan_map.enabled says, otherwise one of
+## BusanMapSettings.MAP_IDS (LaunchConfig `--map=`). `map_region_ids`: the
+## regions used besides the default ones (`--map-regions=`). A saved world
+## keeps the kind it was made as. Needs `procedural_map` (its archetypes).
+var busan_map: BusanMapSettings
+var map_id: String = ""
+var map_region_ids: PackedStringArray = []
 ## P4-1 (NPCs, docs/09 §17.1): the NPC rules and the NPC definitions.
 var npc: NpcSettings
 var npc_definitions: NpcCatalog
@@ -188,6 +198,7 @@ static func from_defaults() -> CompositionConfig:
 	config.container_definitions = ContainerCatalog.load_directory()
 	config.loot_tables = LootTableCatalog.load_directory()
 	config.container_net = ContainerNetSettings.load_or_default()
+	config.busan_map = BusanMapSettings.load_or_default()
 	config.npc = NpcSettings.load_or_default()
 	config.npc_definitions = NpcCatalog.load_directory()
 	config.npc_needs = NpcNeedSettings.load_or_default()
@@ -365,6 +376,28 @@ func _validate_containers() -> PackedStringArray:
 	if procedural_map != null:
 		errors.append_array(procedural_map.validate())
 		errors.append_array(procedural_map.validate_against(structures, container_definitions, loot_tables, StructureGrid.new(building.grid_module_m), world_cells.cell_size_m, map_content))
+	errors.append_array(_validate_busan_map())
+	return errors
+
+
+## busan-phase0: errors of the Busan map settings and of the map a new
+## world is asked to be.
+func _validate_busan_map() -> PackedStringArray:
+	var errors: PackedStringArray = []
+	if not map_id.is_empty() and not BusanMapSettings.is_map_id(map_id):
+		errors.append("unknown map '%s' (known: %s)" % [map_id, ", ".join(BusanMapSettings.MAP_IDS)])
+	for region_id: String in map_region_ids:
+		if not BusanMapIndex.is_region_id(region_id):
+			errors.append("'%s' is no map region id" % region_id)
+	if busan_map == null:
+		if map_id == BusanMapSettings.MAP_ID_BUSAN:
+			errors.append("the Busan map needs its settings (busan_map)")
+		return errors
+	errors.append_array(busan_map.validate())
+	if procedural_map != null:
+		errors.append_array(busan_map.validate_against(procedural_map))
+	elif map_id == BusanMapSettings.MAP_ID_BUSAN or (map_id.is_empty() and busan_map.enabled):
+		errors.append("the Busan map needs the procedural map settings (procedural_map: its building archetypes)")
 	return errors
 
 
