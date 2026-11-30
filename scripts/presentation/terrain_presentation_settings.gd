@@ -8,6 +8,7 @@ extends Resource
 
 const DEFAULT_PATH: String = "res://data/tuning/terrain_presentation_settings.tres"
 const MAX_RADIUS_CELLS: int = 16
+const MAX_YARD_PIECES_PER_CELL: int = 256
 const MIN_TREE_SIDES: int = 3
 const MAX_TREE_SIDES: int = 32
 
@@ -20,6 +21,10 @@ const MAX_TREE_SIDES: int = 32
 @export_range(0, 16) var keep_margin_cells: int = 1
 ## Cells worked out and built per frame at most.
 @export_range(1, 64) var cells_built_per_frame: int = 2
+
+@export_group("Yards")
+## Cosmetic lawn, paving, fence panels and props per nearby cell. Zero disables yards.
+@export_range(0, 256) var yard_pieces_per_cell: int = 144
 
 @export_group("Heights")
 ## Heights above the flat ground (y = 0), metres. The ground is an opaque
@@ -62,6 +67,8 @@ func validate() -> PackedStringArray:
 		errors.append("terrain radius_cells and keep_margin_cells must be within [0, %d]" % MAX_RADIUS_CELLS)
 	if cells_built_per_frame < 1:
 		errors.append("terrain cells_built_per_frame must be >= 1")
+	if yard_pieces_per_cell < 0 or yard_pieces_per_cell > MAX_YARD_PIECES_PER_CELL:
+		errors.append("terrain yard_pieces_per_cell must be within [0, %d]" % MAX_YARD_PIECES_PER_CELL)
 	for height: float in [ground_tint_height_m, road_height_m, water_height_m, bridge_height_m]:
 		if not is_finite(height) or height < 0.0:
 			errors.append("terrain heights must be finite and >= 0")

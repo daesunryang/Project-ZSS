@@ -316,22 +316,9 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	return visual
 
 
-## The long axis of a generated trailer runs across the park's lane.
-@warning_ignore("integer_division")
+## The park's terrain and its yard decoration use the same reserved lane.
 static func trailer_gravel_rect(plan: ProceduralCellPlan, size: int, road_tiles: int) -> Rect2i:
-	var inner: int = size - 2 * road_tiles
-	var width: int = ProceduralMapGenerator.TRAILER_LANE_TILES
-	if inner <= width:
-		return Rect2i()
-	for building: ProceduralBuilding in plan.buildings:
-		var definition: MapBuildingDefinition = building.definition
-		if definition.building_type != "trailer":
-			continue
-		var center: int = road_tiles + (inner - width) / 2
-		if definition.size_tiles.x > definition.size_tiles.y:
-			return Rect2i(center, road_tiles, width, inner)
-		return Rect2i(road_tiles, center, inner, width)
-	return Rect2i()
+	return YardDecorLayout.trailer_lane(plan, size, road_tiles)
 
 
 ## Adds the rectangles as one surface; returns how many there were.

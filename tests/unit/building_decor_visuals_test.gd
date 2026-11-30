@@ -76,6 +76,80 @@ func test_cpu_town_radius() -> void:
 	assert_eq(counts["floors"], expected)
 
 
+func test_yards_stream_in_cell_batches_and_measure_cell_entry() -> void:
+	var generator: ProceduralMapGenerator = _terrain.generator()
+	var center: Vector2i = _town_center(generator)
+	var cell: Vector2i = center
+	var houses: int = 0
+	for candidate: Vector2i in TerrainPresentation.wanted_cells(center, 8, generator.min_cell(), generator.max_cell()):
+		if generator.district_of(candidate) != YardDecorLayout.DETACHED:
+			continue
+		var count: int = 0
+		for lot: ProceduralBuilding in generator.plan_cell(candidate).buildings:
+			count += int(lot.definition.building_type == "house")
+		if count > houses:
+			cell = candidate
+			houses = count
+	assert_true(houses >= 4, "measure a populated detached cell")
+	var focus: Vector3 = TerrainPresentation.cell_origin(cell, CELL_M) + Vector3(25, 4, 25)
+	var baseline: int = 0
+	# Warm all imported meshes before comparing presentation costs.
+	for asset: String in BuildingDecorLayout.asset_names():
+		StyleAModels.mesh_for("buildings/" + asset)
+	for asset: String in YardDecorLayout.ASSETS:
+		StyleAModels.mesh_for("yards/" + asset)
+	var looks: TerrainPresentationSettings = TerrainPresentationSettings.new()
+	looks.radius_cells = 0
+	for cap: int in [0, 96, looks.yard_pieces_per_cell, TerrainPresentationSettings.MAX_YARD_PIECES_PER_CELL]:
+		looks.yard_pieces_per_cell = cap
+		var timings: Array[int] = []
+		var counts: Dictionary[String, int] = {}
+		var worst: int = 0
+		var visuals: BuildingDecorVisuals = BuildingDecorVisuals.new(_parent, looks, _map, _terrain, null, null, MODULE_M)
+		for trial: int in range(8):
+			visuals.clear()
+			var elapsed: int = 0
+			for _frame: int in range(MAX_UPDATES):
+				var started: int = Time.get_ticks_usec()
+				visuals.update(focus)
+				var frame_elapsed: int = Time.get_ticks_usec() - started
+				elapsed += frame_elapsed
+				if trial > 0:
+					worst = maxi(worst, frame_elapsed)
+				if visuals.pending_count() == 0:
+					break
+			assert_eq(visuals.pending_count(), 0)
+			if trial > 0:
+				timings.append(elapsed)
+		timings.sort()
+		var median: int = timings[3]
+		counts = visuals.counts()
+		if cap == 0:
+			baseline = median
+			assert_eq(counts["yards"], 0)
+		else:
+			assert_true(counts["yards"] > 0 and counts["yards"] <= cap)
+			assert_true(counts["yard_batches"] < counts["yards"])
+		assert_eq(counts["cells"], 1)
+		assert_eq(counts["max_yards_per_cell"], counts["yards"])
+		print("[measure] yard entry seed %d cell %s (%d houses), cap %d: %d pieces / %d batches, median %.3f ms (%+.3f ms vs disabled), worst update %.3f ms" %
+			[SEED, cell, houses, cap, counts["yards"], counts["yard_batches"], median / 1000.0,
+			(median - baseline) / 1000.0, worst / 1000.0])
+		visuals.update(focus + Vector3(CELL_M, 0.0, 0.0), false)
+		assert_eq(visuals.counts()["yards"], 0)
+		_settle(visuals, focus)
+		assert_eq(visuals.counts()["yards"], counts["yards"], "cell re-entry repeats the same count")
+		visuals.clear()
+
+	var missing_yards: Callable = func(asset: String) -> Mesh:
+		return null if asset.begins_with(YardDecorLayout.DIRECTORY) else StyleAModels.mesh_for(asset)
+	var without_models: BuildingDecorVisuals = BuildingDecorVisuals.new(
+		_parent, looks, _map, _terrain, null, null, MODULE_M, missing_yards)
+	_settle(without_models, focus)
+	assert_eq(without_models.counts()["yards"], 0)
+	assert_true(without_models.counts()["roofs"] > 0 and without_models.counts()["floors"] > 0)
+
+
 func test_generated_roof_tracks_player_and_details_leave_near_range() -> void:
 	var generator: ProceduralMapGenerator = _terrain.generator()
 	var plan_cell: Vector2i = _town_center(generator)

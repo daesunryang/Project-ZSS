@@ -1,6 +1,6 @@
 class_name BuildingDecorVisuals
 extends RefCounted
-## Streams cosmetic roofs and nearby facades and interiors in cell-local MultiMeshes.
+## Streams cosmetic roofs, facades, interiors and yards in cell-local MultiMeshes.
 ## All roof pieces of the focused building can be hidden independently.
 
 const INTERIOR_RADIUS_CELLS: int = 1
@@ -43,6 +43,10 @@ class Cell:
 	var shell_root: Node3D
 	var detail_root: Node3D
 	var lots: Array[Lot] = []
+	var plan: ProceduralCellPlan
+	var yard: YardDecorLayout
+	var yard_pieces: int = 0
+	var yard_batches: int = 0
 	var detail_cursor: int = 0
 	var poses: Dictionary[String, Array] = {}
 	var roofs: int = 0
@@ -63,6 +67,7 @@ var _terrain_settings: TerrainPresentationSettings
 var _assets: Array[String] = BuildingDecorLayout.asset_names()
 var _roof_asset_count: int = BuildingDecorLayout.ROOF_ASSETS.size()
 var _bounds: Dictionary[String, AABB] = {}
+var _yard_bounds: Dictionary[String, AABB] = {}
 var _meshes: Dictionary[String, Mesh] = {}
 var _model_loader: Callable
 var _asset_cursor: int = 0
@@ -90,6 +95,9 @@ func _init(parent: Node, settings: TerrainPresentationSettings, map: ClientWorld
 	_starter_module_m = starter_module_m
 	_terrain_settings = settings
 	_model_loader = model_loader
+	if _terrain_settings.yard_pieces_per_cell > 0 and _terrain != null:
+		for asset: String in YardDecorLayout.ASSETS:
+			_assets.append(YardDecorLayout.DIRECTORY + asset)
 	_map.changed.connect(clear)
 	if _terrain != null:
 		_terrain.changed.connect(clear)
@@ -179,7 +187,8 @@ func pending_count() -> int:
 ## Counts currently allocated meshes and batches, for headless diagnostics.
 func counts() -> Dictionary[String, int]:
 	var totals: Dictionary[String, int] = {"cells": _cells.size(), "roofs": 0, "roof_parts": 0,
-		"roof_batches": 0, "exterior": 0, "floors": 0, "props": 0, "batches": 0}
+		"roof_batches": 0, "exterior": 0, "floors": 0, "props": 0, "batches": 0,
+		"yards": 0, "yard_batches": 0, "max_yards_per_cell": 0}
 	for cell: Cell in _cells.values():
 		totals["roofs"] += cell.roofs
 		totals["roof_parts"] += cell.roof_parts
@@ -188,6 +197,9 @@ func counts() -> Dictionary[String, int]:
 		totals["batches"] += cell.detail_root.get_child_count() if cell.detail_root != null else 0
 		totals["floors"] += cell.floors
 		totals["props"] += cell.props
+		totals["yards"] += cell.yard_pieces
+		totals["yard_batches"] += cell.yard_batches
+		totals["max_yards_per_cell"] = maxi(totals["max_yards_per_cell"], cell.yard_pieces)
 	return totals
 
 
@@ -197,10 +209,14 @@ func hidden_roof_id() -> String:
 
 
 func _load_asset(asset: String) -> void:
-	var mesh: Mesh = _model_loader.call(MODEL_PREFIX + asset) as Mesh
+	var yard_asset: bool = asset.begins_with(YardDecorLayout.DIRECTORY)
+	var mesh: Mesh = _model_loader.call(asset if yard_asset else MODEL_PREFIX + asset) as Mesh
 	if mesh != null:
 		_meshes[asset] = mesh
-		_bounds[asset] = mesh.get_aabb()
+		if yard_asset:
+			_yard_bounds[asset.trim_prefix(YardDecorLayout.DIRECTORY)] = mesh.get_aabb()
+		else:
+			_bounds[asset] = mesh.get_aabb()
 
 
 func _confirm_starter() -> void:
@@ -267,8 +283,8 @@ func _build_cell(cell: Vector2i, generator: ProceduralMapGenerator) -> Cell:
 	var seed_value: int = 0
 	if generator != null:
 		seed_value = generator.world_seed
-		var plan: ProceduralCellPlan = generator.plan_cell(cell)
-		for building: ProceduralBuilding in plan.buildings:
+		visual.plan = generator.plan_cell(cell)
+		for building: ProceduralBuilding in visual.plan.buildings:
 			visual.lots.append(Lot.new(building.definition, _terrain.grid_module_m(), building))
 	for definition: MapBuildingDefinition in _hand_by_cell.get(cell, []):
 		visual.lots.append(Lot.new(definition, _starter_module_m))
@@ -326,12 +342,24 @@ func _detail_step(generator: ProceduralMapGenerator) -> bool:
 	var cell: Vector2i = _detail_queue[0]
 	var visual: Cell = _cells[cell]
 	if visual.detail_cursor < visual.lots.size():
+		if (visual.detail_cursor == 0 and generator != null and not _yard_bounds.is_empty()
+				and visual.plan.district != ProceduralMapGenerator.District.NONE and not visual.plan.buildings.is_empty()):
+			var hand_buildings: Array[MapBuildingDefinition] = []
+			if _starter != null:
+				hand_buildings = _starter.buildings
+			visual.yard = YardDecorLayout.new(visual.plan, generator.terrain_of(cell, visual.plan),
+				_terrain.grid_module_m(), _terrain_settings, _yard_bounds, hand_buildings, _starter_module_m)
 		var lot: Lot = visual.lots[visual.detail_cursor]
 		visual.detail_cursor += 1
 		_collect_details(lot, visual, generator)
+		if visual.yard != null and lot.procedural != null:
+			for prop: BuildingDecorLayout.Prop in visual.yard.pieces_for(lot.procedural):
+				_add_pose(visual, prop)
+			visual.yard_pieces = visual.yard.piece_count
 	if visual.detail_cursor < visual.lots.size():
 		return false
 	_detail_queue.pop_front()
+	visual.yard = null
 	# Empty cells need no node. Mark their detail stage complete with a
 	# cursor past the last lot so re-entering doesn't enqueue them again.
 	visual.detail_cursor += 1
@@ -340,7 +368,9 @@ func _detail_step(generator: ProceduralMapGenerator) -> bool:
 	visual.detail_root = _child_root("Interiors_" + WorldCellGrid.id_of(cell))
 	for asset: String in visual.poses:
 		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		batch.name = asset
+		batch.name = asset.get_file()
+		if asset.begins_with(YardDecorLayout.DIRECTORY):
+			visual.yard_batches += 1
 		var poses: Array[Transform3D] = []
 		var colors: PackedColorArray = []
 		var tinted: bool = false
@@ -457,6 +487,9 @@ func _free_details(cell: Cell) -> void:
 	cell.exterior = 0
 	cell.floors = 0
 	cell.props = 0
+	cell.yard = null
+	cell.yard_pieces = 0
+	cell.yard_batches = 0
 	for lot: Lot in cell.lots:
 		lot.floor_pending = false
 		lot.floor_drawn = false
