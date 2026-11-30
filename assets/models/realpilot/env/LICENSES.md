@@ -12,75 +12,59 @@
 
 ## 모델 (GLB)
 
-이 폴더의 GLB 53개(`*.glb`, `buildings/`, `yards/`)는 Blender 5.3에서 스크립트가 처음부터 만든 도형이다. 외부 모델을 가져오지 않았고 GLB 안에 텍스처가 없다(재질 이름 `rp_<키>`만 있고, 게임이 `textures/`의 같은 키 텍스처를 입힌다). 저작권이 걸린 외부 소재는 아래 텍스처뿐이며 모두 CC0다.
+이 폴더의 GLB 76개(`*.glb`, `buildings/`, `yards/`)는 Blender 5.3에서 스크립트가 처음부터 만든 도형이다. 외부 모델을 가져오지 않았고 GLB 안에 텍스처가 없다(재질 이름 `rp_opaque`·`rp_cutout`과 정점 색 알파의 층 번호만 있고, 게임이 `layers.json` 순서대로 `textures/`의 텍스처를 입힌다). 저작권이 걸린 외부 소재는 아래 텍스처뿐이며 모두 CC0다.
 
 | 파일 | 만든 스크립트 |
 | --- | --- |
-| `buildings/`의 외벽 12개와 바닥 3개, `dev_wall`, `window_wall`, `dev_door`, `door_leaf`, `dev_floor` | `tools/blender/realpilot_env_walls.py` |
+| `buildings/`의 외벽 12개, 모서리 기둥 6개(`*_corner`), 문 둘레 6개(`*_door`), 바닥 3개, `dev_wall`, `window_wall`, `dev_door`, `door_leaf`, `dev_floor` | `tools/blender/realpilot_env_walls.py` |
 | `buildings/roof_*` 6개, `buildings/villa_parapet` | `tools/blender/realpilot_env_roofs.py` |
 | `tree_broadleaf`, `tree_conifer`, `bush`, `rock` | `tools/blender/realpilot_env_nature.py` |
+| `buildings/bed`, `table`, `chair`, `shelf`, `sofa`, `kitchen`, `counter`, `dev_cabinet`, `dev_crate`, `dev_storage_box`, `dev_storage_box_container` | `tools/blender/realpilot_env_furniture.py` |
 | `yards/` 17개, `buildings/trailer_step`, `trailer_running_gear`, `repair_roller_door`, `bricks`, `bridge_rail` | `tools/blender/realpilot_env_yards.py` |
 
 ## 텍스처 (`textures/`)
 
-공통 가공: 1K 원본을 표의 크기로 줄이고(상자 평균), 채도·대비·색조를 조정한 뒤 평균 밝기(sRGB)를 흐린 날 분위기에 맞게 맞췄다. 노멀은 원본 NormalGL(OpenGL 방식)을 512로 줄이고 다시 정규화했다. 이어 붙는 성질은 그대로다(픽셀별 색 조정, 주기 블러, 통째 90도 회전, 감싸기 합성만 썼다).
+공통 가공: 1K 원본을 512x512로 줄이고(상자 평균), 채도·대비·색조를 조정한 뒤 평균 밝기(sRGB)를 흐린 날 분위기에 맞게 맞췄다. 2차 작업(2026-11-30, "일단 그래픽 부담 없이 만들어봐")부터 모든 파일이 512x512다(게임이 전부를 텍스처 배열 하나에 층으로 넣는다). 불투명은 JPG, 구멍 뚫린 세 장(`leaves`, `needles`, `chain_link`)만 RGBA PNG다. 노멀 맵은 더 쓰지 않아서 22장을 모두 지웠고 스크립트도 만들지 않는다. 이어 붙는 성질은 그대로다(픽셀별 색 조정, 주기 블러, 통째 90도 회전, 감싸기 합성, 반복 수가 정수인 줄무늬 그리기만 썼다).
 
 | 파일 | 크기 | 만든 방법 | 들어간 소재 | 라이선스 |
 | --- | --- | --- | --- | --- |
-| `siding_albedo.jpg` | 1024x1024 | 채도 낮춤·밝기 맞춤, Leaking003 얼룩 곱하기 | ambientCG `WoodSiding009`, ambientCG `Leaking003` | CC0 |
-| `siding_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `WoodSiding009` | CC0 |
-| `brick_albedo.jpg` | 1024x1024 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Bricks097` | CC0 |
-| `brick_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Bricks097` | CC0 |
-| `panel_albedo.jpg` | 1024x1024 | 채도 낮춤·밝기 맞춤, Leaking003 얼룩 곱하기 | Poly Haven `painted_plaster_wall`, ambientCG `Leaking003` | CC0 |
-| `panel_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | Poly Haven `painted_plaster_wall` | CC0 |
+| `siding_albedo.jpg` | 512x512 | 채도 낮춤·밝기 맞춤, Leaking003 얼룩 곱하기 | ambientCG `WoodSiding009`, ambientCG `Leaking003` | CC0 |
+| `brick_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Bricks097` | CC0 |
+| `panel_albedo.jpg` | 512x512 | 채도 낮춤·밝기 맞춤, Leaking003 얼룩 곱하기 | Poly Haven `painted_plaster_wall`, ambientCG `Leaking003` | CC0 |
 | `logs_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Wood076` | CC0 |
-| `logs_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Wood076` | CC0 |
-| `metal_siding_albedo.jpg` | 512x512 | 90도 돌림(골이 가로), Displacement로 골 음영 굽기, Leaking003 녹물 얼룩 | ambientCG `CorrugatedSteel003`, ambientCG `Leaking003` | CC0 |
-| `metal_siding_normal.jpg` | 512x512 | NormalGL을 512로 줄임, 그림과 벡터를 함께 90도 돌림 | ambientCG `CorrugatedSteel003` | CC0 |
+| `metal_siding_albedo.jpg` | 512x512 | 합성: 푸른 기 도는 흰 페인트 바탕(원본 사진의 잔무늬만 남김)에 가로 이음매 6줄을 그리고(홈 2줄·그늘·밝은 턱), 원본 사진의 녹을 이음매 아래로 모아 흘러내리게 섞음, Leaking003 녹물 얼룩 | Poly Haven `rusty_metal_02`, ambientCG `Leaking003` | CC0 |
 | `corrugated_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | Poly Haven `worn_corrugated_iron` | CC0 |
-| `corrugated_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | Poly Haven `worn_corrugated_iron` | CC0 |
 | `plaster_albedo.jpg` | 512x512 | 대비 올림·밝기 맞춤, Leaking003 얼룩 약하게 | ambientCG `PaintedPlaster017`, ambientCG `Leaking003` | CC0 |
-| `plaster_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `PaintedPlaster017` | CC0 |
 | `trim_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `PaintedWood009C` | CC0 |
 | `door_albedo.jpg` | 512x512 | 문짝만 잘라 512로, 유리 여섯 칸을 같은 문의 아래 널 무늬로 메워 나무 패널로 바꿈 | ambientCG `Door001` | CC0 |
-| `roof_tile_albedo.jpg` | 1024x1024 | 채도·대비 조정, 밝기 맞춤 | ambientCG `RoofingTiles014B` | CC0 |
-| `roof_tile_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `RoofingTiles014B` | CC0 |
-| `roof_slate_albedo.jpg` | 1024x1024 | 채도·대비 조정, 밝기 맞춤 | Poly Haven `grey_roof_tiles_02` | CC0 |
-| `roof_slate_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | Poly Haven `grey_roof_tiles_02` | CC0 |
+| `roof_tile_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `RoofingTiles014B` | CC0 |
+| `roof_slate_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | Poly Haven `grey_roof_tiles_02` | CC0 |
 | `roof_tar_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | Poly Haven `bitumen` | CC0 |
-| `roof_tar_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | Poly Haven `bitumen` | CC0 |
 | `floor_wood_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `WoodFloor067B` | CC0 |
-| `floor_wood_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `WoodFloor067B` | CC0 |
 | `floor_tile_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Tiles141` | CC0 |
-| `floor_tile_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Tiles141` | CC0 |
 | `concrete_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Concrete040` | CC0 |
-| `concrete_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Concrete040` | CC0 |
-| `grass_albedo.jpg` | 1024x1024 | 채도 낮춤(올리브색), Ground037 맨땅을 낮은 주파수 마스크로 섞음 | ambientCG `Grass004`, ambientCG `Ground037` | CC0 |
-| `grass_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Grass004` | CC0 |
-| `forest_floor_albedo.jpg` | 1024x1024 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Ground023` | CC0 |
-| `forest_floor_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Ground023` | CC0 |
+| `grass_albedo.jpg` | 512x512 | 채도 낮춤(올리브색), Ground037 맨땅을 낮은 주파수 마스크로 섞음 | ambientCG `Grass004`, ambientCG `Ground037` | CC0 |
+| `forest_floor_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Ground023` | CC0 |
 | `dirt_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Ground054` | CC0 |
-| `dirt_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Ground054` | CC0 |
-| `asphalt_albedo.jpg` | 1024x1024 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Asphalt027C` | CC0 |
-| `asphalt_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Asphalt027C` | CC0 |
+| `asphalt_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Asphalt027C` | CC0 |
 | `sidewalk_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `PavingStones136` | CC0 |
-| `sidewalk_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `PavingStones136` | CC0 |
 | `gravel_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Gravel022` | CC0 |
-| `gravel_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Gravel022` | CC0 |
 | `bark_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Bark012` | CC0 |
-| `bark_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Bark012` | CC0 |
 | `rock_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Rock057` | CC0 |
-| `rock_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Rock057` | CC0 |
 | `planks_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `Planks012` | CC0 |
-| `planks_normal.jpg` | 512x512 | NormalGL을 512로 줄임 | ambientCG `Planks012` | CC0 |
 | `rust_metal_albedo.jpg` | 512x512 | 채도·대비 조정, 밝기 맞춤 | ambientCG `PaintedMetal013` | CC0 |
+| `ext_tile_albedo.jpg` | 512x512 | 90도 돌림(타일이 가로로 눕게), 채도 낮춤·아이보리 색조, Leaking003 물때 얼룩 | Poly Haven `long_white_tiles`, ambientCG `Leaking003` | CC0 |
+| `dryvit_albedo.jpg` | 512x512 | 따뜻한 크림색 색조·대비 조정, `concrete_wall_003`의 밝기 무늬(얼룩·잔금)를 약하게 곱함, Leaking003 물때 얼룩 | Poly Haven `white_stucco_02`, Poly Haven `concrete_wall_003`, ambientCG `Leaking003` | CC0 |
+| `roof_green_albedo.jpg` | 512x512 | 평균 색을 옥상 방수 녹색(sRGB 60,120,80) 쪽으로 70% 당기고 채도·대비 낮춤 | Poly Haven `painted_concrete` | CC0 |
+| `fabric_albedo.jpg` | 512x512 | 색을 빼고(원본은 파란 리넨) 밝은 회베이지 색조, 대비 올림 | Poly Haven `rough_linen` | CC0 |
+| `wood_furniture_albedo.jpg` | 512x512 | 채도 조금 낮춤, 밝기 맞춤(결은 그림의 가로 방향) | Poly Haven `walnut_veneer_02` | CC0 |
 | `leaves_albedo.png` | 512x512 | 잎 9장을 감싸기(wrap) 방식으로 흩뿌려 만든 이어지는 잎 면, 알파 = Opacity, 투명 부분에 색 번짐 | ambientCG `LeafSet024` | CC0 |
 | `needles_albedo.png` | 512x512 | 가지 3개를 아래로 늘어지게 흩뿌려 만든 이어지는 침엽 면, 알파 = Opacity, 색 번짐 | ambientCG `LeafSet019` | CC0 |
 | `chain_link_albedo.png` | 512x512 | Opacity를 알파로(철사 굵게), 철사 색을 투명 부분에 번짐 | ambientCG `Fence003` | CC0 |
 
 ## 받은 원본 (쓴 것)
 
-모두 2026-11-30에 받았다. ambientCG 파일은 `ambientcg/<AssetId>_1K-JPG/` 폴더 안에 zip과 푼 그림이 같이 있다(`Ground054`, `Leaking003`은 캐릭터 작업 때 받은 것을 다시 썼고 zip이 `ambientcg/` 바로 아래에 있다). Poly Haven은 zip이 아니라 1K JPG 두 장(색, OpenGL 노멀)을 `polyhaven/<이름>/`에 받았다.
+모두 2026-11-30에 받았다. ambientCG 파일은 `ambientcg/<AssetId>_1K-JPG/` 폴더 안에 zip과 푼 그림이 같이 있다(`Ground054`, `Leaking003`은 캐릭터 작업 때 받은 것을 다시 썼고 zip이 `ambientcg/` 바로 아래에 있다). Poly Haven은 zip이 아니라 1K JPG 색 그림 한 장을 `polyhaven/<이름>/`에 받았다(1차 때 같이 받은 OpenGL 노멀 그림은 이제 쓰지 않아 아래 "쓰지 않은 것"으로 옮겼다).
 
 | 받은 파일 | 출처 주소 | 라이선스 | 받은 날 | 확인한 곳 | 크기(바이트) | sha256 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -88,7 +72,6 @@
 | `ambientcg/Bark012_1K-JPG/Bark012_1K-JPG.zip` | https://ambientcg.com/get?file=Bark012_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/Bark012 (API `full_json?id=`로 존재 확인) | 10336310 | `6e26e4c24fe53cf564909b371afbfc84041d9077f39bf8eb4ae16951df1c4763` |
 | `ambientcg/Bricks097_1K-JPG/Bricks097_1K-JPG.zip` | https://ambientcg.com/get?file=Bricks097_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/Bricks097 (API `full_json?id=`로 존재 확인) | 5172084 | `97b5df360161e48bcfed609aef361e8115b680ddc0aea4ad9321d4b00e222ad0` |
 | `ambientcg/Concrete040_1K-JPG/Concrete040_1K-JPG.zip` | https://ambientcg.com/get?file=Concrete040_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/Concrete040 (API `full_json?id=`로 존재 확인) | 9104196 | `24af2b6826d114cc6c55106d9a49bf71b6bf32f710111708dadce0152e28677f` |
-| `ambientcg/CorrugatedSteel003_1K-JPG/CorrugatedSteel003_1K-JPG.zip` | https://ambientcg.com/get?file=CorrugatedSteel003_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/CorrugatedSteel003 (API `full_json?id=`로 존재 확인) | 7467813 | `0bad36b34cf9d0e445c06b125fcbb7ea78074505d85051087fabb37acfa18ca1` |
 | `ambientcg/Door001_1K-JPG/Door001_1K-JPG.zip` | https://ambientcg.com/get?file=Door001_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/Door001 (API `full_json?id=`로 존재 확인) | 2557547 | `025747c11257878c487824811ed0668440d6db089cd9e4a2c0c925c914330145` |
 | `ambientcg/Fence003_1K-JPG/Fence003_1K-JPG.zip` | https://ambientcg.com/get?file=Fence003_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/Fence003 (API `full_json?id=`로 존재 확인) | 6676516 | `235f74060d50f379ab0154d7130178fff65ceaf6a6f8e5615260d57ec0f3e1f2` |
 | `ambientcg/Grass004_1K-JPG/Grass004_1K-JPG.zip` | https://ambientcg.com/get?file=Grass004_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/Grass004 (API `full_json?id=`로 존재 확인) | 11003149 | `4b63495f459db8481f4d5144e4e9069345c81cf898cc71f2216f5dd3bb344469` |
@@ -111,25 +94,38 @@
 | `ambientcg/WoodFloor067B_1K-JPG/WoodFloor067B_1K-JPG.zip` | https://ambientcg.com/get?file=WoodFloor067B_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/WoodFloor067B (API `full_json?id=`로 존재 확인) | 7223484 | `508256c8adcd67060ef2510eceaabca040bef02d7eb1c5b54e7cd69c4888bc82` |
 | `ambientcg/WoodSiding009_1K-JPG/WoodSiding009_1K-JPG.zip` | https://ambientcg.com/get?file=WoodSiding009_1K-JPG.zip | CC0 1.0 | 2026-11-30 | https://docs.ambientcg.com/license/ ("licensed under the Creative Commons CC0 1.0"), 에셋 페이지 https://ambientcg.com/a/WoodSiding009 (API `full_json?id=`로 존재 확인) | 4257092 | `58512fc4df9b7ff0d9adb49bb562e8e7f65b510de6231afadf124505b6274de4` |
 | `polyhaven/bitumen/bitumen_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bitumen/bitumen_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/bitumen (API `files/bitumen`의 md5와 일치) | 451335 | `fa09ed33d59c3bb90ef70d36352207e2e1ca5564cfc61295c0124d1a7d785808` |
-| `polyhaven/bitumen/bitumen_nor_gl_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/bitumen/bitumen_nor_gl_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/bitumen (API `files/bitumen`의 md5와 일치) | 691370 | `a584bd64cac6ce37153b48a481612bc20be5d5f1d36cac572119560f67c1c756` |
 | `polyhaven/grey_roof_tiles_02/grey_roof_tiles_02_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_roof_tiles_02/grey_roof_tiles_02_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/grey_roof_tiles_02 (API `files/grey_roof_tiles_02`의 md5와 일치) | 402212 | `3f001b2f07b5b1f4f8475187ed8fde2699319b15dfcf72ea4741570679560fe7` |
-| `polyhaven/grey_roof_tiles_02/grey_roof_tiles_02_nor_gl_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_roof_tiles_02/grey_roof_tiles_02_nor_gl_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/grey_roof_tiles_02 (API `files/grey_roof_tiles_02`의 md5와 일치) | 570336 | `94a3f9eebe085b0df60efb34dff132caf85bc77b66c8d50c44404cdcbc5c67e7` |
 | `polyhaven/painted_plaster_wall/painted_plaster_wall_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/painted_plaster_wall (API `files/painted_plaster_wall`의 md5와 일치) | 686726 | `440310f05af089f2c93353167573403cbc3f805948203237b5d26431eeb9e19c` |
-| `polyhaven/painted_plaster_wall/painted_plaster_wall_nor_gl_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_nor_gl_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/painted_plaster_wall (API `files/painted_plaster_wall`의 md5와 일치) | 900461 | `8eb01647d126eb5341e2c325821ad48c8ca11349dbef53447c95422c5d91cc9d` |
 | `polyhaven/worn_corrugated_iron/worn_corrugated_iron_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/worn_corrugated_iron/worn_corrugated_iron_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/worn_corrugated_iron (API `files/worn_corrugated_iron`의 md5와 일치) | 868207 | `8980bec97815510c828cb6b3d840c05345eb44212e34c212c39ec54c0abecaa3` |
-| `polyhaven/worn_corrugated_iron/worn_corrugated_iron_nor_gl_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/worn_corrugated_iron/worn_corrugated_iron_nor_gl_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/worn_corrugated_iron (API `files/worn_corrugated_iron`의 md5와 일치) | 1032507 | `e3972aa29ba1443f44f51a0fd5e5ca178cdbaf0b24b1af93d9e71c7b81c34d95` |
+| `polyhaven/concrete_wall_003/concrete_wall_003_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_wall_003/concrete_wall_003_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/concrete_wall_003 (API `files/concrete_wall_003`의 md5와 일치) | 264756 | `7d1d4b9f5ed1aa3e6385ef3232e26e123a3dac5f364e44f9f34784e39bf8d6bb` |
+| `polyhaven/long_white_tiles/long_white_tiles_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/long_white_tiles/long_white_tiles_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/long_white_tiles (API `files/long_white_tiles`의 md5와 일치) | 619644 | `0aa70e14117e9b1fbf726868675f6afa8fd62a2691f7ba3964f47796df06cd9c` |
+| `polyhaven/painted_concrete/painted_concrete_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_concrete/painted_concrete_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/painted_concrete (API `files/painted_concrete`의 md5와 일치) | 995059 | `eac7181921fdafb99aa46be75b664b32387c203e11e11b69ef352ad2aaae1203` |
+| `polyhaven/rough_linen/rough_linen_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_linen/rough_linen_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/rough_linen (API `files/rough_linen`의 md5와 일치) | 835801 | `04897d7611d7390ddf5b2c6f7273f448dfc48341fdbd1f4f207fa30b331d7f57` |
+| `polyhaven/rusty_metal_02/rusty_metal_02_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_02/rusty_metal_02_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/rusty_metal_02 (API `files/rusty_metal_02`의 md5와 일치) | 564932 | `adaf094391518b6afe787a123942110aa88ef521c844f970b124420f5ed5d3d9` |
+| `polyhaven/walnut_veneer_02/walnut_veneer_02_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/walnut_veneer_02/walnut_veneer_02_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/walnut_veneer_02 (API `files/walnut_veneer_02`의 md5와 일치) | 592833 | `0e066c9876dc2517f2571f3d177e892b5631020d27b16cfd385a80a69493fdea` |
+| `polyhaven/white_stucco_02/white_stucco_02_diff_1k.jpg` | https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_stucco_02/white_stucco_02_diff_1k.jpg | CC0 | 2026-11-30 | https://polyhaven.com/license ("Our assets are all licensed as CC0"), 에셋 페이지 https://polyhaven.com/a/white_stucco_02 (API `files/white_stucco_02`의 md5와 일치) | 704132 | `1bd4c13b65d5a56615ef14d077f39b8907a71ea7cea6c2414cf55f900d03adbc` |
 
 ## 쓰지 않은 것
 
 - 후보로 받아서 눈으로 비교한 뒤 쓰지 않은 것(모두 CC0, 같은 날 같은 방법으로 받았고 내려받기 폴더에만 남아 있다):
-  - ambientCG: `Asphalt019`, `Asphalt026C`, `Bark006`, `Bricks085`, `Bricks090`, `Concrete032`, `Concrete036`, `CorrugatedSteel005`, `CorrugatedSteel007A`, `CorrugatedSteel009`, `Fence001`, `Fence006`, `Grass001`, `Grass007`, `Gravel040`, `Ground038`, `Ground070`, `LeafSet010`, `LeafSet016`, `LeafSet022`, `PaintedMetal006`, `PaintedMetal012`, `PaintedPlaster006`, `PaintedWood005`, `PavingStones142`, `PavingStones144`, `PineNeedles001`, `Planks020`, `Planks038`, `Plaster007`, `Rock059`, `RoofingTiles001`, `RoofingTiles005`, `RoofingTiles015C`, `Tiles133D`, `Tiles142`, `Wood035`, `WoodFloor065B`, `WoodSiding005`
+  - ambientCG: `Asphalt019`, `Asphalt026C`, `Bark006`, `Bricks085`, `Bricks090`, `Concrete032`, `Concrete036`, `CorrugatedSteel003`(1차 때 `metal_siding`에 썼으나 2차에서 바꿈), `CorrugatedSteel005`, `CorrugatedSteel007A`, `CorrugatedSteel009`, `Fabric061`, `Fence001`, `Fence006`, `Grass001`, `Grass007`, `Gravel040`, `Ground038`, `Ground070`, `LeafSet010`, `LeafSet016`, `LeafSet022`, `PaintedMetal006`, `PaintedMetal012`, `PaintedPlaster006`, `PaintedWood005`, `PavingStones142`, `PavingStones144`, `PineNeedles001`, `Planks020`, `Planks038`, `Plaster007`, `Rock059`, `RoofingTiles001`, `RoofingTiles005`, `RoofingTiles015C`, `Tiles133D`, `Tiles142`, `Wood035`, `WoodFloor065B`, `WoodSiding005`
+  - Poly Haven(2차 후보, 색 그림 1K 한 장씩): `blue_metal_plate`, `concrete_floor_painted`, `concrete_wall_004`, `interior_tiles`, `mocha_oak_veneer`, `natural_walnut_veneer`, `oak_veneer_05`, `painted_metal_shutter`, `rounded_square_tiled_wall`, `rusty_metal_sheet`, `rusty_metal_shutter`, `white_stucco`
   - Poly Haven: `clay_roof_tiles_02`, `dirty_concrete`, `forest_leaves_02`, `grey_plaster_02`, `plastered_wall_02`, `roof_slates_02`, `rusty_corrugated_iron`, `rusty_painted_metal`, `tarred_gravel`, `weathered_plank_siding`, `white_planks_clean`, `wood_peeling_paint_weathered`, `worn_plaster_wall`
-- 원본의 Roughness·AmbientOcclusion·Displacement·Metalness 맵, NormalDX: 쓰지 않았다(`CorrugatedSteel003`의 Displacement만 골 음영을 굽는 데 썼다).
-- `glass`, `plastic` 재질: 텍스처 없음(게임 쪽에서 단색으로 처리).
+- 원본의 노멀(NormalGL·NormalDX, Poly Haven `*_nor_gl_1k.jpg` 5장: `bitumen`, `grey_roof_tiles_02`, `painted_plaster_wall`, `worn_corrugated_iron` 등 1차 때 받은 것)·Roughness·AmbientOcclusion·Displacement·Metalness 맵: 쓰지 않는다. 노멀 맵은 1차 때 22장을 만들었다가 2차에서 지웠다(게임이 쓰지 않음).
+- `glass`, `plastic` 재질: 텍스처 없음(게임 쪽에서 처리). `planks_v`는 `planks_albedo.jpg`를 게임이 돌려 쓰는 것이라 파일이 따로 없다.
 - 로그인이 필요한 곳(Sketchfab, Fab/Quixel 등), CC-BY·비상업 라이선스 소재, AI 생성 서비스, 유료 에셋: 받지 않았다.
-- 다른 사이트: 쓰지 않았다. 요청한 곳은 `ambientcg.com`(API와 `get?file=`, 이 주소는 ambientCG 자체 내려받기 서버 `acg-download.struffelproductions.com`으로 넘겨 준다), `docs.ambientcg.com`, `api.polyhaven.com`, `dl.polyhaven.org`, `polyhaven.com/license`뿐이다. ambientCG 미리보기 그림은 받지 않았다.
+- 다른 사이트: 쓰지 않았다. 요청한 곳은 `ambientcg.com`(API와 `get?file=`, 이 주소는 ambientCG 자체 내려받기 서버 `acg-download.struffelproductions.com`으로 넘겨 준다), `docs.ambientcg.com`, `api.polyhaven.com`(2차에서는 `assets?t=textures` 목록과 `files/<이름>`), `dl.polyhaven.org`, `polyhaven.com/license`뿐이다. ambientCG 미리보기 그림은 받지 않았다.
+
+## 한국식 재질 — 딱 맞는 CC0가 없던 것
+
+- 외장 타일(`ext_tile`): ambientCG·Poly Haven에 한국 빌라·아파트 외장 타일 그대로인 소재는 없다. 가장 가까운 Poly Haven `long_white_tiles`(길쭉한 흰 타일, 줄눈 있음)를 눕혀서 썼다. 2 m 반복에 타일 24단 × 6장(한 장 약 8 × 33 cm)이라 실제 외장 타일(약 6 × 23 cm)보다 조금 크다.
+- 드라이비트(`dryvit`): 전용 소재는 없다. 흰 스터코(`white_stucco_02`)에 얼룩·잔금 무늬와 물때를 합성한 대용이다. 땜질 자국은 뚜렷하지 않다.
+- 옥상 녹색 우레탄(`roof_green`): 전용 소재는 없다. 녹색 페인트가 벗겨진 콘크리트(`painted_concrete`)를 옥상 방수 녹색으로 맞춘 대용이다.
+- 컨테이너 사무실 철판(`metal_siding`): 흰 페인트 골 철판 사진이 없어서 이음매를 그려 합성했다.
 
 ## 확인하지 못한 것
 
 - 라이선스는 사이트 전체 안내(ambientCG 라이선스 문서, Poly Haven 라이선스 페이지)로 확인했다. 두 사이트의 API 응답에는 에셋별 라이선스 항목이 따로 없어서 에셋마다 문구를 대조하지는 못했다.
-- 텍스처는 Blender로 만든 2×2 이어 붙이기 견본과 이음매 수치로만 확인했다. Godot 안에서, 게임 카메라 거리와 조명으로는 아직 보지 않았다.
+- 텍스처는 Blender로 만든 2×2 이어 붙이기 견본과 이음매 수치로만 확인했다. Godot 안에서, 게임 카메라 거리와 조명으로는 보지 않았다(2차 작업도 같다).
+- 2차에서 고른 Poly Haven 7개는 API `files/<이름>`의 md5와 받은 파일이 일치하는 것까지 확인했다. 에셋 페이지 자체는 열어 보지 않았다.
+- `Fabric061`은 이 작업 전에 내려받기 폴더에 이미 있던 것이라 출처·날짜를 직접 확인하지 못했고, 쓰지도 않았다.

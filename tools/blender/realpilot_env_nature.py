@@ -5,10 +5,12 @@ Blender 5.3, background mode, from the repository root:
 
 Writes assets/models/realpilot/env/tree_broadleaf.glb, tree_conifer.glb, bush.glb and rock.glb.
 
-Trees are drawn by the hundred, so the budgets are tight (tree 3,500 triangles, bush 1,200,
-rock 600). Crowns are alpha-cut leaf cards (keys "leaves" / "needles", mesh UVs, two sided)
-grouped in clumps around the branch ends. Their normals point out of the crown as a whole, so
-a crown is lit as one volume instead of as flickering flat cards. Wood is key "bark" (UVs wrap
+Trees are drawn by the hundred, so the budgets are tight (tree 1,200 triangles, bush 400,
+rock 200). Crowns are a FEW LARGE alpha-cut leaf cards (keys "leaves" / "needles", mesh UVs,
+two sided), bent and spread evenly over clumps around the branch ends: the leaf texture is a
+dense tiling leaf surface with holes, so one big card stands for many small ones. Their
+normals point out of the crown as a whole, so a crown is lit as one volume instead of as
+flickering flat cards; cards deep inside are darker. Wood is key "bark" (UVs wrap
 around, V in metres along the limb), the rock is key "rock" (projected by the game).
 """
 
@@ -24,9 +26,9 @@ import realpilot_env_common as common
 from mathutils import Vector, noise as mnoise
 from realpilot_env_common import Parts, WHITE
 
-TREE_TRIANGLES = 3500
-BUSH_TRIANGLES = 1200
-ROCK_TRIANGLES = 600
+TREE_TRIANGLES = 1200
+BUSH_TRIANGLES = 400
+ROCK_TRIANGLES = 200
 
 LEAF_TEXTURE_M = 0.85     # metres covered by one repeat of the leaf texture on a card
 BUSH_TEXTURE_M = 0.60
@@ -123,7 +125,7 @@ class Cards:
         self.faces = []      # (indices, uvs, colour)
         self.texture_m = texture_m
 
-    def fan(self, rng, center, normal, radius, color, corners=6, dome=0.22):
+    def fan(self, rng, center, normal, radius, color, corners=5, dome=0.30):
         """A ragged, slightly domed polygon of leaves facing `normal`."""
         normal = Vector(normal).normalized()
         side = normal.cross(UP if abs(normal.z) < 0.9 else Vector((1, 0, 0))).normalized()
@@ -193,14 +195,28 @@ def random_direction(rng, lowest=-0.45):
             return v.normalized()
 
 
-def clump(cards, rng, center, radii, count, card_radius, core=0, lowest=-0.45, shell=(0.55, 1.0), crown_center=None):
-    """Cards on the shell of an ellipsoid, facing outwards, plus a few darker ones inside."""
+def spread_directions(rng, count, lowest):
+    """About `count` directions spread evenly over the sphere above z = lowest (a turned spiral)."""
+    total = max(count, math.ceil(count * 2.0 / (1.0 - lowest)))
+    turn = rng.uniform(0, math.tau)
+    result = []
+    for index in range(total):
+        z = 1.0 - 2.0 * (index + 0.5) / total
+        if z < lowest:
+            continue
+        angle = turn + index * 2.399963
+        flat = math.sqrt(max(0.0, 1.0 - z * z))
+        result.append(Vector((flat * math.cos(angle), flat * math.sin(angle), z)))
+    return result
+
+
+def clump(cards, rng, center, radii, count, card_radius, core=0, lowest=-0.45, shell=(0.72, 1.0), crown_center=None):
+    """Large cards spread evenly on the shell of an ellipsoid, facing outwards, plus a few darker ones inside."""
     center = Vector(center)
-    for _ in range(count):
-        direction = random_direction(rng, lowest)
+    for direction in spread_directions(rng, count, lowest):
         place = center + Vector((direction.x * radii[0], direction.y * radii[1], direction.z * radii[2])) * rng.uniform(*shell)
         # Loosely outwards: cards on the outline must not all stand edge-on to the viewer.
-        facing = direction * 0.7 + Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))) * 0.8
+        facing = direction * 0.9 + Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))) * 0.55
         outward = direction + UP * 0.9
         if crown_center is not None:
             outward += (place - Vector(crown_center)).normalized()
@@ -233,43 +249,37 @@ BROADLEAF_HIGH = (1.6555, 1.32, 5.30)
 BROADLEAF_CROWN = Vector((0.0, 0.0, 3.85))
 BROADLEAF_CLUMPS = [
     # centre, radii, cards, card radius, core cards
-    ((-0.86, -0.10, 3.22), (0.80, 0.74, 0.66), 44, 0.40, 5),
-    ((0.80, -0.26, 3.36), (0.80, 0.74, 0.66), 44, 0.40, 5),
-    ((0.11, -0.70, 3.66), (0.78, 0.66, 0.64), 40, 0.40, 5),
-    ((-0.42, 0.50, 3.84), (0.80, 0.72, 0.66), 42, 0.40, 5),
-    ((0.58, 0.50, 3.98), (0.80, 0.72, 0.66), 42, 0.40, 5),
-    ((-0.15, -0.08, 4.50), (0.84, 0.78, 0.68), 48, 0.42, 6),
-    ((0.30, 0.86, 3.05), (0.52, 0.42, 0.40), 20, 0.33, 2),
-    ((-0.42, -0.90, 2.92), (0.50, 0.40, 0.38), 18, 0.32, 2),
-    ((1.05, 0.30, 2.95), (0.48, 0.44, 0.36), 16, 0.32, 2),
+    ((-0.86, -0.10, 3.22), (0.80, 0.74, 0.66), 15, 0.60, 2),
+    ((0.80, -0.26, 3.36), (0.80, 0.74, 0.66), 15, 0.60, 2),
+    ((0.11, -0.70, 3.66), (0.78, 0.66, 0.64), 14, 0.60, 2),
+    ((-0.42, 0.50, 3.84), (0.80, 0.72, 0.66), 14, 0.60, 2),
+    ((0.58, 0.50, 3.98), (0.80, 0.72, 0.66), 14, 0.60, 2),
+    ((-0.15, -0.08, 4.50), (0.84, 0.78, 0.68), 16, 0.62, 2),
+    ((0.30, 0.86, 3.05), (0.52, 0.42, 0.40), 7, 0.46, 1),
+    ((-0.42, -0.90, 2.92), (0.50, 0.40, 0.38), 6, 0.45, 1),
+    ((1.05, 0.30, 2.95), (0.48, 0.44, 0.36), 6, 0.45, 1),
 ]
 
 
 def broadleaf():
     rng = random.Random(41)
     p = Parts()
-    trunk = [((0.0, 0.0, 0.0), 0.36), ((-0.01, 0.0, 0.14), 0.275), ((-0.03, 0.01, 0.50), 0.225),
-             ((-0.05, 0.02, 1.10), 0.195), ((0.03, 0.06, 1.90), 0.165), ((0.09, 0.09, 2.75), 0.125),
-             ((0.12, 0.11, 3.55), 0.08), ((0.02, 0.04, 4.30), 0.035)]
-    tube(p, trunk, "bark", sides=9, around=2.0, lobes=(3, 0.34, 3))
-    # A limb to every clump, bent upwards, with one side twig.
-    for index, (center, radii, _count, _card, _core) in enumerate(BROADLEAF_CLUMPS[:-1]):
+    trunk = [((0.0, 0.0, 0.0), 0.36), ((-0.01, 0.0, 0.16), 0.265), ((-0.04, 0.02, 0.95), 0.20),
+             ((0.03, 0.06, 1.90), 0.165), ((0.10, 0.10, 3.00), 0.11), ((0.04, 0.05, 4.20), 0.035)]
+    tube(p, trunk, "bark", sides=6, around=2.0, lobes=(3, 0.34, 2))
+    # A limb to every large clump, bent upwards.
+    for index, (center, radii, _count, _card, _core) in enumerate(BROADLEAF_CLUMPS[:6]):
         target = Vector(center)
         start_z = clamp(target.z - 1.55 + 0.12 * index, 1.55, 3.3)
         start = Vector((0.03 + 0.03 * (start_z - 1.9), 0.06, start_z))
         elbow = start.lerp(target, 0.55) + Vector((0, 0, -0.22))
         thick = 0.105 if radii[0] > 0.6 else 0.06
         tube(p, [(start, thick), (elbow, thick * 0.62), (target + Vector((0, 0, 0.12)), thick * 0.22)], "bark",
-             sides=5, color=grey(0.92))
-        if radii[0] > 0.6:
-            out = (target - start).normalized()
-            twig = elbow + Vector((-out.y, out.x, 0.35)) * 0.55 * (1 if index % 2 else -1) + Vector((0, 0, 0.3))
-            tube(p, [(elbow, thick * 0.40), (twig, thick * 0.12)], "bark", sides=4, color=grey(0.9))
+             sides=4, color=grey(0.92), close_tip=False)
     # Two dead limbs below the crown: the abandoned, half-dying look.
-    for start, bend, tip, fork in (((0.0, 0.03, 1.65), (-0.62, -0.38, 2.12), (-1.18, -0.62, 2.30), (-0.95, -0.80, 2.62)),
-                                   ((0.04, 0.06, 2.05), (0.55, 0.42, 2.38), (0.92, 0.88, 2.42), (1.12, 0.52, 2.70))):
-        tube(p, [(start, 0.075), (bend, 0.045), (tip, 0.012)], "bark", sides=5, color=grey(0.78))
-        tube(p, [(bend, 0.03), (fork, 0.008)], "bark", sides=4, color=grey(0.78))
+    for start, bend, tip in (((0.0, 0.03, 1.65), (-0.62, -0.38, 2.12), (-1.18, -0.62, 2.30)),
+                             ((0.04, 0.06, 2.05), (0.55, 0.42, 2.38), (0.92, 0.88, 2.42))):
+        tube(p, [(start, 0.075), (bend, 0.045), (tip, 0.012)], "bark", sides=3, color=grey(0.78), close_tip=False)
     cards = Cards(LEAF_TEXTURE_M)
     for center, radii, count, card, core in BROADLEAF_CLUMPS:
         clump(cards, rng, center, radii, count, card, core, crown_center=BROADLEAF_CROWN)
@@ -303,7 +313,7 @@ CONIFER_LOW = (-1.1881, -1.1885, None)
 CONIFER_HIGH = (1.189, 1.1885, 5.35)
 CONIFER_FIRST = 1.30      # height of the lowest whorl
 CONIFER_TOP = 5.05
-CONIFER_TIERS = 15
+CONIFER_TIERS = 11
 
 
 def conifer_radius(z):
@@ -319,8 +329,7 @@ def branch(cards, rng, root, angle, length, width, droop, color, skirt=True):
     m = NEEDLE_TEXTURE_M
     u0, v0 = rng.random(), rng.random()
     # (fraction of the length, lift as a fraction of the length, half width)
-    spine = [(0.0, 0.0, 0.05), (0.36, 0.05 - droop * 0.22, width * 0.5),
-             (0.74, -droop * 0.62, width * 0.30), (1.0, -droop, 0.0)]
+    spine = [(0.0, 0.0, 0.06), (0.46, 0.04 - droop * 0.30, width * 0.5), (1.0, -droop, 0.0)]
     rows, uvs = [], []
     for along, lift, half in spine:
         center = root + out * length * along + UP * length * lift
@@ -345,7 +354,7 @@ def branch(cards, rng, root, angle, length, width, droop, color, skirt=True):
     dark = mul(color, grey(0.88))
     for along, lift, half in spine[1:2]:
         center = root + out * length * (along + 0.06) + UP * (length * lift - half * 0.3)
-        hang = min(0.30, 0.12 + half * 0.55)
+        hang = min(0.42, 0.16 + half * 0.60)
         lean = out * hang * 0.25
         wide = half * 0.95
         u1, v1 = rng.random(), rng.random()
@@ -358,35 +367,35 @@ def branch(cards, rng, root, angle, length, width, droop, color, skirt=True):
 def conifer():
     rng = random.Random(57)
     p = Parts()
-    trunk = [((0.0, 0.0, 0.0), 0.30), ((0.0, 0.0, 0.14), 0.215), ((0.01, 0.0, 0.60), 0.175),
-             ((0.02, 0.0, 1.60), 0.145), ((0.03, 0.0, 2.90), 0.10), ((0.04, 0.0, 4.10), 0.055), ((0.05, 0.0, 5.05), 0.018)]
-    tube(p, trunk, "bark", sides=7, around=2.0, lobes=(2, 0.30, 3))
+    trunk = [((0.0, 0.0, 0.0), 0.30), ((0.0, 0.0, 0.15), 0.21), ((0.02, 0.0, 1.50), 0.15),
+             ((0.03, 0.0, 3.20), 0.09), ((0.05, 0.0, 5.05), 0.018)]
+    tube(p, trunk, "bark", sides=6, around=2.0, lobes=(2, 0.30, 2))
     # Dead stubs on the bare lower trunk.
-    for z, angle, reach in ((0.62, 0.6, 0.42), (0.86, 2.9, 0.55), (1.02, 4.6, 0.36), (0.74, 5.4, 0.30)):
+    for z, angle, reach in ((0.66, 0.6, 0.42), (0.92, 2.9, 0.55), (0.78, 4.9, 0.34)):
         out = Vector((math.cos(angle), math.sin(angle), 0))
         tube(p, [(Vector((0, 0, z)) + out * 0.12, 0.028), (Vector((0, 0, z - 0.04)) + out * reach, 0.007)], "bark",
-             sides=4, color=grey(0.75))
+             sides=3, color=grey(0.75), close_tip=False)
     cards = Cards(NEEDLE_TEXTURE_M)
     for tier in range(CONIFER_TIERS):
         t = tier / (CONIFER_TIERS - 1)
         z = CONIFER_FIRST + (CONIFER_TOP - CONIFER_FIRST) * t ** 0.92
         reach = conifer_radius(z)
-        count = max(5, round(11 - 6 * t))
+        count = max(4, round(8 - 4 * t))
         turn = rng.uniform(0, math.tau)
         for index in range(count):
             angle = turn + math.tau * (index + rng.uniform(-0.2, 0.2)) / count
             length = reach * rng.uniform(0.86, 1.0)
             shade = rng.uniform(0.84, 1.0)
             branch(cards, rng, (0.03, 0.0, z + rng.uniform(-0.05, 0.05)), angle, length,
-                   0.22 + length * 0.42, 0.16 + 0.14 * (1 - t) + rng.uniform(-0.04, 0.04), grey(shade))
+                   0.30 + length * 0.58, 0.18 + 0.14 * (1 - t) + rng.uniform(-0.04, 0.04), grey(shade))
         # A shorter, flatter set between the long boughs fills the crown near the trunk.
         if tier < CONIFER_TIERS - 2:
-            inner = max(3, count - 3)
+            inner = 3
             for index in range(inner):
                 angle = turn + math.tau * (index + 0.5 + rng.uniform(-0.2, 0.2)) / inner
                 length = reach * rng.uniform(0.50, 0.66)
                 branch(cards, rng, (0.03, 0.0, z + 0.14 + rng.uniform(-0.04, 0.04)), angle, length,
-                       0.22 + length * 0.5, 0.04 + rng.uniform(-0.03, 0.05), grey(0.82), skirt=False)
+                       0.30 + length * 0.7, 0.04 + rng.uniform(-0.03, 0.05), grey(0.80), skirt=False)
     # Leader: three crossed blades at the very top.
     for index in range(3):
         angle = math.tau * index / 6 + 0.3
@@ -425,11 +434,11 @@ BUSH_LOW = (-0.7075, -0.5166, -0.07)
 BUSH_HIGH = (0.7675, 0.64, 0.89)
 BUSH_CENTER = Vector((0.03, 0.05, 0.12))
 BUSH_CLUMPS = [
-    ((-0.27, 0.0, 0.30), (0.40, 0.36, 0.38), 34, 0.22, 3),
-    ((0.33, -0.06, 0.32), (0.40, 0.36, 0.40), 34, 0.22, 3),
-    ((0.0, 0.14, 0.48), (0.40, 0.36, 0.38), 34, 0.23, 3),
-    ((0.04, -0.24, 0.30), (0.40, 0.30, 0.38), 28, 0.21, 3),
-    ((0.05, 0.36, 0.26), (0.36, 0.26, 0.32), 22, 0.20, 2),
+    ((-0.27, 0.0, 0.30), (0.40, 0.36, 0.38), 11, 0.31, 1),
+    ((0.33, -0.06, 0.32), (0.40, 0.36, 0.40), 11, 0.31, 1),
+    ((0.0, 0.14, 0.48), (0.40, 0.36, 0.38), 11, 0.32, 1),
+    ((0.04, -0.24, 0.30), (0.40, 0.30, 0.38), 9, 0.30, 1),
+    ((0.05, 0.36, 0.26), (0.36, 0.26, 0.32), 8, 0.28, 1),
 ]
 
 

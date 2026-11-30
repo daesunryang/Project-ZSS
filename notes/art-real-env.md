@@ -181,3 +181,145 @@ Windows, RTX 2060, Godot 4.7.2 Vulkan Forward+, 1600×900 창, VSync 끔. 생성
 - 이미 고른 텍스처 가운데 한국 도시에 맞는 것: 얼룩진 칠 미장(`panel`, Poly Haven painted_plaster_wall), 붉은 벽돌(`brick`, Bricks097), 얼룩 콘크리트(`concrete`, Concrete040), 금 간 아스팔트(`asphalt`, Asphalt027C), 보도 블록(`sidewalk`, PavingStones136), 역청 평지붕(`roof_tar`, Poly Haven bitumen).
 - 하지 않은 것: 차선이 그려진 아스팔트. 지금 도로는 셀 가장자리의 사각형 띠에 월드 좌표로 텍스처를 까는 방식이라, 차선 텍스처를 쓰려면 띠마다 방향과 중심선을 맞추는 코드가 따로 필요하다. 부산 지도의 도로 구조가 정해진 뒤에 하는 편이 맞아서 남겼다.
 - 미국식 판자집(`house_siding`), 박공 기와지붕, 흰 말뚝 울타리, 우편함은 부산 주택가와 맞지 않는다. 이번 그림의 주인공이 그 조각들이라는 점을 감안하고 봐야 한다. 부산 쪽으로 가면 다세대·빌라(붉은 벽돌 + 평지붕 + 옥상 난간), 아파트 패널, 콘크리트 블록 담이 주가 되고, 이 조각들은 지금 세트에 있다([street_villa_realpilot.png](../art/samples/realpilot/env/street_villa_realpilot.png), [street_apartment_realpilot.png](../art/samples/realpilot/env/street_apartment_realpilot.png)).
+
+## 사용자 승인과 2차 다듬기 (2026-11-30)
+
+전후 그림을 본 뒤 조정자의 질문 "부산 건물도 이 사진 재질(2단계) 방식으로 계속 갈까요, 아니면 1단계 그림체를 유지할까요?"에 사용자가 답했다:
+
+> "2단계로 계속"
+
+그림 방향을 승인한 것이고 메인 병합 승인은 아니다. 같은 날 성능 조건이 붙었다:
+
+> "일단 그래픽 부담 없이 만들어봐"
+
+적용 방법(조정자 전달): 이번 다듬기는 지난 측정(건물·땅만 시험판, 1단계 캐릭터: GPU 중앙값 1.488ms, 95백분위 1.866ms, 드로 콜 885, 텍스처 124.9MB)보다 GPU 시간을 올리면 안 되고, 1단계 기준(1.127ms, 767, 115.8MB) 쪽으로 낮춘다. 유리·모서리·지붕 띠·울타리 결처럼 비용이 없는 수정을 먼저 하고, 반복 줄이기는 거의 공짜일 때만 쓴다. 재질을 묶어 드로 콜을 줄이고, 텍스처는 512로, 노멀맵은 끄고, 나무는 가볍게, 가구는 드로 콜을 늘리지 않는다. 결과는 이 문서 끝의 "2차 다듬기 결과"에 적는다.
+
+## 2차 다듬기 결과 (2026-11-30)
+
+위의 "작업 중에 정한 것", "만든 것", "GPU 시간", "직접 열어 본 평가"는 1차 상태의 기록이다. 2차에서 바뀐 것은 이 절이 우선한다.
+
+### 구조를 바꾼 것 (비용을 줄이려고)
+
+- 재질을 하나로 묶었다. 불투명 표면 전체가 공유 재질 하나(`rp_opaque`)이고, 텍스처 33장은 512² 텍스처 배열의 층이다. 면마다 어느 층인지는 정점 색의 알파(층 번호/255)에 굽는다(`tools/blender/realpilot_env_common.py`의 `export()`). 잎·침엽·철망만 알파 가위 재질(`rp_cutout`)을 따로 쓴다. 층 순서는 `assets/models/realpilot/env/layers.json` 한 곳에 있고 Blender와 게임이 같이 읽는다. 그래서 조각 하나가 재질 키를 몇 개 쓰든 드로 콜은 그림체 A와 같은 1개다(나무·관목·철망 울타리·화단만 2개).
+- 땅도 같은 재질이다. 셀마다 땅·도로·보도·자갈·다리를 표면 하나로 합쳤다(그림체 A는 종류마다 표면 하나씩).
+- 텍스처는 전부 512²로 줄였고 노멀맵 22장은 저장소에서 지웠다(쓰지 않음). 텍스처 폴더 5.9MB → 3.2MB.
+- 조각을 가볍게 다시 만들었다. 나무 2,549 → 824, 침엽수 2,282 → 763, 덤불 996 → 285, 울타리 362 → 200, 마당·부속 22조각 합계 11,682 → 4,471, 지붕 7조각 3,478 → 1,488, 외벽·구조 벽 20조각 4,648 → 3,170. 지금 76조각 합계 13,656삼각형, GLB 합계 1.17MB.
+
+### 고친 것 (요청 번호 순)
+
+1. 유리: 텍스처 없이 셰이더가 그린다. 어두운 방, 창마다 다르게 쳐진 커튼(위치로 정함), 얼룩, 비스듬히 볼 때 하늘빛. 반사 프로브나 화면 공간 효과는 쓰지 않았다. 모델에 있던 블라인드·커튼은 뺐다.
+2. 반복: 땅에만, 텍스처를 한 번 더 읽지 않는 큰 얼룩(값 노이즈)으로 밝기를 흔든다. 1차의 "큰 무늬 한 번 더 읽기"보다 싸다. 아스팔트는 반복 간격을 4m에서 6m로 늘렸다. 지붕·벽에는 넣지 않았다.
+3. 모서리와 문 위: 외벽 종류마다 모서리 기둥(`<외벽>_corner`)과 문 둘레 외벽(`<외벽>_door`) 조각을 추가했다(조각당 34~68삼각형). `BuildingDecorLayout`이 바깥 모서리와 바깥문 칸에 놓는다. 그림체 A에는 이 이름의 조각이 없어서 그림체 A 화면은 그대로다. 서버 구조물과 충돌은 건드리지 않았다.
+4. 지붕 세부: 용마루·물받이·처마돌림·박공 벽·평지붕 턱·점검구·환기구를 "집과 같이 늘어나는 기준점 + 미터 단위 오프셋"으로 만들었다. 오프셋은 쓰지 않는 UV 채널에 넣고 셰이더가 늘린 뒤에 더한다. 5×4m 집과 20×14m 집에서 같은 굵기다.
+5. 울타리 결과 트레일러: 판자 텍스처를 90도 돌린 층(`planks_v`)을 추가해 세로 판자는 결이 세로로 간다. 트레일러 외벽은 평판 + 가는 솔기로 다시 만들고 텍스처를 칠한 금속판으로 바꿨다.
+6. 가구: 침대, 탁자, 의자, 선반, 소파, 싱크대, 카운터, 수납장, 나무 상자, 보관함(2종)을 같은 방식으로 만들었다(`tools/blender/realpilot_env_furniture.py`). 11조각 1,860삼각형으로 그림체 A의 같은 조각(5,040)보다 적고, 조각당 드로 콜 1개로 같다. 수색한 보관함을 어둡게 하는 표시는 시험판 조각에서는 인스턴스 색으로 한다.
+7. 한국 재질: 외장 타일(`ext_tile`), 드라이비트(`dryvit`), 옥상 녹색 방수 바닥(`roof_green`) 층을 추가했다. 새 GLB 없이, 같은 조각의 층만 바꾼 변형(`villa_brick~tile`, `apartment_panel~dryvit`, `roof_villa~green` 등)을 게임이 건물 ID로 절반쯤 고른다. ambientCG·Poly Haven에 한국 외장 타일·드라이비트·우레탄 방수 바닥에 딱 맞는 CC0 소재는 없었다. Poly Haven의 `long_white_tiles`, `white_stucco_02` + `concrete_wall_003`, `painted_concrete`를 색을 바꿔 대신 썼다. 타일 한 장이 약 8×33cm로 실제(약 6×23cm)보다 크다.
+
+### GPU 시간 (지난 측정 → 이번 → 1단계)
+
+같은 장비(RTX 2060, 1600×900), 같은 장면(생성 마을 + 1단계 좀비 220), 건물·땅만 시험판. 이번 값은 세 번 잰 것.
+
+| | 지난 측정(1차 시험판) | 이번(2차) | 1단계(이번에 다시 잰 값) |
+| --- | ---: | ---: | ---: |
+| GPU 중앙값 ms | 1.488 / 1.480 | 1.267 / 1.273 / 1.264 | 1.172 / 1.248 / 1.121 (1차 때 1.127 / 1.124) |
+| 95백분위 ms | 1.866 / 1.854 | 1.525 / 1.530 / 1.530 | 1.423 / 1.336 / 1.377 (1차 때 1.488 / 1.486) |
+| 드로 콜 | 885 | 781 | 767 |
+| 프레임 삼각형 | 1,178,925 | 1,129,432 | 1,008,659 |
+| 텍스처 메모리 MB | 124.9 | 122.5 | 115.8 |
+
+1단계와의 차이는 중앙값 약 0.36ms에서 약 0.10~0.14ms로, 드로 콜 +118에서 +14로, 텍스처 +9.1MB에서 +6.7MB로 줄었다. 남은 +14 드로 콜은 모서리·문 둘레 조각과 잎 표면이다. 삼각형이 아직 12만 많은 것은 주로 나무다(1단계 나무보다 여전히 무겁다).
+
+유리·반복 처리 각각의 비용을 따로 떼어 재지는 않았다. 위 표는 전부 켠 상태의 값이다.
+
+확인하지 못한 점: 캐릭터까지 시험판으로 켠 값이 1차 1.82ms에서 이번 2.42ms로 나빠졌다. 건물을 1단계로 둔 조합도 1.55ms → 2.19ms로 같이 나빠졌고, 건물 코드를 전혀 쓰지 않는 앞 브랜치 도구(`tools/realpilot_view.gd`, 캐릭터만)도 1.16~1.41ms → 1.90ms였다. 그래서 이번 건물 변경 때문은 아닌 것으로 보이지만 원인은 찾지 못했다(같은 PC에서 다른 작업의 Godot 두 개가 돌고 있었다). 1단계 캐릭터 값은 1차와 같아서 조건이 붙은 수치(1단계 캐릭터 기준)는 위 표 그대로다.
+
+### 화면 (전부 다시 찍음)
+
+1차의 표에 있는 파일을 같은 카메라로 다시 찍었고 아래를 더했다. 모두 `art/samples/realpilot/env/`.
+
+| 파일 | 내용 |
+| --- | --- |
+| [interior_style_a.png](../art/samples/realpilot/env/interior_style_a.png) / [interior_realpilot.png](../art/samples/realpilot/env/interior_realpilot.png) | 집 안(소파, 싱크대). 도구에서는 지붕이 걷히지 않아 처마 밑에서 찍었다 |
+| [glass_style_a.png](../art/samples/realpilot/env/glass_style_a.png) / [glass_realpilot.png](../art/samples/realpilot/env/glass_realpilot.png) | 창 가까이 |
+| [street_villa_style_a.png](../art/samples/realpilot/env/street_villa_style_a.png) / [street_villa_realpilot.png](../art/samples/realpilot/env/street_villa_realpilot.png) | 빌라 구역. 앞 건물이 외장 타일 변형 + 녹색 옥상 |
+
+### 직접 열어 본 평가 (2차)
+
+나아진 것
+
+- 창이 구멍이 아니라 유리로 보인다. 커튼이 창마다 다르게 쳐져 있고 가까이에서는 얼룩이 보인다. 다만 정면에서는 하늘 반사가 거의 없어 여전히 어두운 편이다.
+- 집 모서리의 틈과 문 위의 빈 벽이 없어졌다.
+- 울타리 판자결이 세로로 간다. 지붕 용마루·물받이가 큰 집에서도 가늘다.
+- 집 안이 한 그림체가 됐다. 나무 바닥, 싱크대, 소파가 벽과 같은 결이다.
+- 빌라의 외장 타일과 아파트의 드라이비트, 녹색 옥상 턱이 한국 주택가 쪽에 가까워 보인다.
+- 풀밭의 반복이 줄었다.
+
+여전히 약한 것
+
+- 512로 줄여서 가까이 보면 텍스처가 흐리다. 집 가까이 그림에서 판자 벽이 1차보다 뭉개져 보인다. 게임 카메라 거리에서는 차이가 작다.
+- 아스팔트 균열 무늬는 간격을 늘렸어도 위에서 보면 반복이 보인다.
+- 트레일러 외벽은 이제 금속으로 읽히지만 녹 자국이 같은 모양으로 줄지어 반복된다. 조정자 지시대로 우선순위가 낮아 더 손대지 않았다.
+- 외장 타일이 실제보다 크고, 옥상 난간의 타일 변형은 거칠다. 녹색 옥상은 건물 위에서 봐야 보이는데 거리 시점에서는 턱만 보인다.
+- 소파는 각지고, 이불 주름은 읽히지 않는다. 단색(`plastic`) 면(싱크대 상판, 손잡이)은 질감 없이 평평하다.
+- 녹슨 금속 텍스처(`rust_metal`)가 작은 소품에서는 얼룩무늬처럼 보인다.
+- 나무는 가벼워진 만큼 가까이에서 잎 판이 크게 보인다.
+- 실제 게임 창은 이번에도 시작 지점만 찍었다.
+- 문짝이 열릴 때 문 둘레 조각과 닿지 않는지는 치수로만 확인했다(열린 문을 그리는 그림은 못 찍음).
+
+### 사용자가 받아 주면 좋을 것 (로그인 필요, 에이전트는 받지 않음)
+
+한국 외장 타일·드라이비트·컨테이너 벽의 실제 사진이 필요하면 아래에 있다. 이 목록은 하위 작업자가 기억으로 적은 것이라, 받기 전에 사이트에서 라이선스를 직접 확인해야 한다.
+
+- Textures.com (https://www.textures.com): 무료 계정, 게임 안 상업 사용 가능·텍스처 파일 재배포 불가로 알고 있음.
+- Poliigon 무료 세트 (https://www.poliigon.com/textures/free): 무료 계정, 상업 사용 가능·재배포 불가로 알고 있음.
+- Fab / Quixel Megascans (https://www.fab.com): Epic 계정, 일부만 무료.
+
+재배포 불가 조건이 있는 소재는 공개 저장소에 원본을 올릴 수 없다는 점을 같이 봐야 한다.
+
+## 인수인계 (2026-11-30, 사용량 한도로 여기서 멈춤)
+
+사용자 말: "사용량 85퍼 까지만 작업해". 새 하위 작업은 시작하지 않았고, 하던 2차 다듬기를 마무리해 커밋했다.
+
+### 끝난 것
+
+- 2차 다듬기 일곱 항목 전부(위 "2차 다듬기 결과"). 조각 76개, 텍스처 33장, 게임 코드, 테스트, 전후 그림 16장.
+- 관련 테스트(`realpilot_env`, `terrain`, `building_decor`, `yard_decor`, `container`, `test_tiers`, `test_changes`, `project_scripts_compile`)는 통과했다. 전체 검사 결과는 이 절 끝의 "전체 검사 (2차)"에 적는다.
+
+### 반쯤 된 것
+
+- 유리·반복 처리의 비용을 항목별로 따로 재지 않았다(전부 켠 값만 있다).
+- 캐릭터 시험판을 켰을 때 GPU 시간이 1차보다 나빠진 원인(위 "확인하지 못한 점"). 건물 코드와 무관해 보이지만 확인하지 못했다.
+- 실제 게임 창 그림은 시작 지점만 있다. 생성 마을·실내·열린 문은 게임 창에서 보지 못했다.
+- 가구는 가장 잘 보이는 11개만 했다. 나머지 실내 조각 50여 개(`buildings/`의 desk, lockers, pew 등)와 아이템·물은 그림체 A 그대로다.
+
+### 시작하지 않은 것
+
+- 차선이 있는 아스팔트(부산 도로 구조가 정해진 뒤).
+- 나무 원거리 LOD·임포스터(삼각형만 줄였다).
+- 컷이 있는 건물 지붕의 박공 벽 19cm 들어감, 문 칸 위 박공 재질이 항상 판자인 점.
+- 한국 외장 타일의 실제 크기 텍스처, 녹 반복이 덜한 트레일러 금속판.
+
+### 다음에 할 일 (순서대로)
+
+1. 사용자에게 2차 그림을 보여 주고 방향을 다시 확인한다(자동 검사 통과는 그림 승인이 아니다).
+2. 캐릭터 시험판 GPU 시간을 다른 Godot가 돌지 않을 때 다시 잰다. 그래도 2ms대면 `art-real-pilot` 커밋 `9017f4f`에서 같은 도구로 재서 비교한다.
+3. 부산 지도 조사 결과가 나오면 건물 종류(다세대·빌라·아파트·상가)에 맞춰 조각과 변형을 늘린다. 변형은 `RealPilotEnv.VARIANTS`와 `BuildingDecorLayout.FACADE_VARIANTS`·`ROOF_VARIANTS`에 한 줄씩이다.
+4. 새 재질은 `assets/models/realpilot/env/layers.json` 끝에 덧붙인다(순서를 바꾸면 이미 만든 GLB의 층 번호가 틀어진다. 불투명 층은 40개까지, 지금 33개).
+
+### 다시 돌리는 법 (저장소 루트에서)
+
+- 텍스처: `blender -b --factory-startup --python-exit-code 1 --python tools/blender/realpilot_env_textures.py -- "C:/Users/박서준/Desktop/클로드/Project-ZSS-downloads" assets/models/realpilot/env/textures`. 새 텍스처는 Godot 가져오기 뒤 `.import`에서 `compress/mode=2`, `mipmaps/generate=true`로 바꾸고 다시 가져와야 배열에 들어간다(크기·형식이 다르면 경고와 함께 압축 안 된 배열로 떨어진다).
+- 조각: `blender -b --factory-startup --python-exit-code 1 --python tools/blender/realpilot_env_<walls|roofs|nature|yards|furniture>.py`, 그다음 `"$G" --headless --import --path .`.
+- 그림: `ZSS_REALENV_MODE=town ZSS_REALENV_VIEW=<street|house|top> ZSS_REALENV_SET=<style_a|realpilot> ZSS_REALENV_OUT=<png> "$G" --path . --resolution 1600x900 --script res://tools/realenv_view.gd`. 건물 종류는 `ZSS_REALENV_HOUSE=villa|apartment|trailer`. 이번에 쓴 카메라: 아파트 `ZSS_REALENV_CAM="7,2.6,9;-1,1.6,0;60"`, 실내 `ZSS_REALENV_HOUSE=house ZSS_REALENV_PICK=1 ZSS_REALENV_CAM="0.3,2.0,-0.5;-2.2,0.6,-3.6;82"`, 유리 `ZSS_REALENV_CAM="3.2,1.6,2.6;2.6,1.5,0;40"`.
+- 측정: `ZSS_REALENV_MODE=perf ZSS_REALENV_SET=<…> ZSS_REALENV_ACTORS=<…> ZSS_REALENV_OUT=<txt> "$G" --path . --resolution 1600x900 --script res://tools/realenv_view.gd` (조건마다 두 번 이상).
+- 실제 게임 창: `data/tuning/client_presentation_settings.tres`에 `actor_model_set = "realpilot"`, `environment_model_set = "realpilot"` 두 줄을 잠시 넣고, 서버 `"$G" --headless --path . -- --server --port=24571 --save-root=user://realenv_capture_saves/x --run-seconds=50`, 클라이언트 `ZSS_CAPTURE_PATH=<png> ZSS_CAPTURE_FRAMES=900 "$G" --path . --resolution 1600x900 --script res://tools/capture_view.gd -- --client --connect=127.0.0.1:24571 --player-key=<키> "--character-name=Pilot Tester" --run-seconds=30`, 끝나면 설정 파일을 되돌린다.
+
+### 남아 있는 것
+
+- 커밋하지 않은 것: Godot 가져오기가 바꾼 기존 `.import` 파일들(규칙대로 커밋하지 않음), `tools/blender/__pycache__/`.
+- 시험용 저장 폴더 `%APPDATA%/Godot/app_userdata/LAST HAVEN/realenv_capture_saves/`.
+- 내려받은 원본은 `C:/Users/박서준/Desktop/클로드/Project-ZSS-downloads/ambientcg/`, `…/polyhaven/`(쓰지 않은 후보 포함).
+
+### 전체 검사 (2차)
+
+`tools/check.sh`를 검사 잠금을 잡고 두 번 돌렸다. 두 번 모두 종료 코드 0, 테스트 1,630개 통과·실패 0, 스모크 통과("all checks passed"). 한도 지시가 오기 전에 이미 시작한 실행이라 끝까지 돌렸다. 검사 뒤에 바꾼 것은 이 메모 파일뿐이다.

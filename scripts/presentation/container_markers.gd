@@ -67,12 +67,17 @@ func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: 
 		if imported == null:
 			material = StandardMaterial3D.new()
 			material.albedo_color = _settings.container_searched_marker_color if searched else _settings.container_marker_color
-		elif searched:
+		elif searched and imported.surface_get_material(0) is StandardMaterial3D:
 			material = (imported.surface_get_material(0) as StandardMaterial3D).duplicate() as StandardMaterial3D
 			material.albedo_color = material.albedo_color.darkened(0.28)
+		var tints: PackedColorArray = []
+		if searched and imported != null and material == null:
+			# Step 2 pilot pieces share one material: darken through the instance colour.
+			tints.resize(poses.size())
+			tints.fill(Color.WHITE.darkened(0.28))
 		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		batch.name = (SEARCHED_BATCH_NODE if searched else UNSEARCHED_BATCH_NODE) + "_" + definition
-		batch.multimesh = StyleAModels.make_batch(mesh, poses)
+		batch.multimesh = StyleAModels.make_batch(mesh, poses, tints)
 		batch.material_override = material
 		_root.add_child(batch)
 		_batches[key] = batch

@@ -11,16 +11,17 @@ Run (from the repository root, Blender 5.3, no add-ons needed):
 
 Arguments: <downloads folder> <output folder> [keys].
 The downloads folder must contain
-    ambientcg/<AssetId>_1K-JPG/<AssetId>_1K-JPG_Color.jpg (+ _NormalGL.jpg, _Opacity.jpg)
-    polyhaven/<name>/<name>_diff_1k.jpg (+ <name>_nor_gl_1k.jpg)
+    ambientcg/<AssetId>_1K-JPG/<AssetId>_1K-JPG_Color.jpg (+ _Opacity.jpg for the cutout maps)
+    polyhaven/<name>/<name>_diff_1k.jpg
 exactly as unpacked from https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip and
 https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/<name>/... (all CC0, see
 assets/models/realpilot/env/LICENSES.md).
 
 Output per material key (contract: realpilot env material table):
-    <key>_albedo.jpg   sRGB, 1024 or 512, JPEG q88, toned down for the overcast look
+    <key>_albedo.jpg   sRGB, 512x512 (every file is one layer of the game texture array), JPEG q88,
+                       toned down for the overcast look
     <key>_albedo.png   RGBA 512 for leaves / needles / chain_link (colour bled into holes)
-    <key>_normal.jpg   512, OpenGL convention (only keys with "nrm": True)
+No normal maps: the game does not use them any more (round 2, no added graphics load).
 Every tiling map stays seamless: only per-pixel tone changes, periodic (FFT) blurs,
 whole-image 90 degree turns and wrap-around compositing are used.
 The script prints one "RESULT" line per file (size, mean sRGB luminance, seam ratio).
@@ -34,37 +35,48 @@ import numpy as np
 # --------------------------------------------------------------------------- table
 # src: ("acg", AssetId) or ("ph", name).  size: output albedo size.  lum: target mean
 # sRGB luminance.  sat: saturation multiplier.  con: contrast multiplier around the mean.
-# tint: sRGB multiply before the luminance fit.  rot: quarter turns, clockwise as seen (albedo + normal).
+# tint: sRGB multiply before the luminance fit.  rot: quarter turns, clockwise as seen.
 # stain: (strength, colour) soft multiply of ambientCG Leaking003 streaks.
-# nrm: also write <key>_normal.jpg.
+# mottle: (src, strength) multiply by the relative luminance of another tiling map (blotches, cracks).
+# recolor: ((r, g, b) 0..255, amount) pull the mean colour towards this hue (per channel multiply).
+# special "metal_panel": flat painted sheet metal with drawn horizontal seams (ribs per repeat),
+#   paint = sRGB paint colour, rust taken from the source photo and gathered under the seams.
 STAIN_GREY = (0.50, 0.49, 0.44)
 STAIN_RUST = (0.56, 0.36, 0.22)
 TABLE = {
-    "siding":       dict(src=("acg", "WoodSiding009"), size=1024, lum=0.47, sat=0.22, con=1.00, tint=(1.00, 0.985, 0.95), stain=(0.34, STAIN_GREY), nrm=True),
-    "brick":        dict(src=("acg", "Bricks097"), size=1024, lum=0.33, sat=0.80, con=0.90, nrm=True),
-    "panel":        dict(src=("ph", "painted_plaster_wall"), size=1024, lum=0.43, sat=0.50, con=1.10, tint=(1.00, 1.00, 0.97), stain=(0.55, STAIN_GREY), nrm=True),
-    "logs":         dict(src=("acg", "Wood076"), size=512, lum=0.30, sat=0.70, con=1.10, nrm=True),
-    "metal_siding": dict(src=("acg", "CorrugatedSteel003"), size=512, lum=0.47, sat=0.60, con=0.40, rot=1, ribs=0.30, stain=(0.42, STAIN_RUST), nrm=True),
-    "corrugated":   dict(src=("ph", "worn_corrugated_iron"), size=512, lum=0.34, sat=1.00, con=1.00, tint=(1.00, 0.93, 0.86), nrm=True),
-    "plaster":      dict(src=("acg", "PaintedPlaster017"), size=512, lum=0.49, sat=0.80, con=1.60, tint=(1.00, 0.98, 0.93), stain=(0.18, STAIN_GREY), nrm=True),
+    "siding":       dict(src=("acg", "WoodSiding009"), size=512, lum=0.47, sat=0.22, con=1.00, tint=(1.00, 0.985, 0.95), stain=(0.34, STAIN_GREY)),
+    "brick":        dict(src=("acg", "Bricks097"), size=512, lum=0.33, sat=0.80, con=0.90),
+    "panel":        dict(src=("ph", "painted_plaster_wall"), size=512, lum=0.43, sat=0.50, con=1.10, tint=(1.00, 1.00, 0.97), stain=(0.55, STAIN_GREY)),
+    "logs":         dict(src=("acg", "Wood076"), size=512, lum=0.30, sat=0.70, con=1.10),
+    "metal_siding": dict(src=("ph", "rusty_metal_02"), size=512, lum=0.46, special="metal_panel", ribs=6,
+                         paint=(0.80, 0.83, 0.85), stain=(0.20, STAIN_RUST)),
+    "corrugated":   dict(src=("ph", "worn_corrugated_iron"), size=512, lum=0.34, sat=1.00, con=1.00, tint=(1.00, 0.93, 0.86)),
+    "plaster":      dict(src=("acg", "PaintedPlaster017"), size=512, lum=0.49, sat=0.80, con=1.60, tint=(1.00, 0.98, 0.93), stain=(0.18, STAIN_GREY)),
     "trim":         dict(src=("acg", "PaintedWood009C"), size=512, lum=0.50, sat=0.55, con=1.00),
     "door":         dict(src=("acg", "Door001"), size=512, lum=0.33, sat=0.75, con=1.00, special="door"),
-    "roof_tile":    dict(src=("acg", "RoofingTiles014B"), size=1024, lum=0.33, sat=0.80, con=1.00, nrm=True),
-    "roof_slate":   dict(src=("ph", "grey_roof_tiles_02"), size=1024, lum=0.31, sat=0.80, con=1.00, nrm=True),
-    "roof_tar":     dict(src=("ph", "bitumen"), size=512, lum=0.24, sat=0.80, con=1.00, nrm=True),
-    "floor_wood":   dict(src=("acg", "WoodFloor067B"), size=512, lum=0.32, sat=0.55, con=1.00, nrm=True),
-    "floor_tile":   dict(src=("acg", "Tiles141"), size=512, lum=0.42, sat=0.70, con=1.00, tint=(1.00, 0.98, 0.93), nrm=True),
-    "concrete":     dict(src=("acg", "Concrete040"), size=512, lum=0.40, sat=0.55, con=1.15, nrm=True),
-    "grass":        dict(src=("acg", "Grass004"), size=1024, lum=0.33, sat=0.62, con=1.00, tint=(1.00, 0.97, 0.90), special="grass", mix=("acg", "Ground037", 0.55), nrm=True),
-    "forest_floor": dict(src=("acg", "Ground023"), size=1024, lum=0.27, sat=0.85, con=1.00, nrm=True),
-    "dirt":         dict(src=("acg", "Ground054"), size=512, lum=0.31, sat=0.85, con=1.30, tint=(1.00, 0.93, 0.84), nrm=True),
-    "asphalt":      dict(src=("acg", "Asphalt027C"), size=1024, lum=0.26, sat=0.80, con=1.10, nrm=True),
-    "sidewalk":     dict(src=("acg", "PavingStones136"), size=512, lum=0.40, sat=0.35, con=1.00, nrm=True),
-    "gravel":       dict(src=("acg", "Gravel022"), size=512, lum=0.37, sat=0.70, con=1.00, nrm=True),
-    "bark":         dict(src=("acg", "Bark012"), size=512, lum=0.27, sat=0.45, con=1.15, tint=(1.00, 0.95, 0.88), nrm=True),
-    "rock":         dict(src=("acg", "Rock057"), size=512, lum=0.32, sat=0.50, con=0.90, nrm=True),
-    "planks":       dict(src=("acg", "Planks012"), size=512, lum=0.30, sat=0.65, con=1.00, nrm=True),
+    "roof_tile":    dict(src=("acg", "RoofingTiles014B"), size=512, lum=0.33, sat=0.80, con=1.00),
+    "roof_slate":   dict(src=("ph", "grey_roof_tiles_02"), size=512, lum=0.31, sat=0.80, con=1.00),
+    "roof_tar":     dict(src=("ph", "bitumen"), size=512, lum=0.24, sat=0.80, con=1.00),
+    "floor_wood":   dict(src=("acg", "WoodFloor067B"), size=512, lum=0.32, sat=0.55, con=1.00),
+    "floor_tile":   dict(src=("acg", "Tiles141"), size=512, lum=0.42, sat=0.70, con=1.00, tint=(1.00, 0.98, 0.93)),
+    "concrete":     dict(src=("acg", "Concrete040"), size=512, lum=0.40, sat=0.55, con=1.15),
+    "grass":        dict(src=("acg", "Grass004"), size=512, lum=0.33, sat=0.62, con=1.00, tint=(1.00, 0.97, 0.90), special="grass", mix=("acg", "Ground037", 0.55)),
+    "forest_floor": dict(src=("acg", "Ground023"), size=512, lum=0.27, sat=0.85, con=1.00),
+    "dirt":         dict(src=("acg", "Ground054"), size=512, lum=0.31, sat=0.85, con=1.30, tint=(1.00, 0.93, 0.84)),
+    "asphalt":      dict(src=("acg", "Asphalt027C"), size=512, lum=0.26, sat=0.80, con=1.10),
+    "sidewalk":     dict(src=("acg", "PavingStones136"), size=512, lum=0.40, sat=0.35, con=1.00),
+    "gravel":       dict(src=("acg", "Gravel022"), size=512, lum=0.37, sat=0.70, con=1.00),
+    "bark":         dict(src=("acg", "Bark012"), size=512, lum=0.27, sat=0.45, con=1.15, tint=(1.00, 0.95, 0.88)),
+    "rock":         dict(src=("acg", "Rock057"), size=512, lum=0.32, sat=0.50, con=0.90),
+    "planks":       dict(src=("acg", "Planks012"), size=512, lum=0.30, sat=0.65, con=1.00),
     "rust_metal":   dict(src=("acg", "PaintedMetal013"), size=512, lum=0.40, sat=0.85, con=0.85),
+    # round 2 keys (Korean town: facade tile, render, green rooftop coating, furniture)
+    "ext_tile":     dict(src=("ph", "long_white_tiles"), size=512, lum=0.47, sat=0.70, con=1.00, rot=1, tint=(1.00, 0.97, 0.90), stain=(0.26, STAIN_GREY)),
+    "dryvit":       dict(src=("ph", "white_stucco_02"), size=512, lum=0.48, sat=0.60, con=1.20, tint=(1.00, 0.95, 0.85),
+                         mottle=(("ph", "concrete_wall_003"), 0.20), stain=(0.36, STAIN_GREY)),
+    "roof_green":   dict(src=("ph", "painted_concrete"), size=512, lum=0.34, sat=0.62, con=0.80, recolor=((60, 120, 80), 0.70)),
+    "fabric":       dict(src=("ph", "rough_linen"), size=512, lum=0.46, sat=0.00, con=1.40, tint=(1.00, 0.96, 0.90)),
+    "wood_furniture": dict(src=("ph", "walnut_veneer_02"), size=512, lum=0.33, sat=0.90, con=1.00),
     # RGBA (alpha scissor) maps
     "leaves":       dict(src=("acg", "LeafSet024"), size=512, lum=0.29, sat=0.62, special="scatter",
                          sprite=(0.20, 0.27), cover=0.80, angle=(0.0, 180.0), seed=7, tint=(1.00, 0.98, 0.84)),
@@ -74,7 +86,6 @@ TABLE = {
 }
 STAIN_SRC = ("acg", "Leaking003")
 JPEG_Q = 88
-NORMAL_SIZE = 512
 LUMA = np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 # --------------------------------------------------------------------------- io
@@ -213,10 +224,6 @@ def stain_mask(dl, size):
 def build_tiling(dl, key, cfg):
     rgb = load(src_path(dl, cfg["src"], "color"))[..., :3]
     rot = cfg.get("rot", 0)
-    if cfg.get("ribs"):
-        d = load(src_path(dl, cfg["src"], "disp"))[..., 0]
-        d = (d - d.min()) / max(float(d.max() - d.min()), 1e-4)
-        rgb = rgb * (1.0 - cfg["ribs"] * (1.0 - d))[..., None]
     if rot:
         rgb = np.rot90(rgb, rot)
     rgb = resize(rgb, cfg["size"])
@@ -230,22 +237,52 @@ def build_tiling(dl, key, cfg):
         other = tone(other, 0.55, 0.9, (0.95, 0.92, 0.80))
         other = other * (luma(rgb).mean() / luma(other).mean()) * 0.92
         rgb = rgb * (1.0 - m[..., None]) + other * m[..., None]
-    if cfg.get("stain"):
-        strength, col = cfg["stain"]
-        m = stain_mask(dl, cfg["size"]) * strength
-        rgb = rgb * (1.0 + m[..., None] * (np.array(col, np.float32) - 1.0))
-    return fit_lum(rgb, cfg["lum"])
+    if cfg.get("mottle"):
+        other, strength = cfg["mottle"]
+        l = luma(resize(load(src_path(dl, other, "color"))[..., :3], cfg["size"]))
+        rgb = rgb * np.clip(1.0 + strength * (l / l.mean() - 1.0), 0.5, 1.3)[..., None]
+    if cfg.get("recolor"):
+        target, amount = cfg["recolor"]
+        target = np.array(target, np.float32) / 255.0
+        mean = rgb.mean(axis=(0, 1))
+        gain = (target / target.mean()) / (mean / mean.mean())
+        rgb = rgb * (1.0 + amount * (gain - 1.0))
+    return fit_lum(apply_stain(dl, rgb, cfg), cfg["lum"])
 
 
-def build_normal(dl, cfg):
-    n = load(src_path(dl, cfg["src"], "normal"))[..., :3] * 2.0 - 1.0
-    rot = cfg.get("rot", 0) % 4
-    for _ in range(rot):      # rows are bottom-up, so np.rot90 is a clockwise turn as seen:
-        n = np.rot90(n, 1)    # turn the picture, then turn the vectors the same way
-        n = np.stack([n[..., 1], -n[..., 0], n[..., 2]], -1)
-    n = resize(n, NORMAL_SIZE)
-    n /= np.maximum(np.sqrt((n * n).sum(-1, keepdims=True)), 1e-4)
-    return n * 0.5 + 0.5
+def apply_stain(dl, rgb, cfg):
+    if not cfg.get("stain"):
+        return rgb
+    strength, col = cfg["stain"]
+    m = stain_mask(dl, cfg["size"]) * strength
+    return rgb * (1.0 + m[..., None] * (np.array(col, np.float32) - 1.0))
+
+
+def build_metal_panel(dl, cfg):
+    """painted sheet metal wall of a trailer / container office: flat paint, crisp horizontal
+    seams, rust bleeding down from every seam, chipped spots. Tiles (whole seams per repeat)."""
+    size = cfg["size"]
+    src = resize(load(src_path(dl, cfg["src"], "color"))[..., :3], size)
+    rust = smoothstep(0.10, 0.32, src[..., 0] - src[..., 2])            # warm = rust in the photo
+    l = luma(src)
+    detail = np.clip(l / np.maximum(blur_wrap(l, 8.0), 1e-3), 0.85, 1.10)
+    paint = np.array(cfg["paint"], np.float32) * (1.0 + 0.4 * (detail - 1.0))[..., None]
+    ph = size / float(cfg["ribs"])                                       # rows per panel (85.33 at 512 / 6)
+    row = np.arange(size)
+    i = row - np.ceil(np.floor(row / ph) * ph).astype(int)               # 0 = seam row, rows are bottom-up
+    last = np.roll(i, -1) == 0                                           # the row just under the next seam
+    t = np.where(i == 0, 0.0, 1.0 - i / ph).astype(np.float32)           # 0 at the seam, grows downwards
+    weight = 0.02 + 0.98 * np.exp(-t * 5.0)
+    patch = blur_wrap(rust, size * 0.07)
+    patch = smoothstep(np.percentile(patch, 30), np.percentile(patch, 95), patch)
+    m = np.clip(rust * weight[:, None] * (0.12 + 1.9 * patch), 0.0, 1.0)[..., None]
+    rgb = paint * (1.0 - m) + src * np.array([0.80, 0.70, 0.62], np.float32) * m
+    shade = 1.0 - 0.06 * t                                               # each panel a little darker under its seam ... to the next
+    shade[i == 0] = 0.42; shade[i == 1] = 0.60                           # the seam groove (2 rows)
+    shade[last] = 0.80                                                   # soft shadow under it
+    shade[i == 2] = 1.08                                                 # lit lip above it
+    rgb = rgb * shade[:, None, None]
+    return fit_lum(apply_stain(dl, rgb, cfg), cfg["lum"])
 
 
 def build_door(dl, cfg):
@@ -418,6 +455,8 @@ def main():
             extra = " sprites=%d" % n
         elif special == "fence":
             img = build_fence(dl, cfg)
+        elif special == "metal_panel":
+            img = build_metal_panel(dl, cfg)
         elif special == "door":
             img = build_door(dl, cfg)
         else:
@@ -433,12 +472,6 @@ def main():
             lum = float(luma(img).mean())
         print("RESULT %s %dx%d lum=%.3f seam=%.2f src=%s%s" % (name, img.shape[1], img.shape[0], lum,
                                                          seam_ratio(img), cfg["src"][1], extra))
-        if cfg.get("nrm"):
-            n = build_normal(dl, cfg)
-            name = "%s_normal.jpg" % key
-            save(n, os.path.join(out, name))
-            print("RESULT %s %dx%d meanz=%.3f seam=%.2f src=%s" % (name, n.shape[1], n.shape[0],
-                                                              float(n[..., 2].mean()), seam_ratio(n), cfg["src"][1]))
 
 
 main()

@@ -8,7 +8,6 @@ extends SceneTree
 ##   ZSS_REALENV_SET      style_a | realpilot      environment pieces (default realpilot)
 ##   ZSS_REALENV_ACTORS   style_a | realpilot      people and zombies (default: same as SET)
 ##   ZSS_REALENV_OUT      PNG path (stills) or text file path (perf)
-##   ZSS_REALENV_NORMALS  1 = pilot normal maps on
 ##   ZSS_REALENV_CAM      optional camera "ex,ey,ez;tx,ty,tz;fov" (town: relative to the chosen house door)
 ## pieces:
 ##   ZSS_REALENV_ASSETS   comma list of asset keys, each optionally ":sx*sy*sz"
@@ -71,7 +70,6 @@ func _initialize() -> void:
 	if env_set.is_empty():
 		env_set = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT
 	var actor_set: String = OS.get_environment("ZSS_REALENV_ACTORS")
-	RealPilotEnv.set_normal_maps(OS.get_environment("ZSS_REALENV_NORMALS") == "1")
 	StyleAModels.use_environment_model_set(env_set)
 	StyleAModels.use_actor_model_set(actor_set if not actor_set.is_empty() else env_set)
 	DisplayServer.window_set_size(WINDOW_SIZE)
@@ -139,8 +137,8 @@ func _measure(frame: int) -> bool:
 	_draws.append(float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)))
 	if _samples.size() < PERF_FRAMES:
 		return false
-	var line: String = "env=%s actors=%s normals=%s gpu_ms median=%.3f p95=%.3f cpu_render_ms median=%.3f triangles=%d draws=%d texture_mem_mb=%.1f frames=%d adapter=%s" % [
-		StyleAModels.environment_model_set(), StyleAModels.actor_model_set(), str(RealPilotEnv.use_normal_maps),
+	var line: String = "env=%s actors=%s gpu_ms median=%.3f p95=%.3f cpu_render_ms median=%.3f triangles=%d draws=%d texture_mem_mb=%.1f frames=%d adapter=%s" % [
+		StyleAModels.environment_model_set(), StyleAModels.actor_model_set(),
 		_percentile(_samples, 0.5), _percentile(_samples, 0.95), _percentile(_frames_ms, 0.5),
 		int(_percentile(_triangles, 0.5)), int(_percentile(_draws, 0.5)),
 		float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED)) / 1048576.0,

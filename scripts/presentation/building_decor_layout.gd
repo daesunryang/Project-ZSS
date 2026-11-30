@@ -27,6 +27,15 @@ const FURNITURE_FALLBACKS: Dictionary = {
 const WALL_TINTS: Array[Color] = [Color.WHITE, Color(0.86, 0.94, 1.0), Color(1.0, 0.87, 0.76)]
 const ROOF_TINTS: Array[Color] = [Color.WHITE, Color(0.88, 0.95, 1.0), Color(0.83, 0.78, 0.72)]
 const WINDOW_SPACING_TILES: int = 3
+## Step 2 pilot only (no Style A piece has these names, so Style A skips them):
+## a post that closes the notch where two cladding runs meet at an outer
+## corner, the cladding around a door, and material variants of some pieces.
+const CORNER_SUFFIX: String = "_corner"
+const DOOR_SUFFIX: String = "_door"
+const FACADE_VARIANTS: Dictionary = {"villa_brick": "~tile", "apartment_panel": "~dryvit"}
+const ROOF_VARIANTS: Dictionary = {"roof_villa": "~green", "roof_apartment": "~green", "roof_flat": "~green"}
+const PARAPET_VARIANT: String = "~tile"
+const CORNER_QUADRANTS: Array[Vector2i] = [Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, -1), Vector2i(-1, 1)]
 const GARAGE_PANEL_TILES: int = 3
 
 enum Placement { WALL, ROOM, ROW, NEAR_PREVIOUS }
@@ -179,8 +188,9 @@ static func roof_asset_for(building: MapBuildingDefinition, profile: String, see
 ## Parts share an eave level and pitch. Cut footprints have flush edges at
 ## their joins and courtyards, so roof pieces never overlap on those edges.
 static func roofs_for(building: MapBuildingDefinition, profile: String, module_m: float,
-		seed_value: int, parts: Array[Rect2i], use_parapet: bool = true) -> Array[Prop]:
-	var asset: String = roof_asset_for(building, profile, seed_value)
+		seed_value: int, parts: Array[Rect2i], use_parapet: bool = true,
+		roof_variant: String = "", parapet_variant: String = "") -> Array[Prop]:
+	var asset: String = roof_asset_for(building, profile, seed_value) + roof_variant
 	var gable: bool = profile in GABLE_TYPES
 	var roofs: Array[Prop] = []
 	var overhang: float = EAVE_OVERHANG_M if building.cut_rects.is_empty() and profile != "villa" else 0.0
@@ -195,8 +205,64 @@ static func roofs_for(building: MapBuildingDefinition, profile: String, module_m
 		roofs.append(Prop.new(asset, Transform3D(basis, _part_center(building, part, module_m, ROOF_EAVE_M)), Rect2i(), tint))
 	if profile == "villa" and use_parapet:
 		for edge: EdgeRun in _boundary_runs(building):
-			roofs.append(_edge_prop("villa_parapet", edge, building, module_m, ROOF_EAVE_M, tint))
+			roofs.append(_edge_prop("villa_parapet" + parapet_variant, edge, building, module_m, ROOF_EAVE_M, tint))
 	return roofs
+
+
+## Pilot material variant of a building's cladding ("~tile") or "" (about half
+## of the buildings of a kind). The caller checks that the variant exists.
+static func facade_variant_for(building: MapBuildingDefinition, profile: String) -> String:
+	var variant: String = FACADE_VARIANTS.get(FACADES.get(profile, ""), "")
+	return variant if (building.building_id.hash() >> 5) & 1 == 1 else ""
+
+
+static func roof_variant_for(building: MapBuildingDefinition, roof_asset: String) -> String:
+	var variant: String = ROOF_VARIANTS.get(roof_asset, "")
+	return variant if (building.building_id.hash() >> 7) & 1 == 1 else ""
+
+
+## Names the pilot streamer loads on top of asset_names(): roof variants first.
+static func pilot_roof_asset_names() -> Array[String]:
+	var names: Array[String] = []
+	for roof: String in ROOF_VARIANTS:
+		names.append(roof + str(ROOF_VARIANTS[roof]))
+	names.append("villa_parapet" + PARAPET_VARIANT)
+	return names
+
+
+static func pilot_shell_asset_names() -> Array[String]:
+	var names: Array[String] = []
+	for asset: String in FACADES.values():
+		if asset + CORNER_SUFFIX in names:
+			continue
+		var variants: Array[String] = [""]
+		if FACADE_VARIANTS.has(asset):
+			variants.append(str(FACADE_VARIANTS[asset]))
+		for variant: String in variants:
+			for suffix: String in [CORNER_SUFFIX, DOOR_SUFFIX]:
+				names.append(asset + suffix + variant)
+			if not variant.is_empty():
+				names.append(asset + variant)
+				names.append(asset + "_window" + variant)
+	return names
+
+
+## Outer corners of the footprint: where a tile has no neighbour on two
+## adjacent sides. The pose puts a piece's +X +Z quadrant outside the corner.
+static func _corner_props(asset: String, building: MapBuildingDefinition, module_m: float, tint: Color) -> Array[Prop]:
+	var props: Array[Prop] = []
+	for x: int in range(building.size_tiles.x):
+		for z: int in range(building.size_tiles.y):
+			var tile: Vector2i = Vector2i(x, z)
+			if not building.has_tile(tile):
+				continue
+			for index: int in range(CORNER_QUADRANTS.size()):
+				var quadrant: Vector2i = CORNER_QUADRANTS[index]
+				if building.has_tile(tile + Vector2i(quadrant.x, 0)) or building.has_tile(tile + Vector2i(0, quadrant.y)):
+					continue
+				var at: Vector2 = Vector2(building.origin_tile + tile + Vector2i(maxi(quadrant.x, 0), maxi(quadrant.y, 0))) * module_m
+				props.append(Prop.new(asset, Transform3D(Basis(Vector3.UP, float(index) * PI * 0.5), Vector3(at.x, 0.0, at.y)), Rect2i(), tint))
+	return props
 
 
 ## Slabs use the same disjoint partition as the roofs.
@@ -277,7 +343,11 @@ static func exterior_for(building: MapBuildingDefinition, profile: String, modul
 	var props: Array[Prop] = []
 	if not FACADES.has(profile):
 		return props
-	var asset: String = FACADES[profile]
+	var base: String = FACADES[profile]
+	var variant: String = facade_variant_for(building, profile)
+	if not available.has(base + variant):
+		variant = ""
+	var asset: String = base + variant
 	var tint: Color = WALL_TINTS[(building.building_id.hash() >> 3) % WALL_TINTS.size()]
 	var outer_doors: Array[Dictionary] = [MapBuildingPlan.door_piece(building)]
 	outer_doors.append_array(extra_doors)
@@ -288,6 +358,8 @@ static func exterior_for(building: MapBuildingDefinition, profile: String, modul
 		door_slots[Vector3i(tile.x, tile.y, side)] = true
 		if profile == "trailer" and available.has("trailer_step"):
 			props.append(_edge_prop("trailer_step", EdgeRun.new(tile, side, 1), building, module_m, 0.0, Color.WHITE, false))
+		if available.has(base + DOOR_SUFFIX + variant):
+			props.append(_edge_prop(base + DOOR_SUFFIX + variant, EdgeRun.new(tile, side, 1), building, module_m, 0.0, tint, false))
 	var runs: Array[EdgeRun] = _boundary_runs(building, door_slots) if available.has(asset) else []
 	var bay: EdgeRun = null
 	if profile == "repair_garage" and available.has("repair_roller_door"):
@@ -301,7 +373,7 @@ static func exterior_for(building: MapBuildingDefinition, profile: String, modul
 			var panel: EdgeRun = EdgeRun.new(edge.tile, edge.side, GARAGE_PANEL_TILES)
 			props.append(_edge_prop("repair_roller_door", panel, building, module_m))
 			start = GARAGE_PANEL_TILES
-		var window_asset: String = asset + "_window"
+		var window_asset: String = base + "_window" + variant
 		if available.has(window_asset):
 			for at: int in range(start + 1, edge.length, WINDOW_SPACING_TILES):
 				var blank: EdgeRun = EdgeRun.new(edge.tile + along * start, edge.side, at - start)
@@ -314,6 +386,8 @@ static func exterior_for(building: MapBuildingDefinition, profile: String, modul
 			props.append(_edge_prop(asset, blank, building, module_m, 0.0, tint))
 	if profile == "trailer" and available.has("trailer_running_gear"):
 		_add_running_gear(props, building, module_m)
+	if available.has(asset) and available.has(base + CORNER_SUFFIX + variant):
+		props.append_array(_corner_props(base + CORNER_SUFFIX + variant, building, module_m, tint))
 	return props
 
 

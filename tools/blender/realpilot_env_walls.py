@@ -11,6 +11,12 @@ Coordinates used by the builders here: (x, o, z) = along the wall, out of the wa
 the viewer (Godot +Z, Blender -Y) and up. The structure wall is 0.2 m thick (o = -0.1 .. 0.1);
 cladding is a skin standing in front of it. A plain cladding piece is stretched in x by the
 game, so its section is constant along x; only the 1 m window pieces have vertical parts.
+
+Cladding runs are open at their ends (no end caps): an end is always hidden by the next piece
+of the run, by the pilot-only corner post (<facade>_corner) or by the door surround
+(<facade>_door). Those two have no Style A piece, so they are exported without a bounds check.
+Window panes are single flat white "glass" faces: the game shader paints the room, curtains
+and grime, so nothing is modelled behind the bars.
 """
 
 import math
@@ -21,7 +27,7 @@ from mathutils import Vector
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from realpilot_env_common import Parts, export, make_object, remove, reset_scene  # noqa: E402
+from realpilot_env_common import Parts, export, make_object, remove, reset_scene, triangles  # noqa: E402
 
 WALL_FACE = 0.10       # outer face of the structure wall
 CLAD_BACK = 0.102      # where cladding end caps close against the wall
@@ -143,13 +149,19 @@ def clip(profile, low, high):
     return result
 
 
-def refine(profile, step=0.3):
-    """Add points on long vertical runs so the vertex-colour ageing has something to hold on to."""
+def refine(profile, step=0.3, heights=None):
+    """Add points on long vertical runs so the vertex-colour ageing has something to hold on to.
+    heights: put points only at these heights instead (the lean door surrounds)."""
     result = []
     for first, second in zip(profile, profile[1:]):
         result.append(first)
         rise = second[1] - first[1]
-        if rise > step * 1.5:
+        if heights is not None:
+            for z in sorted(heights):
+                if first[1] + 0.02 < z < second[1] - 0.02:
+                    t = (z - first[1]) / rise
+                    result.append((first[0] + (second[0] - first[0]) * t, z, first[2], first[3]))
+        elif rise > step * 1.5:
             count = int(math.ceil(rise / step))
             for index in range(1, count):
                 t = index / count
@@ -169,8 +181,7 @@ def ager(target=MOSS, amount=0.42, band=0.7, eave=0.12, stain=None, extra=None, 
     def color(point, normal, key, base):
         x, o, z = point.x, -point.y, point.z
         if key == "glass":
-            dust = 1.0 - 0.25 * max(0.0, min(1.0, (z - 0.9) / 1.1))
-            return tuple(c * dust for c in base)
+            return base   # the shader paints the pane; white keeps its colours
         result = base
         t = max(0.0, min(1.0, 1.0 - z / band)) ** 1.5
         strength = amount * (0.75 if key in light_keys else 1.0)
@@ -209,15 +220,15 @@ def siding_profile():
     return points
 
 
-def panel_profile():
+def panel_profile(heights=None):
     """Precast concrete panel: plinth, a horizontal joint groove, a projecting top band."""
     return refine([(0.150, CLAD_BOTTOM, "panel", 0.72), (0.150, 0.40, "panel", 0.8), (0.128, 0.43, "panel", 1.0),
                    (0.128, 1.42, "panel", 0.6), (0.116, 1.435, "panel", 0.55), (0.116, 1.455, "panel", 0.6),
                    (0.128, 1.47, "panel", 0.96),
-                   (0.128, 2.45, "panel", 0.7), (0.160, 2.465, "panel", 0.88), (0.165, EAVE, "panel", 1.0)])
+                   (0.128, 2.45, "panel", 0.7), (0.160, 2.465, "panel", 0.88), (0.165, EAVE, "panel", 1.0)], heights=heights)
 
 
-def logs_profile(low=0.08, courses=9, segments=8):
+def logs_profile(low=0.08, courses=9, segments=6):
     """Half-round log courses on a low sill."""
     points = [(0.14, CLAD_BOTTOM, "logs", 0.62), (0.14, low, "logs", 0.5)]
     pitch = (EAVE - low) / courses
@@ -230,30 +241,31 @@ def logs_profile(low=0.08, courses=9, segments=8):
     return points
 
 
+TRAILER_RIBS = (0.667, 1.0, 1.333, 1.667, 2.0, 2.333)
+
+
 def trailer_profile():
-    """Mobile home: recessed skirt, drip rail, ribbed aluminium sheet with an old stripe, roof rail."""
-    stripe = (0.62, 0.78, 0.80)
-    points = [(0.120, CLAD_BOTTOM, "metal_siding", 0.66), (0.120, 0.20, "metal_siding", 0.7),
-              (0.120, 0.355, "trim", 0.6), (0.150, 0.355, "trim", 1.0),
-              (0.150, 0.385, "trim", 1.0), (0.134, 0.41, "metal_siding", 1.0)]
-    z = 0.5
-    while z < 2.45:
-        shade = stripe if 1.49 < z < 1.7 else 1.0
-        before = stripe if 1.49 < z - 0.1 < 1.7 else 1.0
-        points[-1] = (*points[-1][:3], before)
-        points += [(0.134, z - 0.022, "metal_siding", 0.72), (0.124, z - 0.008, "metal_siding", 0.6),
-                   (0.124, z + 0.008, "metal_siding", 0.85), (0.134, z + 0.022, "metal_siding", shade)]
-        z += 1.0 / 6.0
-    points += [(0.134, 2.50, "trim", 0.6), (0.156, 2.50, "trim", 1.0), (0.156, EAVE, "trim", 1.0)]
+    """Mobile home in painted sheet metal: a recessed skirt of vertical-ribbed sheet, a drip
+    rail, flat panels parted by narrow square raised seams (on the ribs of the texture, every
+    third of a metre), one panel in the faded second colour, and a roof rail."""
+    panel, rib, half = 0.127, 0.139, 0.011
+    faded = (0.66, 0.80, 0.80)
+    shades = (1.0, faded, 0.97, 1.0, 0.95, 1.0, 0.97)
+    points = [(0.114, CLAD_BOTTOM, "corrugated", 0.7), (0.114, 0.355, "trim", 0.55), (0.152, 0.355, "trim", 1.0),
+              (0.152, 0.385, "trim", 0.95), (panel, 0.41, "metal_siding", shades[0])]
+    for index, z in enumerate(TRAILER_RIBS):
+        points += [(panel, z - half, "metal_siding", 0.55), (rib, z - half, "metal_siding", 1.0),
+                   (rib, z + half, "metal_siding", 1.0), (panel, z + half, "metal_siding", shades[index + 1])]
+    points += [(panel, 2.50, "trim", 0.55), (0.156, 2.50, "trim", 1.0), (0.156, EAVE, "trim", 1.0)]
     return points
 
 
-def brick_profile():
+def brick_profile(heights=None):
     """Brick wall: projecting plinth with a sloped top, a string course and a fascia board."""
     return refine([(0.152, CLAD_BOTTOM, "brick", 0.8), (0.152, 0.335, "brick", 0.9), (0.128, 0.37, "brick", 1.0),
                    (0.128, 2.36, "brick", 0.6), (0.146, 2.36, "brick", 0.92), (0.146, 2.43, "brick", 0.95),
                    (0.128, 2.455, "brick", 0.85),
-                   (0.128, 2.50, "trim", 0.6), (0.162, 2.50, "trim", 1.0), (0.162, EAVE, "trim", 1.0)])
+                   (0.128, 2.50, "trim", 0.6), (0.162, 2.50, "trim", 1.0), (0.162, EAVE, "trim", 1.0)], heights=heights)
 
 
 def workshop_profile():
@@ -266,10 +278,6 @@ def workshop_profile():
 
 # ---------------------------------------------------------------- cladding windows
 
-def glass_shade(index):
-    return (0.95, 0.7, 0.85, 1.0, 0.6, 0.9, 0.78, 0.97, 0.66)[index % 9]
-
-
 def window(b, profile, main_key, spec):
     """Cut the cladding around an opening and build a self-contained window in it.
 
@@ -281,9 +289,9 @@ def window(b, profile, main_key, spec):
     ckey, cshade = spec.get("casing_key", "trim"), spec.get("casing_shade", 1.0)
     hx = hw + cw * 0.6
     # skin: side columns, and strips below / above the opening
-    b.extrude(profile, -0.5, -hx, caps="l", cap_key=main_key)
-    b.extrude(profile, hx, 0.5, caps="r", cap_key=main_key)
-    cuts = [-hx, -hx * 0.5, 0.0, hx * 0.5, hx]
+    b.extrude(profile, -0.5, -hx)
+    b.extrude(profile, hx, 0.5)
+    cuts = [-hx, 0.0, hx]
     below = clip(profile, CLAD_BOTTOM, zb - 0.03)
     for left, right in zip(cuts, cuts[1:]):
         b.extrude(below, left, right, top=False)
@@ -311,29 +319,12 @@ def window(b, profile, main_key, spec):
         b.box(x - bar / 2, x + bar / 2, GLASS_O, so - 0.006, zs[0], zs[-1], skey, sshade, skip="bud")
     for z in zs[1:-1]:
         b.box(xs[0], xs[-1], GLASS_O, so - 0.004, z - bar / 2, z + bar / 2, skey, sshade, skip="blr")
-    pane = 0
-    for row, (z0, z1) in enumerate(zip(zs, zs[1:])):
-        for column, (x0, x1) in enumerate(zip(xs, xs[1:])):
-            if (column, row) in spec.get("patched", ()):
-                b.box(x0 - 0.01, x1 + 0.01, GLASS_O, so - 0.012, z0 - 0.01, z1 + 0.01, spec["patch_key"], 0.82, skip="b")
-            else:
-                b.quad([(x0, GLASS_O, z0), (x1, GLASS_O, z0), (x1, GLASS_O, z1), (x0, GLASS_O, z1)],
-                       (0, 1, 0), "glass", glass_shade(pane + spec.get("glass_seed", 0)))
-            pane += 1
-    # a half-drawn roller blind or a pair of curtains behind the bars breaks up the dark panes
-    blind = spec.get("blind")
-    if blind:
-        drop, sag, shade = blind
-        o = GLASS_O + 0.003
-        b.quad([(xs[0], o, zs[-1] - drop - sag), (xs[-1], o, zs[-1] - drop), (xs[-1], o, zs[-1]), (xs[0], o, zs[-1])],
-               (0, 1, 0), skey, shade)
-    for side, share, shade in spec.get("curtains", ()):
-        o = GLASS_O + 0.003
-        x0, x1 = sorted((side * xs[-1], side * (xs[-1] - share * (xs[-1] - xs[0]))))
-        inner = x1 if side < 0 else x0
-        outer = x0 if side < 0 else x1
-        b.quad([(outer, o, zs[0]), (inner + side * 0.03, o, zs[0]), (inner, o, zs[-1]), (outer, o, zs[-1])],
-               (0, 1, 0), skey, shade)
+    # one flat pane behind the bars (the shader draws room, curtain and grime on it)
+    b.quad([(xs[0], GLASS_O, zs[0]), (xs[-1], GLASS_O, zs[0]), (xs[-1], GLASS_O, zs[-1]), (xs[0], GLASS_O, zs[-1])],
+           (0, 1, 0), "glass", 1.0)
+    for column, row in spec.get("patched", ()):
+        b.box(xs[column] - 0.01, xs[column + 1] + 0.01, GLASS_O, so - 0.012, zs[row] - 0.01, zs[row + 1] + 0.01,
+              spec["patch_key"], 0.82, skip="b")
     # sill with a sloped top and a drip nose; an apron board below it
     sw = hw + cw + spec.get("sill_over", 0.04)
     so_ = spec.get("sill_o", SILL_O)
@@ -347,7 +338,7 @@ def window(b, profile, main_key, spec):
 def sill_stain(spec, strength=1.0, reach=0.8):
     hx = spec["half"] + spec["casing"] * 0.6
     top = spec["bottom"] - 0.05
-    marks = [(-0.5, 0.0), (-hx, 0.85), (-hx * 0.5, 0.3), (0.0, 0.55), (hx * 0.5, 0.2), (hx, 1.0), (0.5, 0.0)]
+    marks = [(-0.5, 0.0), (-hx, 0.85), (0.0, 0.4), (hx, 1.0), (0.5, 0.0)]
 
     def stain(x, z):
         if z > top + 0.03:
@@ -363,23 +354,22 @@ def sill_stain(spec, strength=1.0, reach=0.8):
 
 
 HOUSE_WINDOW = {"half": 0.30, "bottom": 0.98, "top": 1.93, "casing": 0.07, "casing_o": 0.166,
-                "vbars": [0.0], "hbars": [1.455], "apron": 0.08, "blind": (0.30, 0.05, (0.80, 0.77, 0.68))}
+                "vbars": [0.0], "hbars": [1.455], "apron": 0.08}
 APARTMENT_WINDOW = {"half": 0.27, "bottom": 1.0, "top": 1.90, "casing": 0.05, "casing_o": 0.172,
                     "casing_key": "panel", "casing_shade": 0.84, "head_cap": False, "vbars": [-0.07],
-                    "sash": 0.04, "sill_over": 0.03, "glass_seed": 3, "blind": (0.52, 0.0, (0.66, 0.68, 0.66))}
+                    "sash": 0.04, "sill_over": 0.03}
 CABIN_WINDOW = {"half": 0.29, "bottom": 1.0, "top": 1.84, "casing": 0.085, "casing_o": 0.205,
-                "vbars": [0.0], "hbars": [1.42], "sash_depth": 0.035, "glass_seed": 4, "sill_over": 0.03,
+                "vbars": [0.0], "hbars": [1.42], "sash_depth": 0.035, "sill_over": 0.03,
                 "casing_shade": (0.62, 0.52, 0.42), "sash_shade": (0.55, 0.47, 0.38)}
 TRAILER_WINDOW = {"half": 0.31, "bottom": 1.17, "top": 1.90, "casing": 0.035, "casing_o": 0.158,
-                  "head_cap": False, "sash": 0.022, "bar": 0.018, "hbars": [1.41, 1.655], "sill_o": 0.185,
-                  "sill_over": 0.0, "glass_seed": 1}
+                  "head_cap": False, "sash": 0.022, "bar": 0.018, "hbars": [1.535], "sill_o": 0.185,
+                  "sill_over": 0.0}
 VILLA_WINDOW = {"half": 0.33, "bottom": 0.95, "top": 1.95, "casing": 0.075, "casing_o": 0.168,
-                "vbars": [0.0], "hbars": [1.62], "sash": 0.04, "sash_depth": 0.034, "sill_over": 0.05, "glass_seed": 6,
-                "curtains": ((-1, 0.36, (0.62, 0.55, 0.50)), (1, 0.22, (0.58, 0.52, 0.47)))}
+                "vbars": [0.0], "hbars": [1.62], "sash": 0.04, "sash_depth": 0.034, "sill_over": 0.05}
 WORKSHOP_WINDOW = {"half": 0.27, "bottom": 1.15, "top": 1.95, "casing": 0.04, "casing_o": 0.152,
-                   "head_cap": False, "sash": 0.024, "bar": 0.016, "vbars": [-0.075, 0.075], "hbars": [1.415, 1.685],
+                   "head_cap": False, "sash": 0.024, "bar": 0.016, "vbars": [-0.075, 0.075], "hbars": [1.55],
                    "patched": ((0, 0),), "patch_key": "corrugated", "sash_shade": 0.7, "casing_shade": 0.78,
-                   "glass_seed": 2, "sill_over": 0.02, "sill_o": 0.275}
+                   "sill_over": 0.02, "sill_o": 0.275}
 
 
 def logs_ao(point, o, key):
@@ -417,7 +407,8 @@ def build_cladding(name, with_window):
     b = Build()
     ageing = dict(ageing)
     if not with_window:
-        b.extrude(profile, -0.5, 0.5, caps="lr", cap_key=key)
+        # the roller door of the repair garage does not cover the ends of its neighbours
+        b.extrude(profile, -0.5, 0.5, caps="lr" if name == "workshop_metal" else "", cap_key=key)
     else:
         window(b, profile, key, spec)
         ageing["stain"] = sill_stain(spec)
@@ -436,6 +427,102 @@ def build_cladding(name, with_window):
                 b.quad([(sign * (hw - 0.001), CLAD_BACK, zt + 0.17), (sign * (hw - 0.001), SILL_O, zt + 0.02),
                         (sign * (hw - 0.001), CLAD_BACK, zt + 0.02)], (-sign, 0, 0), "metal_siding", 0.55)
     return make_object(name, b.parts, ager(**ageing), smooth_angle=math.radians(35) if smooth else None)
+
+
+# ---------------------------------------------------------------- corner posts and door surrounds
+# Pilot-only pieces (no Style A piece of these names). The game puts a corner post with its
+# origin on the corner of the building footprint and its +x +o quadrant outside; a door
+# surround stands like a 1 m window piece in front of the structure piece dev_door.
+
+DOOR_HALF = 0.412      # dev_door opens x +-0.40; an open leaf (hinge -0.37, 78 mm thick) reaches 0.409
+DOOR_TOP = 2.14
+DOOR_HEAD = 2.30       # covers dev_door's own architrave cap (up to 2.275, out to 0.13)
+POST_HEIGHTS = (CLAD_BOTTOM, 0.3, 0.8, 2.25, EAVE)
+CABIN_WOOD = (0.62, 0.52, 0.42)
+
+# name: (corner post, door surround). Post: None = the wall section itself, mitred round the
+# corner; else (key, shade, chamfer). Door: ("casing", key, shade, drip cap) = plain boards
+# round the opening; ("strip", lintel key, lintel shade) = the wall section with a lintel.
+EXTRAS = {
+    "house_siding": (("trim", 1.0, 0.0), ("casing", "trim", 1.0, True)),
+    "apartment_panel": (None, ("strip", "concrete", 1.0)),
+    "cabin_logs": (("planks_v", (0.74, 0.62, 0.50), 0.035), ("casing", "trim", CABIN_WOOD, False)),
+    "trailer_metal": (("trim", 1.0, 0.0), ("casing", "trim", 1.0, False)),
+    "villa_brick": (None, ("strip", "concrete", 1.0)),
+    "workshop_metal": (("trim", 0.85, 0.0), ("casing", "trim", 0.78, False)),
+}
+
+
+def plain_ager(name):
+    ageing = dict(CLADDING[name][3])
+    if name == "cabin_logs":
+        ageing.pop("extra")
+    return ager(**ageing)
+
+
+def build_corner(name):
+    profile = CLADDING[name][0]()
+    style = EXTRAS[name][0]
+    b = Build()
+    if style is None:
+        lap = -0.002   # under the end of the run, so no hairline opens between them
+        for (o0, z0, key, shade), (o1, z1, _k, _s) in zip(profile, profile[1:]):
+            b.quad([(lap, o0, z0), (o0, o0, z0), (o1, o1, z1), (lap, o1, z1)], (0, z1 - z0, o0 - o1), key, shade)
+            b.quad([(o0, lap, z0), (o0, o0, z0), (o1, o1, z1), (o1, lap, z1)], (z1 - z0, 0, o0 - o1), key, shade)
+        reach, key = profile[-1][0], profile[-1][2]
+        b.quad([(0, 0, EAVE), (reach, 0, EAVE), (reach, reach, EAVE), (0, reach, EAVE)], (0, 0, 1), key, 0.8)
+    else:
+        key, shade, cut = style
+        reach = max(point[0] for point in profile) + 0.016
+        lap = -0.003
+        for z0, z1 in zip(POST_HEIGHTS, POST_HEIGHTS[1:]):
+            outline = [(lap, WALL_FACE), (lap, reach), (reach - cut, reach), (reach, reach - cut), (reach, lap), (WALL_FACE, lap)]
+            if cut <= 0.0:
+                outline.pop(3)
+            for (xa, oa), (xb, ob) in zip(outline, outline[1:]):
+                hint = (oa - ob, xb - xa, 0)
+                b.quad([(xa, oa, z0), (xb, ob, z0), (xb, ob, z1), (xa, oa, z1)], hint, key, shade)
+        top = [(0, 0), (0, reach), (reach - cut, reach), (reach, reach - cut), (reach, 0)]
+        b.quad([(x, o, EAVE) for x, o in top], (0, 0, 1), key, tuple(c * 0.8 for c in rgb(shade)))
+    return make_object(name + "_corner", b.parts, plain_ager(name))
+
+
+def build_door_surround(name):
+    profile_fn, key = CLADDING[name][0], CLADDING[name][1]
+    style = EXTRAS[name][1]
+    b = Build()
+    hw = DOOR_HALF
+    if style[0] == "casing":
+        _kind, ckey, cshade, drip = style
+        profile = profile_fn()
+        front = max(point[0] for point in profile) + 0.010
+        heights = (CLAD_BOTTOM, 0.3, 0.8, DOOR_TOP)
+        for sign in (-1, 1):
+            x0, x1 = sorted((sign * hw, sign * 0.5))
+            for z0, z1 in zip(heights, heights[1:]):
+                b.box(x0, x1, CLAD_BACK, front, z0, z1, ckey, cshade, skip="bdu")
+        b.box(-0.5, 0.5, CLAD_BACK, front, DOOR_TOP, DOOR_HEAD, ckey, cshade, skip="bd")
+        b.quad([(-hw, CLAD_BACK, DOOR_TOP), (hw, CLAD_BACK, DOOR_TOP), (hw, front, DOOR_TOP), (-hw, front, DOOR_TOP)],
+               (0, 0, -1), ckey, cshade)
+        if drip:
+            b.prism([(CLAD_BACK, DOOR_HEAD), (front + 0.03, DOOR_HEAD), (front + 0.03, DOOR_HEAD + 0.012), (CLAD_BACK, DOOR_HEAD + 0.04)],
+                    -0.5, 0.5, ckey, cshade, skip=(3,))
+    else:
+        _kind, lkey, lshade = style
+        band = CLADDING[name][3]["band"]
+        profile = profile_fn(heights=(band, 2.25))
+        # dev_door's architrave stands 18 mm proud of the wall: keep the strips in front of it
+        side = [(max(o, 0.123), z, k, s) for o, z, k, s in clip(profile, CLAD_BOTTOM, DOOR_TOP)]
+        outline = [(o, z) for o, z, _k, _s in side] + [(CLAD_BACK, DOOR_TOP), (CLAD_BACK, CLAD_BOTTOM)]
+        for sign in (-1, 1):
+            x0, x1 = sorted((sign * hw, sign * 0.5))
+            b.extrude(side, x0, x1, top=False)
+            b.quad([(sign * hw, o, z) for o, z in outline], (-sign, 0, 0), key, 0.8)
+        front = max(point[0] for point in profile if point[1] < 2.4) + 0.004
+        b.box(-0.5, 0.5, CLAD_BACK, front, DOOR_TOP, DOOR_HEAD, lkey, lshade, skip="b")
+    b.extrude(clip(profile, DOOR_HEAD, EAVE), -0.5, 0.5)
+    return make_object(name + "_door", b.parts, plain_ager(name),
+                       smooth_angle=math.radians(35) if CLADDING[name][4] else None)
 
 
 # ---------------------------------------------------------------- structure walls
@@ -511,13 +598,11 @@ def build_window_wall():
     b.box(-0.016, 0.016, -depth + 0.006, depth - 0.006, z0 + sf, z1 - sf, "trim", 0.95, skip="ud")
     mid = 1.43
     b.box(x0 + sf, x1 - sf, -depth + 0.004, depth - 0.004, mid - 0.015, mid + 0.015, "trim", 0.95, skip="lr")
-    pane = 0
     for za, zc in ((z0 + sf, mid - 0.015), (mid + 0.015, z1 - sf)):
         for xa, xc in ((x0 + sf, -0.016), (0.016, x1 - sf)):
             for side in (1, -1):
                 b.quad([(xa, side * 0.004, za), (xc, side * 0.004, za), (xc, side * 0.004, zc), (xa, side * 0.004, zc)],
-                       (0, side, 0), "glass", glass_shade(pane))
-            pane += 1
+                       (0, side, 0), "glass", 1.0)
     return make_object("window_wall", b.parts, wall_ager())
 
 
@@ -654,7 +739,7 @@ def build_dev_floor():
     return make_object("dev_floor", b.parts, rim)
 
 
-# asset key: (builder, triangle budget, axes that must match Style A exactly)
+# asset key: (builder, triangle budget, axes that must match Style A exactly[, bounds check])
 MODELS = {
     "dev_wall": (build_dev_wall, 600, "xy"),
     "window_wall": (build_window_wall, 1200, "xy"),
@@ -668,21 +753,26 @@ MODELS = {
 for _name in CLADDING:
     MODELS["buildings/" + _name] = (lambda name=_name: build_cladding(name, False), 600, "xy")
     MODELS["buildings/" + _name + "_window"] = (lambda name=_name: build_cladding(name, True), 1200, "xy")
+for _name in CLADDING:
+    MODELS["buildings/" + _name + "_corner"] = (lambda name=_name: build_corner(name), 120, "", False)
+    MODELS["buildings/" + _name + "_door"] = (lambda name=_name: build_door_surround(name), 120, "", False)
 
 
 def main():
     wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     reset_scene()
     lines = []
-    for asset, (builder, budget, exact) in MODELS.items():
+    total = 0
+    for asset, (builder, budget, exact, *check) in MODELS.items():
         if wanted and not any(asset.endswith(name) for name in wanted):
             continue
         obj = builder()
-        lines.append(export(obj, asset, budget, exact))
+        total += triangles(obj)
+        lines.append(export(obj, asset, budget, exact, check=not check or check[0]))
         remove(obj)
     for line in lines:
         print("[realpilot_env_walls]", line)
-    print(f"[realpilot_env_walls] {len(lines)} pieces written")
+    print(f"[realpilot_env_walls] {len(lines)} pieces written, {total} triangles in all")
 
 
 if __name__ == "__main__":

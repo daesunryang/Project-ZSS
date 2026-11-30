@@ -38,6 +38,12 @@ const DISTRICT_TINTS: Dictionary = {
 }
 const TRAILER_GRAVEL_COLOR: Color = Color(0.45, 0.42, 0.37)
 const PAVEMENT_RISE_M: float = 0.03
+## Pilot texture of each tinted ground kind (ProceduralCellTerrain.Ground).
+const PILOT_GROUND_KEYS: Dictionary[int, String] = {
+	ProceduralCellTerrain.Ground.FOREST: RealPilotEnv.GROUND_FOREST,
+	ProceduralCellTerrain.Ground.FIELD: RealPilotEnv.GROUND_FIELD,
+	ProceduralCellTerrain.Ground.TOWN: RealPilotEnv.GROUND_TOWN,
+}
 
 
 ## What was built for one cell (the nodes are null when it has nothing of
@@ -80,8 +86,11 @@ var _road_material: Material = StandardMaterial3D.new()
 var _ground_materials: Dictionary[int, Material] = {}
 var _district_materials: Dictionary[int, Material] = {}
 var _trailer_gravel_material: Material = StandardMaterial3D.new()
-## Step 2 pilot only: a paved strip on the inner edge of town streets.
-var _pavement_material: Material = null
+## Step 2 pilot: one textured ground surface per cell, see _flat().
+var _pilot: bool = false
+var _pilot_vertices: PackedVector3Array = []
+var _pilot_colors: PackedColorArray = []
+var _pilot_indices: PackedInt32Array = []
 
 
 ## The terrain gets a node of its own under `parent`, which must outlive
@@ -113,38 +122,62 @@ func _init(parent: Node, settings: TerrainPresentationSettings) -> void:
 	for material: StandardMaterial3D in ([_water_material, _bridge_material, _road_material, _trailer_gravel_material]
 			+ _ground_materials.values() + _district_materials.values()):
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	if StyleAModels.environment_is_pilot():
-		_use_pilot_ground()
+	_pilot = StyleAModels.environment_is_pilot() and RealPilotEnv.opaque_material() != null
 	_broadleaf_mesh = StyleAModels.mesh_for("tree_broadleaf")
 	_conifer_mesh = StyleAModels.mesh_for("tree_conifer")
 	if _broadleaf_mesh == null or _conifer_mesh == null:
 		_tree_mesh = _make_tree_mesh()
 
 
-## Step 2 pilot: photo-textured ground in place of the flat colours. A kind
-## whose texture is missing keeps its flat colour.
-func _use_pilot_ground() -> void:
-	var kinds: Dictionary[int, String] = {
-		ProceduralCellTerrain.Ground.FOREST: RealPilotEnv.GROUND_FOREST,
-		ProceduralCellTerrain.Ground.FIELD: RealPilotEnv.GROUND_FIELD,
-		ProceduralCellTerrain.Ground.TOWN: RealPilotEnv.GROUND_TOWN,
-	}
-	for ground: int in kinds:
-		var tint: Color = RealPilotEnv.GROUND_TINTS.get(ground, Color.WHITE)
-		var material: Material = RealPilotEnv.ground_material(kinds[ground], tint)
-		if material != null:
-			_ground_materials[ground] = material
-	for district: int in DISTRICT_TINTS:
-		var material: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_TOWN, RealPilotEnv.TOWN_TINT * (DISTRICT_TINTS[district] as Color))
-		if material != null:
-			_district_materials[district] = material
-	var road: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_ROAD)
-	_road_material = road if road != null else _road_material
-	var gravel: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_GRAVEL)
-	_trailer_gravel_material = gravel if gravel != null else _trailer_gravel_material
-	var bridge: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_BRIDGE)
-	_bridge_material = bridge if bridge != null else _bridge_material
-	_pavement_material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_PAVEMENT)
+## Step 2 pilot: flat rectangles of the ground kinds go into ONE surface per
+## cell, drawn by the pilot's shared material. Each corner carries its texture
+## layer and tint in its colour; the texture is laid out in world metres.
+func _flat(mesh: ArrayMesh, rects: Array[Rect2i], module_m: float, height_m: float, material: Material,
+		key: String, tint: Color = Color.WHITE) -> int:
+	if not _pilot:
+		return _add_surface(mesh, rects, module_m, height_m, material)
+	var color: Color = RealPilotEnv.ground_color(key, tint)
+	for rect: Rect2i in rects:
+		var base: int = _pilot_vertices.size()
+		var low: Vector2 = Vector2(rect.position) * module_m
+		var high: Vector2 = Vector2(rect.end) * module_m
+		_pilot_vertices.append(Vector3(low.x, height_m, low.y))
+		_pilot_vertices.append(Vector3(high.x, height_m, low.y))
+		_pilot_vertices.append(Vector3(high.x, height_m, high.y))
+		_pilot_vertices.append(Vector3(low.x, height_m, high.y))
+		for corner: int in range(TerrainPresentation.QUAD_VERTICES):
+			_pilot_colors.append(color)
+		for step: int in TerrainPresentation.QUAD_INDICES:
+			_pilot_indices.append(base + step)
+	return rects.size()
+
+
+func _commit_pilot(mesh: ArrayMesh) -> void:
+	if _pilot_vertices.is_empty():
+		return
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, pilot_flat_arrays(_pilot_vertices, _pilot_colors, _pilot_indices))
+	mesh.surface_set_material(mesh.get_surface_count() - 1, RealPilotEnv.opaque_material())
+	_pilot_vertices = PackedVector3Array()
+	_pilot_colors = PackedColorArray()
+	_pilot_indices = PackedInt32Array()
+
+
+## Mesh arrays of upward pilot ground: the UV2 flag asks the shader for world XZ mapping.
+static func pilot_flat_arrays(vertices: PackedVector3Array, colors: PackedColorArray, indices: PackedInt32Array) -> Array:
+	var normals: PackedVector3Array = []
+	var flags: PackedVector2Array = []
+	normals.resize(vertices.size())
+	normals.fill(Vector3.UP)
+	flags.resize(vertices.size())
+	flags.fill(Vector2(0.0, RealPilotEnv.FLAG_WORLD))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV2] = flags
+	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays
 
 
 ## The terrain that is drawn from now on (TerrainNetModule.client_terrain);
@@ -304,27 +337,29 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 		var whole: Array[Rect2i] = [Rect2i(0, 0, size, size)]
 		var district: int = plan.district if plan != null and terrain.ground == ProceduralCellTerrain.Ground.TOWN else 0
 		var ground: Material = _district_materials.get(district, _ground_materials[terrain.ground])
-		visual.quad_count += _add_surface(mesh, whole, module_m, _settings.ground_tint_height_m, ground)
+		var ground_tint: Color = RealPilotEnv.GROUND_TINTS.get(terrain.ground, Color.WHITE) * (DISTRICT_TINTS.get(district, Color.WHITE) as Color)
+		visual.quad_count += _flat(mesh, whole, module_m, _settings.ground_tint_height_m, ground, PILOT_GROUND_KEYS[terrain.ground], ground_tint)
 		if district == ProceduralMapGenerator.District.TRAILER:
 			var lane: Rect2i = trailer_gravel_rect(plan, size, terrain.road_tiles)
 			if lane.has_area():
 				visual.gravel_lane = true
 				var strip: Array[Rect2i] = [lane]
 				var height: float = lerpf(_settings.ground_tint_height_m, _settings.road_height_m, 0.5)
-				visual.quad_count += _add_surface(mesh, strip, module_m, height, _trailer_gravel_material)
+				visual.quad_count += _flat(mesh, strip, module_m, height, _trailer_gravel_material, RealPilotEnv.GROUND_GRAVEL)
 	var roads: Array[Rect2i] = TerrainPresentation.road_rects(terrain.road_sides, terrain.road_tiles, size)
 	visual.road_tiles = TerrainPresentation.rects_area(roads)
-	visual.quad_count += _add_surface(mesh, roads, module_m, _settings.road_height_m, _road_material)
-	if _pavement_material != null and plan != null:
+	visual.quad_count += _flat(mesh, roads, module_m, _settings.road_height_m, _road_material, RealPilotEnv.GROUND_ROAD)
+	if _pilot and plan != null:
 		var pavement: Array[Rect2i] = TerrainPresentation.pavement_rects(terrain.road_sides, terrain.road_tiles, size)
-		_add_surface(mesh, pavement, module_m, _settings.road_height_m + PAVEMENT_RISE_M, _pavement_material)
+		_flat(mesh, pavement, module_m, _settings.road_height_m + PAVEMENT_RISE_M, null, RealPilotEnv.GROUND_PAVEMENT)
 	if terrain.has_river():
 		var water: Array[Rect2i] = TerrainPresentation.kind_rects(terrain.river, size, ProceduralCellTerrain.WATER)
 		var bridges: Array[Rect2i] = TerrainPresentation.kind_rects(terrain.river, size, ProceduralCellTerrain.BRIDGE)
 		visual.water_tiles = TerrainPresentation.rects_area(water)
 		visual.bridge_tiles = TerrainPresentation.rects_area(bridges)
 		visual.quad_count += _add_surface(mesh, water, module_m, _settings.water_height_m, _water_material)
-		visual.quad_count += _add_surface(mesh, bridges, module_m, _settings.bridge_height_m, _bridge_material)
+		visual.quad_count += _flat(mesh, bridges, module_m, _settings.bridge_height_m, _bridge_material, RealPilotEnv.GROUND_BRIDGE)
+	_commit_pilot(mesh)
 	if mesh.get_surface_count() > 0:
 		visual.flat = MeshInstance3D.new()
 		visual.flat.name = FLAT_PREFIX + cell_id

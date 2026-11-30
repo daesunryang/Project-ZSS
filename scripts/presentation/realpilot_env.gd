@@ -3,104 +3,115 @@ extends RefCounted
 ## Step 2 environment pilot (branch art-real-env): the Style A building, yard
 ## and tree pieces redone with CC0 photo textures. Presentation only.
 ##
-## A pilot GLB has the same name, pivot and bounds as its Style A piece and
-## one to three surfaces whose material names are "rp_<key>". The textures are
-## not in the GLB: each key maps to one shared material built here, so every
-## piece of a kind shares its texture.
-
-enum Mapping { UV = 0, BOX = 1, TRIPLANAR = 2, WORLD = 3 }
+## A pilot GLB has the same name, pivot and bounds as its Style A piece. Its
+## textures are not in the GLB: every opaque surface of every piece is drawn
+## by ONE shared material whose textures are the layers of one array, and
+## each vertex carries its layer in the vertex colour alpha (layer / 255).
+## Leaf cards and chain link use a second, alpha-scissor material the same
+## way. The layer order is assets/models/realpilot/env/layers.json, shared
+## with the Blender generators.
 
 const DIRECTORY: String = "res://assets/models/realpilot/env/"
 const TEXTURE_DIRECTORY: String = DIRECTORY + "textures/"
-const MATERIAL_PREFIX: String = "rp_"
-const MAX_SURFACES: int = 3
+const LAYERS_PATH: String = DIRECTORY + "layers.json"
+const MATERIAL_OPAQUE: String = "rp_opaque"
+const MATERIAL_CUTOUT: String = "rp_cutout"
+const MAX_SURFACES: int = 2
+const MAX_LAYERS: int = 40
 const SHADER: Shader = preload("res://assets/shaders/realpilot_env.gdshader")
-const SHADER_DOUBLE: Shader = preload("res://assets/shaders/realpilot_env_double.gdshader")
 const SHADER_CUTOUT: Shader = preload("res://assets/shaders/realpilot_env_cutout.gdshader")
-const KEY_MAPPING: String = "mapping"
-const KEY_METRES: String = "metres"
-const KEY_ROUGHNESS: String = "roughness"
-const KEY_METALLIC: String = "metallic"
-const KEY_TINT: String = "tint"
-const KEY_CUTOUT: String = "cutout"
-const KEY_MACRO: String = "macro"
-const KEY_NORMAL: String = "normal"
-const DEFAULT_ROUGHNESS: float = 0.9
-const GLASS_COLOR: Color = Color(0.20, 0.27, 0.31)
-const GLASS_ROUGHNESS: float = 0.18
-const GLASS_METALLIC: float = 0.35
-const PLASTIC_ROUGHNESS: float = 0.55
+const SPECIAL_GLASS: String = "glass"
+const SPECIAL_PLAIN: String = "plain"
+const TINT_FLAG_ROTATED: float = 1.0
+const TINT_FLAG_GLASS: float = 2.0
+const TINT_FLAG_PLAIN: float = 3.0
+const MISSING_FILL: Color = Color(0.5, 0.5, 0.5)
+const LAYER_STEP: float = 1.0 / 255.0
+## UV2.y of a vertex laid out in world XZ (flat ground), see the shader.
+const FLAG_WORLD: float = 0.25
+## Variant suffix: the same mesh with some layers swapped (Korean materials).
+const VARIANT_SEPARATOR: String = "~"
+const VARIANTS: Dictionary[String, Dictionary] = {
+	"tile": {"brick": "ext_tile"},
+	"dryvit": {"panel": "dryvit"},
+	"green": {"roof_tar": "roof_green"},
+}
+## Pilot-only pieces with no Style A piece of the same name (corner posts and
+## the cladding above a door). Style A simply has no such piece and skips them.
+const EXTRA_SUFFIXES: PackedStringArray = ["_corner", "_door"]
 ## Ground kinds drawn by TerrainVisuals and WorldMapVisuals.
 const GROUND_BASE: String = "grass"
 const GROUND_FOREST: String = "forest_floor"
 const GROUND_FIELD: String = "grass"
 const GROUND_TOWN: String = "grass"
-const TOWN_TINT: Color = Color(0.92, 0.90, 0.84)
 const GROUND_ROAD: String = "asphalt"
 const GROUND_PAVEMENT: String = "sidewalk"
 const GROUND_GRAVEL: String = "gravel"
 const GROUND_BRIDGE: String = "planks"
+const TOWN_TINT: Color = Color(0.83, 0.79, 0.68)
 ## Tint by ProceduralCellTerrain.Ground (2 = field, 3 = town).
-const GROUND_TINTS: Dictionary[int, Color] = {2: Color(1.08, 1.02, 0.80), 3: TOWN_TINT}
-const GROUND_MACRO: float = 0.3
+const GROUND_TINTS: Dictionary[int, Color] = {2: Color(1.18, 1.04, 0.61), 3: TOWN_TINT}
 
-## Textured keys. "metres" is the ground covered by one texture repeat.
-const MATERIALS: Dictionary[String, Dictionary] = {
-	"siding": {KEY_TINT: Color(1.5, 1.45, 1.32), KEY_METRES: 2.0, KEY_NORMAL: true},
-	"brick": {KEY_TINT: Color(1.3, 1.2, 1.15), KEY_METRES: 2.0, KEY_NORMAL: true},
-	"panel": {KEY_TINT: Color(1.2, 1.2, 1.18), KEY_METRES: 3.0, KEY_NORMAL: true},
-	"logs": {KEY_TINT: Color(1.45, 1.35, 1.2), KEY_METRES: 2.0, KEY_NORMAL: true},
-	"metal_siding": {KEY_TINT: Color(1.25, 1.25, 1.22), KEY_METRES: 2.0, KEY_ROUGHNESS: 0.7, KEY_NORMAL: true},
-	"corrugated": {KEY_TINT: Color(1.25, 1.2, 1.15), KEY_METRES: 2.0, KEY_ROUGHNESS: 0.65, KEY_METALLIC: 0.3, KEY_NORMAL: true},
-	"plaster": {KEY_TINT: Color(1.3, 1.28, 1.2), KEY_METRES: 2.5, KEY_NORMAL: true},
-	"trim": {KEY_TINT: Color(1.45, 1.4, 1.28), KEY_METRES: 1.0, KEY_ROUGHNESS: 0.75},
-	"door": {KEY_TINT: Color(1.2, 1.15, 1.1), KEY_MAPPING: Mapping.UV, KEY_ROUGHNESS: 0.7},
-	"roof_tile": {KEY_TINT: Color(1.4, 1.25, 1.15), KEY_METRES: 2.0, KEY_ROUGHNESS: 0.8, KEY_NORMAL: true},
-	"roof_slate": {KEY_TINT: Color(1.3, 1.32, 1.38), KEY_METRES: 2.0, KEY_ROUGHNESS: 0.7, KEY_NORMAL: true},
-	"roof_tar": {KEY_TINT: Color(1.5, 1.5, 1.5), KEY_METRES: 3.0, KEY_NORMAL: true},
-	"floor_wood": {KEY_TINT: Color(1.6, 1.5, 1.35), KEY_METRES: 2.0, KEY_ROUGHNESS: 0.7, KEY_NORMAL: true},
-	"floor_tile": {KEY_TINT: Color(1.25, 1.25, 1.22), KEY_METRES: 2.0, KEY_ROUGHNESS: 0.5, KEY_NORMAL: true},
-	"concrete": {KEY_TINT: Color(1.3, 1.3, 1.28), KEY_METRES: 3.0, KEY_NORMAL: true},
-	"grass": {KEY_TINT: Color(1.0, 1.0, 0.9), KEY_METRES: 4.0, KEY_ROUGHNESS: 1.0, KEY_NORMAL: true},
-	"forest_floor": {KEY_TINT: Color(1.2, 1.2, 1.1), KEY_METRES: 4.0, KEY_ROUGHNESS: 1.0, KEY_NORMAL: true},
-	"dirt": {KEY_TINT: Color(1.1, 1.1, 1.05), KEY_METRES: 3.0, KEY_ROUGHNESS: 1.0, KEY_NORMAL: true},
-	"asphalt": {KEY_TINT: Color(1.25, 1.25, 1.3), KEY_METRES: 4.0, KEY_ROUGHNESS: 0.85, KEY_NORMAL: true},
-	"sidewalk": {KEY_TINT: Color(1.1, 1.1, 1.1), KEY_METRES: 2.0, KEY_NORMAL: true},
-	"gravel": {KEY_TINT: Color(1.15, 1.15, 1.12), KEY_METRES: 2.0, KEY_ROUGHNESS: 1.0, KEY_NORMAL: true},
-	"bark": {KEY_TINT: Color(1.4, 1.35, 1.25), KEY_MAPPING: Mapping.UV, KEY_ROUGHNESS: 1.0},
-	"leaves": {KEY_TINT: Color(1.15, 1.2, 1.0), KEY_MAPPING: Mapping.UV, KEY_CUTOUT: true, KEY_ROUGHNESS: 0.8},
-	"needles": {KEY_TINT: Color(1.3, 1.4, 1.2), KEY_MAPPING: Mapping.UV, KEY_CUTOUT: true, KEY_ROUGHNESS: 0.8},
-	"rock": {KEY_TINT: Color(1.3, 1.3, 1.3), KEY_MAPPING: Mapping.TRIPLANAR, KEY_METRES: 2.0, KEY_ROUGHNESS: 1.0},
-	"planks": {KEY_TINT: Color(1.5, 1.4, 1.28), KEY_METRES: 1.5, KEY_NORMAL: true},
-	"chain_link": {KEY_TINT: Color(1.2, 1.2, 1.2), KEY_MAPPING: Mapping.UV, KEY_CUTOUT: true, KEY_ROUGHNESS: 0.5, KEY_METALLIC: 0.6},
-	"rust_metal": {KEY_TINT: Color(1.35, 1.3, 1.25), KEY_METRES: 1.0, KEY_ROUGHNESS: 0.6, KEY_METALLIC: 0.4},
-}
-## Keys without a texture: constant colour times the vertex colour.
-const PLAIN_KEYS: PackedStringArray = ["glass", "plastic"]
+static var _loaded: bool = false
+static var _opaque_index: Dictionary[String, int] = {}
+static var _cutout_index: Dictionary[String, int] = {}
+static var _opaque: ShaderMaterial = null
+static var _cutout: ShaderMaterial = null
+static var _variants: Dictionary[String, Mesh] = {}
 
-## Normal maps cost GPU time on every textured pixel. Off unless measured worth it.
-static var use_normal_maps: bool = false
 
-static var _materials: Dictionary[String, Material] = {}
-static var _ground: Dictionary[String, Material] = {}
+## Layer of an opaque key ("brick"), -1 when unknown.
+static func layer_of(key: String) -> int:
+	_load_layers()
+	return _opaque_index.get(key, -1)
+
+
+static func cutout_layer_of(key: String) -> int:
+	_load_layers()
+	return _cutout_index.get(key, -1)
 
 
 static func has_key(key: String) -> bool:
-	return MATERIALS.has(key) or PLAIN_KEYS.has(key)
+	return layer_of(key) >= 0 or cutout_layer_of(key) >= 0
 
 
-## Path of a key's albedo, "" when the file is not there.
-static func albedo_path(key: String) -> String:
-	for extension: String in ["jpg", "png"]:
-		var path: String = "%s%s_albedo.%s" % [TEXTURE_DIRECTORY, key, extension]
-		if ResourceLoader.exists(path, "Texture2D"):
-			return path
-	return ""
+static func layer_count() -> int:
+	_load_layers()
+	return _opaque_index.size() + _cutout_index.size()
 
 
-## The pilot mesh for a Style A asset key ("buildings/house_siding"), with its
-## shared materials set. Null when the pilot has no such piece or it breaks the rules.
+## The one material of every opaque pilot surface (also the ground).
+static func opaque_material() -> ShaderMaterial:
+	_load_layers()
+	return _opaque
+
+
+static func cutout_material() -> ShaderMaterial:
+	_load_layers()
+	return _cutout
+
+
+## Vertex colour of flat ground: the tint, with the layer in alpha.
+static func ground_color(key: String, tint: Color = Color.WHITE) -> Color:
+	return Color(tint.r, tint.g, tint.b, float(maxi(layer_of(key), 0)) * LAYER_STEP)
+
+
+static func is_extra_piece(asset: String) -> bool:
+	# "house_siding_corner" belongs to "house_siding"; "dev_door" is a piece of its own.
+	for suffix: String in EXTRA_SUFFIXES:
+		if asset.ends_with(suffix) and ResourceLoader.exists(DIRECTORY + asset.trim_suffix(suffix) + ".glb", "PackedScene"):
+			return true
+	return false
+
+
+## The pilot mesh for a Style A asset key ("buildings/house_siding"), with the
+## shared materials set. "name~variant" is the same mesh with layers swapped.
+## Null when the pilot has no such piece or it breaks the rules.
 static func mesh_for(asset: String) -> Mesh:
+	if asset.contains(VARIANT_SEPARATOR):
+		if not _variants.has(asset):
+			_variants[asset] = _variant_mesh(asset.get_slice(VARIANT_SEPARATOR, 0), asset.get_slice(VARIANT_SEPARATOR, 1))
+		return _variants[asset]
 	var path: String = DIRECTORY + asset + ".glb"
 	if not ResourceLoader.exists(path, "PackedScene"):
 		return null
@@ -119,11 +130,10 @@ static func mesh_for(asset: String) -> Mesh:
 	var materials: Array[Material] = []
 	for surface: int in range(mesh.get_surface_count()):
 		var source: Material = mesh.surface_get_material(surface)
-		var key: String = material_key(source)
-		var material: Material = material_for(key)
+		var name: String = source.resource_name if source != null else ""
+		var material: Material = opaque_material() if name == MATERIAL_OPAQUE else (cutout_material() if name == MATERIAL_CUTOUT else null)
 		if material == null:
-			push_warning("[realpilot_env] %s: surface %d has no pilot material (%s)" % [
-				asset, surface, source.resource_name if source != null else "none"])
+			push_warning("[realpilot_env] %s: surface %d is not a pilot surface (%s)" % [asset, surface, name])
 			return null
 		materials.append(material)
 	for surface: int in range(materials.size()):
@@ -131,79 +141,140 @@ static func mesh_for(asset: String) -> Mesh:
 	return mesh
 
 
-## "rp_brick" -> "brick". Also reads the key back from a material made here.
-static func material_key(material: Material) -> String:
-	if material == null:
-		return ""
-	var name: String = material.resource_name
-	return name.trim_prefix(MATERIAL_PREFIX) if name.begins_with(MATERIAL_PREFIX) else ""
-
-
-## The one shared material of a key, null for an unknown key or a missing texture.
-static func material_for(key: String) -> Material:
-	if _materials.has(key):
-		return _materials[key]
-	var material: Material = null
-	if PLAIN_KEYS.has(key):
-		material = _plain_material(key)
-	elif MATERIALS.has(key):
-		material = _textured_material(key, int(MATERIALS[key].get(KEY_MAPPING, Mapping.BOX)), Color.WHITE, 0.0)
-	if material != null:
-		material.resource_name = MATERIAL_PREFIX + key
-	_materials[key] = material
-	return material
-
-
-## Flat ground rectangles have no UVs: the texture is laid out in world metres.
-static func ground_material(key: String, tint: Color = Color.WHITE) -> Material:
-	var cache_key: String = "%s|%s" % [key, tint.to_html(false)]
-	if not _ground.has(cache_key):
-		var material: ShaderMaterial = _textured_material(key, Mapping.WORLD, tint, GROUND_MACRO)
-		if material != null:
-			material.shader = SHADER_DOUBLE
-			material.resource_name = MATERIAL_PREFIX + "ground_" + key
-		_ground[cache_key] = material
-	return _ground[cache_key]
-
-
-## Tools switch normal maps to measure them; materials are rebuilt on next use.
-static func set_normal_maps(enabled: bool) -> void:
-	use_normal_maps = enabled
-	_materials.clear()
-	_ground.clear()
-
-
-static func _textured_material(key: String, mapping: int, tint: Color, macro: float) -> ShaderMaterial:
-	if not MATERIALS.has(key):
+static func _variant_mesh(asset: String, variant: String) -> Mesh:
+	var base: Mesh = mesh_for(asset)
+	if base == null or not VARIANTS.has(variant):
 		return null
-	var path: String = albedo_path(key)
-	if path.is_empty():
+	var swaps: Dictionary[int, int] = {}
+	for from: String in VARIANTS[variant]:
+		var to: String = VARIANTS[variant][from]
+		if layer_of(from) >= 0 and layer_of(to) >= 0 and not _texture_path(to).is_empty():
+			swaps[layer_of(from)] = layer_of(to)
+	if swaps.is_empty():
 		return null
-	var spec: Dictionary = MATERIALS[key]
+	var changed: bool = false
+	var mesh: ArrayMesh = ArrayMesh.new()
+	for surface: int in range(base.get_surface_count()):
+		var arrays: Array = base.surface_get_arrays(surface)
+		var material: Material = base.surface_get_material(surface)
+		if material == opaque_material() and arrays[Mesh.ARRAY_COLOR] != null:
+			var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			for index: int in range(colors.size()):
+				var layer: int = roundi(colors[index].a * 255.0)
+				if swaps.has(layer):
+					colors[index].a = float(swaps[layer]) * LAYER_STEP
+					changed = true
+			arrays[Mesh.ARRAY_COLOR] = colors
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		mesh.surface_set_material(surface, material)
+	return mesh if changed else null
+
+
+static func _texture_path(texture: String) -> String:
+	for extension: String in ["jpg", "png"]:
+		var path: String = "%s%s_albedo.%s" % [TEXTURE_DIRECTORY, texture, extension]
+		if ResourceLoader.exists(path, "Texture2D"):
+			return path
+	return ""
+
+
+static func _load_layers() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	var document: JSON = load(LAYERS_PATH) as JSON
+	if document == null or not (document.data is Dictionary):
+		push_error("[realpilot_env] layer table could not be read: " + LAYERS_PATH)
+		return
+	var table: Dictionary = document.data
+	var size: int = int(table.get("size", 512))
+	_opaque = _make_material(SHADER, table.get("opaque", []), size, _opaque_index, MATERIAL_OPAQUE)
+	_cutout = _make_material(SHADER_CUTOUT, table.get("cutout", []), size, _cutout_index, MATERIAL_CUTOUT)
+
+
+static func _make_material(shader: Shader, rows: Array, size: int, index: Dictionary[String, int], name: String) -> ShaderMaterial:
+	var surfaces: PackedVector4Array = []
+	var tints: PackedVector4Array = []
+	var images: Array[Image] = []
+	for row: Dictionary in rows:
+		if images.size() >= MAX_LAYERS:
+			push_error("[realpilot_env] more than %d layers" % MAX_LAYERS)
+			break
+		var key: String = row["key"]
+		index[key] = images.size()
+		var special: String = row.get("special", "")
+		var tint: Array = row.get("tint", [1.0, 1.0, 1.0])
+		var flag: float = 0.0
+		if special == SPECIAL_GLASS:
+			flag = TINT_FLAG_GLASS
+		elif special == SPECIAL_PLAIN:
+			flag = TINT_FLAG_PLAIN
+		elif bool(row.get("rotate", false)):
+			flag = TINT_FLAG_ROTATED
+		surfaces.append(Vector4(float(row.get("metres", 2.0)), 1.0 if row.get("mapping", "box") == "box" else 0.0,
+			float(row.get("roughness", 0.9)), float(row.get("metallic", 0.0))))
+		tints.append(Vector4(float(tint[0]), float(tint[1]), float(tint[2]), flag))
+		images.append(_layer_image(str(row.get("texture", "")), special.is_empty()))
 	var material: ShaderMaterial = ShaderMaterial.new()
-	material.shader = SHADER_CUTOUT if bool(spec.get(KEY_CUTOUT, false)) else SHADER
-	material.set_shader_parameter(&"albedo_tex", load(path) as Texture2D)
-	material.set_shader_parameter(&"mapping", mapping)
-	var metres: float = float(spec.get(KEY_METRES, 1.0))
-	material.set_shader_parameter(&"metres_per_repeat", Vector2(metres, metres))
-	material.set_shader_parameter(&"surface_roughness", float(spec.get(KEY_ROUGHNESS, DEFAULT_ROUGHNESS)))
-	material.set_shader_parameter(&"surface_metallic", float(spec.get(KEY_METALLIC, 0.0)))
-	material.set_shader_parameter(&"tint", (spec.get(KEY_TINT, Color.WHITE) as Color) * tint)
-	material.set_shader_parameter(&"macro_variation", macro)
-	var normal_path: String = "%s%s_normal.jpg" % [TEXTURE_DIRECTORY, key]
-	if use_normal_maps and bool(spec.get(KEY_NORMAL, false)) and ResourceLoader.exists(normal_path, "Texture2D"):
-		material.set_shader_parameter(&"normal_tex", load(normal_path) as Texture2D)
-		material.set_shader_parameter(&"use_normal", true)
+	material.shader = shader
+	material.resource_name = name
+	surfaces.resize(MAX_LAYERS)
+	tints.resize(MAX_LAYERS)
+	material.set_shader_parameter(&"layer_surface", surfaces)
+	material.set_shader_parameter(&"layer_tint", tints)
+	var array: Texture2DArray = _make_array(images, size)
+	if array != null:
+		material.set_shader_parameter(&"layers_tex", array)
 	return material
 
 
-static func _plain_material(key: String) -> StandardMaterial3D:
-	var material: StandardMaterial3D = StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	if key == "glass":
-		material.albedo_color = GLASS_COLOR
-		material.roughness = GLASS_ROUGHNESS
-		material.metallic = GLASS_METALLIC
+## The compressed image of a texture as imported, or null for a plain or missing layer.
+static func _layer_image(texture: String, wanted: bool) -> Image:
+	if texture.is_empty():
+		return null
+	var path: String = _texture_path(texture)
+	if path.is_empty():
+		if wanted:
+			push_warning("[realpilot_env] texture missing, another layer is shown: " + texture)
+		return null
+	var source: Texture2D = load(path) as Texture2D
+	return source.get_image() if source != null else null
+
+
+## All layers must share size, format and mipmaps. The imported files do (512,
+## VRAM compressed). Layers without a file (glass, plain colour, a missing
+## texture) reuse the first image; the shader ignores it for glass and plain.
+static func _make_array(images: Array[Image], size: int) -> Texture2DArray:
+	var reference: Image = null
+	var uniform: bool = true
+	for image: Image in images:
+		if image == null:
+			continue
+		if reference == null:
+			reference = image
+		uniform = uniform and image.get_size() == reference.get_size() and image.get_format() == reference.get_format() and image.has_mipmaps() == reference.has_mipmaps()
+	if reference == null:
+		return null
+	var layers: Array[Image] = []
+	if uniform:
+		for image: Image in images:
+			layers.append(image if image != null else reference)
 	else:
-		material.roughness = PLASTIC_ROUGHNESS
-	return material
+		# Mixed files (import settings differ): plain RGBA8, larger in memory.
+		push_warning("[realpilot_env] textures differ in size or format; using uncompressed layers")
+		for image: Image in images:
+			var plain: Image = Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+			plain.fill(MISSING_FILL)
+			if image != null:
+				plain = image.duplicate() as Image
+				if plain.is_compressed():
+					plain.decompress()
+				plain.convert(Image.FORMAT_RGBA8)
+				plain.resize(size, size)
+			plain.generate_mipmaps()
+			layers.append(plain)
+	var array: Texture2DArray = Texture2DArray.new()
+	if array.create_from_images(layers) != OK:
+		push_error("[realpilot_env] texture array could not be built")
+		return null
+	return array
