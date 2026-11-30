@@ -443,6 +443,27 @@ func living_count() -> int:
 	return count
 
 
+## Living zombies within `radius_m` of `position` (flat distance), asleep
+## ones included. Reads only the cells the circle can reach through the
+## cell index, so the cost follows the zombies nearby, not all of them
+## (StatusService counts them for fear).
+func living_count_near(world: ServerWorld, position: Vector3, radius_m: float) -> int:
+	if world == null or not is_finite(radius_m) or radius_m < 0.0:
+		return 0
+	var count: int = 0
+	var radius_sq: float = radius_m * radius_m
+	var cell_radius: int = ceili(radius_m / world.cell_grid.cell_size_m)
+	for cell: Vector2i in world.cell_grid.cells_within(world.cell_coords_at(position), cell_radius):
+		for zombie_id: String in world.cell_index.entities_in_cell(world.cell_id_of(cell), ENTITY_KIND_ZOMBIE):
+			var zombie: ZombieState = _zombies.get(zombie_id, null)
+			if zombie == null or not zombie.is_alive():
+				continue
+			var offset: Vector3 = zombie.position - position
+			if offset.x * offset.x + offset.z * offset.z <= radius_sq:
+				count += 1
+	return count
+
+
 ## Replication rows for the network layer, in spawn order:
 ##   {id: String, position: Vector3, yaw: float, state: String,
 ##    health_fraction: float (0..1)}

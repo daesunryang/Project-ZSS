@@ -61,6 +61,9 @@ var navigation: NavigationSettings
 ## F-9 (player skill levels): skill ids, level curve, material reduction
 ## and experience per action (servers; clients for the HUD).
 var skills: SkillSettings
+## Status indicators (docs/02 "상태 지표"): level thresholds, rates and
+## penalties (servers only; a client is told levels, never values).
+var status: StatusSettings
 ## P3-3 (containers, docs/09 §15.3): the container rules, the container
 ## definitions (servers and client mirrors) and the loot tables (servers).
 var containers: ContainerSettings
@@ -172,6 +175,7 @@ static func from_defaults() -> CompositionConfig:
 	config.structure_net = StructureNetSettings.load_or_default()
 	config.navigation = NavigationSettings.load_or_default()
 	config.skills = SkillSettings.load_or_default()
+	config.status = StatusSettings.load_or_default()
 	config.containers = ContainerSettings.load_or_default()
 	config.container_definitions = ContainerCatalog.load_directory()
 	config.loot_tables = LootTableCatalog.load_directory()
@@ -292,6 +296,10 @@ func validate() -> PackedStringArray:
 		errors.append("composition config is incomplete (skills)")
 		return errors
 	errors.append_array(skills.validate())
+	if status == null:
+		errors.append("composition config is incomplete (status)")
+		return errors
+	errors.append_array(status.validate())
 	errors.append_array(building.validate())
 	errors.append_array(structures.validate_against(catalog))
 	errors.append_array(structure_net.validate())

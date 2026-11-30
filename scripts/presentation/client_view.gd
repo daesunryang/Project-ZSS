@@ -152,6 +152,11 @@ var _container_hud_key: String = ""
 var _build_presentation: BuildPresentation = null
 ## F-9: the local player's skill levels (owner-only mirror).
 var _skill_state: ClientSkillState = null
+## Status indicators: the local player's levels (owner-only mirror) and the
+## row of icons under the survival text (built on first use).
+var _status_state: ClientStatusState = null
+var _status_icon_row: HFlowContainer = null
+var _status_icon_ids: PackedStringArray = []
 ## F-31: talk requests and the mirror of the local player's conversation.
 var _dialogue_module: NpcDialogueNetModule = null
 var _dialogue_state: ClientDialogueState = null
@@ -536,6 +541,11 @@ func _bind_network() -> void:
 			_skill_state.changed.connect(_refresh_survival_hud)
 		if _build_presentation != null:
 			_build_presentation.set_skills(_skill_state, SkillSettings.load_or_default())
+	var status_module: StatusNetModule = _network.get_module(StatusNetModule.MODULE_NAME) as StatusNetModule
+	if status_module != null:
+		_status_state = status_module.client_state
+		if not _status_state.changed.is_connected(_refresh_status_hud):
+			_status_state.changed.connect(_refresh_status_hud)
 	_on_map_changed()
 	_sync_creation_screen()
 	_sync_player_visuals()
@@ -947,6 +957,7 @@ func zombie_visual_transform(zombie_id: String) -> Transform3D:
 func _refresh_survival_hud() -> void:
 	if _survival_state == null or _survival_state.local_player_id.is_empty() or not _survival_state.has_player(_survival_state.local_player_id):
 		_survival_label.visible = false
+		_refresh_status_hud()
 		return
 	var needs: Dictionary = {}
 	for kind: String in NeedKind.KIND_NAMES:
@@ -974,6 +985,61 @@ func _refresh_survival_hud() -> void:
 		lines.append_array(SkillPresentationFormatter.build_skill_lines(_skill_state.rows))
 	_survival_label.text = "\n".join(lines)
 	_survival_label.visible = true
+	_refresh_status_hud()
+
+
+## Rebuilds the row of status icons under the survival text: one small
+## coloured box per indicator the server reports at caution or worse
+## (StatusPresentationFormatter). Hidden while the survival text is hidden
+## or every indicator is fine. The client knows levels only.
+func _refresh_status_hud() -> void:
+	var icons: Array[Dictionary] = []
+	if _status_state != null and _survival_label.visible:
+		icons = StatusPresentationFormatter.build_icons(_status_state.levels)
+	if _status_icon_row == null:
+		if icons.is_empty():
+			return
+		_status_icon_row = HFlowContainer.new()
+		_status_icon_row.name = "StatusIconRow"
+		_status_icon_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_status_icon_row.add_theme_constant_override(&"h_separation", StatusPresentationFormatter.ICON_SEPARATION_PX)
+		_status_icon_row.add_theme_constant_override(&"v_separation", StatusPresentationFormatter.ICON_SEPARATION_PX)
+		_left_hud_stack.add_child(_status_icon_row)
+		_left_hud_stack.move_child(_status_icon_row, _survival_label.get_index() + 1)
+	for child: Node in _status_icon_row.get_children():
+		_status_icon_row.remove_child(child)
+		child.queue_free()
+	_status_icon_ids = PackedStringArray()
+	for icon: Dictionary in icons:
+		_status_icon_row.add_child(_make_status_icon(icon))
+		_status_icon_ids.append(str(icon[StatusPresentationFormatter.KEY_STATUS_ID]))
+	_status_icon_row.visible = not icons.is_empty()
+
+
+func _make_status_icon(icon: Dictionary) -> PanelContainer:
+	var box: PanelContainer = PanelContainer.new()
+	box.name = "StatusIcon_" + str(icon[StatusPresentationFormatter.KEY_STATUS_ID])
+	box.custom_minimum_size = StatusPresentationFormatter.ICON_MIN_SIZE_PX
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.tooltip_text = "%s: %s" % [icon[StatusPresentationFormatter.KEY_NAME], icon[StatusPresentationFormatter.KEY_LEVEL_NAME]]
+	var style: StyleBoxFlat = StyleBoxFlat.new()
+	style.bg_color = icon[StatusPresentationFormatter.KEY_COLOR]
+	style.set_corner_radius_all(StatusPresentationFormatter.ICON_CORNER_RADIUS_PX)
+	box.add_theme_stylebox_override(&"panel", style)
+	var label: Label = Label.new()
+	label.text = str(icon[StatusPresentationFormatter.KEY_GLYPH])
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override(&"font_size", StatusPresentationFormatter.ICON_FONT_SIZE_PX)
+	label.add_theme_color_override(&"font_color", StatusPresentationFormatter.ICON_TEXT_COLOR)
+	box.add_child(label)
+	return box
+
+
+## The indicators that have an icon on the HUD now, in display order.
+func status_icon_ids() -> PackedStringArray:
+	return _status_icon_ids if _status_icon_row != null and _status_icon_row.visible else PackedStringArray()
 
 
 ## Rebuilds the inventory list (P2-T15: one line per carried stack, the

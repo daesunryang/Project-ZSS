@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="StatusSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/survival/status/status_settings.gd" id="1_status_settings"]
+
+[resource]
+script = ExtResource("1_status_settings")
+default_thresholds = Vector3(25, 50, 75)
+stamina_thresholds = Vector3(60, 80, 95)
+injury_thresholds = Vector3(10, 40, 70)
+pain_thresholds = Vector3(15, 45, 75)
+need_critical_fraction = 0.95
+injury_full_severity_sum = 3.0
+pain_value_per_severity = 30.0
+pain_bleeding_weight = 1.5
+bleeding_full_count = 4
+fear_radius_m = 15.0
+fear_value_per_zombie = 20.0
+fear_rise_per_sec = 20.0
+fear_fall_per_sec = 4.0
+fear_check_interval_sec = 0.5
+stress_rise_per_world_hour = 10.0
+stress_fall_per_world_hour = 5.0
+boredom_rise_per_world_hour = 4.0
+boredom_fall_per_world_hour = 20.0
+boredom_activity_memory_sec = 30.0
+depression_rise_per_world_hour = 2.0
+depression_fall_per_world_hour = 1.0
+mood_change_value_per_point = 1.0
+nausea_per_food_sickness = 60.0
+nausea_fall_per_world_hour = 15.0
+drunkenness_per_drink = 35.0
+drunkenness_fall_per_world_hour = 12.0
+pain_danger_movement_multiplier = 0.95
+pain_critical_movement_multiplier = 0.9
+drunkenness_danger_movement_multiplier = 0.95
+drunkenness_critical_movement_multiplier = 0.85
+encumbrance_danger_movement_multiplier = 0.9
+encumbrance_critical_movement_multiplier = 0.75

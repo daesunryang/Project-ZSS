@@ -181,3 +181,25 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 ### SkillNet 스냅숏 (프로토콜 25)
 
 `{"schema_version": 2, "skills": [행]}`. 행은 `{skill_id, level, xp, level_start_xp, next_level_xp}`이고 **경험치가 있는 능력만** 보낸다. 행이 없는 능력은 1레벨, 경험치 0이다. 본인에게만 간다. 클라이언트가 보내는 것은 없다.
+
+## 9. 상태 지표 (2026-11-30, 임시. 규칙 docs/02 §10, 임시값 docs/15 §34.2)
+
+### StatusKind (정적, `scripts/domain/survival/status/status_kind.gd`)
+
+지표 id 17개(저장·네트워크 키, 이름을 바꾸지 않는다): `hunger`, `thirst`, `fatigue`, `stamina`, `temperature`, `stress`, `infection`, `injury`, `fear`, `depression`, `boredom`, `pain`, `bleeding`, `encumbrance`, `wetness`, `nausea`, `drunkenness`.
+
+단계: `0` 괜찮음(ok), `1` 주의(caution), `2` 위험(danger), `3` 심각(critical).
+
+서버가 값을 갖는 지표(`STORED_IDS`): `fear`, `stress`, `depression`, `boredom`, `wetness`, `nausea`, `drunkenness`, `temperature`. 나머지는 생존 상태에서 읽는다.
+
+### 플레이어 상태 조각 (players/<id>.json의 `systems.status`)
+
+`{"schema_version": 1, "values": {지표 id: 0~100}}`. `STORED_IDS`의 지표만, 0이 아닌 값만 적는다. 모두 0이면 조각 자체가 없다. 읽을 때 모르는 id는 경고와 함께 버리고, 100을 넘는 값은 100으로 낮춘다. 숫자가 아니거나 음수면 그 플레이어 파일을 거부한다. 좀비 수로 정한 공포 목표, 마지막 활동 시각, 단계는 저장하지 않는다(접속하면 다시 계산한다).
+
+### StatusNet 스냅숏 (프로토콜 25)
+
+`{"schema_version": 1, "levels": {지표 id: 1~3}}`. 괜찮음(0)인 지표는 적지 않는다. 본인에게만 간다. 참가 스냅숏에 들어 있고, 단계가 하나라도 바뀌면(죽음, 새 캐릭터 포함) 다시 보낸다. 값(0~100)은 어떤 메시지에도 없다. 클라이언트가 보내는 것은 없다. 클라이언트는 키 수, id, 단계 범위를 검사하고 하나라도 틀리면 메시지 전체를 버린다.
+
+### 설정
+
+`StatusSettings`(`data/tuning/status_settings.tres`). 서버만 쓴다. `CompositionConfig.status`.

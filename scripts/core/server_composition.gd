@@ -64,6 +64,15 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 		return null
 	survival.player_sprinted.connect(skills.record_sprint)
 	posture.player_crawled.connect(skills.record_crawl)
+	# Status indicators (docs/02 "상태 지표"): fear, stress, boredom, ... and
+	# the levels of everything the HUD shows. After survival, posture and
+	# the zombies, which it only reads (this tick's wounds, movement and
+	# zombie positions). Item use calls it like it calls the skills; a hit
+	# reaches it through survival's signal.
+	var status: StatusService = StatusService.new(config.status, config.survival, world.clock)
+	if world.register_system(status) != OK:
+		return null
+	survival.player_damaged.connect(status.on_player_damaged)
 	# P3-4a (docs/09 §15.4): grid structures. After the zombies, whose
 	# positions a placement looks at. It constrains the movement of players
 	# and zombies. P3-5 (docs/09 §15.5): its step() advances the work on
@@ -366,6 +375,13 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 	if skill_net_error != OK:
 		skill_net.free()
 		return skill_net_error
+	# Status indicators: the owner's levels (owner only, levels only, no
+	# client -> server RPC).
+	var status_net: StatusNetModule = StatusNetModule.new()
+	var status_net_error: Error = service.register_module(status_net)
+	if status_net_error != OK:
+		status_net.free()
+		return status_net_error
 	var container_net: ContainerNetModule = ContainerNetModule.new(config.container_net, config.container_definitions)
 	var container_net_error: Error = service.register_module(container_net)
 	if container_net_error != OK:

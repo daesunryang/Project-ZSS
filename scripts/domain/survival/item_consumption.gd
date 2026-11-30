@@ -285,6 +285,7 @@ static func _use(world: ServerWorld, survival: SurvivalService, user_id: String,
 		sick = bool(reduction.event.get("sick", false))
 		sickness_health_lost = float(reduction.event.get("sickness_health_lost", 0.0))
 		sickness_thirst_added = float(reduction.event.get("sickness_thirst_added", 0.0))
+		_record_consumed(world, treated_id, definition, sick)
 	var stopped_wound_ids: Array = []
 	if bandages:
 		var treated: ActionResult = survival.stop_worst_bleeding(treated_id, definition.treat_bleeding_wound_count, item_instance_id)
@@ -329,6 +330,15 @@ static func _record_treatment(world: ServerWorld, user_id: String) -> void:
 	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
 	if skills != null:
 		skills.record_treatment(user_id)
+
+
+## Tells the status system what was eaten or drunk (nausea of food that
+## made the eater sick, drunkenness, the mood change of the definition).
+## Nothing where the world has no status system.
+static func _record_consumed(world: ServerWorld, treated_id: String, definition: ItemDefinition, sick: bool) -> void:
+	var status: StatusService = world.get_system(StatusService.SYSTEM_ID) as StatusService
+	if status != null:
+		status.record_consumed(treated_id, sick, definition.consume_mood_change, definition.consume_causes_hand_tremor)
 
 
 ## Unreachable while the preflight checks and the effects agree: the unit is
