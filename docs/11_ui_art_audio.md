@@ -364,3 +364,9 @@ Blender 견본 네 장은 건물 종류별 지붕 없는 평면을, 한 장은 �
 둥근 몸통과 팔다리, 덜 뾰족한 수관과 바위, 주거 외장·지붕·가구·아이템의 모따기로 실루엣을 다듬었다. 큰 모서리에는 1세그먼트 모따기(목표 0.01~0.04m)를 쓰고, 얇은 부품에는 폭을 제한한다. 각도 기반 부드러운 법선과 단단한 재질의 가중 법선을 GLB에 굽는다. 단색 정점 팔레트로 벽 밑에 때와 지붕 처마에 퇴색을 표현하며 정적 GLB의 단일 표면을 유지한다.
 
 클라이언트의 흐린 낮은 `data/tuning/environment_mood_settings.tres`의 ACES 톤매핑, 차가운 해와 낮은 환경광을 사용한다. 거리 안개는 22m부터 130m까지 서서히 강해진다. `fog_enabled`와 `ssao_enabled`는 각각 끌 수 있으며 기본값은 둘 다 true다. 땅·길·물·나무 색은 지형 표시 Resource에서 조절한다. 모델별 삼각형 수와 1600×900 비교 캡처는 `notes/assets-style-a-polish.md`에 기록했다.
+
+### 12.1 짙은 흐린 낮
+
+`data/tuning/environment_mood_settings.tres`의 기본 해 에너지는 0.52, 환경광 에너지는 0.40, ACES 노출은 0.82다. 해 그림자 불투명도는 0.76으로 높였다. 하늘은 어두운 회청색을 쓰며 거리 안개는 18–112m에서 강해진다. 안개와 SSAO는 기존 설정에서 각각 켜고 끈다. `terrain_presentation_settings.tres`와 `client_presentation_settings.tres`는 길, 숲·들·마을 지면과 바탕 지면을 더 어두운 색으로 표시한다.
+
+1600×900 캡처는 `art/samples/assets_style_a/polish_darker_*.png`에 있다. 렌더에서 인물, 문, 바닥 아이템과 이름표를 확인했다. 비교 구도와 검증 결과는 `notes/assets-style-a-polish.md`에 기록했다.
