@@ -5,6 +5,10 @@ extends TestCase
 ## on a worker thread (as on a server). The save is the one a run through
 ## the largest town leaves (the setup of procedural_map_measure_test.gd);
 ## it is then started again twice and the same run is made on each.
+## F-37 (docs/15 §32): the player is saved in the middle of that town, and
+## the save is started again several times to measure the join into it:
+## with every needed cell loaded in the join (as before F-37) and spread
+## over the ticks after it (as on a server now).
 ## The numbers are printed; real time only warns (docs/12 §1.1).
 
 const WORLD: String = "f36_measure_world"
@@ -21,6 +25,16 @@ const MAX_WAIT_FRAMES: int = 6
 ## Provisional bounds (docs/15 F36-006): one tick is 16.7 ms.
 const APPLY_MEDIAN_BOUND_MS: float = 8.0
 const APPLY_WORST_BOUND_MS: float = 16.0
+## F-37: joins measured each way, and how long the ticks after a join are
+## followed at most.
+const JOIN_SAMPLES: int = 10
+const JOIN_MAX_TICKS: int = 240
+const JOIN_TICKS_AFTER: int = 10
+const TICK_USEC: int = 16667
+## Provisional bounds (docs/15 F37-006): the longest step of a spread join
+## is the join itself, which loads the one cell the player stands in.
+const JOIN_STEP_MEDIAN_BOUND_MS: float = 50.0
+const JOIN_STEP_WORST_BOUND_MS: float = 100.0
 
 var _root: String = ""
 
@@ -107,6 +121,94 @@ func _run_start(world: ServerWorld) -> Vector3:
 	return Vector3(float(corner.x) * CELL_M - RUN_HALF_LENGTH_M, 0.0, float(corner.y) * CELL_M + 0.5)
 
 
+## The middle of the largest town: where the player is when the save is made.
+func _town_centre(world: ServerWorld) -> Vector3:
+	var corner: Vector2i = _largest_town(_map(world).generator())[ProceduralMapGenerator.KEY_TOWN_CORNER]
+	return Vector3(float(corner.x) * CELL_M + 0.5, 0.0, float(corner.y) * CELL_M + 0.5)
+
+
+## Joins into the explored town `JOIN_SAMPLES` times, each time on a world
+## started from the save. Returns per join: what the join itself cost
+## ("join_ms"; "own_ms" of it is the load of the cell the player stands in,
+## when that was the only load), the longest tick after it ("tick_ms"), the
+## longer of the two
+## ("step_ms": how long the server did nothing else at the worst moment),
+## the ticks until the player may walk ("walk_ticks") and until every cell
+## around it is simulated ("active_ticks"), and the counters of the last.
+## Ticks are paced like a server's (the rest of 16.7 ms is slept), so the
+## workers get the time between ticks they have there.
+func _measure_joins(background: bool) -> Dictionary:
+	var join_ms: Array[float] = []
+	var own_ms: Array[float] = []
+	var tick_ms: Array[float] = []
+	var step_ms: Array[float] = []
+	var walk_ticks: Array[float] = []
+	var active_ticks: Array[float] = []
+	var last: Dictionary = {}
+	for sample: int in range(JOIN_SAMPLES):
+		var world: ServerWorld = WorldPersistence.new(SaveService.new(_root), _config(WorldCellSettings.load_or_default().max_preload_loads_per_refresh), false, Callable(), background).load_or_create(WORLD)
+		if world == null:
+			fail("the explored save could not be started")
+			return {}
+		var cells: WorldCellService = _cells(world)
+		# What a server does once after it starts (the map generator lays out
+		# the towns when the first cell comes in, about 40 ms) is not part of
+		# a join: every join but the first finds it done.
+		_map(world).generator()
+		var started: int = Time.get_ticks_usec()
+		var player_id: String = world.join("alice").player_id
+		var joined_ms: float = float(Time.get_ticks_usec() - started) / USEC_PER_MSEC
+		var loaded_in_join: int = cells.load_count
+		if loaded_in_join == 1:
+			own_ms.append(float(cells.last_load_main_usec) / USEC_PER_MSEC)
+		var wanted_active: int = world.cell_grid.cells_within(world.cell_grid.cell_of(world.get_player(player_id).position), WorldCellSettings.load_or_default().active_radius_cells).size()
+		var longest_tick: float = 0.0
+		var walk_at: int = -1 if cells.is_player_arriving(player_id) else 0
+		var active_at: int = -1 if cells.active_cell_ids().size() < wanted_active else 0
+		var ticks_after: int = 0
+		for tick: int in range(1, JOIN_MAX_TICKS + 1):
+			var tick_started: int = Time.get_ticks_usec()
+			world.step_systems(TICK)
+			_drain_events(world)
+			var spent: int = Time.get_ticks_usec() - tick_started
+			longest_tick = maxf(longest_tick, float(spent) / USEC_PER_MSEC)
+			if walk_at < 0 and not cells.is_player_arriving(player_id):
+				walk_at = tick
+			if active_at < 0 and cells.pending_load_count() == 0 and cells.active_cell_ids().size() >= wanted_active:
+				active_at = tick
+			if active_at >= 0:
+				ticks_after += 1
+				if ticks_after >= JOIN_TICKS_AFTER:
+					break
+			if spent < TICK_USEC:
+				OS.delay_usec(TICK_USEC - spent)
+		var town_cells: int = 0
+		var structures: int = 0
+		for cell_id: String in cells.loaded_cell_ids():
+			var count: int = world.cell_index.count_in_cell(cell_id, BuildingService.ENTITY_KIND_STRUCTURE)
+			structures += count
+			if count >= TOWN_CELL_STRUCTURES:
+				town_cells += 1
+		join_ms.append(joined_ms)
+		tick_ms.append(longest_tick)
+		step_ms.append(maxf(joined_ms, longest_tick))
+		walk_ticks.append(float(walk_at))
+		active_ticks.append(float(active_at))
+		last = {"loaded_in_join": loaded_in_join, "loaded": cells.loaded_cell_ids().size(), "town_cells": town_cells, "structures": structures, "spread": cells.spread_load_count, "forced": cells.forced_load_count, "failed": cells.failed_load_count, "active": cells.active_cell_ids().size(), "wanted_active": wanted_active}
+		cells = null
+		world = null
+	last.merge({"own_ms": own_ms, "join_ms": join_ms, "tick_ms": tick_ms, "step_ms": step_ms, "walk_ticks": walk_ticks, "active_ticks": active_ticks})
+	return last
+
+
+func _counts(samples: Array[float]) -> String:
+	if samples.is_empty():
+		return "no samples"
+	var sorted: Array[float] = _sorted(samples)
+	@warning_ignore("integer_division")
+	return "median %d, p95 %d, max %d" % [int(_median(samples)), int(sorted[mini(sorted.size() - 1, sorted.size() * 95 / 100)]), int(sorted[sorted.size() - 1])]
+
+
 func _run_ticks() -> int:
 	return int(2.0 * RUN_HALF_LENGTH_M / (RUN_SPEED_MPS * TICK))
 
@@ -131,6 +233,9 @@ func _run_explored(world: ServerWorld, wait_for_workers: bool) -> Dictionary:
 	world.get_player(player_id).position = from
 	cells.refresh(world)
 	cells.finish_pending_loads(world)
+	# The join and the move to the start of the run are not part of the run.
+	var background_before: int = cells.background_load_count
+	var forced_before: int = cells.forced_load_count
 	for tick: int in range(_run_ticks()):
 		if wait_for_workers:
 			# A server tick is 16.7 ms long; this loop is not. Give the
@@ -159,7 +264,7 @@ func _run_explored(world: ServerWorld, wait_for_workers: bool) -> Dictionary:
 			if loaded_now.size() == 1:
 				load_ms.append(float(cells.last_load_main_usec) / USEC_PER_MSEC)
 	cells.finish_pending_loads(world)
-	return {"load_ms": load_ms, "tick_ms": tick_ms, "all_ms": all_ms, "town_cells": town_cells, "most_loads_in_a_tick": most_loads_in_a_tick, "background": cells.background_load_count, "forced": cells.forced_load_count, "failed": cells.failed_load_count, "generated": map.structures_placed, "structures": (world.get_system(BuildingService.SYSTEM_ID) as BuildingService).structure_count()}
+	return {"load_ms": load_ms, "tick_ms": tick_ms, "all_ms": all_ms, "town_cells": town_cells, "most_loads_in_a_tick": most_loads_in_a_tick, "background": cells.background_load_count - background_before, "forced": cells.forced_load_count - forced_before, "failed": cells.failed_load_count, "generated": map.structures_placed, "structures": (world.get_system(BuildingService.SYSTEM_ID) as BuildingService).structure_count()}
 
 
 func test_measure_loading_explored_town_cells_on_the_server_thread_and_on_a_worker() -> void:
@@ -179,6 +284,13 @@ func test_measure_loading_explored_town_cells_on_the_server_thread_and_on_a_work
 	map.finish_pending(world)
 	for tick: int in range(_run_ticks()):
 		world.get_player(player_id).position = from + Vector3(float(tick) * RUN_SPEED_MPS * TICK, 0.0, 0.0)
+		world.step_systems(TICK)
+		_drain_events(world)
+	map.finish_pending(world)
+	# F-37: the player goes back to the middle of the town and is saved
+	# there, so every later join of this save is a join into explored town.
+	world.get_player(player_id).position = _town_centre(world)
+	for tick: int in range(30):
 		world.step_systems(TICK)
 		_drain_events(world)
 	map.finish_pending(world)
@@ -242,3 +354,24 @@ func test_measure_loading_explored_town_cells_on_the_server_thread_and_on_a_work
 	assert_true(int(after["background"]) > 20, "on workers: %d" % int(after["background"]))
 	assert_time_bound(_median(after["load_ms"]), APPLY_MEDIAN_BOUND_MS, "server-thread cost of a town cell read on a worker (median)")
 	assert_time_bound(_worst(after["load_ms"]), APPLY_WORST_BOUND_MS, "server-thread cost of a town cell read on a worker (worst)")
+
+	# 4. F-37: the join into the explored town, every needed cell loaded in
+	# the join (before F-37, and still without background loading) ...
+	var join_before: Dictionary = _measure_joins(false)
+	# ... and spread over the ticks after it (the shipped settings).
+	var join_after: Dictionary = _measure_joins(true)
+	if join_before.is_empty() or join_after.is_empty():
+		return
+	print("[measure] f37 join into the explored town, every needed cell loaded in the join (%d cells in the join, %d of %d cells are town cells, %d structures; %d joins): the join %s; longest tick after it %s; longest server step %s; ticks until the player may walk %s; until every cell around it is simulated %s" % [join_before["loaded_in_join"], join_before["town_cells"], join_before["loaded"], join_before["structures"], JOIN_SAMPLES, _stats(join_before["join_ms"]), _stats(join_before["tick_ms"]), _stats(join_before["step_ms"]), _counts(join_before["walk_ticks"]), _counts(join_before["active_ticks"])])
+	print("[measure] f37 join into the explored town, spread over the ticks after it (%d cell in the join, %d on workers, %d waited for; %d of %d cells are town cells, %d structures; %d joins): the join %s (of it the load of the player's cell %s); longest tick after it %s; longest server step %s; ticks until the player may walk %s; until every cell around it is simulated %s" % [join_after["loaded_in_join"], join_after["spread"], join_after["forced"], join_after["town_cells"], join_after["loaded"], join_after["structures"], JOIN_SAMPLES, _stats(join_after["join_ms"]), _stats(join_after["own_ms"]), _stats(join_after["tick_ms"]), _stats(join_after["step_ms"]), _counts(join_after["walk_ticks"]), _counts(join_after["active_ticks"])])
+	assert_eq(join_before["failed"], 0)
+	assert_eq(join_after["failed"], 0)
+	assert_eq(join_after["loaded_in_join"], 1, "a spread join loads the cell the player stands in")
+	assert_eq(join_after["forced"], 0, "and waits for no worker")
+	assert_eq(join_after["loaded"], join_before["loaded"], "the same cells are in memory in the end")
+	assert_eq(join_after["structures"], join_before["structures"], "with the same structures")
+	assert_eq(join_after["active"], join_before["active"])
+	assert_true(int(join_after["town_cells"]) >= 20, "the join was into town: %d town cells" % int(join_after["town_cells"]))
+	assert_true(_worst(join_after["active_ticks"]) >= 0.0, "every spread join settled within %d ticks" % JOIN_MAX_TICKS)
+	assert_time_bound(_median(join_after["step_ms"]), JOIN_STEP_MEDIAN_BOUND_MS, "longest server step of a join into explored town (median)")
+	assert_time_bound(_worst(join_after["step_ms"]), JOIN_STEP_WORST_BOUND_MS, "longest server step of a join into explored town (worst)")

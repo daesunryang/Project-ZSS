@@ -19,6 +19,9 @@ const KEY_CELL_SIZE: String = "cell_size_m"
 const KEY_BOUNDS_MIN: String = "bounds_min_m"
 const KEY_BOUNDS_MAX: String = "bounds_max_m"
 
+## Compiled once (F-37; see ItemInstance.is_valid_definition_id).
+static var _cell_id_regex: RegEx = RegEx.create_from_string(CELL_ID_PATTERN)
+
 var cell_size_m: float
 ## First and last cell of the map (inclusive).
 var min_cell: Vector2i
@@ -63,7 +66,7 @@ static func id_of(cell: Vector2i) -> String:
 ## Cell coordinates for an id written by id_of(), or null when `cell_id` is
 ## not exactly such an id (no leading zeros, no "+", no "-0").
 static func parse_id(cell_id: String) -> Variant:
-	var found: RegExMatch = RegEx.create_from_string(CELL_ID_PATTERN).search(cell_id)
+	var found: RegExMatch = _cell_id_regex.search(cell_id)
 	if found == null:
 		return null
 	var cell: Vector2i = Vector2i(found.get_string(1).to_int(), found.get_string(2).to_int())

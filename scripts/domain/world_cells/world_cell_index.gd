@@ -48,6 +48,42 @@ func put(entity_id: String, kind: String, cell_id: String) -> String:
 	return previous
 
 
+## Puts entities that just came into memory into one cell (F-37, docs/15
+## F37-004: a town cell brings hundreds of structures at once). The same as
+## put() for each of them, but `cells_changed` is emitted once for all of
+## them. An entity that is in the index already is handled by put().
+func put_new_in_cell(entity_ids: PackedStringArray, kind: String, cell_id: String) -> void:
+	if kind.is_empty() or cell_id.is_empty():
+		GameLogger.error("cells", "index entries with empty kind or cell", {"kind": kind, "cell_id": cell_id, "operation": "index_put_new"})
+		return
+	var members: Dictionary = {}
+	var of_kind: Dictionary = {}
+	var fetched: bool = false
+	var added: bool = false
+	for entity_id: String in entity_ids:
+		if entity_id.is_empty() or _entries.has(entity_id):
+			put(entity_id, kind, cell_id)
+			# put() may have dropped the dictionaries of an emptied cell.
+			fetched = false
+			continue
+		if not fetched:
+			if not _cells.has(cell_id):
+				_cells[cell_id] = {}
+			members = _cells[cell_id]
+			if not _by_kind.has(cell_id):
+				_by_kind[cell_id] = {}
+			if not _by_kind[cell_id].has(kind):
+				_by_kind[cell_id][kind] = {}
+			of_kind = _by_kind[cell_id][kind]
+			fetched = true
+		_entries[entity_id] = [cell_id, kind]
+		members[entity_id] = kind
+		of_kind[entity_id] = true
+		added = true
+	if added:
+		cells_changed.emit("", cell_id)
+
+
 ## Takes an entity out of the index. False when it was not in it.
 func remove(entity_id: String) -> bool:
 	if not _entries.has(entity_id):

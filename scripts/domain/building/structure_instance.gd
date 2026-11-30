@@ -125,8 +125,12 @@ static func state_from_name(value: String) -> int:
 	return STATE_NAMES.find(value)
 
 
+## Compiled once (F-37; see ItemInstance.is_valid_definition_id).
+static var _structure_id_regex: RegEx = RegEx.create_from_string(STRUCTURE_ID_PATTERN)
+
+
 static func is_valid_structure_id(value: String) -> bool:
-	return RegEx.create_from_string(STRUCTURE_ID_PATTERN).search(value) != null
+	return _structure_id_regex.search(value) != null
 
 
 func to_dict() -> Dictionary:

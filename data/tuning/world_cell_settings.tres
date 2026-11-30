@@ -16,4 +16,5 @@ refresh_period_sec = 0.25
 max_preload_loads_per_refresh = 2
 max_load_applies_per_tick = 1
 max_loads_in_flight = 4
+sync_load_radius_cells = 0
 retry_delay_sec = 5.0

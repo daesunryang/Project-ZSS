@@ -49,14 +49,35 @@ extends ServerSystem
 ##     workers finish first, and a load on this thread waits for every load
 ##     asked for before it. So the cells come into memory in the same order
 ##     as without background loading; only the tick differs.
-##   - A cell that is needed while it is LOADING (a player came within the
-##     needed ring, load_cell_now, an entity turned up in it, a save found
-##     a stray in it) is finished at once: this thread waits for the worker.
+##   - A cell that must be in memory now while it is LOADING (a player
+##     stands in it or within `sync_load_radius_cells` of it,
+##     load_cell_now, an entity turned up in it, a save found a stray in it)
+##     is finished at once: this thread waits for the worker.
 ##   - A LOADING cell is never saved or released; its file stays as it is.
 ##   - A read that failed on the worker is reported exactly like a failed
 ##     load on this thread (logged with the cell id, UNLOADED, retried).
 ##   - cancel_pending_loads() (shutdown) waits for every worker and drops
 ##     what it read; nothing of those cells was in memory yet.
+##
+## Arriving (F-37, docs/09 §15.1.3; with background loading only): a player
+## who comes into the world, starts a new character or is moved far away
+## finds most of the cells it needs UNLOADED. Loading all of them in that
+## look stops the server for as long as it takes (dozens of town cells).
+## So only the cells within `sync_load_radius_cells` of the player (0: the
+## cell it stands in) are loaded in that look, on this thread. The other
+## needed cells go to workers, the nearest first, and come in at the usual
+## `max_load_applies_per_tick`. Until they are in:
+##   - a cell that should be ACTIVE stays PRELOADED (frozen) while one of
+##     its neighbours is LOADING, and becomes ACTIVE in the tick the last of
+##     them came in. So an active cell still never borders a cell that is
+##     not in memory;
+##   - the player is held where it stands (player_movement_multiplier 0,
+##     is_player_arriving) while a cell next to its own is LOADING, so it
+##     cannot step into a cell that is not in memory or through a wall that
+##     is not there yet. Everything else goes on: the server ticks, the
+##     other players play, the arriving player's needs run.
+## Without background loading nothing of this applies: every needed cell is
+## loaded in the look, as before.
 ##
 ## The systems are told through ServerWorld: on_cell_activated /
 ## on_cell_deactivated, restore_cell_document, to_cell_document,
@@ -81,6 +102,9 @@ const KEY_GRID: String = "grid"
 const TIME_EPSILON_SEC: float = 0.000001
 ## Float tolerance when a saved grid is compared with the current one.
 const GRID_EPSILON_M: float = 0.0001
+## F-37: a player is held while a cell this near to its own is LOADING (its
+## own cell and the eight around it: one step can reach no other cell).
+const ARRIVAL_HOLD_RADIUS_CELLS: int = 1
 
 ## Diagnostics (tests / profiling).
 var load_count: int = 0
@@ -98,6 +122,12 @@ var forced_load_count: int = 0
 ## only): the whole load when it ran here, else taking the worker's result
 ## (waiting for it when it was forced) and bringing it into the world.
 var last_load_main_usec: int = 0
+## F-37: needed cells that were given to a worker instead of being loaded in
+## the look, cells whose activation had to wait for a LOADING neighbour, and
+## how often a player was held while its nearest cells came in.
+var spread_load_count: int = 0
+var deferred_activation_count: int = 0
+var arrival_hold_count: int = 0
 
 var _settings: WorldCellSettings
 var _store: WorldCellStore = null
@@ -129,6 +159,11 @@ var _save_document_cache_enabled: bool = true
 var _background_loading: bool = false
 ## The loads that are on a worker or wait to be applied, oldest first.
 var _load_jobs: Array[WorldCellLoadJob] = []
+## F-37: cells that should be ACTIVE and wait for a neighbour that is
+## LOADING (sorted; made again by every look).
+var _waiting_active: PackedStringArray = []
+## F-37: the players that are held where they stand (is_player_arriving).
+var _arriving: Dictionary[String, bool] = {}
 
 
 func _init(settings: WorldCellSettings) -> void:
@@ -182,6 +217,19 @@ func ready_load_count() -> int:
 ## for the workers). For tools and tests that must see a settled world.
 func finish_pending_loads(world: ServerWorld) -> void:
 	_finish_load_jobs(world, world.clock.action_time_sec, _load_jobs.size())
+	_settle_arrivals(world)
+
+
+## True while the player is held where it stands because a cell next to its
+## own is still LOADING (F-37, see "Arriving" in the header). Server state;
+## a client is not told (it sees its character stand still for a moment).
+func is_player_arriving(player_id: String) -> bool:
+	return _arriving.has(player_id)
+
+
+## Ids of the cells that should be ACTIVE and wait for a LOADING neighbour.
+func waiting_active_cell_ids() -> PackedStringArray:
+	return _waiting_active.duplicate()
 
 
 ## Waits for every worker and forgets what it read: the cells are UNLOADED
@@ -189,6 +237,8 @@ func finish_pending_loads(world: ServerWorld) -> void:
 func cancel_pending_loads() -> void:
 	var jobs: Array[WorldCellLoadJob] = _load_jobs
 	_load_jobs = []
+	_waiting_active = []
+	_arriving = {}
 	for job: WorldCellLoadJob in jobs:
 		job.take_result()
 		_set_state(job.cell_id, WorldCellLifecycle.State.UNLOADED)
@@ -261,13 +311,25 @@ func refresh(world: ServerWorld) -> void:
 	var wanted_active: Dictionary[String, bool] = {}
 	# cell_id -> 0 for a cell that is needed now, else its distance in cells.
 	var wanted_loaded: Dictionary[String, int] = {}
-	_collect_wanted(world, now, wanted_active, wanted_loaded)
-	_load_wanted(world, now, wanted_loaded)
+	# cell_id -> distance in cells to the nearest player that needs it now.
+	var needed_distance: Dictionary[String, int] = {}
+	_collect_wanted(world, now, wanted_active, wanted_loaded, needed_distance)
+	_load_wanted(world, now, wanted_loaded, needed_distance)
 	var activate: PackedStringArray = PackedStringArray(wanted_active.keys())
 	activate.sort()
+	var waiting: PackedStringArray = []
 	for cell_id: String in activate:
-		if state_of(cell_id) == WorldCellLifecycle.State.PRELOADED:
+		var state: int = state_of(cell_id)
+		if state == WorldCellLifecycle.State.PRELOADED and not _has_loading_neighbour(grid, cell_id):
 			_set_active(world, cell_id, true)
+		elif state == WorldCellLifecycle.State.PRELOADED or state == WorldCellLifecycle.State.LOADING:
+			# F-37: it becomes ACTIVE when it and its neighbours are in
+			# (_settle_arrivals, in the tick the last of them came in).
+			if not _waiting_active.has(cell_id):
+				deferred_activation_count += 1
+			waiting.append(cell_id)
+	_waiting_active = waiting
+	_update_arriving(world)
 	var unload: PackedStringArray = []
 	for cell_id: String in _states.keys():
 		if _states[cell_id] == WorldCellLifecycle.State.SAVING and wanted_loaded.has(cell_id):
@@ -479,7 +541,9 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 	if action_delta <= 0.0:
 		return
-	_apply_finished_loads(world)
+	var applied: int = _apply_finished_loads(world)
+	if applied > 0 or (_load_jobs.is_empty() and not (_waiting_active.is_empty() and _arriving.is_empty())):
+		_settle_arrivals(world)
 	_since_refresh += action_delta
 	if _since_refresh + TIME_EPSILON_SEC < _settings.refresh_period_sec:
 		return
@@ -493,6 +557,12 @@ func on_player_online(world: ServerWorld, _player_id: String) -> void:
 
 func on_player_offline(_world: ServerWorld, player_id: String) -> void:
 	_last_positions.erase(player_id)
+	_arriving.erase(player_id)
+
+
+## F-37: a player whose nearest cells are still coming in stands still.
+func player_movement_multiplier(player_id: String) -> float:
+	return 0.0 if _arriving.has(player_id) else 1.0
 
 
 ## A new character starts at the spawn point: its cells must be there now.
@@ -503,8 +573,9 @@ func on_character_started(world: ServerWorld, player_id: String) -> void:
 
 # ------------------------------------------------------------ internals
 
-## Fills the cells the online players want active / in memory.
-func _collect_wanted(world: ServerWorld, now: float, wanted_active: Dictionary[String, bool], wanted_loaded: Dictionary[String, int]) -> void:
+## Fills the cells the online players want active / in memory, and for the
+## cells that are needed now how far the nearest of those players is.
+func _collect_wanted(world: ServerWorld, now: float, wanted_active: Dictionary[String, bool], wanted_loaded: Dictionary[String, int], needed_distance: Dictionary[String, int]) -> void:
 	var grid: WorldCellGrid = world.cell_grid
 	var needed_radius: int = mini(_settings.active_radius_cells + 1, _settings.preload_radius_cells)
 	var online: PackedStringArray = world.online_player_ids()
@@ -519,6 +590,8 @@ func _collect_wanted(world: ServerWorld, now: float, wanted_active: Dictionary[S
 			var rank: int = 0 if distance <= needed_radius else distance
 			if not wanted_loaded.has(cell_id) or rank < wanted_loaded[cell_id]:
 				wanted_loaded[cell_id] = rank
+			if rank == 0 and (not needed_distance.has(cell_id) or distance < needed_distance[cell_id]):
+				needed_distance[cell_id] = distance
 		var ahead: Vector2i = grid.cell_of(_position_ahead(player_id, position, now, grid.cell_size_m))
 		if ahead != cell:
 			for near: Vector2i in grid.cells_within(ahead, _settings.preload_radius_cells):
@@ -543,30 +616,46 @@ func _position_ahead(player_id: String, position: Vector3, now: float, cell_size
 	return position + ahead.limit_length(cell_size_m)
 
 
-## Loads wanted cells that are not in memory: strays and needed cells at
-## once, cells of the outer ring nearest first within the budget.
-func _load_wanted(world: ServerWorld, now: float, wanted_loaded: Dictionary[String, int]) -> void:
+## Loads wanted cells that are not in memory. Strays at once. Needed cells
+## at once too, except that with background loading (F-37) only those within
+## `sync_load_radius_cells` of a player are loaded here and the others go
+## to workers, nearest first. Cells of the outer ring nearest first within
+## the budget.
+func _load_wanted(world: ServerWorld, now: float, wanted_loaded: Dictionary[String, int], needed_distance: Dictionary[String, int]) -> void:
 	adopt_strays(world)
+	var spread: bool = _background_loading and _store != null
 	var needed: PackedStringArray = []
+	var later: Array[Array] = []  # [distance, cell_id]: needed, read on a worker
 	var outer: Array[Array] = []  # [rank, cell_id]
-	# Loads on a worker whose cell is needed now: finished at once, with
-	# every load asked for before them.
+	# Loads on a worker whose cell must be in memory now: finished at once,
+	# with every load asked for before them.
 	var forced: int = 0
 	for cell_id: String in wanted_loaded:
-		if wanted_loaded[cell_id] == 0 and state_of(cell_id) == WorldCellLifecycle.State.LOADING:
+		var is_needed: bool = wanted_loaded[cell_id] == 0
+		var at_once: bool = is_needed and (not spread or int(needed_distance.get(cell_id, 0)) <= _settings.sync_load_radius_cells)
+		if at_once and state_of(cell_id) == WorldCellLifecycle.State.LOADING:
 			forced = maxi(forced, _load_job_index(cell_id) + 1)
 			continue
 		if state_of(cell_id) != WorldCellLifecycle.State.UNLOADED or not _may_try(cell_id, now):
 			continue
-		if wanted_loaded[cell_id] == 0:
+		if at_once:
 			needed.append(cell_id)
+		elif is_needed:
+			later.append([int(needed_distance.get(cell_id, 0)), cell_id])
 		else:
 			outer.append([wanted_loaded[cell_id], cell_id])
 	_finish_load_jobs(world, now, forced)
 	needed.sort()
 	for cell_id: String in needed:
 		_load(world, cell_id, now)
-	outer.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]) if a[0] != b[0] else str(a[1]) < str(b[1]))
+	var nearer_first: Callable = func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]) if a[0] != b[0] else str(a[1]) < str(b[1])
+	# Needed cells are never held back by `max_loads_in_flight`: the worker
+	# pool queues what it cannot start yet.
+	later.sort_custom(nearer_first)
+	for entry: Array in later:
+		spread_load_count += 1
+		_request_load(world, str(entry[1]))
+	outer.sort_custom(nearer_first)
 	for index: int in range(mini(outer.size(), _settings.max_preload_loads_per_refresh)):
 		var cell_id: String = str(outer[index][1])
 		if not _background_loading or _store == null:
@@ -609,11 +698,47 @@ func _request_load(world: ServerWorld, cell_id: String) -> void:
 ## Brings the cells whose worker is done into the world, oldest first, at
 ## most `max_load_applies_per_tick` of them. A cell whose turn it is but
 ## whose worker still runs holds the later ones back (the order is kept).
-func _apply_finished_loads(world: ServerWorld) -> void:
+## Returns how many cells came in.
+func _apply_finished_loads(world: ServerWorld) -> int:
 	var applied: int = 0
 	while applied < _settings.max_load_applies_per_tick and not _load_jobs.is_empty() and _load_jobs[0].is_done():
 		_complete_load_job(world, _load_jobs.pop_front() as WorldCellLoadJob, world.clock.action_time_sec)
 		applied += 1
+	return applied
+
+
+## F-37: after cells came in, the cells that waited for them become ACTIVE
+## (in the order of their ids, like in a look) and the players whose nearest
+## cells are all in are let go.
+func _settle_arrivals(world: ServerWorld) -> void:
+	if not _waiting_active.is_empty():
+		var still_waiting: PackedStringArray = []
+		for cell_id: String in _waiting_active:
+			var state: int = state_of(cell_id)
+			if state == WorldCellLifecycle.State.PRELOADED and not _has_loading_neighbour(world.cell_grid, cell_id):
+				_set_active(world, cell_id, true)
+			elif state == WorldCellLifecycle.State.PRELOADED or state == WorldCellLifecycle.State.LOADING:
+				still_waiting.append(cell_id)
+		_waiting_active = still_waiting
+	if not _arriving.is_empty():
+		_update_arriving(world)
+
+
+## F-37: works out again which players are held: those with a LOADING cell
+## within ARRIVAL_HOLD_RADIUS_CELLS of their own.
+func _update_arriving(world: ServerWorld) -> void:
+	var held: Dictionary[String, bool] = {}
+	if not _load_jobs.is_empty():
+		var grid: WorldCellGrid = world.cell_grid
+		for player_id: String in world.online_player_ids():
+			for near: Vector2i in grid.cells_within(grid.cell_of(world.get_player(player_id).position), ARRIVAL_HOLD_RADIUS_CELLS):
+				if state_of(WorldCellGrid.id_of(near)) == WorldCellLifecycle.State.LOADING:
+					held[player_id] = true
+					if not _arriving.has(player_id):
+						arrival_hold_count += 1
+						GameLogger.debug("cells", "player held while its nearest cells come in", {"world_id": world.world_id, "player_id": player_id, "loading": _load_jobs.size(), "operation": "arrive"})
+					break
+	_arriving = held
 
 
 ## Finishes the `count` oldest loads now: this thread waits for their
@@ -812,6 +937,20 @@ func _notification(what: int) -> void:
 
 func _may_try(cell_id: String, now: float) -> bool:
 	return not _retry_at.has(cell_id) or now + TIME_EPSILON_SEC >= _retry_at[cell_id]
+
+
+## F-37: true when a cell next to this one is on a worker or waits to be
+## applied, so this cell may not be ACTIVE yet.
+func _has_loading_neighbour(grid: WorldCellGrid, cell_id: String) -> bool:
+	if _load_jobs.is_empty():
+		return false
+	var cell: Variant = WorldCellGrid.parse_id(cell_id)
+	if cell == null:
+		return false
+	for near: Vector2i in grid.neighbours(cell as Vector2i):
+		if state_of(WorldCellGrid.id_of(near)) == WorldCellLifecycle.State.LOADING:
+			return true
+	return false
 
 
 func _has_active_neighbour(grid: WorldCellGrid, cell_id: String) -> bool:

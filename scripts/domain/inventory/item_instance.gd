@@ -89,8 +89,14 @@ static func validate_dict(data: Dictionary) -> PackedStringArray:
 	return errors
 
 
+## Compiled once (F-37, docs/15 F37-004): RegEx.create_from_string cost more
+## than the search itself, and a town cell asks this thousands of times. A
+## compiled RegEx is only read by search(), also from worker threads.
+static var _definition_id_regex: RegEx = RegEx.create_from_string(DEFINITION_ID_PATTERN)
+
+
 static func is_valid_definition_id(definition_id: String) -> bool:
-	return RegEx.create_from_string(DEFINITION_ID_PATTERN).search(definition_id) != null
+	return _definition_id_regex.search(definition_id) != null
 
 
 ## JSON numbers parse as float; accept whole floats as integers.

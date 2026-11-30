@@ -3722,3 +3722,27 @@ NPC가 살 수 있는 종류(`NpcHomeSettings.home_building_types`)는 `house`·
 **진단**: `WorldCellService.background_load_count`, `forced_load_count`(필요해져서 기다린 횟수), `pending_load_count()`, `ready_load_count()`, `last_load_main_usec`(마지막 셀 하나가 서버 스레드에서 쓴 시간).
 
 **테스트**: `tests/unit/world_cell_background_load_test.gd`(P0: 서버 스레드 경로와 같은 월드인지 — 메모리 저장소와 실제 파일, 전체 저장 문서 글자 비교 / 틱당 적용 수와 순서 / 다시 요청·필요해짐·원하지 않게 됨 / 저장 중과 떠돌이 / 백그라운드 저장과 동시에 12번 돌려 읽기 / 워커 실패와 손상된 파일 / 취소와 월드 소멸), `tests/unit/world_cell_background_load_measure_test.gd`(측정).
+
+### 15.1.3 접속·부활·먼 이동 때 주변 셀을 나눠 올리기(F-37)
+
+§15.1.2에서 워커로 간 것은 바깥 고리의 셀뿐이었다. 플레이어가 탐험한 곳에 접속하거나, 새 캐릭터로 스폰 지점에 서거나, 멀리 옮겨지면 "지금 필요한 셀"(지금 설정에서 주변 7×7 = 49칸)이 전부 `UNLOADED`이고, 그 전부를 한 번의 살펴보기(`refresh`)에서 서버 스레드가 올렸다. 탐험한 마을 한가운데면 그 한 번이 약 0.8초다(docs/15 §32.1). 그동안 서버는 다른 플레이어의 틱도 돌리지 못한다.
+
+**바뀐 것**(백그라운드 읽기가 켜진 서버에서만. 꺼져 있으면 셀을 올리고 켜는 순서와 틱이 전과 같다):
+- **서버 스레드에서 바로 올리는 것은 플레이어가 서 있는 셀 하나다**(`WorldCellSettings.sync_load_radius_cells` 0: 플레이어 셀에서 이 칸 수 안의 셀). 나머지 필요한 셀은 가까운 것부터(거리, 그다음 셀 id) 워커에 맡기고 `LOADING`으로 둔다. 적용은 §15.1.2 그대로다: 요청한 순서대로, 틱당 `max_load_applies_per_tick`(1)개, 셀 하나는 통째로.
+- **이웃이 `LOADING`인 셀은 `ACTIVE`가 되지 않는다.** 활성이어야 하는 셀은 메모리에 들어와도 `PRELOADED`(얼어 있음)로 기다리다가, 마지막 이웃이 들어온 그 틱에 활성이 된다(`_settle_arrivals`). 그래서 "활성 셀은 메모리에 없는 셀과 맞닿지 않는다"가 모든 틱에서 그대로다. 안쪽부터 켜진다: 플레이어 셀(옆 8칸이 들어오면), 그 옆 8칸(둘째 고리가 들어오면), 그다음 16칸.
+- **플레이어는 자기 셀 옆 8칸이 들어올 때까지 그 자리에 서 있다**(`is_player_arriving`, `ServerSystem.player_movement_multiplier` 0). 메모리에 없는 셀로 걸어 들어가거나 아직 없는 벽을 지나갈 수 없게 하기 위해서다. 서버는 계속 틱을 돌고, 다른 플레이어는 그대로 움직이고, 붙잡힌 플레이어의 욕구·시간도 흐른다. 측정으로는 8틱(약 0.13초)이다.
+- 필요한 셀의 읽기는 `max_loads_in_flight`에 걸리지 않는다(워커 풀이 줄을 세운다). 그동안 바깥 고리(진행 방향 앞쪽)의 새 읽기는 시작하지 않는다.
+
+**클라이언트가 보는 것**: 프로토콜은 그대로다(24). 셀이 들어올 때마다 관심 영역(`CellInterest.notify_cell_loaded`)이 전처럼 그 셀의 엔티티를 알린다. 그래서 접속 직후 약 0.8초 동안 주변 건물이 가까운 곳부터 나타난다. 붙잡힌 것은 따로 알리지 않는다(자기 캐릭터가 잠깐 안 움직인다).
+
+**전과 같은 것**: 걸어서 넘어가는 경우의 바깥 고리 읽기(§15.1.2), 실패 처리(이웃 셀의 읽기가 실패해 `UNLOADED`로 돌아가면 전처럼 활성화도 이동도 막지 않는다. 재시도는 `retry_delay_sec` 뒤), 저장·해제·종료 규칙, 떠돌이 엔티티와 `load_cell_now`는 서버 스레드가 바로 끝낸다.
+
+**순서와 결과**: 저장된 셀이 메모리에 들어온 뒤의 내용은 서버 스레드에서 한 번에 올린 것과 같다(셀 문서 글자 비교, 실제 파일로도 전체 저장 문서 비교). 달라지는 것은 들어오는 순서(id 순 → 가까운 순)와 틱이다. 아직 만들어지지 않은(탐험하지 않은) 셀은 들어온 순서대로 생성 대기 줄에 서므로, 그런 곳에 접속하면 생성된 구조물의 id 번호가 서버 스레드 경로와 다르게 매겨질 수 있다(내용은 시드로 정해져 같다).
+
+**되돌리기**: `sync_load_radius_cells`를 `active_radius_cells + 1` 이상으로 두면 필요한 셀을 전부 그 자리에서 올린다(F-36의 동작). 1이면 옆 8칸까지 그 자리에서 올려서 플레이어를 붙잡지 않는다(대신 접속 틱이 9셀만큼 길다).
+
+**구조물 등록 줄이기**(docs/15 F37-004): 적용의 대부분이던 구조물 등록을 줄였다. 풀개(`BuildingService.decode_structures`)가 슬롯·슬롯 키·정의를 같이 넘기고(`_adopt_decoded`가 다시 계산하지 않는다), 셀 id 문자열을 셀마다 한 번만 만들고, 한 셀의 구조물을 셀 인덱스에 한 번에 넣는다(`WorldCellIndex.put_new_in_cell`: `cells_changed` 한 번). id 검사(`ItemInstance.is_valid_definition_id`, `StructureInstance.is_valid_structure_id`, `ContainerInstance.is_valid_container_id`, `WorldCellGrid.parse_id`)는 `RegEx`를 부를 때마다 만들지 않고 한 번 컴파일해 둔다(정적 변수. 컴파일된 `RegEx`의 `search`는 읽기만 해서 워커에서도 쓴다).
+
+**진단**: `spread_load_count`(워커로 간 필요한 셀), `deferred_activation_count`(활성화를 기다린 셀), `arrival_hold_count`(플레이어를 붙잡은 횟수), `is_player_arriving()`, `waiting_active_cell_ids()`.
+
+**테스트**: `tests/unit/world_cell_join_load_test.gd`(P0: 접속이 서버 스레드에서 올리는 셀 수 / 가까운 순서 / 틱당 적용 수 / 이웃이 들어오는 대로 활성화와 "활성 셀은 메모리에 없는 셀과 맞닿지 않는다"를 매 틱 확인 / 붙잡힌 플레이어는 움직이지 못하고 풀리면 움직임 / 읽기 실패·접속 종료·취소 / 먼 이동과 새 캐릭터 / 서버 스레드 경로와 같은 월드인지(메모리 저장소, 실제 파일) / 설정으로 되돌리기 / 일괄 등록과 id 검사), `tests/unit/world_cell_background_load_measure_test.gd`(측정: 탐험한 마을 접속 전후).

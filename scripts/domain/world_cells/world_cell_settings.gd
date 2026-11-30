@@ -64,6 +64,16 @@ const DEFAULT_PATH: String = "res://data/tuning/world_cell_settings.tres"
 ## F-36: cells that may be on worker threads at once; a look starts no new
 ## read beyond it.
 @export_range(1, 10000) var max_loads_in_flight: int = 4
+## F-37 (docs/09 §15.1.3, docs/15 §32): with background loading, the cells
+## within this many cells of a player's cell are loaded on the server thread
+## in the look that finds them missing (0 = only the cell the player stands
+## in). The other cells a player needs now are read on worker threads,
+## nearest first; cells become active as their neighbours come in and the
+## player stands still until the cells next to its own are in. A value of
+## `active_radius_cells` + 1 or more loads every needed cell in the look, as
+## before F-37 (a join into an explored town then stops the server for about
+## a second). Without background loading this is not read.
+@export_range(0, 64) var sync_load_radius_cells: int = 0
 ## A cell whose load or save failed is tried again after this long.
 @export_range(0.0, 3600.0) var retry_delay_sec: float = 5.0
 
@@ -84,6 +94,8 @@ func validate() -> PackedStringArray:
 			break
 	if max_preload_loads_per_refresh < 1:
 		errors.append("world cells max_preload_loads_per_refresh must be >= 1")
+	if sync_load_radius_cells < 0:
+		errors.append("world cells sync_load_radius_cells must be >= 0")
 	if max_load_applies_per_tick < 1 or max_loads_in_flight < 1:
 		errors.append("world cells max_load_applies_per_tick and max_loads_in_flight must be >= 1")
 	return errors

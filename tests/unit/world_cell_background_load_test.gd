@@ -116,6 +116,10 @@ func before_each() -> void:
 	_settings.max_load_applies_per_tick = 1
 	_settings.max_loads_in_flight = 4
 	_settings.retry_delay_sec = 3.0
+	# F-37: these tests are about the outer ring. Every cell a player needs
+	# is loaded in the look, as before F-37 (what a join does with the
+	# shipped value is world_cell_join_load_test.gd).
+	_settings.sync_load_radius_cells = _settings.preload_radius_cells
 
 
 func after_each() -> void:

@@ -120,8 +120,12 @@ static func from_dict(data: Dictionary) -> ContainerInstance:
 	return container
 
 
+## Compiled once (F-37; see ItemInstance.is_valid_definition_id).
+static var _container_id_regex: RegEx = RegEx.create_from_string(CONTAINER_ID_PATTERN)
+
+
 static func is_valid_container_id(value: String) -> bool:
-	return RegEx.create_from_string(CONTAINER_ID_PATTERN).search(value) != null
+	return _container_id_regex.search(value) != null
 
 
 ## True when `value` can be a loot seed: a save carries it exactly.
