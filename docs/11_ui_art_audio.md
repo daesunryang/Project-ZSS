@@ -398,3 +398,11 @@ Blender 견본 네 장은 건물 종류별 지붕 없는 평면을, 한 장은 �
 사용자 요청 "동작 받아서 입혀"에 따라 시험판 사람·좀비에 사용자가 받은 Mixamo 동작을 입혔다. `tools/blender/realpilot_characters.py --mixamo`가 MPFB의 mixamorig 뼈대(손가락 포함 52개)에 동작을 옮겨 `idle`·`walk`·`run`·`swing`/`attack`·`hit`·`lie`·`prone`·`crawl` 등 게임 클립 이름으로 굽는다. 무기는 오른손 손바닥의 보조 뼈 `b_hand_r`에 붙는다.
 
 `StyleAActor`는 모델에 해당 클립이 있을 때만 다음을 한다: 이동 클립을 실제 속도에 맞춰 0.6~1.8배로 재생, 정해진 속도 이상이면 달리기 클립 사용, 맞을 때 `hit` 한 번 재생, 엎드려 움직일 때 `crawl` 재생. 그림체 A 모델에는 이 클립들이 없어 동작이 바뀌지 않는다. Mixamo 동작은 CC0가 아니라 Adobe 이용 조건을 따르며 원본 FBX는 저장소에 넣지 않는다. 받은 파일 검사 결과, 화면, 남은 발 미끄러짐은 [시험판 기록](../notes/art-real-pilot.md)에 있다.
+
+## 15. 2단계 시험판: 건물·땅 (2026-11-30, 메인에 넣지 않음)
+
+사용자 답 "건물까지 2단계"에 따라 브랜치 `art-real-env`에서 건물·지붕·바닥·땅·나무·마당 조각 53개를 CC0 사진 텍스처(ambientCG, Poly Haven)로 다시 만들었다. 비교용이며 기본 그림체는 그림체 A 그대로다. 과정, 수치, 직접 본 평가는 `notes/art-real-env.md`, 출처 표는 `assets/models/realpilot/env/LICENSES.md`에 있다.
+
+`ClientPresentationSettings.environment_model_set`이 `"style_a"`(기본)이면 지금까지와 같고, `"realpilot"`이면 `StyleAModels.mesh_for()`가 `assets/models/realpilot/env/`의 같은 이름 조각을 먼저 쓰고 없으면 그림체 A 조각을 쓴다. 조각의 이름·피벗·경계 상자는 그림체 A와 같아서 절차 생성 맵과 마당 배치는 바뀌지 않는다. 텍스처는 GLB에 넣지 않고, 재질 이름 `rp_<키>`마다 공유 재질 하나를 `RealPilotEnv`가 만든다. 게임이 조각을 늘려 쓰기 때문에 셰이더(`assets/shaders/realpilot_env.gdshaderinc`)가 늘린 뒤의 미터 좌표로 텍스처를 입힌다. 땅(풀·숲 바닥·아스팔트·보도·자갈)은 `TerrainVisuals`·`WorldMapVisuals`의 색 재질을 사진 재질로 바꾼다. 표시 전용이며 충돌과 서버 규칙은 그대로다.
+
+노멀맵은 받아 두었지만 끈 채로 둔다(RTX 2060에서 켜면 GPU 중앙값 +0.05~0.10ms, 화면 차이는 작음). 건물·땅만 시험판으로 바꾸면 같은 장면의 GPU 중앙값이 1.13ms에서 1.48ms로 늘었다. 실내 가구·보관함·아이템·물은 그림체 A 그대로다. 자동 검사 통과는 그림 승인이 아니며, 이 방향으로 갈지는 사용자가 정한다.

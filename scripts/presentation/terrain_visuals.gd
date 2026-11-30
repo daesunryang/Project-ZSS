@@ -37,6 +37,7 @@ const DISTRICT_TINTS: Dictionary = {
 	ProceduralMapGenerator.District.INDUSTRIAL: Color(0.94, 0.97, 1.04),
 }
 const TRAILER_GRAVEL_COLOR: Color = Color(0.45, 0.42, 0.37)
+const PAVEMENT_RISE_M: float = 0.03
 
 
 ## What was built for one cell (the nodes are null when it has nothing of
@@ -74,11 +75,13 @@ var _tree_mesh: Mesh = null
 var _broadleaf_mesh: Mesh = null
 var _conifer_mesh: Mesh = null
 var _water_material: StandardMaterial3D = StandardMaterial3D.new()
-var _bridge_material: StandardMaterial3D = StandardMaterial3D.new()
-var _road_material: StandardMaterial3D = StandardMaterial3D.new()
-var _ground_materials: Dictionary[int, StandardMaterial3D] = {}
-var _district_materials: Dictionary[int, StandardMaterial3D] = {}
-var _trailer_gravel_material: StandardMaterial3D = StandardMaterial3D.new()
+var _bridge_material: Material = StandardMaterial3D.new()
+var _road_material: Material = StandardMaterial3D.new()
+var _ground_materials: Dictionary[int, Material] = {}
+var _district_materials: Dictionary[int, Material] = {}
+var _trailer_gravel_material: Material = StandardMaterial3D.new()
+## Step 2 pilot only: a paved strip on the inner edge of town streets.
+var _pavement_material: Material = null
 
 
 ## The terrain gets a node of its own under `parent`, which must outlive
@@ -89,8 +92,8 @@ func _init(parent: Node, settings: TerrainPresentationSettings) -> void:
 	_root.name = ROOT_NODE
 	parent.add_child(_root)
 	_water_material.albedo_color = settings.water_color
-	_bridge_material.albedo_color = settings.bridge_color
-	_road_material.albedo_color = settings.road_color
+	(_bridge_material as StandardMaterial3D).albedo_color = settings.bridge_color
+	(_road_material as StandardMaterial3D).albedo_color = settings.road_color
 	var ground_colors: Dictionary[int, Color] = {
 		ProceduralCellTerrain.Ground.FOREST: settings.forest_ground_color,
 		ProceduralCellTerrain.Ground.FIELD: settings.field_ground_color,
@@ -104,16 +107,44 @@ func _init(parent: Node, settings: TerrainPresentationSettings) -> void:
 		var material: StandardMaterial3D = StandardMaterial3D.new()
 		material.albedo_color = settings.town_ground_color * DISTRICT_TINTS[district]
 		_district_materials[district] = material
-	_trailer_gravel_material.albedo_color = TRAILER_GRAVEL_COLOR
+	(_trailer_gravel_material as StandardMaterial3D).albedo_color = TRAILER_GRAVEL_COLOR
 	# Seen from above only, but a rectangle must never vanish because of the
 	# side it is looked at from.
 	for material: StandardMaterial3D in ([_water_material, _bridge_material, _road_material, _trailer_gravel_material]
 			+ _ground_materials.values() + _district_materials.values()):
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if StyleAModels.environment_is_pilot():
+		_use_pilot_ground()
 	_broadleaf_mesh = StyleAModels.mesh_for("tree_broadleaf")
 	_conifer_mesh = StyleAModels.mesh_for("tree_conifer")
 	if _broadleaf_mesh == null or _conifer_mesh == null:
 		_tree_mesh = _make_tree_mesh()
+
+
+## Step 2 pilot: photo-textured ground in place of the flat colours. A kind
+## whose texture is missing keeps its flat colour.
+func _use_pilot_ground() -> void:
+	var kinds: Dictionary[int, String] = {
+		ProceduralCellTerrain.Ground.FOREST: RealPilotEnv.GROUND_FOREST,
+		ProceduralCellTerrain.Ground.FIELD: RealPilotEnv.GROUND_FIELD,
+		ProceduralCellTerrain.Ground.TOWN: RealPilotEnv.GROUND_TOWN,
+	}
+	for ground: int in kinds:
+		var tint: Color = RealPilotEnv.GROUND_TINTS.get(ground, Color.WHITE)
+		var material: Material = RealPilotEnv.ground_material(kinds[ground], tint)
+		if material != null:
+			_ground_materials[ground] = material
+	for district: int in DISTRICT_TINTS:
+		var material: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_TOWN, RealPilotEnv.TOWN_TINT * (DISTRICT_TINTS[district] as Color))
+		if material != null:
+			_district_materials[district] = material
+	var road: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_ROAD)
+	_road_material = road if road != null else _road_material
+	var gravel: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_GRAVEL)
+	_trailer_gravel_material = gravel if gravel != null else _trailer_gravel_material
+	var bridge: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_BRIDGE)
+	_bridge_material = bridge if bridge != null else _bridge_material
+	_pavement_material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_PAVEMENT)
 
 
 ## The terrain that is drawn from now on (TerrainNetModule.client_terrain);
@@ -272,7 +303,7 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 		visual.tinted = true
 		var whole: Array[Rect2i] = [Rect2i(0, 0, size, size)]
 		var district: int = plan.district if plan != null and terrain.ground == ProceduralCellTerrain.Ground.TOWN else 0
-		var ground: StandardMaterial3D = _district_materials.get(district, _ground_materials[terrain.ground])
+		var ground: Material = _district_materials.get(district, _ground_materials[terrain.ground])
 		visual.quad_count += _add_surface(mesh, whole, module_m, _settings.ground_tint_height_m, ground)
 		if district == ProceduralMapGenerator.District.TRAILER:
 			var lane: Rect2i = trailer_gravel_rect(plan, size, terrain.road_tiles)
@@ -284,6 +315,9 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	var roads: Array[Rect2i] = TerrainPresentation.road_rects(terrain.road_sides, terrain.road_tiles, size)
 	visual.road_tiles = TerrainPresentation.rects_area(roads)
 	visual.quad_count += _add_surface(mesh, roads, module_m, _settings.road_height_m, _road_material)
+	if _pavement_material != null and plan != null:
+		var pavement: Array[Rect2i] = TerrainPresentation.pavement_rects(terrain.road_sides, terrain.road_tiles, size)
+		_add_surface(mesh, pavement, module_m, _settings.road_height_m + PAVEMENT_RISE_M, _pavement_material)
 	if terrain.has_river():
 		var water: Array[Rect2i] = TerrainPresentation.kind_rects(terrain.river, size, ProceduralCellTerrain.WATER)
 		var bridges: Array[Rect2i] = TerrainPresentation.kind_rects(terrain.river, size, ProceduralCellTerrain.BRIDGE)
@@ -322,7 +356,7 @@ static func trailer_gravel_rect(plan: ProceduralCellPlan, size: int, road_tiles:
 
 
 ## Adds the rectangles as one surface; returns how many there were.
-func _add_surface(mesh: ArrayMesh, rects: Array[Rect2i], module_m: float, height_m: float, material: StandardMaterial3D) -> int:
+func _add_surface(mesh: ArrayMesh, rects: Array[Rect2i], module_m: float, height_m: float, material: Material) -> int:
 	if rects.is_empty():
 		return 0
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, TerrainPresentation.quad_arrays(rects, module_m, height_m))

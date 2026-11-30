@@ -16,7 +16,7 @@ extends SceneTree
 const MOOD_PATH: String = "res://data/tuning/environment_mood_settings.tres"
 const WINDOW_SIZE: Vector2i = Vector2i(1600, 900)
 # The sun of scenes/main/client_view.tscn.
-const SUN_TRANSFORM: Transform3D = Transform3D(Vector3(0.777511, 0.440923, -0.448401), Vector3(0, 0.713027, 0.701136), Vector3(0.628869, -0.545141, 0.554387), Vector3(0, 10, 0))
+const SUN_TRANSFORM: Transform3D = Transform3D(Vector3(0.777511, 0, 0.628869), Vector3(0.440923, 0.713027, -0.545141), Vector3(-0.448401, 0.701136, 0.554387), Vector3(0, 10, 0))
 const GROUND_COLOR: Color = Color(0.17, 0.25, 0.17)
 const ROAD_COLOR: Color = Color(0.20, 0.20, 0.215)
 const STILL_FRAMES: int = 40

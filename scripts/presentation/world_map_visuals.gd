@@ -64,6 +64,10 @@ func sync(map: ClientWorldMap) -> void:
 	_ground.name = GROUND_NODE
 	_ground.mesh = plane
 	_ground.material_override = _ground_material
+	if StyleAModels.environment_is_pilot():
+		var pilot_ground: Material = RealPilotEnv.ground_material(RealPilotEnv.GROUND_BASE)
+		if pilot_ground != null:
+			_ground.material_override = pilot_ground
 	_ground.position = ground[WorldMapPresentation.KEY_POSITION]
 	_root.add_child(_ground)
 	_edges = Node3D.new()

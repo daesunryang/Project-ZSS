@@ -19,6 +19,7 @@ static var _meshes: Dictionary[String, Mesh] = {}
 static var _actors: Dictionary[String, PackedScene] = {}
 static var _actor_lod_distance_m: float = 0.0
 static var _actor_model_set: String = ""
+static var _environment_model_set: String = ""
 
 
 static func actor_scene_for(asset: String) -> PackedScene:
@@ -48,6 +49,27 @@ static func actor_model_set() -> String:
 static func use_actor_model_set(model_set: String) -> void:
 	var known: bool = ClientPresentationSettings.ACTOR_MODEL_SETS.has(model_set)
 	_actor_model_set = model_set if known else ClientPresentationSettings.ACTOR_MODEL_SET_STYLE_A
+
+
+## The environment set is read once. Unknown values fall back to Style A.
+static func environment_model_set() -> String:
+	if _environment_model_set.is_empty():
+		use_environment_model_set(ClientPresentationSettings.load_or_default().environment_model_set)
+	return _environment_model_set
+
+
+## Development tools and tests switch the set without editing the settings file.
+## Meshes loaded for the other set are forgotten.
+static func use_environment_model_set(model_set: String) -> void:
+	var known: bool = ClientPresentationSettings.ENVIRONMENT_MODEL_SETS.has(model_set)
+	var wanted: String = model_set if known else ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A
+	if wanted != _environment_model_set:
+		_meshes.clear()
+	_environment_model_set = wanted
+
+
+static func environment_is_pilot() -> bool:
+	return environment_model_set() == ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT
 
 
 ## The pilot has exactly "person" and "zombie". Null when the set is Style A or the file is missing.
@@ -89,8 +111,8 @@ static func item_asset_for(definition_id: String) -> String:
 static func mesh_for(asset: String) -> Mesh:
 	if _meshes.has(asset):
 		return _meshes[asset]
-	var scene: PackedScene = _load_scene(asset)
-	var mesh: Mesh = null
+	var mesh: Mesh = RealPilotEnv.mesh_for(asset) if environment_is_pilot() else null
+	var scene: PackedScene = _load_scene(asset) if mesh == null else null
 	if scene != null:
 		var root: Node = scene.instantiate()
 		var parts: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)
