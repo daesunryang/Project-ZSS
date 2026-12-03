@@ -125,6 +125,9 @@ var _map: ClientWorldMap = null
 var _world_map: WorldMapVisuals = null
 ## F-34: rivers, bridges, trees and streets around the local player.
 var _terrain_visuals: TerrainVisuals = null
+## busan-phase0: the terrain GroundHeight reads the drawn heights from
+## (unbound when this view goes away).
+var _ground_terrain: ClientTerrain = null
 ## The cell the local player is in, as last shown in the HUD ("" = not
 ## known) and what that HUD line was built from.
 var _current_cell_id: String = ""
@@ -266,6 +269,7 @@ func _apply_hud_style() -> void:
 
 
 func _exit_tree() -> void:
+	GroundHeight.unbind(_ground_terrain)
 	if _npc_debug_presentation != null:
 		_npc_debug_presentation.shutdown()
 	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -510,6 +514,10 @@ func _bind_network() -> void:
 	var terrain_module: TerrainNetModule = _network.get_module(TerrainNetModule.MODULE_NAME) as TerrainNetModule
 	if terrain_module != null:
 		_terrain_visuals.bind(terrain_module.client_terrain)
+		_ground_terrain = terrain_module.client_terrain
+		GroundHeight.bind(_ground_terrain)
+		if not _ground_terrain.changed.is_connected(_on_ground_changed):
+			_ground_terrain.changed.connect(_on_ground_changed)
 		terrain_module.client_terrain.changed.connect(_on_visual_surfaces_changed)
 	_container_module = _network.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule
 	if _container_module != null:
@@ -592,6 +600,19 @@ func _sync_world_item_markers() -> void:
 func _on_visual_surfaces_changed() -> void:
 	_item_surfaces_stale = true
 	_container_bodies_stale = true
+
+
+## busan-phase0: the drawn ground may have changed its heights
+## (GroundHeight): whatever is placed once and kept is placed again.
+func _on_ground_changed() -> void:
+	_world_items_signature = -1
+	_containers_signature = -1
+	_on_visual_surfaces_changed()
+	if _build_presentation != null:
+		_build_presentation.visuals().mark_stale()
+	_sync_player_visuals()
+	_sync_zombie_visuals()
+	_sync_npc_visuals()
 
 
 func has_world_item_visual(item_id: String) -> bool:
@@ -724,11 +745,14 @@ func _combat_actor(id: String) -> StyleAActor:
 
 ## Return null when a position has not been replicated to this view.
 func _combat_position(id: String) -> Variant:
+	var at: Variant = null
 	if _state != null and _state.players.has(id):
-		return _state.position_of(id)
-	if _npc_state != null and _npc_state.npcs.has(id):
-		return _npc_state.npcs[id].get(NpcNetProtocol.KEY_POSITION)
-	return _zombie_state.get_zombie(id).get("position") if _zombie_state != null else null
+		at = _state.position_of(id)
+	elif _npc_state != null and _npc_state.npcs.has(id):
+		at = _npc_state.npcs[id].get(NpcNetProtocol.KEY_POSITION)
+	elif _zombie_state != null:
+		at = _zombie_state.get_zombie(id).get("position")
+	return GroundHeight.lifted(at as Vector3) if typeof(at) == TYPE_VECTOR3 else at
 
 
 func _on_melee_result(_request_id: int, ok: bool, reason: String) -> void:
@@ -851,7 +875,7 @@ func _sync_player_visuals() -> void:
 				actor.apply_appearance(_appearance_catalog, selection, _settings.capsule_height_m, presentation_alpha, not alive)
 		var radius: float = mesh.radius
 		var height: float = mesh.height
-		visual.position = entry.get("position", Vector3.ZERO) as Vector3
+		visual.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 		var yaw: float = float(entry.get("yaw", 0.0))
 		if actor != null:
 			var clip: StringName = StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &"")
@@ -913,7 +937,7 @@ func _sync_zombie_visuals() -> void:
 			var dead: bool = state_name == ClientZombieState.STATE_DEAD
 			var center_height: float = _presentation.zombie_capsule_radius_m if dead else _presentation.zombie_capsule_height_m * 0.5
 			var basis := Basis.from_euler(Vector3(_presentation.dead_tilt_rad if dead else 0.0, float(entry.get("yaw", 0.0)), 0.0))
-			var transform := Transform3D(basis, (entry.get("position", Vector3.ZERO) as Vector3) + Vector3.UP * center_height)
+			var transform := Transform3D(basis, GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3) + Vector3.UP * center_height)
 			_zombie_transforms[zombie_id] = transform
 			var actor: StyleAActor = _zombie_actors.get(zombie_id, null)
 			if not _zombie_actors.has(zombie_id):
@@ -926,7 +950,7 @@ func _sync_zombie_visuals() -> void:
 			if actor == null:
 				fallback.append(transform)
 				continue
-			actor.position = entry.get("position", Vector3.ZERO) as Vector3
+			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
 				_combat_feel.show_fall(actor)
 			actor.sync_pose(actor.position, float(entry.get("yaw", 0.0)), _zombie_state.last_snapshot_tick, float(Engine.physics_ticks_per_second), INF, StyleAActor.LIE if dead else &"")
@@ -1168,9 +1192,11 @@ func _update_camera() -> void:
 		return
 	var player_position: Vector3 = Vector3.ZERO
 	if _state != null and not _state.local_player_id.is_empty():
-		player_position = _state.position_of(_state.local_player_id)
+		player_position = GroundHeight.lifted(_state.position_of(_state.local_player_id))
 	var target: Vector3 = player_position + Vector3.UP * (_settings.target_height_m + _target_height_offset_m)
 	_camera.global_position = CameraOrbitMath.camera_position_above_ground(target, _yaw, _pitch, _camera_distance_m, player_position.y, _settings.minimum_ground_clearance_m)
+	if not GroundHeight.is_flat():
+		_camera.global_position.y = maxf(_camera.global_position.y, GroundHeight.at(_camera.global_position) + _settings.minimum_ground_clearance_m)
 	_camera.look_at(target, Vector3.UP)
 
 

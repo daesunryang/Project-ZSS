@@ -1,0 +1,146 @@
+class_name BusanPresentationSettings
+extends Resource
+## Looks of the real Busan map on a client (busan-phase0, notes/busan-phase0.md
+## "2026-12-03 화면"): the colours of its ground, how fine the ground mesh and
+## its colour texture are, the boxes of steps and retaining walls, the cheap
+## shells of the storeys above the one storey that can be entered, and the
+## shop signs. Presentation only: nothing here changes where anybody can
+## walk and nothing here is sent. Not used at all on the procedural map.
+## Every number is PROVISIONAL (no art direction approved them).
+
+const DEFAULT_PATH: String = "res://data/tuning/busan_presentation_settings.tres"
+const MAX_PIXELS_PER_TILE: int = 8
+const MAX_TREADS: int = 8
+const MAX_SIGN_POOL: int = 64
+
+@export_group("Ground")
+## Pixels of the colour texture along one tile, in a cell people walk in
+## and in a cell of the backdrop margin.
+@export_range(1, 8) var ground_pixels_per_tile: int = 2
+@export_range(1, 8) var backdrop_pixels_per_tile: int = 1
+## The backdrop mesh has a vertex every this many tiles (the surveyed
+## heights are 5 m apart, so 5 loses nothing). A walked cell has one per
+## tile corner, because buildings level single tiles.
+@export_range(1, 25) var backdrop_step_tiles: int = 5
+## A pixel is brighter or darker than its tile's colour by at most this
+## share (a hash of the pixel: the same on every client).
+@export_range(0.0, 0.5) var color_variation: float = 0.06
+@export var ground_color: Color = Color(0.43, 0.41, 0.36)
+@export var road_major_color: Color = Color(0.17, 0.17, 0.19)
+@export var road_minor_color: Color = Color(0.23, 0.23, 0.25)
+@export var alley_color: Color = Color(0.36, 0.36, 0.37)
+@export var footpath_color: Color = Color(0.55, 0.52, 0.47)
+@export var steps_color: Color = Color(0.62, 0.61, 0.58)
+@export var sand_color: Color = Color(0.78, 0.71, 0.53)
+@export var paved_color: Color = Color(0.5, 0.5, 0.5)
+@export var green_color: Color = Color(0.33, 0.46, 0.24)
+@export var forest_color: Color = Color(0.2, 0.33, 0.17)
+@export var water_bed_color: Color = Color(0.2, 0.3, 0.34)
+## The levelled ground under a building.
+@export var pad_color: Color = Color(0.47, 0.46, 0.44)
+## Every colour of a backdrop cell is multiplied by this.
+@export var backdrop_tint: Color = Color(0.92, 0.95, 0.98)
+
+@export_group("Steps")
+## Flat slabs per tile of steps, along the way the tile rises.
+@export_range(1, 8) var step_treads_per_tile: int = 3
+## A tile of steps that rises less than this gets no slabs (colour only).
+@export_range(0.0, 2.0) var step_min_rise_m: float = 0.08
+## How far a slab goes into the ground below its riser.
+@export_range(0.0, 1.0) var step_sink_m: float = 0.05
+@export var step_color: Color = Color(0.66, 0.65, 0.62)
+
+@export_group("Retaining walls")
+## A box stands beside an edge that is blocked by a step in the ground
+## (BusanCellTerrain.wall_edge_keys), on the side that is not levelled,
+## when that side is at least this much higher or lower.
+@export_range(0.0, 5.0) var wall_min_rise_m: float = 0.25
+@export_range(0.02, 1.0) var wall_thickness_m: float = 0.3
+## Free space between the edge (where the building's own wall stands) and
+## the box.
+@export_range(0.0, 1.0) var wall_gap_m: float = 0.14
+## How far the box goes into the ground at its foot.
+@export_range(0.0, 2.0) var wall_sink_m: float = 0.2
+## How far below the levelled ground the top of a box under it stays.
+@export_range(0.0, 0.5) var wall_top_inset_m: float = 0.02
+@export var wall_color: Color = Color(0.5, 0.49, 0.47)
+
+@export_group("Storey shells")
+## Height of one storey above the first, metres.
+@export_range(1.0, 6.0) var storey_height_m: float = 2.8
+## More storeys than this are not drawn.
+@export_range(1, 100) var shell_max_levels: int = 40
+## How far a shell stands out beyond the footprint.
+@export_range(0.0, 1.0) var shell_outset_m: float = 0.1
+## Width of one window bay, metres.
+@export_range(0.5, 10.0) var shell_bay_m: float = 2.4
+@export var shell_wall_colors: PackedColorArray = [Color(0.71, 0.68, 0.62), Color(0.62, 0.63, 0.64), Color(0.66, 0.61, 0.55), Color(0.58, 0.62, 0.66), Color(0.73, 0.71, 0.68)]
+@export var shell_window_color: Color = Color(0.17, 0.21, 0.27)
+@export var shell_roof_color: Color = Color(0.34, 0.34, 0.35)
+## The shells are cut open around the line from the camera to the local
+## player: tangent of the half angle of the hole (0 = never cut).
+@export_range(0.0, 1.0) var shell_cutout_radius: float = 0.3
+
+@export_group("Signs")
+## Label3D nodes of all signs together: only the nearest signs have text.
+@export_range(0, 64) var sign_pool_size: int = 14
+## A sign farther than this from the local player has no text.
+@export_range(1.0, 200.0) var sign_text_distance_m: float = 34.0
+## The middle of a sign board above the ground of its building.
+@export_range(0.5, 10.0) var sign_height_m: float = 2.95
+@export_range(0.1, 3.0) var sign_board_height_m: float = 0.62
+@export_range(0.01, 1.0) var sign_board_thickness_m: float = 0.1
+## Board width: a margin and this much per letter, within the two limits.
+@export_range(0.05, 2.0) var sign_letter_width_m: float = 0.36
+@export_range(0.0, 2.0) var sign_margin_m: float = 0.5
+@export_range(0.2, 10.0) var sign_min_width_m: float = 1.4
+@export_range(0.2, 20.0) var sign_max_width_m: float = 4.2
+## How far the board's back is from the edge the door stands on.
+@export_range(0.0, 1.0) var sign_wall_offset_m: float = 0.16
+@export var sign_board_colors: PackedColorArray = [Color(0.78, 0.2, 0.17), Color(0.15, 0.36, 0.62), Color(0.16, 0.45, 0.3), Color(0.86, 0.66, 0.16), Color(0.24, 0.24, 0.27), Color(0.85, 0.84, 0.8)]
+@export var sign_text_color: Color = Color(0.98, 0.97, 0.93)
+@export var sign_text_outline_color: Color = Color(0.08, 0.08, 0.09)
+@export_range(8, 256) var sign_font_size: int = 72
+@export_range(0.0005, 0.05) var sign_pixel_size: float = 0.0044
+@export_range(0, 32) var sign_outline_size: int = 10
+
+
+func validate() -> PackedStringArray:
+	var errors: PackedStringArray = []
+	if ground_pixels_per_tile < 1 or ground_pixels_per_tile > MAX_PIXELS_PER_TILE or backdrop_pixels_per_tile < 1 or backdrop_pixels_per_tile > MAX_PIXELS_PER_TILE:
+		errors.append("busan ground pixels per tile must be within [1, %d]" % MAX_PIXELS_PER_TILE)
+	if backdrop_step_tiles < 1:
+		errors.append("busan backdrop_step_tiles must be >= 1")
+	if step_treads_per_tile < 1 or step_treads_per_tile > MAX_TREADS:
+		errors.append("busan step_treads_per_tile must be within [1, %d]" % MAX_TREADS)
+	for size: float in [color_variation, step_min_rise_m, step_sink_m, wall_min_rise_m, wall_gap_m, wall_sink_m, wall_top_inset_m, shell_outset_m, shell_cutout_radius, sign_margin_m, sign_wall_offset_m]:
+		if not is_finite(size) or size < 0.0:
+			errors.append("busan presentation sizes must be finite and >= 0")
+			break
+	for size: float in [wall_thickness_m, storey_height_m, shell_bay_m, sign_text_distance_m, sign_height_m, sign_board_height_m, sign_board_thickness_m, sign_letter_width_m, sign_min_width_m, sign_max_width_m, sign_pixel_size]:
+		if not is_finite(size) or size <= 0.0:
+			errors.append("busan presentation sizes must be finite and > 0")
+			break
+	if sign_min_width_m > sign_max_width_m:
+		errors.append("busan sign_min_width_m must not be above sign_max_width_m")
+	if shell_max_levels < 1:
+		errors.append("busan shell_max_levels must be >= 1")
+	if shell_wall_colors.is_empty() or sign_board_colors.is_empty():
+		errors.append("busan shell_wall_colors and sign_board_colors must not be empty")
+	if sign_pool_size < 0 or sign_pool_size > MAX_SIGN_POOL:
+		errors.append("busan sign_pool_size must be within [0, %d]" % MAX_SIGN_POOL)
+	return errors
+
+
+## The settings at `path` when they are there and valid, otherwise the
+## built-in defaults (logged).
+static func load_or_default(path: String = DEFAULT_PATH) -> BusanPresentationSettings:
+	var loaded: Resource = ResourceLoader.load(path) if ResourceLoader.exists(path) else null
+	if not loaded is BusanPresentationSettings:
+		GameLogger.warning("config", "busan presentation settings missing, using defaults", {"path": path, "operation": "load_settings"})
+		return BusanPresentationSettings.new()
+	var errors: PackedStringArray = (loaded as BusanPresentationSettings).validate()
+	if not errors.is_empty():
+		GameLogger.error("config", "invalid busan presentation settings; using built-in defaults", {"path": path, "errors": "; ".join(errors), "operation": "load_settings"})
+		return BusanPresentationSettings.new()
+	return loaded as BusanPresentationSettings

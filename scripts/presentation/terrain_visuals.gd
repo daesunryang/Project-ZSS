@@ -79,6 +79,8 @@ var _road_material: StandardMaterial3D = StandardMaterial3D.new()
 var _ground_materials: Dictionary[int, StandardMaterial3D] = {}
 var _district_materials: Dictionary[int, StandardMaterial3D] = {}
 var _trailer_gravel_material: StandardMaterial3D = StandardMaterial3D.new()
+## busan-phase0: draws the cells of a Busan world instead (nothing on the procedural map).
+var _busan: BusanTerrainVisuals = BusanTerrainVisuals.new()
 
 
 ## The terrain gets a node of its own under `parent`, which must outlive
@@ -148,6 +150,7 @@ func clear() -> void:
 	_cells.clear()
 	_pending.clear()
 	_has_center = false
+	_busan.clear()
 
 
 ## Keeps the terrain around `focus` (the local player) current: frees the
@@ -163,6 +166,7 @@ func update(focus: Vector3, active: bool = true) -> int:
 	if not active:
 		return 0
 	var generator: ProceduralMapGenerator = _terrain.generator()
+	_busan.update(_root, focus)
 	var center: Vector2i = TerrainPresentation.cell_of(focus, generator.cell_size_m())
 	if not _has_center or center != _center:
 		_center = center
@@ -259,6 +263,9 @@ func quad_count() -> int:
 func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	var visual: CellVisual = CellVisual.new()
 	var generator: ProceduralMapGenerator = _terrain.generator()
+	if _busan.handles(generator):
+		var busan_tree: Mesh = _broadleaf_mesh if TerrainPresentation.tile_hash(cell, 0) % 3 != 0 else _conifer_mesh
+		return _busan.build_cell(_root, cell, generator as BusanMapGenerator, visual, _settings, busan_tree if busan_tree != null else _tree_mesh)
 	var plan: ProceduralCellPlan = generator.plan_cell(cell) if generator.district_of(cell) != ProceduralMapGenerator.District.NONE else null
 	var terrain: ProceduralCellTerrain = generator.terrain_of(cell, plan)
 	if not TerrainPresentation.has_anything(terrain):

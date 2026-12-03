@@ -62,6 +62,11 @@ func _mark_stale() -> void:
 	_stale = true
 
 
+## busan-phase0: the ground the structures stand on changed its heights.
+func mark_stale() -> void:
+	_stale = true
+
+
 func visual_of(structure_id: String) -> Node3D:
 	flush()
 	return _doors.get(structure_id, _labels.get(structure_id, null))
@@ -194,7 +199,7 @@ func _make_batch(key: String, ids: PackedStringArray) -> void:
 	for structure_id: String in ids:
 		var transform: Transform3D = _body_transform(structure_id, definition, false)
 		if imported:
-			transform.origin = _grid.slot_anchor(_mirror.slot_of(structure_id))
+			transform.origin = GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id)))
 			transform.basis = transform.basis.scaled_local(model_scale)
 		transforms.append(transform)
 		if definition.is_door:
@@ -241,7 +246,7 @@ func _body_transform(structure_id: String, definition: StructureDefinition, door
 	var yaw: float = PI * 0.5 if slot.z == StructureGrid.Layer.EDGE_LOW_X else 0.0
 	if definition.is_door and door_open:
 		yaw += PI * 0.5
-	return Transform3D(Basis(Vector3.UP, yaw), _grid.slot_anchor(slot) + Vector3.UP * (size.y * 0.5))
+	return Transform3D(Basis(Vector3.UP, yaw), GroundHeight.lifted(_grid.slot_anchor(slot)) + Vector3.UP * (size.y * 0.5))
 
 
 func _mesh_size(definition: StructureDefinition) -> Vector3:
@@ -295,6 +300,6 @@ func _update_labels() -> void:
 			anchor.add_child(label)
 			_root.add_child(anchor)
 			_labels[structure_id] = anchor
-		anchor.position = position
+		anchor.position = GroundHeight.lifted(position)
 		(anchor.get_node(LABEL_NAME) as Label3D).position.y = _mesh_size(definition).y + _settings.structure_label_margin_m
 		(anchor.get_node(LABEL_NAME) as Label3D).text = "%s · %d%% · 작업자 %d명" % [StructurePresentationFormatter.material_text(entry[ClientStructureState.KEY_REQUIRED], entry[ClientStructureState.KEY_DELIVERED], _items), roundi(float(entry[ClientStructureState.KEY_PROGRESS]) * 100.0), _mirror.workers_of(structure_id).size()]

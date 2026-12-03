@@ -70,7 +70,7 @@ func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -
 		var tilt: float = _settings.npc_lying_tilt_rad if lying else 0.0
 		var basis := Basis.from_euler(Vector3(tilt, float(entry[NpcNetProtocol.KEY_YAW]), 0.0))
 		var position: Vector3 = entry[NpcNetProtocol.KEY_POSITION]
-		var transform := Transform3D(basis, position + Vector3.UP * center_height)
+		var transform := Transform3D(basis, GroundHeight.lifted(position) + Vector3.UP * center_height)
 		_transforms[npc_id] = transform
 		var actor: StyleAActor = _actors.get(npc_id, null)
 		if not _actors.has(npc_id):
@@ -86,7 +86,7 @@ func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -
 		var clip: StringName = StyleAActor.LIE if lying else &""
 		if posture == PlayerPosture.NAMES[PlayerPosture.Kind.PRONE] and condition != NpcNetProtocol.CONDITION_DEAD:
 			clip = StyleAActor.PRONE
-		actor.position = position
+		actor.position = GroundHeight.lifted(position)
 		actor.sync_pose(position, yaw, tick, float(Engine.physics_ticks_per_second), _run_threshold_mps, clip)
 		var selection: Dictionary = entry.get(NpcNetProtocol.KEY_APPEARANCE, {})
 		var look_key: int = [selection, condition != NpcNetProtocol.CONDITION_DEAD].hash()
@@ -172,7 +172,7 @@ func _sync_labels() -> void:
 			anchor = _make_label(npc_id)
 			_root.add_child(anchor)
 			_labels[npc_id] = anchor
-		anchor.position = entry[NpcNetProtocol.KEY_POSITION]
+		anchor.position = GroundHeight.lifted(entry[NpcNetProtocol.KEY_POSITION])
 		var actor: StyleAActor = _actors.get(npc_id, null)
 		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
 		if actor != null:

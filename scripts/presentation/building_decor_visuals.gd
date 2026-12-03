@@ -334,6 +334,7 @@ func _add_shell(by_asset: Dictionary[String, Array], owners: Dictionary[String, 
 	if not by_asset.has(prop.asset):
 		by_asset[prop.asset] = []
 		owners[prop.asset] = []
+	prop.pose.origin.y += GroundHeight.at(prop.pose.origin)
 	by_asset[prop.asset].append(prop)
 	owners[prop.asset].append(lot)
 
@@ -421,6 +422,7 @@ func _collect_details(lot: Lot, visual: Cell, generator: ProceduralMapGenerator)
 func _add_pose(visual: Cell, prop: BuildingDecorLayout.Prop) -> void:
 	if not visual.poses.has(prop.asset):
 		visual.poses[prop.asset] = []
+	prop.pose.origin.y += GroundHeight.at(prop.pose.origin)
 	visual.poses[prop.asset].append(prop)
 
 

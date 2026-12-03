@@ -61,7 +61,7 @@ func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: 
 		var mesh: Mesh = imported if imported != null else _mesh
 		var poses: Array[Transform3D] = []
 		for container_id: String in ids:
-			poses.append(StyleAModels.body_transform(mesh, _entries[container_id][ClientContainerState.KEY_POSITION]))
+			poses.append(StyleAModels.body_transform(mesh, GroundHeight.lifted(_entries[container_id][ClientContainerState.KEY_POSITION])))
 			_heights[container_id] = mesh.get_aabb().size.y
 		var material: StandardMaterial3D = null
 		if imported == null:
@@ -131,7 +131,7 @@ func _update_labels() -> void:
 			anchor = _make_label(container_id)
 			_root.add_child(anchor)
 			_labels[container_id] = anchor
-		anchor.position = position
+		anchor.position = GroundHeight.lifted(position)
 		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
 		label.text = ClientPresentationFormatter.container_label(entry, _catalog)
 		label.position.y = _heights[container_id] + _settings.container_label_margin_m

@@ -148,7 +148,7 @@ func _local_position() -> Vector3:
 
 func _update_target(camera: Camera3D) -> void:
 	var maximum_reach: float = maxf(maxf(_settings.structure_deliver_target_range_m, _settings.structure_work_target_range_m), maxf(_settings.structure_remove_target_range_m, _settings.structure_door_target_range_m))
-	_target_id = BuildModePolicy.target_structure(camera.global_position, -camera.global_basis.z, _local_position(), _mirror, _grid, _settings.build_ray_length_m, maximum_reach, _settings.structure_target_radius_m)
+	_target_id = BuildModePolicy.target_structure(GroundHeight.flattened(camera.global_position, _local_position()), -camera.global_basis.z, _local_position(), _mirror, _grid, _settings.build_ray_length_m, maximum_reach, _settings.structure_target_radius_m)
 
 
 func _update_preview(camera: Camera3D, map: ClientWorldMap) -> void:
@@ -156,13 +156,14 @@ func _update_preview(camera: Camera3D, map: ClientWorldMap) -> void:
 	if not _build_mode:
 		return
 	var definition: StructureDefinition = _catalog.get_definition(_selected_definition_id)
-	_candidate = BuildModePolicy.aimed_placement(camera.global_position, -camera.global_basis.z, 0.0, _settings.build_ray_length_m, _local_position(), _settings.build_preview_min_distance_m, _settings.build_preview_range_m, definition, _grid, _rotation_steps)
+	_candidate = BuildModePolicy.aimed_placement(GroundHeight.flattened(camera.global_position, _local_position()), -camera.global_basis.z, 0.0, _settings.build_ray_length_m, _local_position(), _settings.build_preview_min_distance_m, _settings.build_preview_range_m, definition, _grid, _rotation_steps)
 	_candidate_valid = map != null and map.is_known() and BuildModePolicy.preview_is_valid(_candidate, _mirror, _local_position(), map.bounds_min, map.bounds_max, _settings.build_preview_range_m, _grid.module_m)
 	if not bool(_candidate.get("hit", false)):
 		_ghost.visible = false
 		return
 	_ghost.position = _candidate["anchor"]
 	_build_ghost(definition, _candidate["slot"], _candidate_valid)
+	_ghost.position.y += GroundHeight.at(_candidate["anchor"])
 
 
 func _build_ghost(definition: StructureDefinition, slot: Vector3i, valid: bool) -> void:

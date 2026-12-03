@@ -75,7 +75,7 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 			_transforms[item_id] = StyleAModels.body_transform(_mesh, position)
 			var lift: float = float(surface_height.call(position)) if imported != null and surface_height.is_valid() else 0.0
 			var pose: Transform3D = body_pose
-			pose.origin += position + Vector3.UP * lift
+			pose.origin += GroundHeight.lifted(position) + Vector3.UP * lift
 			poses.append(pose)
 			_heights[item_id] = lift + height
 		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
@@ -183,7 +183,7 @@ func _update_labels() -> void:
 			anchor = _make_label(item_id)
 			_root.add_child(anchor)
 			_labels[item_id] = anchor
-		anchor.position = position
+		anchor.position = GroundHeight.lifted(position)
 		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
 		label.text = ClientPresentationFormatter.world_item_label(entry, _catalog)
 		label.position.y = maxf(_heights[item_id], _settings.world_item_marker_size_m) + _settings.world_item_label_margin_m
