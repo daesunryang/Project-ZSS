@@ -24,6 +24,8 @@ extends SceneTree
 ##                            is nearer than 1.5 m, the time is over (default 40 s) or
 ##                            the player has not moved for 3 s (logged as "stuck")
 ##   eye:x,y,z,tx,ty,tz[,fov] look from a free camera (world metres) at a point
+##   eyerel:x,y,z,tx,ty,tz[,fov]  the same, counted from where the local player stands
+##                            on the drawn ground (metres east, up, south)
 ##   uneye                    back to the game's camera
 ##   settle[:seconds]         wait until no new structure has come for 5 s (the first
 ##                            storeys of buildings arrive cell by cell), at most this
@@ -195,8 +197,12 @@ func _process(_delta: float) -> bool:
 				_goto_mark_msec = Time.get_ticks_msec()
 				_goto_active = true
 				return false
-			"eye":
+			"eye", "eyerel":
 				var numbers: PackedFloat64Array = value.split_floats(",")
+				if kind == "eyerel":
+					var base: Vector3 = GroundHeight.lifted(_player_position())
+					for axis: int in range(6):
+						numbers[axis] += base[axis % 3]
 				if _eye == null:
 					_eye = Camera3D.new()
 					_eye.far = EYE_FAR_M
