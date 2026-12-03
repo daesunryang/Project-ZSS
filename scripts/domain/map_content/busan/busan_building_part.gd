@@ -30,6 +30,8 @@ func _init(whole: ProceduralBuilding, part_cell: Vector2i, tiles_per_cell: int) 
 	definition = whole.definition
 	interior_pieces = whole.interior_pieces
 	extra_doors = whole.extra_doors
+	sealed_door_definition_id = whole.sealed_door_definition_id
+	blocking_pieces = whole.blocking_pieces
 
 
 ## The whole building this is a part of.

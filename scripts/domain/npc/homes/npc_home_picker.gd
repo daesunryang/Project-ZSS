@@ -73,7 +73,8 @@ func pick(label: String, taken: Dictionary) -> ProceduralBuilding:
 
 ## True when an NPC can live in this building at all.
 static func is_home(building: ProceduralBuilding) -> bool:
-	return building != null and building.definition != null and not building.definition.containers.is_empty() and NpcHomeLayout.of(building.definition).is_valid()
+	# A sealed building (the real Busan map: closed at the entrance) is no home.
+	return building != null and building.definition != null and not building.is_sealed() and not building.definition.containers.is_empty() and NpcHomeLayout.of(building.definition).is_valid()
 
 
 # ------------------------------------------------------------ internals

@@ -395,7 +395,7 @@ func _validate_busan_map() -> PackedStringArray:
 		return errors
 	errors.append_array(busan_map.validate())
 	if procedural_map != null:
-		errors.append_array(busan_map.validate_against(procedural_map))
+		errors.append_array(busan_map.validate_against(procedural_map, structures))
 	elif map_id == BusanMapSettings.MAP_ID_BUSAN or (map_id.is_empty() and busan_map.enabled):
 		errors.append("the Busan map needs the procedural map settings (procedural_map: its building archetypes)")
 	return errors

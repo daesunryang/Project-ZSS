@@ -147,7 +147,11 @@ func _check_cells(generator: BusanMapGenerator, cells: Array[Vector2i], label: S
 			ids[building.building_id()] = true
 			if generator.building_by_id(building.building_id()) != building:
 				fail("%s: building %s is not found by its id" % [label, building.building_id()])
-			if not definition.validate().is_empty() or building.reached_tiles().size() != definition.tile_count():
+			# A building closed at the entrance is walked into by nobody; one with
+			# blocked stairs loses its stair tile (BusanBuildingAccess).
+			var access: BusanBuildingAccess = generator.access_of(building)
+			var walked: int = 0 if access.entrance_blocked else (definition.tile_count() - 1 if access.has_stair_pile() else definition.tile_count())
+			if not definition.validate().is_empty() or building.reached_tiles().size() != walked:
 				totals["unsound"] = int(totals["unsound"]) + 1
 				print("[busan] UNSOUND %s %s %s at %s size %s: %s, reached %d of %d" % [label, building.building_id(), building.archetype_id, str(definition.origin_tile), str(definition.size_tiles), "; ".join(definition.validate()), building.reached_tiles().size(), definition.tile_count()])
 			for x: int in range(definition.size_tiles.x):
@@ -663,8 +667,9 @@ func test_a_path_leads_from_the_spawn_tile_to_every_door() -> void:
 		for building: ProceduralBuilding in generator.plan_cell(cell).buildings:
 			buildings.append(building)
 			for piece: Dictionary in building.pieces(false):
-				# Walls block; doors are opened by whoever walks through.
-				if str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) == building.definition.wall_definition_id:
+				# Walls, blocked doors and piles block; doors are opened by whoever
+				# walks through.
+				if str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != building.definition.door_definition_id:
 					blocking[StructureGrid.slot_key(StructureGrid.slot_of(StructureDefinition.Placement.EDGE, piece[MapBuildingPlan.KEY_TILE] as Vector2i, int(piece[MapBuildingPlan.KEY_ROTATION])))] = true
 	var is_blocked: Callable = func(slot: Vector3i) -> bool: return blocking.has(StructureGrid.slot_key(slot))
 	var finder: GridPathFinder = GridPathFinder.new(grid)
@@ -674,6 +679,7 @@ func test_a_path_leads_from_the_spawn_tile_to_every_door() -> void:
 	var across_the_stream: int = 0
 	for building: ProceduralBuilding in buildings:
 		var door: Dictionary = MapBuildingPlan.door_piece(building.definition)
+		var closed: bool = generator.is_entrance_blocked(building)
 		var front: Vector2i = (door[MapBuildingPlan.KEY_TILE] as Vector2i) + StructureGrid.SIDE_DIRECTIONS[int(door[MapBuildingPlan.KEY_ROTATION])]
 		var result: GridPathResult = finder.find_path(spawn, grid.tile_center(front), is_blocked, PATH_NODES, PATH_RADIUS_M)
 		if not result.found:
@@ -687,7 +693,7 @@ func test_a_path_leads_from_the_spawn_tile_to_every_door() -> void:
 			if not generator.is_walkable_cell(BusanBuildingPart.cell_of_tile(generator.tile_at(waypoint), TILES)):
 				fail("the way to %s leaves the baked area at %s" % [building.building_id(), str(waypoint)])
 		# And into the house: its door tile.
-		assert_true(finder.find_path(spawn, grid.tile_center(door[MapBuildingPlan.KEY_TILE] as Vector2i), is_blocked, PATH_NODES, PATH_RADIUS_M).found, "the door tile of %s" % building.building_id())
+		assert_eq(finder.find_path(spawn, grid.tile_center(door[MapBuildingPlan.KEY_TILE] as Vector2i), is_blocked, PATH_NODES, PATH_RADIUS_M).found, not closed, "the door tile of %s (closed at the entrance: %s)" % [building.building_id(), str(closed)])
 	assert_eq(", ".join(unreached), "", "every door is reached from the spawn tile (%d buildings)" % buildings.size())
 	assert_true(across_the_stream > 0, "buildings east of the stream are reached over the bridge")
 	# Not out of the baked area, not through the pond.

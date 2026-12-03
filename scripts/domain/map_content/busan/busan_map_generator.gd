@@ -34,6 +34,14 @@ extends ProceduralMapGenerator
 ## to. Leaving one out never depends on another region, so adding a region
 ## changes no cell that was there.
 ##
+## How far people get into a building (BusanBuildingAccess, docs/15 §35
+## BSN-11, BSN-15..19): a tall real building is either closed at the
+## entrance (its outer doors are blocked doors, it has no rooms and no
+## containers) or it has a stair tile closed off by a pile of furniture.
+## Decided from the pack and BusanMapSettings alone. access_of(),
+## is_entrance_blocked(), enterable_levels_of() and levels_of() answer for
+## one building.
+##
 ## Heights ("H1", shown only): see BusanCellTerrain. The ground under a
 ## building is level: every tile corner of its footprint gets the height of
 ## the ground at its first outer door.
@@ -74,6 +82,8 @@ var _terrains: Dictionary[Vector2i, BusanCellTerrain] = {}
 var _owned: Dictionary[Vector2i, Array] = {}
 ## building id -> storeys of a real building, as its pack gives them.
 var _real_levels: Dictionary[String, int] = {}
+## building id -> how far people get into a real building.
+var _access: Dictionary[String, BusanBuildingAccess] = {}
 ## CLASS_WAY and CLASS_WATER of every tile byte.
 var _class_table: PackedByteArray = []
 
@@ -191,6 +201,29 @@ func levels_of(building: ProceduralBuilding) -> int:
 	if _busan.low_building_types.has(building.definition.building_type):
 		return rng.randi_range(_busan.low_levels_min, _busan.low_levels_max)
 	return rng.randi_range(_busan.tall_levels_min, _busan.tall_levels_max)
+
+
+## How far people get into a building (never null): the rule of
+## BusanBuildingAccess for a real building, "open" for a building generated
+## on a lot. `shown_levels` is levels_of().
+func access_of(building: ProceduralBuilding) -> BusanBuildingAccess:
+	if building == null or building.definition == null:
+		return BusanBuildingAccess.open_building(1)
+	if is_real_building(building) and _access.has(building.building_id()):
+		return _access[building.building_id()]
+	return BusanBuildingAccess.open_building(levels_of(building))
+
+
+## True when every outer door of the building is blocked.
+func is_entrance_blocked(building: ProceduralBuilding) -> bool:
+	return access_of(building).entrance_blocked
+
+
+## The storeys of a building people can walk in: 0 for a building closed at
+## the entrance, otherwise BusanBuildingAccess.BUILT_LEVELS (the engine
+## builds one storey; access_of().open_levels is what the rule leaves open).
+func enterable_levels_of(building: ProceduralBuilding) -> int:
+	return access_of(building).enterable_levels()
 
 
 # ------------------------------------------------------------ the public API of the generated map
@@ -426,6 +459,7 @@ func _owned_buildings(region: int, owner_cell: Vector2i) -> Array:
 				kept.append(building)
 				indices.append(index)
 				_real_levels[building.building_id()] = pack.building_levels(index)
+				_access[building.building_id()] = _apply_access(building, pack.building_rect(index), pack.building_levels(index))
 	var row: Array = [kept, indices]
 	_keep(_owned, owner_cell, row, _busan.building_cache_size)
 	return row
@@ -509,6 +543,96 @@ func _make_real_building(region: int, pack: BusanMapPack, index: int, owner_cell
 		if _is_sound(smaller):
 			return smaller
 	return null
+
+
+## Decides how far people get into a real building that was just made
+## (BusanBuildingAccess.decide) and changes the building to match: a
+## building closed at the entrance gets blocked doors and loses its rooms
+## and containers; one with blocked stairs gets a stair tile and a pile.
+func _apply_access(building: ProceduralBuilding, pack_rect: Rect2i, levels: int) -> BusanBuildingAccess:
+	var access: BusanBuildingAccess = BusanBuildingAccess.decide(pack_rect, levels, _busan)
+	if access.entrance_blocked:
+		building.sealed_door_definition_id = _busan.blocked_door_definition_id
+		var no_pieces: Array[Dictionary] = []
+		building.interior_pieces = no_pieces
+		var no_containers: Array[MapContainerPlacement] = []
+		building.definition.containers = no_containers
+	elif access.stairs_blocked:
+		_block_stairs(building, access, pack_rect)
+	return access
+
+
+## Finds the stair tile of a building with blocked stairs and closes it off
+## from the rooms with pile pieces. The tile lies by the outer wall (a
+## corner first), holds no container and nothing an NPC of the house walks
+## to (NpcHomeLayout), touches no door, and every other tile of the
+## building is still walked to from an outer door. A building without such
+## a tile keeps its rooms as they are (access.stair_tile stays NO_TILE).
+func _block_stairs(building: ProceduralBuilding, access: BusanBuildingAccess, pack_rect: Rect2i) -> void:
+	var definition: MapBuildingDefinition = building.definition
+	var size: Vector2i = definition.size_tiles
+	var taken: Dictionary[Vector2i, bool] = {}
+	for placement: MapContainerPlacement in definition.containers:
+		if placement != null:
+			taken[placement.tile_offset] = true
+	var home: NpcHomeLayout = NpcHomeLayout.of(definition)
+	for offset: Vector2i in [home.home_offset, home.bed_offset, home.water_offset]:
+		taken[offset] = true
+	for door: Dictionary in building.outer_door_pieces():
+		taken[(door[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile] = true
+	# Interior edges: true for a door (both tiles beside it are left alone).
+	var edges: Dictionary[Vector3i, bool] = {}
+	for piece: Dictionary in building.interior_pieces:
+		var tile: Vector2i = (piece[MapBuildingPlan.KEY_TILE] as Vector2i) - definition.origin_tile
+		var rotation: int = int(piece[MapBuildingPlan.KEY_ROTATION])
+		var is_door: bool = str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) == definition.door_definition_id
+		edges[Vector3i(tile.x, tile.y, rotation)] = is_door
+		if is_door:
+			taken[tile] = true
+			taken[tile + StructureGrid.SIDE_DIRECTIONS[rotation]] = true
+	var candidates: Array[Vector2i] = []
+	var corners: Array[Vector2i] = [Vector2i.ZERO, Vector2i(size.x - 1, 0), size - Vector2i.ONE, Vector2i(0, size.y - 1)]
+	var drawn: int = BusanBuildingAccess.draw(pack_rect, BusanBuildingAccess.DRAW_STAIR_TILE)
+	for step: int in range(corners.size()):
+		candidates.append(corners[(drawn + step) % corners.size()])
+	# Then tiles along the outer wall, clockwise from a drawn one.
+	var ring: Array[Vector2i] = []
+	for x: int in range(1, size.x - 1):
+		ring.append(Vector2i(x, 0))
+	for z: int in range(1, size.y - 1):
+		ring.append(Vector2i(size.x - 1, z))
+	for x: int in range(size.x - 2, 0, -1):
+		ring.append(Vector2i(x, size.y - 1))
+	for z: int in range(size.y - 2, 0, -1):
+		ring.append(Vector2i(0, z))
+	@warning_ignore("integer_division")
+	var first: int = (drawn / corners.size()) % maxi(ring.size(), 1)
+	for step: int in range(mini(_busan.stair_tile_tries, ring.size())):
+		candidates.append(ring[(first + step) % ring.size()])
+	var wanted: int = definition.tile_count() - 1
+	for candidate: Vector2i in candidates:
+		if taken.has(candidate) or not definition.has_tile(candidate):
+			continue
+		var pile: Array[Dictionary] = []
+		for side: int in range(StructureGrid.ROTATION_COUNT):
+			var next: Vector2i = candidate + StructureGrid.SIDE_DIRECTIONS[side]
+			if not definition.has_tile(next):
+				continue
+			# The edge between two tiles is named after the one with the larger x or z.
+			var edge_tile: Vector2i = Vector2i(maxi(candidate.x, next.x), maxi(candidate.y, next.y))
+			var rotation: int = MapBuildingPlan.SIDE_LOW_X if candidate.y == next.y else MapBuildingPlan.SIDE_LOW_Z
+			if not edges.has(Vector3i(edge_tile.x, edge_tile.y, rotation)):
+				pile.append({MapBuildingPlan.KEY_DEFINITION_ID: _busan.stair_pile_definition_id, MapBuildingPlan.KEY_TILE: definition.origin_tile + edge_tile, MapBuildingPlan.KEY_ROTATION: rotation})
+		if pile.is_empty():
+			continue
+		building.blocking_pieces = pile
+		var reached: Dictionary[Vector2i, bool] = building.reached_tiles()
+		if reached.size() == wanted and not reached.has(candidate):
+			access.stair_tile = definition.origin_tile + candidate
+			access.pile_pieces = pile
+			return
+	var none: Array[Dictionary] = []
+	building.blocking_pieces = none
 
 
 ## The archetypes of a list a rectangle is large enough for.

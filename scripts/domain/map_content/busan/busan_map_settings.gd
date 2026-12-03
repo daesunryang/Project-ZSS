@@ -71,6 +71,28 @@ const KIND_COUNT: int = 8
 ## Tried after the list of the kind, for a rectangle none of them fits.
 @export var fallback_archetypes: PackedStringArray = ["villa_pair", "bungalow", "cottage", "starter_house", "garden_shed", "yard_shed"]
 
+@export_group("Tall buildings: how far people get in (docs/15 §35 BSN-15..19, PROVISIONAL)")
+## A real building with at least this many storeys is tall: it is either
+## closed at the entrance or open only up to a few storeys
+## (BusanBuildingAccess). User, 2026-11-30: "아파트 같은 경우는 2,3,4
+## 층정도만 구현하고 나머지는 계단이 물건으로 막혀있는 식으로 하거나 아니면
+## 입구부터 막혀있는 식으로 조절해".
+@export_range(2, 255) var tall_building_levels_from: int = 5
+## Share of the tall buildings whose entrance is blocked (per ten thousand).
+@export_range(0, 10000) var entrance_blocked_per_10000: int = 2500
+## A tall building that can be entered is open up to a number of storeys
+## drawn from this range; above it the stairs are blocked by a pile.
+@export_range(1, 255) var tall_open_levels_min: int = 2
+@export_range(1, 255) var tall_open_levels_max: int = 4
+## The structure an outer door of a closed building is placed as, and the
+## pieces of the pile around blocked stairs (edge pieces that block and are
+## no doors).
+@export var blocked_door_definition_id: String = "dev_blocked_door"
+@export var stair_pile_definition_id: String = "dev_furniture_pile"
+## How many tiles by the outer wall are tried as the stair tile, after the
+## corners, before a building goes without a pile.
+@export_range(0, 256) var stair_tile_tries: int = 16
+
 @export_group("Storeys (shown only)")
 ## Building types that are low: a generated building of such a type has
 ## `low_levels_min..max` storeys, any other `tall_levels_min..max`.
@@ -119,7 +141,12 @@ func geometry_numbers() -> Array:
 	var kinds: Array = []
 	for kind: int in range(KIND_COUNT):
 		kinds.append(Array(archetypes_of_kind(kind)))
-	return [height_scale_permille, wall_step_cm, cliff_step_cm, forest_tree_per_10000, green_tree_per_10000, lot_margin_tiles, kinds, Array(fallback_archetypes)]
+	return [height_scale_permille, wall_step_cm, cliff_step_cm, forest_tree_per_10000, green_tree_per_10000, lot_margin_tiles, kinds, Array(fallback_archetypes), access_numbers()]
+
+
+## The numbers that decide how far people get into a building.
+func access_numbers() -> Array:
+	return [tall_building_levels_from, entrance_blocked_per_10000, tall_open_levels_min, tall_open_levels_max, blocked_door_definition_id, stair_pile_definition_id, stair_tile_tries]
 
 
 static func is_map_id(map_id: String) -> bool:
@@ -145,6 +172,17 @@ func validate() -> PackedStringArray:
 		errors.append("busan map lot_margin_tiles must be >= 1 (a generated building never touches the edge of its lot)")
 	if low_levels_min < 1 or low_levels_max < low_levels_min or tall_levels_min < 1 or tall_levels_max < tall_levels_min:
 		errors.append("busan map storeys must be 1 <= min <= max")
+	if tall_building_levels_from < 2:
+		errors.append("busan map tall_building_levels_from must be >= 2 (a building of one storey has no stairs to block)")
+	if entrance_blocked_per_10000 < 0 or entrance_blocked_per_10000 > PER_10000_MAX:
+		errors.append("busan map entrance_blocked_per_10000 must be within [0, 10000]")
+	if tall_open_levels_min < 1 or tall_open_levels_max < tall_open_levels_min:
+		errors.append("busan map tall open storeys must be 1 <= min <= max")
+	if stair_tile_tries < 0:
+		errors.append("busan map stair_tile_tries must be >= 0")
+	for definition_id: String in [blocked_door_definition_id, stair_pile_definition_id]:
+		if not ItemInstance.is_valid_definition_id(definition_id):
+			errors.append("busan map: '%s' is no structure definition id" % definition_id)
 	if chain_sign_percent < 0 or chain_sign_percent > 100:
 		errors.append("busan map chain_sign_percent must be within [0, 100]")
 	if plan_cache_cells < 1 or terrain_cache_cells < 1 or tile_cache_cells < 1 or building_cache_size < 1:
@@ -153,9 +191,19 @@ func validate() -> PackedStringArray:
 
 
 ## Errors of the archetype lists against the archetypes of the generated
-## map: every id must name an archetype with a plain rectangle.
-func validate_against(procedural: ProceduralMapSettings) -> PackedStringArray:
+## map: every id must name an archetype with a plain rectangle. With
+## `structures`: the blocked door and the stair pile must be blocking edge
+## pieces of the catalog.
+func validate_against(procedural: ProceduralMapSettings, structures: StructureCatalog = null) -> PackedStringArray:
 	var errors: PackedStringArray = []
+	if structures != null:
+		# What closes a building or its stairs must stop people and stay shut.
+		for definition_id: String in [blocked_door_definition_id, stair_pile_definition_id]:
+			var blocker: StructureDefinition = structures.get_definition(definition_id)
+			if blocker == null:
+				errors.append("busan map: unknown structure definition %s" % definition_id)
+			elif not blocker.is_edge() or not blocker.blocks_movement or blocker.is_door:
+				errors.append("busan map: structure %s must be an edge piece that blocks and is no door" % definition_id)
 	if procedural == null:
 		errors.append("busan map: needs the procedural map settings (its building archetypes)")
 		return errors

@@ -19,6 +19,8 @@ const KEY_CONTAINERS: String = "containers"
 const KEY_INTERIOR: String = "interior"
 const KEY_EXTRA_DOORS: String = "extra_doors"
 const KEY_CUT_RECTS: String = "cut_rects"
+const KEY_SEALED: String = "sealed"
+const KEY_BLOCKING: String = "blocking"
 
 ## The cell the whole building lies in.
 var cell: Vector2i = Vector2i.ZERO
@@ -31,6 +33,15 @@ var interior_pieces: Array[Dictionary] = []
 ## Outer edges that hold a door instead of a wall, besides the first outer
 ## door (F-34: back doors, loading doors, garage doors); the same keys.
 var extra_doors: Array[Dictionary] = []
+## Not empty: a building nobody can enter. Every outer door (the first and
+## the extra ones) is placed as this structure definition, which blocks and
+## cannot be opened, instead of a door (the real Busan map, docs/15 §35
+## BSN-11: a tall building closed at the entrance).
+var sealed_door_definition_id: String = ""
+## Edge pieces placed after the interior, besides its walls and doors (the
+## same keys): what closes a tile off from the rooms (the real Busan map: a
+## pile of furniture on blocked stairs).
+var blocking_pieces: Array[Dictionary] = []
 
 
 func building_id() -> String:
@@ -48,9 +59,32 @@ func pieces(place_floors: bool = true) -> Array[Dictionary]:
 	var all: Array[Dictionary] = []
 	for piece: Dictionary in MapBuildingPlan.structure_pieces(definition):
 		if place_floors or str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != definition.floor_definition_id:
-			all.append(_extra_door_at(piece) if not extra_doors.is_empty() else piece)
+			all.append(_sealed(_extra_door_at(piece) if not extra_doors.is_empty() else piece))
 	all.append_array(interior_pieces)
+	all.append_array(blocking_pieces)
 	return all
+
+
+## True when no outer door of the building can be walked through.
+func is_sealed() -> bool:
+	return not sealed_door_definition_id.is_empty()
+
+
+## The outer doors as they are placed: the first one and the extra ones, as
+## blocked doors when the building is sealed.
+func outer_door_pieces() -> Array[Dictionary]:
+	var doors: Array[Dictionary] = [_sealed(MapBuildingPlan.door_piece(definition))]
+	for door: Dictionary in extra_doors:
+		doors.append(_sealed(door))
+	return doors
+
+
+## The piece that is placed for an outer piece: a blocked door where a
+## sealed building has a door, otherwise the piece itself.
+func _sealed(piece: Dictionary) -> Dictionary:
+	if sealed_door_definition_id.is_empty() or str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != definition.door_definition_id:
+		return piece
+	return {MapBuildingPlan.KEY_DEFINITION_ID: sealed_door_definition_id, MapBuildingPlan.KEY_TILE: piece[MapBuildingPlan.KEY_TILE], MapBuildingPlan.KEY_ROTATION: piece[MapBuildingPlan.KEY_ROTATION]}
 
 
 ## The containers of `definition.containers` (their indices) that are
@@ -77,9 +111,18 @@ func _extra_door_at(piece: Dictionary) -> Dictionary:
 
 
 ## The tiles of the footprint that can be walked to from the outer doors:
-## {tile counted from the first tile: true} (tests).
+## {tile counted from the first tile: true} (tests). None of a sealed
+## building; `blocking_pieces` stop like walls.
 func reached_tiles() -> Dictionary[Vector2i, bool]:
-	return ProceduralHouseLayout.reached_tiles(definition, interior_pieces, extra_doors)
+	if is_sealed():
+		var none: Dictionary[Vector2i, bool] = {}
+		return none
+	if blocking_pieces.is_empty():
+		return ProceduralHouseLayout.reached_tiles(definition, interior_pieces, extra_doors)
+	var stopping: Array[Dictionary] = interior_pieces.duplicate()
+	for piece: Dictionary in blocking_pieces:
+		stopping.append({MapBuildingPlan.KEY_DEFINITION_ID: definition.wall_definition_id, MapBuildingPlan.KEY_TILE: piece[MapBuildingPlan.KEY_TILE], MapBuildingPlan.KEY_ROTATION: piece[MapBuildingPlan.KEY_ROTATION]})
+	return ProceduralHouseLayout.reached_tiles(definition, stopping, extra_doors)
 
 
 ## Number of outer doors: the first one and the extra ones.
@@ -133,4 +176,12 @@ func summary() -> Dictionary:
 			var tile: Vector2i = piece[MapBuildingPlan.KEY_TILE]
 			doors.append([tile.x, tile.y, int(piece[MapBuildingPlan.KEY_ROTATION])])
 		all[KEY_EXTRA_DOORS] = doors
+	if is_sealed():
+		all[KEY_SEALED] = sealed_door_definition_id
+	if not blocking_pieces.is_empty():
+		var blocking: Array = []
+		for piece: Dictionary in blocking_pieces:
+			var tile: Vector2i = piece[MapBuildingPlan.KEY_TILE]
+			blocking.append([str(piece[MapBuildingPlan.KEY_DEFINITION_ID]), tile.x, tile.y, int(piece[MapBuildingPlan.KEY_ROTATION])])
+		all[KEY_BLOCKING] = blocking
 	return all
