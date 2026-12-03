@@ -707,7 +707,11 @@ func test_trees_stand_on_forest_and_grass_and_zombies_on_ways() -> void:
 	var crowded: ProceduralMapSettings = _settings().duplicate(true) as ProceduralMapSettings
 	crowded.town_zombies_per_cell_max = 30
 	crowded.town_zombie_percent = 100
-	var generator: BusanMapGenerator = _generator(SEED, PackedStringArray([BusanTestPacks.REGION_A, BusanTestPacks.REGION_B]), null, crowded)
+	# Without the rule of the start (BSN-20, its own test below): this
+	# counts the cells that have ways.
+	var anywhere: BusanMapSettings = BusanTestPacks.settings(BusanTestPacks.standard_directory())
+	anywhere.spawn_safe_radius_m = 0.0
+	var generator: BusanMapGenerator = _generator(SEED, PackedStringArray([BusanTestPacks.REGION_A, BusanTestPacks.REGION_B]), anywhere, crowded)
 	var cells: Array[Vector2i] = _cells_of(A_CELLS)
 	cells.append_array(_cells_of(B_CELLS))
 	var totals: Dictionary = _check_cells(generator, cells, "crowded")
@@ -733,6 +737,63 @@ func test_trees_stand_on_forest_and_grass_and_zombies_on_ways() -> void:
 	var empty: ProceduralMapSettings = _settings().duplicate(true) as ProceduralMapSettings
 	empty.town_zombies_per_cell_max = 0
 	assert_eq(_generator(SEED, PackedStringArray([BusanTestPacks.REGION_A]), null, empty).plan_cell(Vector2i(2, 2)).zombie_positions.size(), 0)
+
+
+## BSN-20: a new character does not start among zombies.
+func test_no_first_zombie_stands_near_the_start() -> void:
+	var crowded: ProceduralMapSettings = _settings().duplicate(true) as ProceduralMapSettings
+	crowded.town_zombies_per_cell_max = 30
+	crowded.town_zombie_percent = 100
+	var cells: Array[Vector2i] = _cells_of(A_CELLS)
+	var near_by_radius: Dictionary[float, int] = {}
+	for radius: float in [0.0, 40.0, 75.0]:
+		var busan: BusanMapSettings = BusanTestPacks.settings(BusanTestPacks.standard_directory())
+		busan.spawn_safe_radius_m = radius
+		var generator: BusanMapGenerator = _generator(SEED, PackedStringArray([BusanTestPacks.REGION_A]), busan, crowded)
+		var start: Vector3 = generator.spawn_position()
+		var nearest: float = INF
+		var within_75: int = 0
+		var total: int = 0
+		for cell: Vector2i in cells:
+			for position: Vector3 in generator.plan_cell(cell).zombie_positions:
+				total += 1
+				nearest = minf(nearest, position.distance_to(start))
+				if position.distance_to(start) < 75.0:
+					within_75 += 1
+		near_by_radius[radius] = within_75
+		print("[busan] start radius %.0f m: %d first zombies, nearest %.1f m from the start, %d within 75 m" % [radius, total, nearest, within_75])
+		assert_true(total > 0, "cells away from the start keep their zombies (radius %.0f)" % radius)
+		assert_true(nearest >= radius, "no first zombie nearer than %.0f m to the start (nearest %.1f)" % [radius, nearest])
+	assert_true(near_by_radius[0.0] > 0, "without the rule zombies do stand near the start (the rule is what keeps them away)")
+	assert_eq(near_by_radius[75.0], 0)
+	var wrong: BusanMapSettings = BusanMapSettings.new()
+	wrong.spawn_safe_radius_m = -1.0
+	assert_false(wrong.validate().is_empty(), "a negative radius is refused")
+	var other: BusanMapSettings = BusanMapSettings.new()
+	other.spawn_safe_radius_m = 41.0
+	assert_ne(other.geometry_numbers(), BusanMapSettings.new().geometry_numbers(), "the radius is part of the layout fingerprint")
+	if not FileAccess.file_exists(SHIPPED.path_join(BusanMapIndex.FILE_NAME)):
+		print("[busan] SKIPPED: no shipped region index at %s" % SHIPPED)
+		return
+	var shipped_index: BusanMapIndex = BusanMapIndex.load_directory(SHIPPED)
+	var shipped: BusanRegionSet = BusanRegionSet.open(shipped_index, shipped_index.default_ids())
+	assert_true(shipped.is_usable(), "the shipped default region opens")
+	if not shipped.is_usable():
+		return
+	var tuning: BusanMapSettings = BusanMapSettings.load_or_default()
+	var real: BusanMapGenerator = BusanMapGenerator.new(_settings(), tuning, shipped, SEED, CELL_M, Vector2(-HALF_EXTENT_M, -HALF_EXTENT_M), Vector2(HALF_EXTENT_M, HALF_EXTENT_M), HALF_EXTENT_M, 1.0)
+	var real_start: Vector3 = real.spawn_position()
+	var real_nearest: float = INF
+	var real_total: int = 0
+	var pack: BusanMapPack = shipped.packs[0]
+	for x: int in range(pack.cell_min.x, pack.cell_max.x + 1):
+		for z: int in range(pack.cell_min.y, pack.cell_max.y + 1):
+			for position: Vector3 in real.plan_cell(Vector2i(x, z)).zombie_positions:
+				real_total += 1
+				real_nearest = minf(real_nearest, position.distance_to(real_start))
+	print("[busan] shipped default region: %d first zombies, nearest %.1f m from the start %s (setting %.0f m)" % [real_total, real_nearest, str(real_start), tuning.spawn_safe_radius_m])
+	assert_true(real_total > 0)
+	assert_true(real_nearest >= tuning.spawn_safe_radius_m, "the shipped map starts away from its first zombies")
 
 
 func test_shops_get_invented_signs_and_homes_none() -> void:

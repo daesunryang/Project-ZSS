@@ -93,6 +93,14 @@ const KIND_COUNT: int = 8
 ## corners, before a building goes without a pile.
 @export_range(0, 256) var stair_tile_tries: int = 16
 
+@export_group("Start (docs/15 §35 BSN-20, PROVISIONAL)")
+## No first zombie of a cell stands nearer than this to where a new
+## character starts (BusanMapGenerator.spawn_position), metres; 0 = no
+## such rule. The same distance the development zombies of the generated
+## map keep from its start (ZombieSettings.dev_spawn_min_radius_m), well
+## beyond a zombie's sight (25 m) plus its wandering (8 m).
+@export_range(0.0, 1000.0) var spawn_safe_radius_m: float = 40.0
+
 @export_group("Storeys (shown only)")
 ## Building types that are low: a generated building of such a type has
 ## `low_levels_min..max` storeys, any other `tall_levels_min..max`.
@@ -141,7 +149,7 @@ func geometry_numbers() -> Array:
 	var kinds: Array = []
 	for kind: int in range(KIND_COUNT):
 		kinds.append(Array(archetypes_of_kind(kind)))
-	return [height_scale_permille, wall_step_cm, cliff_step_cm, forest_tree_per_10000, green_tree_per_10000, lot_margin_tiles, kinds, Array(fallback_archetypes), access_numbers()]
+	return [height_scale_permille, wall_step_cm, cliff_step_cm, forest_tree_per_10000, green_tree_per_10000, lot_margin_tiles, kinds, Array(fallback_archetypes), access_numbers(), roundi(spawn_safe_radius_m * float(PERMILLE))]
 
 
 ## The numbers that decide how far people get into a building.
@@ -178,6 +186,8 @@ func validate() -> PackedStringArray:
 		errors.append("busan map entrance_blocked_per_10000 must be within [0, 10000]")
 	if tall_open_levels_min < 1 or tall_open_levels_max < tall_open_levels_min:
 		errors.append("busan map tall open storeys must be 1 <= min <= max")
+	if not is_finite(spawn_safe_radius_m) or spawn_safe_radius_m < 0.0:
+		errors.append("busan map spawn_safe_radius_m must be finite and >= 0")
 	if stair_tile_tries < 0:
 		errors.append("busan map stair_tile_tries must be >= 0")
 	for definition_id: String in [blocked_door_definition_id, stair_pile_definition_id]:

@@ -694,7 +694,9 @@ func _fill_house_lot(plan: BusanCellPlan, rng: RandomNumberGenerator, lot: Dicti
 
 ## The first zombies of a cell: on tiles of streets, alleys and footpaths
 ## (not steps, not bridges), never inside a building; how many as in a town
-## block of the generated map.
+## block of the generated map. None nearer than `spawn_safe_radius_m` to
+## where a new character starts (BSN-20): such tiles are no place for them,
+## and a cell whose every free way tile is that near gets none.
 func _add_way_zombies(plan: BusanCellPlan, rng: RandomNumberGenerator, pack: BusanMapPack) -> void:
 	var wanted: int = 0
 	for _zombie: int in range(_settings.town_zombies_per_cell_max):
@@ -712,9 +714,16 @@ func _add_way_zombies(plan: BusanCellPlan, rng: RandomNumberGenerator, pack: Bus
 	for building: ProceduralBuilding in standing:
 		_mark(built, building.footprint(), first, size, 0)
 	var ways: PackedInt32Array = []
+	var start: Vector2i = _regions.first_spawn_tile()
+	var safe_tiles: float = _busan.spawn_safe_radius_m / _module_m
+	var safe_sq: float = safe_tiles * safe_tiles
 	for index: int in range(size * size):
 		var surface: int = tiles[index] & BusanMapPack.SURFACE_MASK
 		if surface >= BusanMapPack.SURFACE_ROAD_MAJOR and surface <= BusanMapPack.SURFACE_FOOTPATH and BusanMapPack.water_of(tiles[index]) == BusanMapPack.WATER_LAND and built[index] == 0:
+			@warning_ignore("integer_division")
+			var offset: Vector2i = first + Vector2i(index % size, index / size) - start
+			if safe_sq > 0.0 and float(offset.length_squared()) < safe_sq:
+				continue
 			ways.append(index)
 	if ways.is_empty():
 		return

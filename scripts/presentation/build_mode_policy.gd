@@ -6,6 +6,7 @@ extends RefCounted
 const NO_HIT: Dictionary = {"hit": false}
 const AIM_SAMPLE_STEP_FRACTION: float = 0.25
 const AIM_RANGE_EPSILON_M: float = 0.0001
+const TARGET_LAYERS: Array[int] = [StructureGrid.Layer.TILE, StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z]
 
 
 ## Opacity multiplier for this client's player visual. Build mode is local
@@ -127,17 +128,39 @@ static func preview_is_valid(candidate: Dictionary, mirror: ClientStructureState
 
 ## Structure closest to the camera ray inside `reach_m`. The target radius
 ## is presentation-only; the server checks the actual action range again.
+##
+## busan-phase0: only the slots within reach of the player are looked at
+## (the answer is the same: nothing farther can be the target). Looking at
+## every mirrored structure took 67 ms a physics tick on the Busan map,
+## where a client mirrors more than twenty thousand. Two structures exactly
+## as far along the ray: the one with the lower id.
 static func target_structure(ray_origin: Vector3, ray_direction: Vector3, player_position: Vector3, mirror: ClientStructureState, grid: StructureGrid, ray_length_m: float, reach_m: float, target_radius_m: float) -> String:
 	if mirror == null or grid == null or reach_m <= 0.0 or target_radius_m <= 0.0:
 		return ""
 	var direction: Vector3 = ray_direction.normalized()
 	var best_id: String = ""
 	var best_along: float = INF
-	for structure_id: String in mirror.structure_ids():
-		var anchor: Vector3 = grid.slot_anchor(mirror.slot_of(structure_id))
+	# An anchor is at most half a tile from the low corner of its tile.
+	var low: Vector2i = grid.tile_of(player_position - Vector3(reach_m, 0.0, reach_m)) - Vector2i.ONE
+	var high: Vector2i = grid.tile_of(player_position + Vector3(reach_m, 0.0, reach_m)) + Vector2i.ONE
+	var slots: Array[Vector3i] = []
+	if (high.x - low.x + 1) * (high.y - low.y + 1) * TARGET_LAYERS.size() <= mirror.structure_count():
+		for tile_z: int in range(low.y, high.y + 1):
+			for tile_x: int in range(low.x, high.x + 1):
+				for layer: int in TARGET_LAYERS:
+					slots.append(Vector3i(tile_x, tile_z, layer))
+	else:
+		# Fewer structures than slots within reach: look at the structures.
+		for structure_id: String in mirror.structure_ids():
+			slots.append(mirror.slot_of(structure_id))
+	for slot: Vector3i in slots:
+		var structure_id: String = mirror.structure_id_at(slot)
+		if structure_id.is_empty():
+			continue
+		var anchor: Vector3 = grid.slot_anchor(slot)
 		var relative: Vector3 = anchor - ray_origin
 		var along: float = relative.dot(direction)
-		if along < 0.0 or along > ray_length_m or along >= best_along:
+		if along < 0.0 or along > ray_length_m or along > best_along or (along == best_along and structure_id >= best_id):
 			continue
 		if StructureGrid.flat_distance(player_position, anchor) > reach_m:
 			continue

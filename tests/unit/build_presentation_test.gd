@@ -177,6 +177,135 @@ func test_completed_doors_batch_frame_and_leaf_and_turn_at_the_hinge() -> void:
 	root.free()
 
 
+## busan-phase0 (BSN-21): what closes a building is drawn, from models the
+## game already has, and reads as something else than a wall or a door.
+func test_blocked_doors_and_furniture_piles_are_drawn_from_existing_models() -> void:
+	var catalog: StructureCatalog = _catalog()
+	var grid: StructureGrid = StructureGrid.new(1.0)
+	for definition_id: String in [StructureDressing.BLOCKED_DOOR, StructureDressing.FURNITURE_PILE]:
+		assert_not_null(catalog.get_definition(definition_id), definition_id)
+		assert_true(StructureDressing.is_available(definition_id), "every model of %s is imported" % definition_id)
+		for rotation: int in [0, 1]:
+			var root: Node3D = Node3D.new()
+			var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+			var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), grid, ClientPresentationSettings.new())
+			assert_eq(mirror.apply_rows([_row(definition_id, Vector2i(3, 4), rotation, "blueprint")]), 1)
+			assert_eq(visuals.dressed_count(), 0, "a blueprint is the plain see-through box")
+			assert_eq(mirror.apply_rows([_row(definition_id, Vector2i(3, 4), rotation, "completed")]), 1)
+			assert_eq(visuals.dressed_count(), 1)
+			assert_eq(visuals.batch_instance_count(), 1, "one logical structure")
+			assert_true(visuals.has_visual(STRUCTURE_ID))
+			assert_eq(visuals.door_count(), 0, "it is no door: nobody opens it")
+			var anchor: Vector3 = grid.slot_anchor(mirror.slot_of(STRUCTURE_ID))
+			assert_true(visuals.transform_of(STRUCTURE_ID).origin.is_equal_approx(anchor), "it stands on its edge")
+			# A headless MultiMesh does not give its poses back: the bounds
+			# come from the parts, the batches are only counted.
+			var drawn: int = 0
+			for child: Node in root.get_children():
+				var batch: MultiMeshInstance3D = child as MultiMeshInstance3D
+				assert_not_null(batch, "only batches: %s" % child.name)
+				if batch != null:
+					drawn += batch.multimesh.instance_count
+			assert_eq(drawn, StructureDressing.parts_of(definition_id, StructureDressing.variant_of(mirror.slot_of(STRUCTURE_ID))).size(), "every part is in a batch")
+			root.free()
+			for variant: int in range(StructureDressing.variant_count(definition_id)):
+				_check_dressing_bounds(definition_id, variant, rotation, visuals.transform_of(STRUCTURE_ID), anchor)
+	assert_false(StructureDressing.has_dressing("dev_wall"))
+	assert_true(StructureDressing.parts_of("dev_wall", 0).is_empty())
+	assert_ne(StructureDressing.parts_of(StructureDressing.FURNITURE_PILE, 0)[0][StructureDressing.KEY_ASSET], StructureDressing.parts_of(StructureDressing.FURNITURE_PILE, 1)[0][StructureDressing.KEY_ASSET], "two piles")
+
+
+func _check_dressing_bounds(definition_id: String, variant: int, rotation: int, frame: Transform3D, anchor: Vector3) -> void:
+	var parts: int = 0
+	var bounds: AABB = AABB()
+	for part: Dictionary in StructureDressing.parts_of(definition_id, variant):
+		var box: AABB = frame * (part[StructureDressing.KEY_POSE] as Transform3D) * StructureDressing.mesh_for(str(part[StructureDressing.KEY_ASSET])).get_aabb()
+		bounds = box if parts == 0 else bounds.merge(box)
+		parts += 1
+	assert_true(parts >= 5, "%s is made of several parts (%d)" % [definition_id, parts])
+	var along: float = bounds.size.z if rotation == 1 else bounds.size.x
+	var across: float = bounds.size.x if rotation == 1 else bounds.size.z
+	print("[dressing] %s look %d rotation %d: %d parts, %.2f m along its edge, %.2f m across, %.2f..%.2f m high" % [definition_id, variant, rotation, parts, along, across, bounds.position.y, bounds.end.y])
+	assert_true(along <= 1.2, "it stays on its own edge (%.2f m along)" % along)
+	assert_true(across <= 1.5, "it does not fill the tiles beside it (%.2f m across)" % across)
+	assert_true(bounds.position.y > -0.05 and bounds.end.y >= 1.5 and bounds.end.y <= 2.7, "it stands on the ground and is as high as a person (%.2f..%.2f)" % [bounds.position.y, bounds.end.y])
+	assert_true(absf(bounds.get_center().x - anchor.x) < 0.35 and absf(bounds.get_center().z - anchor.z) < 0.35, "its middle is on the edge")
+
+
+## busan-phase0: a change rebuilds the batches of its own region only, and
+## what is drawn is what a rebuild of everything gives.
+func test_a_change_rebuilds_only_its_region_and_draws_the_same() -> void:
+	var catalog: StructureCatalog = _catalog()
+	var grid: StructureGrid = StructureGrid.new(1.0)
+	var root: Node3D = Node3D.new()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), grid, ClientPresentationSettings.new())
+	var rows: Array = []
+	var number: int = 0
+	# Three regions of 32 x 32 tiles: walls, doors, a blocked door, a blueprint, a box.
+	for corner: Vector2i in [Vector2i(2, 2), Vector2i(40, 3), Vector2i(-20, 70)]:
+		for step: int in range(6):
+			number += 1
+			var definition_id: String = ["dev_wall", "dev_wall", "dev_door", StructureDressing.BLOCKED_DOOR, "dev_storage_box", "dev_wall"][step]
+			var row: Array = _row(definition_id, corner + Vector2i(step * 2, 0), 0, "blueprint" if step == 5 else "completed")
+			row[0] = "structure_%06d" % number
+			rows.append(row)
+	assert_eq(mirror.apply_rows(rows), rows.size())
+	assert_eq(visuals.count(), rows.size())
+	var full_before: int = visuals.full_rebuild_total
+	var regions_before: int = visuals.region_rebuild_total
+	assert_eq(regions_before, 3, "the three regions the rows are in were built, nothing else")
+	# A door of the second region opens.
+	var door: Array = (rows[8] as Array).duplicate()
+	door[ClientStructureState.ROW_DOOR_OPEN] = true
+	assert_eq(mirror.apply_rows([door]), 1)
+	assert_eq(visuals.count(), rows.size())
+	assert_eq(visuals.region_rebuild_total, regions_before + 1, "one region was rebuilt")
+	assert_eq(visuals.full_rebuild_total, full_before, "not everything")
+	# A wall of the third region goes, the blueprint of the first is finished.
+	assert_eq(mirror.apply_removed([str((rows[12] as Array)[0])]), 1)
+	var finished: Array = (rows[5] as Array).duplicate()
+	finished[5] = "completed"
+	assert_eq(mirror.apply_rows([finished]), 1)
+	assert_false(visuals.has_visual(str((rows[12] as Array)[0])))
+	assert_eq(visuals.region_rebuild_total, regions_before + 3)
+	assert_eq(visuals.full_rebuild_total, full_before)
+	assert_eq(visuals.label_count(), 0, "nothing is unfinished any more")
+	# The same mirror drawn from nothing.
+	var other_root: Node3D = Node3D.new()
+	var fresh: StructureVisuals = StructureVisuals.new(other_root, mirror, catalog, ItemCatalog.load_directory(), grid, ClientPresentationSettings.new())
+	assert_eq(visuals.count(), fresh.count())
+	assert_eq(visuals.batch_instance_count(), fresh.batch_instance_count())
+	assert_eq(visuals.door_count(), fresh.door_count())
+	assert_eq(visuals.dressed_count(), fresh.dressed_count())
+	assert_eq(visuals.completed_storage(), fresh.completed_storage())
+	assert_eq(visuals.completed_storage().size(), 3)
+	var names: PackedStringArray = []
+	for child: Node in root.get_children():
+		names.append("%s:%d" % [child.name, (child as MultiMeshInstance3D).multimesh.instance_count if child is MultiMeshInstance3D else -1])
+	var fresh_names: PackedStringArray = []
+	for child: Node in other_root.get_children():
+		fresh_names.append("%s:%d" % [child.name, (child as MultiMeshInstance3D).multimesh.instance_count if child is MultiMeshInstance3D else -1])
+	names.sort()
+	fresh_names.sort()
+	assert_eq(names, fresh_names, "the same batches with the same numbers of instances")
+	for structure_id: String in mirror.structure_ids():
+		assert_true(visuals.transform_of(structure_id).is_equal_approx(fresh.transform_of(structure_id)), structure_id)
+	# The mirror is replaced as a whole (join): everything is rebuilt.
+	assert_true(mirror.apply_join({}))
+	assert_eq(visuals.count(), 0)
+	assert_eq(root.get_child_count(), 0, "nothing is left")
+	assert_eq(visuals.full_rebuild_total, full_before + 1)
+	# The ground changed its heights: everything again.
+	assert_eq(mirror.apply_rows(rows), rows.size())
+	assert_eq(visuals.count(), rows.size())
+	visuals.mark_stale()
+	assert_eq(visuals.count(), rows.size())
+	assert_eq(visuals.full_rebuild_total, full_before + 2)
+	other_root.free()
+	root.free()
+
+
 func test_camera_target_requires_both_aim_and_local_reach() -> void:
 	var catalog: StructureCatalog = _catalog()
 	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
@@ -186,6 +315,51 @@ func test_camera_target_requires_both_aim_and_local_reach() -> void:
 	assert_eq(id, STRUCTURE_ID)
 	assert_eq(BuildModePolicy.target_structure(Vector3(0.5, 2.0, 3.0), Vector3(1.0, 0.0, 0.0), Vector3(0.5, 0.0, 0.5), mirror, grid, 100.0, 4.0, 0.8), "")
 	assert_eq(BuildModePolicy.target_structure(Vector3(0.5, 2.0, 3.0), Vector3(0.0, -0.55, -1.0), Vector3(20.0, 0.0, 20.0), mirror, grid, 100.0, 4.0, 0.8), "")
+
+
+## busan-phase0: the target is looked for among the slots within reach
+## only. The answer is the one a look at every structure gives.
+func test_the_target_among_thousands_is_the_one_a_full_search_finds() -> void:
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var grid: StructureGrid = StructureGrid.new(1.0)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 20261203
+	var number: int = 0
+	for tile_z: int in range(-30, 30):
+		var rows: Array = []
+		for tile_x: int in range(-30, 30):
+			# One piece a tile, on its own -z or -x side: no slot is used twice.
+			if rng.randi_range(0, 99) < 55:
+				continue
+			number += 1
+			var row: Array = _row(["dev_wall", "dev_floor", "dev_door"][rng.randi_range(0, 2)], Vector2i(tile_x, tile_z), rng.randi_range(0, 1) * 3, "completed")
+			row[0] = "structure_%06d" % number
+			rows.append(row)
+		mirror.apply_rows(rows)
+	assert_true(mirror.structure_count() > 1000, "more structures than slots within reach (%d)" % mirror.structure_count())
+	var found: int = 0
+	for _try: int in range(400):
+		var player: Vector3 = Vector3(rng.randf_range(-34.0, 34.0), 0.0, rng.randf_range(-34.0, 34.0))
+		var yaw: float = rng.randf_range(-PI, PI)
+		var origin: Vector3 = player + Vector3(sin(yaw) * 3.0, 2.2, cos(yaw) * 3.0)
+		var direction: Vector3 = Vector3(-sin(yaw), rng.randf_range(-0.9, -0.2), -cos(yaw))
+		var reach: float = [2.5, 4.0][_try % 2]
+		var expected: String = ""
+		var best: float = INF
+		var ray: Vector3 = direction.normalized()
+		for structure_id: String in mirror.structure_ids():
+			var anchor: Vector3 = grid.slot_anchor(mirror.slot_of(structure_id))
+			var along: float = (anchor - origin).dot(ray)
+			if along < 0.0 or along > 100.0 or StructureGrid.flat_distance(player, anchor) > reach or ((anchor - origin) - ray * along).length() > 0.8:
+				continue
+			if along < best or (along == best and structure_id < expected):
+				best = along
+				expected = structure_id
+		assert_eq(BuildModePolicy.target_structure(origin, direction, player, mirror, grid, 100.0, reach, 0.8), expected, "try %d" % _try)
+		if not expected.is_empty():
+			found += 1
+	assert_true(found > 100, "many of the tries aim at something (%d)" % found)
 
 
 func test_material_progress_and_every_building_reason_have_korean_text() -> void:

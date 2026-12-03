@@ -552,6 +552,68 @@ func test_the_shell_over_the_player_is_taken_away_and_near_signs_have_text() -> 
 	assert_eq(busan.cell_count(), 0)
 
 
+func test_far_buildings_stand_on_the_ground_and_near_ones_keep_their_first_storey() -> void:
+	var terrain: ClientTerrain = _busan_terrain()
+	var generator: BusanMapGenerator = terrain.generator() as BusanMapGenerator
+	GroundHeight.bind(terrain)
+	var visuals: TerrainVisuals = TerrainVisuals.new(_parent, _looks(1))
+	visuals.bind(terrain)
+	var busan: BusanTerrainVisuals = visuals._busan
+	var settings: BusanPresentationSettings = busan.settings()
+	var here: Vector3 = _middle_of(TOWN_CELL)
+	_draw(visuals, here)
+	visuals.update(here, true)
+	var look: BusanTerrainVisuals.CellLook = busan.look_of(TOWN_CELL)
+	assert_not_null(look)
+	if look == null:
+		return
+	# One box for every rectangle of every building, also of one storey.
+	var parts: int = 0
+	var upper: int = 0
+	for building: ProceduralBuilding in generator.plan_cell(TOWN_CELL).buildings:
+		var count: int = BuildingDecorLayout.footprint_parts(building.definition).size()
+		parts += count
+		if generator.levels_of(building) >= 2:
+			upper += count
+		# The storeys drawn are the storeys the access rule shows, whether
+		# the entrance is blocked or not.
+		assert_eq(generator.access_of(building).shown_levels, generator.levels_of(building))
+		for slot: BusanTerrainVisuals.ShellSlot in look.shells:
+			if slot.definition == building.definition:
+				assert_eq(int(slot.data.r), BusanTerrainGeometry.shell_storeys(generator.access_of(building).shown_levels, settings))
+	assert_eq(look.shell_boxes, parts)
+	assert_eq(look.upper_shells, upper)
+	assert_true(parts > upper, "test setup: buildings of one storey in the cell")
+	assert_eq(busan.far_box_count(), 0, "near the player nothing is drawn from the ground")
+	for slot: BusanTerrainVisuals.ShellSlot in look.shells:
+		var pad_m: float = generator.tile_height_m(slot.definition.origin_tile)
+		var height: float = slot.far_pose.basis.get_scale().y
+		assert_true(absf((slot.far_pose.origin.y - height * 0.5) - (pad_m - settings.shell_far_sink_m)) < 0.001, "the far box starts under the ground of the building")
+		if slot.upper:
+			var near_height: float = slot.pose.basis.get_scale().y
+			assert_true(absf((slot.far_pose.origin.y + height * 0.5) - (slot.pose.origin.y + near_height * 0.5)) < 0.001, "and ends where the upper storeys end")
+			assert_true(slot.pose.origin.y - near_height * 0.5 > pad_m + 1.0, "near, the first storey is left to the structures")
+		else:
+			assert_true(slot.pose.basis.get_scale().length() < 0.01, "near, a building of one storey has no box")
+		assert_eq(slot.far_data.r, slot.data.r + 1.0, "one more row of windows from the ground")
+	# The player walks away: the same cells, now far.
+	var cell_m: float = CELL_M
+	var away: Vector3 = here + Vector3(cell_m * float(settings.shell_far_from_cells), 0.0, 0.0)
+	busan._update_far(away)
+	for slot: BusanTerrainVisuals.ShellSlot in look.shells:
+		assert_true(slot.far, "every building of a cell that far is drawn from the ground")
+	assert_true(busan.far_box_count() >= look.shell_boxes)
+	busan._update_far(here + Vector3(cell_m * float(settings.shell_far_from_cells - 1), 0.0, 0.0))
+	var near_again: int = 0
+	for slot: BusanTerrainVisuals.ShellSlot in look.shells:
+		if not slot.far:
+			near_again += 1
+	assert_true(near_again > 0, "one cell nearer the buildings wholly inside the cell are near again")
+	busan._update_far(here)
+	assert_eq(busan.far_box_count(), 0)
+	visuals.clear()
+
+
 func test_the_procedural_map_gets_nothing_of_this() -> void:
 	var terrain: ClientTerrain = _procedural_terrain()
 	GroundHeight.bind(terrain)

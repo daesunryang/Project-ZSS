@@ -14,8 +14,12 @@ extends RefCounted
 ##     surface (flat) only in a cell with water or bridges;
 ##   - under it "BusanBoxes": ONE MultiMesh of boxes for the slabs of
 ##     steps, the retaining walls and the boards of shop signs;
-##   - under it "BusanShells": ONE MultiMesh of boxes for the storeys above
-##     the first of every building of the cell (windows by a shader);
+##   - under it "BusanShells": ONE MultiMesh of boxes, one for every
+##     rectangle of every building of the cell (windows by a shader): near
+##     the player the storeys above the first (nothing for a building of
+##     one storey), far from the player the whole building from the ground
+##     up, because the structures of its first storey are known only near
+##     the player (BSN-22);
 ##   - "TerrainTrees_<cell id>": the trees, as on the procedural map, each
 ##     standing on the ground.
 ## Besides: "BusanSigns", at most `sign_pool_size` Label3D for the whole
@@ -45,6 +49,8 @@ const PARAM_ROOF: StringName = &"roof_color"
 const PARAM_BAY: StringName = &"bay_m"
 const PARAM_FOCUS: StringName = &"focus_position"
 const PARAM_CUTOUT: StringName = &"cutout_radius"
+## How many different widths the boxes of buildings have (shell_nudge_m).
+const SHELL_NUDGE_STEPS: int = 5
 const SHELL_SHADER: String = """shader_type spatial;
 // Upper storeys of a building of the Busan map: one unit box per instance.
 // INSTANCE_CUSTOM: x storeys, y width (m), z depth (m).
@@ -80,10 +86,20 @@ void fragment() {
 		bool faces_x = abs(local_normal.x) > 0.5;
 		float run = faces_x ? extent.z : extent.y;
 		float across = faces_x ? local_position.z : local_position.x;
-		float u = fract(across * max(round(run / bay_m), 1.0));
-		float v = fract(local_position.y * max(extent.x, 1.0));
-		float window = step(0.16, u) * step(u, 0.84) * step(0.3, v) * step(v, 0.76);
-		color = mix(color, window_color, window);
+		float bays = max(round(run / bay_m), 1.0);
+		float rows = max(extent.x, 1.0);
+		float u = fract(across * bays);
+		float v = fract(local_position.y * rows);
+		// Soft edges as wide as a pixel, and the mean colour where a bay
+		// or a storey is smaller than two pixels (no shimmer far away or
+		// along a wall seen from its end).
+		float du = max(fwidth(across * bays), 0.0001);
+		float dv = max(fwidth(local_position.y * rows), 0.0001);
+		float window_u = smoothstep(0.16 - du, 0.16 + du, u) * (1.0 - smoothstep(0.84 - du, 0.84 + du, u));
+		float window_v = smoothstep(0.3 - dv, 0.3 + dv, v) * (1.0 - smoothstep(0.76 - dv, 0.76 + dv, v));
+		window_u = mix(window_u, 0.68, clamp(du * 2.0 - 0.5, 0.0, 1.0));
+		window_v = mix(window_v, 0.46, clamp(dv * 2.0 - 0.5, 0.0, 1.0));
+		color = mix(color, window_color, window_u * window_v);
 	}
 	ALBEDO = color;
 	ROUGHNESS = 0.92;
@@ -91,12 +107,26 @@ void fragment() {
 """
 
 
-## One storey shell of a building: where it is in its cell's MultiMesh.
+## One box of a building: where it is in its cell's MultiMesh.
 class ShellSlot:
 	extends RefCounted
 	var batch: MultiMesh = null
 	var index: int = 0
+	## Near the player: the storeys above the first (no size for a building
+	## of one storey).
 	var pose: Transform3D = Transform3D.IDENTITY
+	var data: Color = Color()
+	## Far from the player: the whole building from the ground up.
+	var far_pose: Transform3D = Transform3D.IDENTITY
+	var far_data: Color = Color()
+	## True for a building with storeys above the first.
+	var upper: bool = false
+	## The cells the building reaches into, low and high (both included).
+	var cell_low: Vector2i = Vector2i.ZERO
+	var cell_high: Vector2i = Vector2i.ZERO
+	## What is shown now.
+	var far: bool = false
+	var hidden: bool = false
 	## The tiles the building covers (world tiles).
 	var footprint: Rect2i = Rect2i()
 	var definition: MapBuildingDefinition = null
@@ -113,7 +143,10 @@ class CellLook:
 	var step_boxes: int = 0
 	var wall_boxes: int = 0
 	var sign_boards: int = 0
+	## Boxes of the buildings (instances of "BusanShells"), and how many of
+	## them have storeys above the first.
 	var shell_boxes: int = 0
+	var upper_shells: int = 0
 	var shells: Array[ShellSlot] = []
 	var signs: Array[BusanTerrainGeometry.SignPlace] = []
 	## Draw items of this class's nodes for the cell (mesh surfaces and
@@ -136,6 +169,10 @@ var _hidden: Array[ShellSlot] = []
 var _hidden_tile: Vector2i = Vector2i.MAX
 var _hidden_stale: bool = true
 var _module_m: float = 1.0
+var _cell_m: float = 0.0
+## The cell the far boxes were chosen for.
+var _far_center: Vector2i = Vector2i.MAX
+var _far_stale: bool = true
 
 
 ## `settings`: null = the shipped ones, loaded when a Busan cell is first drawn.
@@ -166,6 +203,7 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 	var cell_m: float = generator.cell_size_m()
 	var module_m: float = cell_m / float(size)
 	_module_m = module_m
+	_cell_m = cell_m
 	var origin: Vector3 = TerrainPresentation.cell_origin(cell, cell_m)
 	var cell_id: String = WorldCellGrid.id_of(cell)
 	var look: CellLook = CellLook.new()
@@ -242,6 +280,7 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 	_cells[cell] = look
 	_signs_stale = true
 	_hidden_stale = true
+	_far_stale = true
 	return visual
 
 
@@ -254,6 +293,7 @@ func update(root: Node3D, focus: Vector3) -> void:
 	_forget_freed()
 	if _shell_material != null:
 		_shell_material.set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
+	_update_far(focus)
 	_update_hidden(focus)
 	_update_signs(root, focus)
 
@@ -264,6 +304,8 @@ func clear() -> void:
 	_cells.clear()
 	_hidden.clear()
 	_hidden_stale = true
+	_far_stale = true
+	_far_center = Vector2i.MAX
 	_signs_stale = true
 	_sign_focus = Vector3.INF
 	for label: Label3D in _sign_labels:
@@ -300,6 +342,16 @@ func sign_texts() -> PackedStringArray:
 	return texts
 
 
+## Boxes of buildings that are drawn from the ground up now.
+func far_box_count() -> int:
+	var total: int = 0
+	for cell: Vector2i in _cells:
+		for slot: ShellSlot in _cells[cell].shells:
+			if slot.far:
+				total += 1
+	return total
+
+
 ## The id of the building whose shell is taken away ("" = none).
 func hidden_shell_id() -> String:
 	return _hidden[0].definition.building_id if not _hidden.is_empty() else ""
@@ -312,28 +364,40 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 	var plan: ProceduralCellPlan = generator.plan_cell(cell)
 	if plan == null or plan.buildings.is_empty():
 		return
-	var shells: Array[Transform3D] = []
-	var shell_tints: PackedColorArray = []
-	var shell_data: PackedColorArray = []
+	var tints_of_shells: PackedColorArray = []
+	var size: int = roundi(_cell_m / module_m)
 	for building: ProceduralBuilding in plan.buildings:
 		var definition: MapBuildingDefinition = building.definition
 		if definition == null:
 			continue
 		var pad_m: float = generator.tile_height_m(definition.origin_tile)
 		var levels: int = generator.levels_of(building)
-		var parts: Array[Transform3D] = BusanTerrainGeometry.shell_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
+		var storeys: int = BusanTerrainGeometry.shell_storeys(levels, tuning)
+		var near: Array[Transform3D] = BusanTerrainGeometry.shell_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
+		var far: Array[Transform3D] = BusanTerrainGeometry.far_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
 		var tint: Color = tuning.shell_wall_colors[posmod(definition.building_id.hash(), tuning.shell_wall_colors.size())]
-		for part: Transform3D in parts:
+		var footprint: Rect2i = building.footprint()
+		var nudge: float = float(posmod(definition.building_id.hash() / 7, SHELL_NUDGE_STEPS)) * tuning.shell_nudge_m
+		for part: int in range(far.size()):
+			far[part] = _narrower(far[part], nudge)
+			if part < near.size():
+				near[part] = _narrower(near[part], nudge)
 			var slot: ShellSlot = ShellSlot.new()
-			slot.index = shells.size()
-			slot.pose = part
-			slot.footprint = building.footprint()
+			slot.index = look.shells.size()
+			slot.upper = part < near.size()
+			slot.far_pose = far[part]
+			var extent: Vector3 = far[part].basis.get_scale()
+			slot.far_data = Color(float(storeys + 1), extent.x, extent.z, 0.0)
+			slot.pose = near[part] if slot.upper else Transform3D(Basis.from_scale(HIDDEN_SCALE), far[part].origin)
+			slot.data = Color(float(storeys), extent.x, extent.z, 0.0)
+			slot.footprint = footprint
+			slot.cell_low = Vector2i(floori(float(footprint.position.x) / float(size)), floori(float(footprint.position.y) / float(size)))
+			slot.cell_high = Vector2i(floori(float(footprint.end.x - 1) / float(size)), floori(float(footprint.end.y - 1) / float(size)))
 			slot.definition = definition
 			look.shells.append(slot)
-			shells.append(part)
-			shell_tints.append(tint)
-			var extent: Vector3 = part.basis.get_scale()
-			shell_data.append(Color(float(BusanTerrainGeometry.shell_storeys(levels, tuning)), extent.x, extent.z, 0.0))
+			tints_of_shells.append(tint)
+			if slot.upper:
+				look.upper_shells += 1
 		var text: String = generator.sign_of(building)
 		if not text.is_empty():
 			var place: BusanTerrainGeometry.SignPlace = BusanTerrainGeometry.sign_place(definition, text, pad_m, module_m, tuning)
@@ -343,8 +407,8 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 			boxes.append(board)
 			tints.append(place.board_color)
 			look.sign_boards += 1
-	look.shell_boxes = shells.size()
-	if shells.is_empty():
+	look.shell_boxes = look.shells.size()
+	if look.shells.is_empty():
 		return
 	_prepare_boxes()
 	_prepare_shells(tuning)
@@ -353,13 +417,11 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 	batch.use_colors = true
 	batch.use_custom_data = true
 	batch.mesh = _box_mesh
-	batch.instance_count = shells.size()
-	for index: int in range(shells.size()):
-		batch.set_instance_transform(index, shells[index])
-		batch.set_instance_color(index, shell_tints[index])
-		batch.set_instance_custom_data(index, shell_data[index])
+	batch.instance_count = look.shells.size()
 	for slot: ShellSlot in look.shells:
 		slot.batch = batch
+		batch.set_instance_color(slot.index, tints_of_shells[slot.index])
+		_show(slot)
 	var node: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	node.name = SHELLS_NODE
 	node.multimesh = batch
@@ -367,6 +429,25 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	look.ground.add_child(node)
 	look.draw_items += 1
+
+
+## The same box, `by_m` narrower along x and z.
+static func _narrower(box: Transform3D, by_m: float) -> Transform3D:
+	var size: Vector3 = box.basis.get_scale()
+	return Transform3D(Basis.from_scale(Vector3(maxf(size.x - by_m, 0.0), size.y, maxf(size.z - by_m, 0.0))), box.origin)
+
+
+## Gives a box of a building the pose it has now: nothing while the player
+## stands in the building, the whole building while it is far, otherwise
+## its upper storeys.
+func _show(slot: ShellSlot) -> void:
+	if slot.batch == null:
+		return
+	if slot.hidden:
+		slot.batch.set_instance_transform(slot.index, Transform3D(Basis.from_scale(HIDDEN_SCALE), slot.far_pose.origin))
+		return
+	slot.batch.set_instance_transform(slot.index, slot.far_pose if slot.far else slot.pose)
+	slot.batch.set_instance_custom_data(slot.index, slot.far_data if slot.far else slot.data)
 
 
 func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettings) -> StandardMaterial3D:
@@ -438,7 +519,29 @@ func _forget_freed() -> void:
 		_cells.erase(cell)
 	_hidden.clear()
 	_hidden_stale = true
+	_far_stale = true
 	_signs_stale = true
+
+
+## Draws the buildings far from the player from the ground up (BSN-22): a
+## building one of whose cells is `shell_far_from_cells` or more cells from
+## the player's cell (the larger of the two differences).
+func _update_far(focus: Vector3) -> void:
+	if _cell_m <= 0.0:
+		return
+	var center: Vector2i = Vector2i(floori(focus.x / _cell_m), floori(focus.z / _cell_m))
+	if center == _far_center and not _far_stale:
+		return
+	_far_center = center
+	_far_stale = false
+	var from: int = settings().shell_far_from_cells
+	for cell: Vector2i in _cells:
+		for slot: ShellSlot in _cells[cell].shells:
+			var distance: int = maxi(maxi(absi(slot.cell_low.x - center.x), absi(slot.cell_high.x - center.x)), maxi(absi(slot.cell_low.y - center.y), absi(slot.cell_high.y - center.y)))
+			var far: bool = distance >= from
+			if far != slot.far:
+				slot.far = far
+				_show(slot)
 
 
 ## Takes away the shell of the building the player stands in.
@@ -457,11 +560,13 @@ func _update_hidden(focus: Vector3) -> void:
 			# Every part of that one building is in this cell's batch.
 			break
 	for slot: ShellSlot in _hidden:
-		if not inside.has(slot) and slot.batch != null:
-			slot.batch.set_instance_transform(slot.index, slot.pose)
+		if not inside.has(slot):
+			slot.hidden = false
+			_show(slot)
 	for slot: ShellSlot in inside:
 		if not _hidden.has(slot):
-			slot.batch.set_instance_transform(slot.index, Transform3D(Basis.from_scale(HIDDEN_SCALE), slot.pose.origin))
+			slot.hidden = true
+			_show(slot)
 	_hidden = inside
 
 
@@ -492,6 +597,9 @@ func _update_signs(root: Node3D, focus: Vector3) -> void:
 			continue
 		var place: BusanTerrainGeometry.SignPlace = near[index]["place"]
 		label.text = place.text
+		var bright: bool = place.board_color.get_luminance() > tuning.sign_bright_board_luminance
+		label.modulate = tuning.sign_text_outline_color if bright else tuning.sign_text_color
+		label.outline_modulate = tuning.sign_text_color if bright else tuning.sign_text_outline_color
 		label.transform = BusanTerrainGeometry.sign_text_transform(place, tuning, SIGN_TEXT_CLEARANCE_M)
 		label.visible = true
 

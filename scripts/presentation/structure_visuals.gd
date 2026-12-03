@@ -2,11 +2,21 @@ class_name StructureVisuals
 extends RefCounted
 ## Batched floors, walls, props, and completed door frames and leaves.
 ##
-## The batches are rebuilt from the whole mirror, so the rebuild is put off
-## until somebody looks (F-33: a town comes in as dozens of row messages a
-## frame, and each used to rebuild every batch). The mirror's `changed` only
-## marks the visuals stale; flush() rebuilds them once. update_focus(), which
-## the client calls every frame, and every reading function flush first.
+## The rebuild is put off until somebody looks (F-33: a town comes in as
+## dozens of row messages a frame, and each used to rebuild every batch).
+## The mirror's signals only mark what is stale; flush() rebuilds once.
+## update_focus(), which the client calls every frame, and every reading
+## function flush first.
+##
+## busan-phase0: only the regions (BATCH_TILES x BATCH_TILES tiles, the
+## same squares the batches were already split by) whose structures were
+## added, changed or removed are rebuilt. On the Busan map a client mirrors
+## more than ten thousand structures around itself, they arrive a few dozen
+## a message for a long time, and doors open and close all the time: each
+## used to rebuild all of them (measured 400 ms a rebuild at 10 000). What
+## is drawn is the same as a rebuild of everything gives. Everything is
+## rebuilt when the mirror was replaced (join), when what is known of the
+## mirror does not add up, and by mark_stale().
 
 const BATCH_PREFIX: String = "StructureBatch_"
 const DOOR_PREFIX: String = "StructureDoor_"
@@ -16,6 +26,22 @@ const DOOR_HINGE_M: float = -0.37
 ## Batch bounds allow frustum and shadow culling in dense towns.
 const BATCH_TILES: int = 32
 const LABEL_NAME: String = "ProgressLabel"
+## Batches of the parts StructureDressing draws a structure as.
+const DRESSING_KEY: String = "dressing|"
+
+## What is drawn of the structures of one region.
+class RegionLook:
+	extends RefCounted
+	## Ids of the mirror's structures of the region.
+	var ids: Dictionary[String, bool] = {}
+	var batches: Dictionary[String, MultiMeshInstance3D] = {}
+	## Ids that were given a pose or a door node at the last rebuild.
+	var drawn: PackedStringArray = []
+	var storage: Array[Vector3] = []
+	var unfinished: PackedStringArray = []
+	var door_total: int = 0
+	var dressed_total: int = 0
+
 
 var _root: Node3D
 var _mirror: ClientStructureState
@@ -23,18 +49,23 @@ var _catalog: StructureCatalog
 var _items: ItemCatalog
 var _grid: StructureGrid
 var _settings: ClientPresentationSettings
-var _batches: Dictionary[String, MultiMeshInstance3D] = {}
+var _regions: Dictionary[Vector2i, RegionLook] = {}
+var _region_of_id: Dictionary[String, Vector2i] = {}
+var _dirty: Dictionary[Vector2i, bool] = {}
+var _all_dirty: bool = true
+## A row signal came since the mirror's last `changed`.
+var _rows_seen: bool = false
+var _storage_stale: bool = true
+## Rebuilds since the start: of everything, and of single regions.
+var full_rebuild_total: int = 0
+var region_rebuild_total: int = 0
 var _doors: Dictionary[String, Node3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
 var _transforms: Dictionary[String, Transform3D] = {}
 var _completed_storage: Dictionary[Vector3, bool] = {}
-var _door_total: int = 0
 var _focus: Vector3 = Vector3.ZERO
 ## The mirror changed since the batches were built.
 var _stale: bool = false
-## Ids of the mirror's structures that are not complete (the only ones that
-## can have a progress label), as of the last rebuild.
-var _unfinished: PackedStringArray = []
 
 
 func _init(root: Node3D, mirror: ClientStructureState, catalog: StructureCatalog, items: ItemCatalog, grid: StructureGrid, settings: ClientPresentationSettings) -> void:
@@ -44,27 +75,84 @@ func _init(root: Node3D, mirror: ClientStructureState, catalog: StructureCatalog
 	_items = items
 	_grid = grid
 	_settings = settings
-	# Every accepted payload emits `changed` once after its per-row signals.
-	# It only marks the visuals stale: all payloads of a frame become one
-	# batch rebuild.
+	# The signals only mark what is stale: all payloads of a frame become
+	# one rebuild of the regions they touched.
+	_mirror.structure_added.connect(_on_row)
+	_mirror.structure_changed.connect(_on_row)
+	_mirror.structure_removed.connect(_on_removed)
+	_mirror.work_changed.connect(_on_work_changed)
 	_mirror.changed.connect(_mark_stale)
 	_rebuild()
 
 
-## Rebuilds the batches when the mirror changed since they were built.
+## Rebuilds what the mirror changed since the batches were built.
 func flush() -> void:
-	if _stale:
-		_stale = false
+	if not _stale:
+		return
+	_stale = false
+	if _all_dirty or _region_of_id.size() != _mirror.structure_count():
 		_rebuild()
+		return
+	for region: Vector2i in _dirty:
+		_rebuild_region(region)
+	_dirty.clear()
+	_storage_stale = true
+	_update_labels()
 
 
+## A structure was added or changed.
+func _on_row(structure_id: String) -> void:
+	_rows_seen = true
+	_stale = true
+	var region: Vector2i = _region_of_slot(_mirror.slot_of(structure_id))
+	if _region_of_id.has(structure_id) and _region_of_id[structure_id] != region:
+		_forget(structure_id)
+	_region_of_id[structure_id] = region
+	if not _regions.has(region):
+		_regions[region] = RegionLook.new()
+	_regions[region].ids[structure_id] = true
+	_dirty[region] = true
+
+
+func _on_removed(structure_id: String) -> void:
+	_rows_seen = true
+	_stale = true
+	_forget(structure_id)
+
+
+## Only the progress labels name the workers.
+func _on_work_changed(_player_id: String, _structure_id: String, _working: bool, _reason: String) -> void:
+	_rows_seen = true
+	_stale = true
+
+
+## The mirror's `changed`: with no row signal before it the mirror was
+## replaced or emptied as a whole.
 func _mark_stale() -> void:
+	if not _rows_seen:
+		_all_dirty = true
+	_rows_seen = false
 	_stale = true
 
 
 ## busan-phase0: the ground the structures stand on changed its heights.
 func mark_stale() -> void:
+	_all_dirty = true
 	_stale = true
+
+
+func _forget(structure_id: String) -> void:
+	if not _region_of_id.has(structure_id):
+		return
+	var region: Vector2i = _region_of_id[structure_id]
+	_region_of_id.erase(structure_id)
+	if _regions.has(region):
+		_regions[region].ids.erase(structure_id)
+	_dirty[region] = true
+
+
+static func _region_of_slot(slot: Vector3i) -> Vector2i:
+	return Vector2i(floori(float(slot.x) / BATCH_TILES), floori(float(slot.y) / BATCH_TILES))
 
 
 func visual_of(structure_id: String) -> Node3D:
@@ -96,19 +184,41 @@ func count() -> int:
 func batch_instance_count() -> int:
 	flush()
 	var total: int = 0
-	for key: String in _batches:
-		if not key.ends_with("|leaf"):
-			total += _batches[key].multimesh.instance_count
+	for region: Vector2i in _regions:
+		var look: RegionLook = _regions[region]
+		total += look.dressed_total
+		for key: String in look.batches:
+			if not key.ends_with("|leaf") and not key.begins_with(DRESSING_KEY):
+				total += look.batches[key].multimesh.instance_count
+	return total
+
+
+## Completed structures drawn by StructureDressing (they are part of
+## batch_instance_count(): one logical structure each).
+func dressed_count() -> int:
+	flush()
+	var total: int = 0
+	for region: Vector2i in _regions:
+		total += _regions[region].dressed_total
 	return total
 
 
 func door_count() -> int:
 	flush()
-	return _door_total
+	var total: int = 0
+	for region: Vector2i in _regions:
+		total += _regions[region].door_total
+	return total
 
 
 func completed_storage() -> Dictionary[Vector3, bool]:
 	flush()
+	if _storage_stale:
+		_storage_stale = false
+		_completed_storage.clear()
+		for region: Vector2i in _regions:
+			for home: Vector3 in _regions[region].storage:
+				_completed_storage[home] = true
 	return _completed_storage
 
 
@@ -136,36 +246,82 @@ func update_focus(focus: Vector3) -> void:
 	_update_labels()
 
 
+## Rebuilds everything from the whole mirror.
 func _rebuild() -> void:
-	for batch: MultiMeshInstance3D in _batches.values():
-		batch.free()
-	_batches.clear()
-	for door: Node3D in _doors.values():
-		door.free()
-	_doors.clear()
+	full_rebuild_total += 1
+	for region: Vector2i in _regions:
+		_free_region(_regions[region])
+	_regions.clear()
+	_region_of_id.clear()
+	_dirty.clear()
+	_all_dirty = false
 	_transforms.clear()
-	_completed_storage.clear()
-	_door_total = 0
-	_unfinished.clear()
-	var ids_by_batch: Dictionary[String, PackedStringArray] = {}
+	_doors.clear()
 	for structure_id: String in _mirror.structure_ids():
+		var region: Vector2i = _region_of_slot(_mirror.slot_of(structure_id))
+		_region_of_id[structure_id] = region
+		if not _regions.has(region):
+			_regions[region] = RegionLook.new()
+		_regions[region].ids[structure_id] = true
+	for region: Vector2i in _regions.keys():
+		_rebuild_region(region, false)
+	_storage_stale = true
+	_update_labels()
+
+
+## Frees the nodes of a region and forgets the poses of its structures.
+func _free_region(look: RegionLook) -> void:
+	for batch: MultiMeshInstance3D in look.batches.values():
+		batch.free()
+	look.batches.clear()
+	for structure_id: String in look.drawn:
+		if _doors.has(structure_id):
+			_doors[structure_id].free()
+			_doors.erase(structure_id)
+		_transforms.erase(structure_id)
+	look.drawn.clear()
+	look.storage.clear()
+	look.unfinished.clear()
+	look.door_total = 0
+	look.dressed_total = 0
+
+
+## Rebuilds the batches and door nodes of one region from the mirror.
+func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
+	var look: RegionLook = _regions.get(region, null)
+	if look == null:
+		return
+	if counted:
+		region_rebuild_total += 1
+	_free_region(look)
+	if look.ids.is_empty():
+		_regions.erase(region)
+		return
+	var region_id: String = "" if region == Vector2i.ZERO else "|" + WorldCellGrid.id_of(region)
+	var ids_by_batch: Dictionary[String, PackedStringArray] = {}
+	var dressing: Dictionary[String, Array] = {}
+	for structure_id: String in look.ids:
 		var entry: Dictionary = _mirror.get_structure(structure_id)
 		var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
 		if definition == null:
 			continue
 		var complete: bool = _is_complete(entry)
 		if not complete:
-			_unfinished.append(structure_id)
+			look.unfinished.append(structure_id)
+		var slot: Vector3i = _mirror.slot_of(structure_id)
 		if complete and not definition.container_definition_id.is_empty():
-			_completed_storage[_grid.slot_home(_mirror.slot_of(structure_id))] = true
+			look.storage.append(_grid.slot_home(slot))
+		look.drawn.append(structure_id)
 		if definition.is_door:
-			_door_total += 1
+			look.door_total += 1
 			if not complete or StyleAModels.mesh_for(definition.definition_id) == null or StyleAModels.mesh_for("door_leaf") == null:
 				_make_door(structure_id, entry, definition)
 				continue
-		var slot: Vector3i = _mirror.slot_of(structure_id)
-		var region: Vector2i = Vector2i(floori(float(slot.x) / BATCH_TILES), floori(float(slot.y) / BATCH_TILES))
-		var region_id: String = "" if region == Vector2i.ZERO else "|" + WorldCellGrid.id_of(region)
+		if complete and StructureDressing.is_available(definition.definition_id):
+			# busan-phase0: a blocked door, a pile of furniture.
+			look.dressed_total += 1
+			_dress(structure_id, definition.definition_id, slot, region_id, dressing)
+			continue
 		var key: String = "%s|%s%s" % [definition.definition_id, "solid" if complete else "blueprint", region_id]
 		if not ids_by_batch.has(key):
 			ids_by_batch[key] = PackedStringArray()
@@ -173,11 +329,26 @@ func _rebuild() -> void:
 	for key: String in ids_by_batch:
 		var ids: PackedStringArray = ids_by_batch[key]
 		ids.sort()
-		_make_batch(key, ids)
-	_update_labels()
+		_make_batch(look, key, ids)
+	for key: String in dressing:
+		var poses: Array[Transform3D] = []
+		poses.assign(dressing[key])
+		_add_batch(look, key, StructureDressing.mesh_for(key.get_slice("|", 1)), poses, null)
 
 
-func _make_batch(key: String, ids: PackedStringArray) -> void:
+## Adds the parts of one dressed structure to the batches of their models.
+func _dress(structure_id: String, definition_id: String, slot: Vector3i, region_id: String, dressing: Dictionary[String, Array]) -> void:
+	var yaw: float = PI * 0.5 if slot.z == StructureGrid.Layer.EDGE_LOW_X else 0.0
+	var frame: Transform3D = Transform3D(Basis(Vector3.UP, yaw).scaled_local(Vector3(_grid.module_m, 1.0, _grid.module_m)), GroundHeight.lifted(_grid.slot_anchor(slot)))
+	_transforms[structure_id] = frame
+	for part: Dictionary in StructureDressing.parts_of(definition_id, StructureDressing.variant_of(slot)):
+		var key: String = "%s%s%s" % [DRESSING_KEY, part[StructureDressing.KEY_ASSET], region_id]
+		if not dressing.has(key):
+			dressing[key] = []
+		dressing[key].append(frame * (part[StructureDressing.KEY_POSE] as Transform3D))
+
+
+func _make_batch(look: RegionLook, key: String, ids: PackedStringArray) -> void:
 	var first: Dictionary = _mirror.get_structure(ids[0])
 	var definition: StructureDefinition = _catalog.get_definition(str(first[ClientStructureState.KEY_DEFINITION_ID]))
 	var complete: bool = _is_complete(first)
@@ -209,18 +380,18 @@ func _make_batch(key: String, ids: PackedStringArray) -> void:
 			leaves.append(_transforms[structure_id])
 		else:
 			_transforms[structure_id] = transform
-	_add_batch(key, mesh, transforms, null if imported else _material(complete))
+	_add_batch(look, key, mesh, transforms, null if imported else _material(complete))
 	if not leaves.is_empty():
-		_add_batch(key + "|leaf", StyleAModels.mesh_for("door_leaf"), leaves, null)
+		_add_batch(look, key + "|leaf", StyleAModels.mesh_for("door_leaf"), leaves, null)
 
 
-func _add_batch(key: String, mesh: Mesh, transforms: Array[Transform3D], material: Material) -> void:
+func _add_batch(look: RegionLook, key: String, mesh: Mesh, transforms: Array[Transform3D], material: Material) -> void:
 	var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	batch.name = BATCH_PREFIX + key.replace("|", "_")
 	batch.multimesh = StyleAModels.make_batch(mesh, transforms)
 	batch.material_override = material
 	_root.add_child(batch)
-	_batches[key] = batch
+	look.batches[key] = batch
 
 
 func _make_door(structure_id: String, entry: Dictionary, definition: StructureDefinition) -> void:
@@ -277,7 +448,10 @@ func _update_labels() -> void:
 		if entry.is_empty() or _is_complete(entry) or position.distance_squared_to(_focus) > max_distance_sq:
 			_labels[structure_id].free()
 			_labels.erase(structure_id)
-	for structure_id: String in _unfinished:
+	var unfinished: PackedStringArray = []
+	for region: Vector2i in _regions:
+		unfinished.append_array(_regions[region].unfinished)
+	for structure_id: String in unfinished:
 		var entry: Dictionary = _mirror.get_structure(structure_id)
 		if entry.is_empty() or _is_complete(entry):
 			continue

@@ -25,11 +25,11 @@ const MAX_SIGN_POOL: int = 64
 ## A pixel is brighter or darker than its tile's colour by at most this
 ## share (a hash of the pixel: the same on every client).
 @export_range(0.0, 0.5) var color_variation: float = 0.06
-@export var ground_color: Color = Color(0.43, 0.41, 0.36)
-@export var road_major_color: Color = Color(0.17, 0.17, 0.19)
-@export var road_minor_color: Color = Color(0.23, 0.23, 0.25)
-@export var alley_color: Color = Color(0.36, 0.36, 0.37)
-@export var footpath_color: Color = Color(0.55, 0.52, 0.47)
+@export var ground_color: Color = Color(0.58, 0.51, 0.38)
+@export var road_major_color: Color = Color(0.4, 0.4, 0.43)
+@export var road_minor_color: Color = Color(0.46, 0.46, 0.48)
+@export var alley_color: Color = Color(0.55, 0.54, 0.52)
+@export var footpath_color: Color = Color(0.76, 0.73, 0.66)
 @export var steps_color: Color = Color(0.62, 0.61, 0.58)
 @export var sand_color: Color = Color(0.78, 0.71, 0.53)
 @export var paved_color: Color = Color(0.5, 0.5, 0.5)
@@ -37,7 +37,7 @@ const MAX_SIGN_POOL: int = 64
 @export var forest_color: Color = Color(0.2, 0.33, 0.17)
 @export var water_bed_color: Color = Color(0.2, 0.3, 0.34)
 ## The levelled ground under a building.
-@export var pad_color: Color = Color(0.47, 0.46, 0.44)
+@export var pad_color: Color = Color(0.66, 0.63, 0.57)
 ## Every colour of a backdrop cell is multiplied by this.
 @export var backdrop_tint: Color = Color(0.92, 0.95, 0.98)
 
@@ -77,6 +77,18 @@ const MAX_SIGN_POOL: int = 64
 @export var shell_wall_colors: PackedColorArray = [Color(0.71, 0.68, 0.62), Color(0.62, 0.63, 0.64), Color(0.66, 0.61, 0.55), Color(0.58, 0.62, 0.66), Color(0.73, 0.71, 0.68)]
 @export var shell_window_color: Color = Color(0.17, 0.21, 0.27)
 @export var shell_roof_color: Color = Color(0.34, 0.34, 0.35)
+## A building one of whose cells is at least this many cells from the
+## player's cell is drawn from the ground up as one plain box (BSN-22): the
+## server sends the structures of its first storey only within its interest
+## radius (InterestSettings.interest_radius_cells, 2), the ground is drawn
+## one cell farther.
+@export_range(1, 16) var shell_far_from_cells: int = 3
+## How far such a box goes into the ground.
+@export_range(0.0, 2.0) var shell_far_sink_m: float = 0.3
+## The box of a building is narrower than its neighbour's by a multiple of
+## this (0 to SHELL_NUDGE_STEPS - 1 times, by its name), so that the walls
+## of two buildings that touch are never in one plane (no flicker).
+@export_range(0.0, 0.1) var shell_nudge_m: float = 0.012
 ## The shells are cut open around the line from the camera to the local
 ## player: tangent of the half angle of the hole (0 = never cut).
 @export_range(0.0, 1.0) var shell_cutout_radius: float = 0.3
@@ -100,6 +112,9 @@ const MAX_SIGN_POOL: int = 64
 @export var sign_board_colors: PackedColorArray = [Color(0.78, 0.2, 0.17), Color(0.15, 0.36, 0.62), Color(0.16, 0.45, 0.3), Color(0.86, 0.66, 0.16), Color(0.24, 0.24, 0.27), Color(0.85, 0.84, 0.8)]
 @export var sign_text_color: Color = Color(0.98, 0.97, 0.93)
 @export var sign_text_outline_color: Color = Color(0.08, 0.08, 0.09)
+## On a board brighter than this (luminance) the two colours of the text
+## change places: dark letters on a yellow or white board.
+@export_range(0.0, 1.0) var sign_bright_board_luminance: float = 0.5
 @export_range(8, 256) var sign_font_size: int = 72
 @export_range(0.0005, 0.05) var sign_pixel_size: float = 0.0044
 @export_range(0, 32) var sign_outline_size: int = 10
@@ -113,7 +128,7 @@ func validate() -> PackedStringArray:
 		errors.append("busan backdrop_step_tiles must be >= 1")
 	if step_treads_per_tile < 1 or step_treads_per_tile > MAX_TREADS:
 		errors.append("busan step_treads_per_tile must be within [1, %d]" % MAX_TREADS)
-	for size: float in [color_variation, step_min_rise_m, step_sink_m, wall_min_rise_m, wall_gap_m, wall_sink_m, wall_top_inset_m, shell_outset_m, shell_cutout_radius, sign_margin_m, sign_wall_offset_m]:
+	for size: float in [color_variation, step_min_rise_m, step_sink_m, wall_min_rise_m, wall_gap_m, wall_sink_m, wall_top_inset_m, shell_outset_m, shell_far_sink_m, shell_nudge_m, shell_cutout_radius, sign_margin_m, sign_wall_offset_m]:
 		if not is_finite(size) or size < 0.0:
 			errors.append("busan presentation sizes must be finite and >= 0")
 			break
@@ -125,6 +140,8 @@ func validate() -> PackedStringArray:
 		errors.append("busan sign_min_width_m must not be above sign_max_width_m")
 	if shell_max_levels < 1:
 		errors.append("busan shell_max_levels must be >= 1")
+	if shell_far_from_cells < 1:
+		errors.append("busan shell_far_from_cells must be >= 1")
 	if shell_wall_colors.is_empty() or sign_board_colors.is_empty():
 		errors.append("busan shell_wall_colors and sign_board_colors must not be empty")
 	if sign_pool_size < 0 or sign_pool_size > MAX_SIGN_POOL:

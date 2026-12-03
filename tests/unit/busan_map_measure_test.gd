@@ -225,3 +225,137 @@ func test_measure_the_busan_map_beside_the_generated_map() -> void:
 	assert_time_bound(_median(plan_ms), PLAN_CELL_BOUND_MS, "planning a Busan cell (median)")
 	assert_time_bound(_median(terrain_ms), TERRAIN_CELL_BOUND_MS, "working out the land of a Busan cell (median)")
 	assert_time_bound(busan_ms[0], BUILD_CELL_BOUND_MS, "loading and building the densest Busan cell at once")
+
+
+## Paths between way tiles of the real alleys (the bounds zombies and NPCs
+## search with: NavigationSettings), and where the NPCs of the roster live.
+## Numbers for the report (busan-phase0, docs/15 §35); the only checks are
+## that every NPC has a home it stands in.
+const PATH_SAMPLES: int = 300
+const PATH_MIN_M: float = 8.0
+const PATH_MAX_M: float = 45.0
+const PATH_CELL_RADIUS: int = 2
+const PATH_PICK_RADIUS: int = 1
+const PATH_TRIES: int = 64
+const WAY_SEARCH_TILES: int = 12
+
+func test_measure_paths_in_the_alleys_and_the_homes_of_the_roster() -> void:
+	if not _has_shipped():
+		print("[measure] busan paths and homes: no shipped packs here, nothing measured")
+		assert_true(true)
+		return
+	var config: CompositionConfig = _config(BusanMapSettings.MAP_ID_BUSAN)
+	config.npc_roster = NpcRoster.load_or_null()
+	assert_not_null(config.npc_roster, "test setup: the dev roster")
+	var world: ServerWorld = ServerComposition.create_world(WORLD, config)
+	_cells(world).set_store(WorldCellStore.new())
+	if world.seed_new_world(DevWorldSeed.new()) != OK:
+		fail("test setup: the world could not be seeded")
+		return
+	var generator: BusanMapGenerator = _map(world).generator() as BusanMapGenerator
+	var navigation: NavigationService = world.get_system(NavigationService.SYSTEM_ID) as NavigationService
+	var npcs: NpcService = world.get_system(NpcService.SYSTEM_ID) as NpcService
+	var size: int = roundi(CELL_M)
+	# --- the homes of the roster
+	var with_home: int = 0
+	var standing_inside: int = 0
+	var blocked_homes: int = 0
+	var crossing: int = 0
+	var reached: int = 0
+	var roster: PackedStringArray = config.npc_roster.npc_definition_ids
+	for definition_id: String in roster:
+		var npc: NpcState = npcs.get_npc(npcs.seeded_npc_id(config.npc_roster.roster_id, definition_id))
+		var home: ProceduralBuilding = generator.building_by_id(npcs.seeded_home(config.npc_roster.roster_id, definition_id))
+		if npc == null or home == null:
+			continue
+		with_home += 1
+		var footprint: Rect2i = home.footprint()
+		var tile: Vector2i = Vector2i(floori(npc.position.x), floori(npc.position.z))
+		if home.definition.has_tile(tile - home.definition.origin_tile):
+			standing_inside += 1
+		if generator.is_entrance_blocked(home):
+			blocked_homes += 1
+		var low: Vector2i = Vector2i(floori(float(footprint.position.x) / float(size)), floori(float(footprint.position.y) / float(size)))
+		var high: Vector2i = Vector2i(floori(float(footprint.end.x - 1) / float(size)), floori(float(footprint.end.y - 1) / float(size)))
+		if low != high:
+			crossing += 1
+		var cells: Array[Vector2i] = []
+		for z: int in range(low.y - 1, high.y + 2):
+			for x: int in range(low.x - 1, high.x + 2):
+				if generator.is_walkable_cell(Vector2i(x, z)):
+					cells.append(Vector2i(x, z))
+		_build_cells(world, cells)
+		# From the nearest way outside to where the NPC stands.
+		var way: Vector2i = _way_near(generator, home, tile)
+		if way != Vector2i.MAX:
+			var from: Vector3 = Vector3(float(way.x) + 0.5, generator.tile_height_m(way), float(way.y) + 0.5)
+			if navigation.find_path(from, npc.position).found:
+				reached += 1
+	print("[measure] busan (%s) roster: %d NPCs, %d with a generated home, %d stand inside it, %d homes with a blocked entrance, %d homes across a cell border, %d reached on foot from the nearest way" % [_label(), roster.size(), with_home, standing_inside, blocked_homes, crossing, reached])
+	assert_eq(with_home, roster.size(), "every NPC of the roster has a home")
+	assert_eq(standing_inside, with_home, "and stands in it")
+	assert_eq(blocked_homes, 0, "never a building nobody enters")
+	# --- paths between way tiles around the start
+	var start: Vector3 = generator.spawn_position()
+	var center: Vector2i = Vector2i(floori(start.x / CELL_M), floori(start.z / CELL_M))
+	var around: Array[Vector2i] = []
+	for z: int in range(center.y - PATH_CELL_RADIUS, center.y + PATH_CELL_RADIUS + 1):
+		for x: int in range(center.x - PATH_CELL_RADIUS, center.x + PATH_CELL_RADIUS + 1):
+			if generator.is_walkable_cell(Vector2i(x, z)):
+				around.append(Vector2i(x, z))
+	_build_cells(world, around)
+	var ways: Array[Vector2i] = []
+	for z: int in range((center.y - PATH_PICK_RADIUS) * size, (center.y + PATH_PICK_RADIUS + 1) * size):
+		for x: int in range((center.x - PATH_PICK_RADIUS) * size, (center.x + PATH_PICK_RADIUS + 1) * size):
+			if BusanMapPack.is_way(generator.surface_at(Vector2i(x, z))):
+				ways.append(Vector2i(x, z))
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = SEED
+	var found: int = 0
+	var bound: int = 0
+	var none: int = 0
+	var nodes: Array[float] = []
+	var times: Array[float] = []
+	var asked: int = 0
+	for sample: int in range(PATH_SAMPLES):
+		var a: Vector2i = ways[rng.randi_range(0, ways.size() - 1)]
+		var b: Vector2i = Vector2i.MAX
+		for attempt: int in range(PATH_TRIES):
+			var other: Vector2i = ways[rng.randi_range(0, ways.size() - 1)]
+			var apart: float = Vector2(other - a).length()
+			if apart >= PATH_MIN_M and apart <= PATH_MAX_M:
+				b = other
+				break
+		if b == Vector2i.MAX:
+			continue
+		asked += 1
+		var started: int = Time.get_ticks_usec()
+		var result: GridPathResult = navigation.find_path(Vector3(float(a.x) + 0.5, generator.tile_height_m(a), float(a.y) + 0.5), Vector3(float(b.x) + 0.5, generator.tile_height_m(b), float(b.y) + 0.5))
+		times.append(float(Time.get_ticks_usec() - started) / USEC_PER_MSEC)
+		nodes.append(float(result.expanded_nodes))
+		if result.found:
+			found += 1
+		elif result.bound_hit:
+			bound += 1
+		else:
+			none += 1
+	print("[measure] busan paths, way tile to way tile %.0f-%.0f m apart in the %d cells around the start (%d way tiles; bounds %d nodes, %.0f m): %d asked, %d found (%.1f %%), %d stopped at a bound, %d without a way; nodes expanded median %.0f; %s" % [PATH_MIN_M, PATH_MAX_M, (PATH_PICK_RADIUS * 2 + 1) * (PATH_PICK_RADIUS * 2 + 1), ways.size(), navigation.settings.max_expanded_nodes, navigation.settings.max_search_radius_m, asked, found, 100.0 * float(found) / float(maxi(asked, 1)), bound, none, _median(nodes), _stats(times)])
+	assert_true(asked > 0, "test setup: ways around the start")
+
+
+## The way tile nearest to a tile, outside the building (Vector2i.MAX: none
+## within WAY_SEARCH_TILES).
+func _way_near(generator: BusanMapGenerator, home: ProceduralBuilding, tile: Vector2i) -> Vector2i:
+	var best: Vector2i = Vector2i.MAX
+	var best_distance: int = 1 << 30
+	var footprint: Rect2i = home.footprint().grow(WAY_SEARCH_TILES)
+	for z: int in range(footprint.position.y, footprint.end.y):
+		for x: int in range(footprint.position.x, footprint.end.x):
+			var at: Vector2i = Vector2i(x, z)
+			if home.footprint().has_point(at) or not BusanMapPack.is_way(generator.surface_at(at)):
+				continue
+			var distance: int = (at - tile).length_squared()
+			if distance < best_distance:
+				best_distance = distance
+				best = at
+	return best

@@ -325,6 +325,22 @@ static func shell_boxes(definition: MapBuildingDefinition, levels: int, pad_heig
 	return boxes
 
 
+## A building seen from far away, where the structures of its first storey
+## are not known: a unit box per rectangle of its footprint from a little
+## under its levelled ground up to its top (the eaves of a building of one
+## storey). The same order and footprints as shell_boxes.
+static func far_boxes(definition: MapBuildingDefinition, levels: int, pad_height_m: float, module_m: float, cell_origin_m: Vector2, settings: BusanPresentationSettings) -> Array[Transform3D]:
+	var boxes: Array[Transform3D] = []
+	var bottom: float = pad_height_m - settings.shell_far_sink_m
+	var top: float = pad_height_m + BuildingDecorLayout.ROOF_EAVE_M + float(shell_storeys(levels, settings)) * settings.storey_height_m
+	for part: Rect2i in BuildingDecorLayout.footprint_parts(definition):
+		var low: Vector2 = Vector2(definition.origin_tile + part.position) * module_m - cell_origin_m
+		var extent: Vector2 = Vector2(part.size) * module_m
+		var scale: Vector3 = Vector3(extent.x + settings.shell_outset_m * 2.0, top - bottom, extent.y + settings.shell_outset_m * 2.0)
+		boxes.append(Transform3D(Basis.from_scale(scale), Vector3(low.x + extent.x * 0.5, (top + bottom) * 0.5, low.y + extent.y * 0.5)))
+	return boxes
+
+
 # ------------------------------------------------------------ signs
 
 ## Where the sign of a building hangs: above its first outer door, on the
