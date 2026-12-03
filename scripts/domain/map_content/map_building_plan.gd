@@ -27,15 +27,18 @@ const SOURCE_SEPARATOR: String = "/"
 ## The structure pieces of a building, in placing order: the floors (x, then
 ## z), then the outer edges side by side (-Z, +Z, -X, +X; each from its low
 ## end). Each piece is {definition_id: String, tile: Vector2i, rotation: int}.
-static func structure_pieces(building: MapBuildingDefinition) -> Array[Dictionary]:
+## Without `with_floors` the floors are left out (the rest is the same, in the
+## same order): a caller that places no floors does not have them made first.
+static func structure_pieces(building: MapBuildingDefinition, with_floors: bool = true) -> Array[Dictionary]:
 	if not building.cut_rects.is_empty():
-		return _shaped_pieces(building)
+		return _shaped_pieces(building, with_floors)
 	var pieces: Array[Dictionary] = []
 	var origin: Vector2i = building.origin_tile
 	var size: Vector2i = building.size_tiles
-	for x: int in range(size.x):
-		for z: int in range(size.y):
-			pieces.append(_piece(building.floor_definition_id, origin + Vector2i(x, z), FLOOR_ROTATION))
+	if with_floors:
+		for x: int in range(size.x):
+			for z: int in range(size.y):
+				pieces.append(_piece(building.floor_definition_id, origin + Vector2i(x, z), FLOOR_ROTATION))
 	for x: int in range(size.x):
 		pieces.append(_piece(_edge_definition(building, SIDE_LOW_Z, x), origin + Vector2i(x, 0), SIDE_LOW_Z))
 	for x: int in range(size.x):
@@ -51,15 +54,16 @@ static func structure_pieces(building: MapBuildingDefinition) -> Array[Dictionar
 ## of its tiles (x, then z), then an edge piece on every side of a tile
 ## whose neighbour is no tile of the building (tile by tile, x, then z; the
 ## sides -Z, +X, +Z, -X).
-static func _shaped_pieces(building: MapBuildingDefinition) -> Array[Dictionary]:
+static func _shaped_pieces(building: MapBuildingDefinition, with_floors: bool = true) -> Array[Dictionary]:
 	var pieces: Array[Dictionary] = []
 	var origin: Vector2i = building.origin_tile
 	var size: Vector2i = building.size_tiles
 	var door: Dictionary = door_piece(building)
-	for x: int in range(size.x):
-		for z: int in range(size.y):
-			if building.has_tile(Vector2i(x, z)):
-				pieces.append(_piece(building.floor_definition_id, origin + Vector2i(x, z), FLOOR_ROTATION))
+	if with_floors:
+		for x: int in range(size.x):
+			for z: int in range(size.y):
+				if building.has_tile(Vector2i(x, z)):
+					pieces.append(_piece(building.floor_definition_id, origin + Vector2i(x, z), FLOOR_ROTATION))
 	for x: int in range(size.x):
 		for z: int in range(size.y):
 			var offset: Vector2i = Vector2i(x, z)

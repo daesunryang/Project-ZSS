@@ -439,7 +439,8 @@ func test_a_building_across_cell_borders_is_placed_in_parts() -> void:
 	assert_eq(east_part.cell, Vector2i(3, 2))
 	for floors: bool in [true, false]:
 		var whole: Array[Dictionary] = apartment.pieces(floors)
-		var parts: Array[Dictionary] = west_part.pieces(floors)
+		# (pieces() of a part is a read-only list.)
+		var parts: Array[Dictionary] = west_part.pieces(floors).duplicate()
 		parts.append_array(east_part.pieces(floors))
 		assert_eq(parts.size(), whole.size(), "both parts together have every piece once (floors: %s)" % str(floors))
 		var seen: Dictionary[String, bool] = {}
@@ -855,3 +856,43 @@ func test_every_building_of_the_shipped_regions_is_sound() -> void:
 		# New characters start on a way of a walkable cell.
 		for spawn: Vector2i in pack.spawns:
 			assert_true(BusanMapPack.is_way(generator.surface_at(spawn)) and generator.river_kind_at(spawn) == ProceduralRivers.LAND, "%s: spawn tile %s is a way on land" % [pack.region_id, str(spawn)])
+
+
+# ------------------------------------------------------------ piece lists (2026-12-04)
+
+## The piece lists are worked out once and without the floors when no floors
+## are placed: they must be the lists that were worked out every time before.
+func test_the_kept_piece_lists_are_the_lists_worked_out_piece_by_piece() -> void:
+	var generator: BusanMapGenerator = _generator()
+	var parts: int = 0
+	for cell: Vector2i in _cells_of(Rect2i(Vector2i(2, 2), Vector2i(3, 2))):
+		for building: ProceduralBuilding in _plan(generator, cell).buildings:
+			var with_floors: PackedStringArray = []
+			var without: PackedStringArray = []
+			for piece: Dictionary in building.pieces(true):
+				with_floors.append(_piece_key(piece))
+				if str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != building.definition.floor_definition_id:
+					without.append(_piece_key(piece))
+			var edges: PackedStringArray = []
+			for piece: Dictionary in building.pieces(false):
+				edges.append(_piece_key(piece))
+			assert_eq(edges, without, "without floors: the same pieces in the same order (%s)" % building.building_id())
+			assert_eq(with_floors.size(), without.size() + building.definition.tile_count())
+			if generator.is_real_building(building):
+				assert_true(building.pieces(false).is_read_only(), "a kept list cannot be changed by who asked for it")
+		for part: ProceduralBuilding in _plan(generator, cell).placed_buildings():
+			if not part is BusanBuildingPart:
+				continue
+			parts += 1
+			var all: PackedStringArray = []
+			var wanted: PackedStringArray = []
+			for piece: Dictionary in part.pieces(true):
+				all.append(_piece_key(piece))
+				if str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != part.definition.floor_definition_id:
+					wanted.append(_piece_key(piece))
+			var mine: PackedStringArray = []
+			for piece: Dictionary in part.pieces(false):
+				mine.append(_piece_key(piece))
+			assert_eq(mine, wanted, "a part without floors: the same pieces in the same order")
+			assert_eq((part as BusanBuildingPart).has_pieces(), not all.is_empty())
+	assert_true(parts >= 6, "the test region has buildings across cell borders (%d parts)" % parts)

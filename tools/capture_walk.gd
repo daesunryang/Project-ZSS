@@ -59,6 +59,7 @@ const MSEC: float = 1000.0
 const FRAME_WINDOW: int = 120
 const SETTLE_DEFAULT_SEC: float = 90.0
 const SETTLE_QUIET_MSEC: int = 5000
+const SETTLE_SAY_MSEC: int = 1000
 const CUTOUT_PARAM: StringName = &"cutout_radius"
 
 var _dir: String = ""
@@ -74,6 +75,7 @@ var _ready_cells: int = 0
 var _settle_until_msec: int = 0
 var _settle_count: int = -1
 var _settle_mark_msec: int = 0
+var _settle_said_msec: int = 0
 var _goto_active: bool = false
 var _goto_target: Vector2 = Vector2.ZERO
 var _goto_until_msec: int = 0
@@ -269,6 +271,10 @@ func _settling() -> bool:
 	if count != _settle_count:
 		_settle_count = count
 		_settle_mark_msec = now
+	# How fast they come in (the join load of the Busan map is read from this).
+	if now - _settle_said_msec >= SETTLE_SAY_MSEC:
+		_settle_said_msec = now
+		print("[walk] settle: %d structures at %d ms" % [count, now])
 	if now >= _settle_until_msec:
 		print("[walk] settle: time over with %d structures" % count)
 		return false

@@ -539,3 +539,53 @@ func test_the_npcs_of_the_roster_live_in_generated_homes_of_the_region() -> void
 	assert_false((world.get_system(MapContentService.SYSTEM_ID) as MapContentService).is_seeded(), "which is not placed")
 	for cell: Vector2i in [Vector2i(0, 0), Vector2i(-1, -1), Vector2i(0, -1), Vector2i(-1, 0)]:
 		assert_eq(npcs.npc_ids_in_cell(_id(cell)).size(), 0, "nobody at the origin")
+
+
+# ------------------------------------------------------------ cells near a player (2026-12-04, BSN-25)
+
+## With cells read on workers (a real server), the cells around a player
+## who joins come in one per tick and each is built in the tick it comes
+## in: no tick builds more than one cell, and nothing is left to finish in
+## the tick they all become active.
+func test_the_cells_around_a_joining_player_are_built_one_a_tick() -> void:
+	var world: ServerWorld = ServerComposition.create_world(WORLD, _config())
+	var cells: WorldCellService = _cells(world)
+	cells.set_store(WorldCellStore.new())
+	cells.set_background_loading(true)
+	assert_eq(world.seed_new_world(DevWorldSeed.new()), OK)
+	var map: ProceduralMapService = _map(world)
+	var player_id: String = world.join("busan_joiner").player_id
+	var most_in_a_tick: int = map.cells_built_ahead + map.cells_finished_at_once
+	assert_true(most_in_a_tick <= 1, "the join itself builds the player's own cell at most")
+	var ticks: int = 0
+	while cells.is_player_arriving(player_id) or cells.pending_load_count() > 0:
+		var before: int = map.cells_built_ahead + map.cells_finished_at_once
+		for frame: int in range(600):
+			if cells.ready_load_count() == cells.pending_load_count():
+				break
+			await tree.process_frame
+		world.step_systems(TICK)
+		most_in_a_tick = maxi(most_in_a_tick, map.cells_built_ahead + map.cells_finished_at_once - before)
+		ticks += 1
+		if ticks > 200:
+			fail("the cells around the player never came in")
+			return
+	assert_eq(most_in_a_tick, 1, "one cell is built whole in a tick, never more")
+	assert_eq(map.cells_finished_at_once, 0, "nothing was left to finish when the cells became active")
+	assert_true(map.cells_built_ahead >= 2, "the cells next to the player were built as they came in (%d)" % map.cells_built_ahead)
+	var own: Vector2i = world.cell_grid.cell_of(world.get_player(player_id).position)
+	for cell: Vector2i in A_CELLS:
+		if WorldCellGrid.distance(cell, own) <= 1:
+			assert_true(map.is_cell_complete(_id(cell)) or map.is_cell_waiting_for_zombies(_id(cell)), "cell %s next to the player is built" % str(cell))
+			assert_eq(_standing(world, cell), _planned(world, cell), "cell %s holds exactly what it places" % str(cell))
+	assert_eq(map.refused_structures, 0)
+
+
+## A procedural world is built as before: a cell that comes in near a player
+## waits for the tick it becomes active.
+func test_a_procedural_world_builds_no_cell_ahead() -> void:
+	var world: ServerWorld = _world(_config(BusanMapSettings.MAP_ID_PROCEDURAL))
+	world.join("procedural_joiner")
+	for tick: int in range(5):
+		world.step_systems(TICK)
+	assert_eq(_map(world).cells_built_ahead, 0)

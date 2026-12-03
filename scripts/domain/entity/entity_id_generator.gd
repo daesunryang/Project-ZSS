@@ -13,6 +13,9 @@ const FIRST_SEQUENCE: int = 1
 
 var _next_sequence: int = FIRST_SEQUENCE
 var _kind_regex: RegEx = RegEx.create_from_string(KIND_PATTERN)
+## Kinds that were checked and are valid (a map cell asks for hundreds of
+## ids of one kind in a row: the pattern is matched once per kind).
+var _valid_kinds: Dictionary[String, bool] = {}
 
 
 ## Returns a new id such as `item_000042`. Returns "" for an invalid kind.
@@ -26,7 +29,12 @@ func next_id(kind: String) -> String:
 
 
 func is_valid_kind(kind: String) -> bool:
-	return _kind_regex.search(kind) != null
+	if _valid_kinds.has(kind):
+		return true
+	if _kind_regex.search(kind) == null:
+		return false
+	_valid_kinds[kind] = true
+	return true
 
 
 func get_next_sequence() -> int:

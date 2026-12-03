@@ -17,9 +17,12 @@ extends ProceduralBuilding
 ## The cell this part is placed in is `cell`.
 var _whole: ProceduralBuilding = null
 var _tiles_per_cell: int = 1
-## The pieces of this part with their floors, worked out once.
+## The pieces of this part, each list worked out once when it is first
+## asked for: with their floors and without (read-only lists).
 var _pieces: Array[Dictionary] = []
 var _pieces_known: bool = false
+var _edge_pieces: Array[Dictionary] = []
+var _edge_pieces_known: bool = false
 
 
 func _init(whole: ProceduralBuilding, part_cell: Vector2i, tiles_per_cell: int) -> void:
@@ -42,14 +45,30 @@ func whole() -> ProceduralBuilding:
 ## The pieces of the whole building whose slot belongs to this cell, in the
 ## order of the whole building.
 func pieces(place_floors: bool = true) -> Array[Dictionary]:
-	if not _pieces_known:
-		_pieces = pieces_in_cell(_whole, cell, _tiles_per_cell, true)
-		_pieces_known = true
-	var mine: Array[Dictionary] = []
-	for piece: Dictionary in _pieces:
-		if place_floors or str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != definition.floor_definition_id:
-			mine.append(piece)
-	return mine
+	if place_floors:
+		if not _pieces_known:
+			_pieces = pieces_in_cell(_whole, cell, _tiles_per_cell, true)
+			_pieces.make_read_only()
+			_pieces_known = true
+		return _pieces
+	# (Without floors the floors of the whole building are never made.)
+	if not _edge_pieces_known:
+		_edge_pieces = pieces_in_cell(_whole, cell, _tiles_per_cell, false)
+		_edge_pieces.make_read_only()
+		_edge_pieces_known = true
+	return _edge_pieces
+
+
+## True when this part has a piece at all (with floors). The same as
+## `not pieces(true).is_empty()`, without making the floors of a building
+## that has tiles in this cell.
+func has_pieces() -> bool:
+	if definition.cut_rects.is_empty():
+		var first: Vector2i = cell * _tiles_per_cell
+		if Rect2i(first, Vector2i(_tiles_per_cell, _tiles_per_cell)).intersects(MapBuildingPlan.footprint(definition)):
+			return true
+		return not pieces(false).is_empty()
+	return not pieces(true).is_empty()
 
 
 ## Number of pieces of this part that are no floors.

@@ -104,6 +104,21 @@ extends ServerSystem
 ## gives it its zombies. A cell that asks for more zombies than one area can
 ## ever hold gets as many as an area holds; the rest is counted in
 ## `skipped_zombies`.
+##
+## Cells near a player on the Busan map (busan-phase0, docs/15 §35.3
+## BSN-25). A Busan cell holds several hundred structure pieces, and a
+## player who joins, comes back to life or is moved far has nine cells
+## around it that become ACTIVE in one tick: finishing them all then cost
+## most of a second in that one tick (measured, docs/15 §35.3). So a Busan
+## cell that comes into memory unbuilt with a player in it or next to it is
+## built whole right then. WorldCellService brings cells in one per tick
+## and holds the player until they are in (F-37), so the nine cells are
+## built over nine ticks instead of one. (A world whose cells are loaded on
+## the server thread brings them all in within one look: nothing changes
+## for it, the same cells are built in the same order in the same tick.)
+## The rule above still holds: whatever is unbuilt when the cell becomes
+## ACTIVE near a player is finished at once. The generated map is built as
+## before.
 
 const SYSTEM_ID: String = "procedural_map"
 const SCHEMA_VERSION: int = 1
@@ -144,6 +159,9 @@ const NO_BUDGET_LIMIT: int = -1
 ## Diagnostics (tests / profiling), since this system was created.
 var cells_completed: int = 0
 var cells_finished_at_once: int = 0
+## Busan cells built whole when they came into memory because a player was
+## near (see the header).
+var cells_built_ahead: int = 0
 var buildings_placed: int = 0
 var structures_placed: int = 0
 var containers_placed: int = 0
@@ -645,6 +663,10 @@ func _on_cell_state_changed(cell_id: String, from: int, to: int) -> void:
 		return
 	_plans[cell_id] = plan
 	_queue.append(cell_id)
+	if is_busan() and _is_player_near(world, cell_id):
+		# Busan: built now, in the tick it came in (see the header).
+		cells_built_ahead += 1
+		_advance(world, cell_id, NO_BUDGET_LIMIT)
 
 
 ## Gives the land of a cell that came into memory to BuildingService (see

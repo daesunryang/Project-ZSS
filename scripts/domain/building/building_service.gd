@@ -1028,7 +1028,7 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 	structure.placed_by = placed_by
 	structure.door_open = door_open
 	_structures[structure_id] = structure
-	_index(world, structure, definition)
+	_index(world, structure, definition, cell_id)
 	if instant:
 		var linked: ActionResult = _create_linked_container(world, structure, definition)
 		if not linked.ok:
@@ -1036,11 +1036,14 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 			world.cell_index.remove(structure_id)
 			_registry.remove(structure_id)
 			return ActionResult.failure(linked.reason)
-	var placed_context: Dictionary = {"entity_id": structure_id, "definition_id": definition.definition_id, "player_id": placed_by, "cell_id": structure.cell_id, "x": tile.x, "z": tile.y, "rotation": rotation}
-	if completed:
-		GameLogger.debug("building", "structure placed completed", placed_context)
-	else:
-		GameLogger.info("building", "structure placed", placed_context)
+	# (A map cell places hundreds of completed pieces: their line is at debug
+	# level, and its context is only put together when that level is written.)
+	if not completed or GameLogger.get_min_level() <= GameLogger.Level.DEBUG:
+		var placed_context: Dictionary = {"entity_id": structure_id, "definition_id": definition.definition_id, "player_id": placed_by, "cell_id": structure.cell_id, "x": tile.x, "z": tile.y, "rotation": rotation}
+		if completed:
+			GameLogger.debug("building", "structure placed completed", placed_context)
+		else:
+			GameLogger.info("building", "structure placed", placed_context)
 	return ActionResult.success(_push_event(EVENT_PLACED, structure, placed_by, {}))
 
 
@@ -1095,9 +1098,10 @@ func _set_door(world: ServerWorld, structure: StructureInstance, definition: Str
 
 ## Puts a structure that just came into memory into the occupancy index,
 ## the cell index and (when it blocks) the blocking set.
-func _index(world: ServerWorld, structure: StructureInstance, definition: StructureDefinition) -> void:
+func _index(world: ServerWorld, structure: StructureInstance, definition: StructureDefinition, known_cell_id: String = "") -> void:
 	var slot: Vector3i = StructureGrid.slot_of(definition.placement, structure.tile, structure.rotation)
-	structure.cell_id = world.cell_id_at(grid.slot_home(slot))
+	# (`known_cell_id`: the caller worked the cell of this slot out already.)
+	structure.cell_id = known_cell_id if not known_cell_id.is_empty() else world.cell_id_at(grid.slot_home(slot))
 	world.cell_index.put(structure.structure_id, ENTITY_KIND_STRUCTURE, structure.cell_id)
 	_slots[StructureGrid.slot_key(slot)] = structure.structure_id
 	_refresh_blocking(structure, definition)
@@ -1198,23 +1202,35 @@ func _is_entity_in_the_way(world: ServerWorld, slot: Vector3i) -> bool:
 	var clearance: float = _settings.blocker_clearance_m
 	if clearance <= 0.0:
 		return false
-	for player_id: String in world.online_player_ids():
-		if not world.is_player_dead(player_id) and grid.distance_to_edge(world.get_player(player_id).position, slot) < clearance:
-			return true
-	var zombies: ZombieService = world.get_system(ZombieService.SYSTEM_ID) as ZombieService
-	if zombies == null:
-		return false
+	# The edge with `clearance` around it, as a box: whoever is in the way
+	# stands in it. (A generated cell asks this for every wall piece: most
+	# of the time nobody is near, and the box says so without a distance.)
 	var ends: PackedVector2Array = grid.edge_ends(slot)
-	var seen: Dictionary[String, bool] = {}
-	for corner: Vector2 in [ends[0] - Vector2(clearance, clearance), Vector2(ends[1].x + clearance, ends[0].y - clearance), Vector2(ends[0].x - clearance, ends[1].y + clearance), ends[1] + Vector2(clearance, clearance)]:
-		var cell_id: String = world.cell_id_at(Vector3(corner.x, 0.0, corner.y))
-		if seen.has(cell_id):
+	var low: Vector2 = ends[0] - Vector2(clearance, clearance)
+	var high: Vector2 = ends[1] + Vector2(clearance, clearance)
+	for player_id: String in world.online_player_ids():
+		var position: Vector3 = world.get_player(player_id).position
+		if position.x < low.x or position.x > high.x or position.z < low.y or position.z > high.y:
 			continue
-		seen[cell_id] = true
-		for zombie_id: String in world.cell_index.entities_in_cell(cell_id, ZombieService.ENTITY_KIND_ZOMBIE):
-			var zombie: ZombieState = zombies.get_zombie(zombie_id)
-			if zombie != null and zombie.is_alive() and grid.distance_to_edge(zombie.position, slot) < clearance:
-				return true
+		if not world.is_player_dead(player_id) and grid.distance_to_edge(position, slot) < clearance:
+			return true
+	var zombies: ZombieService = null
+	# The cells the box touches (one, at a cell border up to four).
+	var first: Vector2i = world.cell_coords_at(Vector3(low.x, 0.0, low.y))
+	var last: Vector2i = world.cell_coords_at(Vector3(high.x, 0.0, high.y))
+	for cell_x: int in range(first.x, last.x + 1):
+		for cell_z: int in range(first.y, last.y + 1):
+			var cell_id: String = world.cell_id_of(Vector2i(cell_x, cell_z))
+			if world.cell_index.count_in_cell(cell_id, ZombieService.ENTITY_KIND_ZOMBIE) == 0:
+				continue
+			if zombies == null:
+				zombies = world.get_system(ZombieService.SYSTEM_ID) as ZombieService
+				if zombies == null:
+					return false
+			for zombie_id: String in world.cell_index.entities_in_cell(cell_id, ZombieService.ENTITY_KIND_ZOMBIE):
+				var zombie: ZombieState = zombies.get_zombie(zombie_id)
+				if zombie != null and zombie.is_alive() and grid.distance_to_edge(zombie.position, slot) < clearance:
+					return true
 	return false
 
 

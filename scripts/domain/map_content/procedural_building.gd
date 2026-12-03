@@ -42,6 +42,9 @@ var sealed_door_definition_id: String = ""
 ## same keys): what closes a tile off from the rooms (the real Busan map: a
 ## pile of furniture on blocked stairs).
 var blocking_pieces: Array[Dictionary] = []
+## keep_pieces(): the lists pieces() gave, by `place_floors` (read-only).
+var _kept_pieces: Dictionary[bool, Array] = {}
+var _keeps_pieces: bool = false
 
 
 func building_id() -> String:
@@ -56,13 +59,28 @@ func footprint() -> Rect2i:
 ## Every structure piece in placing order: the floors (when wanted), the
 ## outer edges, then the interior edges.
 func pieces(place_floors: bool = true) -> Array[Dictionary]:
+	if _keeps_pieces and _kept_pieces.has(place_floors):
+		var kept: Array[Dictionary] = _kept_pieces[place_floors]
+		return kept
 	var all: Array[Dictionary] = []
-	for piece: Dictionary in MapBuildingPlan.structure_pieces(definition):
+	for piece: Dictionary in MapBuildingPlan.structure_pieces(definition, place_floors):
 		if place_floors or str(piece[MapBuildingPlan.KEY_DEFINITION_ID]) != definition.floor_definition_id:
 			all.append(_sealed(_extra_door_at(piece) if not extra_doors.is_empty() else piece))
 	all.append_array(interior_pieces)
 	all.append_array(blocking_pieces)
+	if _keeps_pieces:
+		all.make_read_only()
+		_kept_pieces[place_floors] = all
 	return all
+
+
+## Says that the building is not changed any more: from now on pieces()
+## works its lists out once and gives the same read-only lists again (the
+## real Busan map asks several times for the pieces of a building: every
+## cell it reaches into, the plan, the land and the placing).
+func keep_pieces() -> void:
+	_keeps_pieces = true
+	_kept_pieces.clear()
 
 
 ## True when no outer door of the building can be walked through.

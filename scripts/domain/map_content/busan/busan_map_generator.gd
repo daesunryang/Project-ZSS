@@ -319,7 +319,7 @@ func plan_cell(cell: Vector2i) -> ProceduralCellPlan:
 			plan.edge_pieces += 2 * (footprint.size.x + footprint.size.y) + building.interior_pieces.size()
 			continue
 		var part: BusanBuildingPart = BusanBuildingPart.new(building, cell, size)
-		if not part.pieces(true).is_empty() or not part.placed_container_indices().is_empty():
+		if part.has_pieces() or not part.placed_container_indices().is_empty():
 			plan.placed.append(part)
 			plan.edge_pieces += part.edge_piece_count()
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -460,6 +460,8 @@ func _owned_buildings(region: int, owner_cell: Vector2i) -> Array:
 				indices.append(index)
 				_real_levels[building.building_id()] = pack.building_levels(index)
 				_access[building.building_id()] = _apply_access(building, pack.building_rect(index), pack.building_levels(index))
+				# Nothing changes it after this: its piece lists are made once.
+				building.keep_pieces()
 	var row: Array = [kept, indices]
 	_keep(_owned, owner_cell, row, _busan.building_cache_size)
 	return row
