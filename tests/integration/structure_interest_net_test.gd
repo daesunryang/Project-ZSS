@@ -454,9 +454,11 @@ func test_a_joined_player_without_a_character_is_told_about_no_structure_until_i
 	var most: Array[int] = [0]
 	_mirror(a).changed.connect(func() -> void: most[0] = maxi(most[0], _mirror(a).structure_count()))
 	await _settle()
+	var rows_made: int = _net(_cluster.server).join_row_count
 	a.send_join_request(BuildInfo.PROTOCOL_VERSION, BuildInfo.game_version(), "alice")
 	assert_true(await _wait(func() -> bool: return not _id(a).is_empty()), "alice joined")
 	await _settle()
+	assert_eq(_net(_cluster.server).join_row_count, rows_made, "and no row was made for her join data (only her cells are looked at, and she has none)")
 	assert_false(_world.is_online(_id(a)), "alice is connected but not in the world")
 	assert_eq(_mirror(a).structure_count(), 0, "no character, no cells: no structure")
 	assert_eq(most, [0] as Array[int], "not even in the join data")

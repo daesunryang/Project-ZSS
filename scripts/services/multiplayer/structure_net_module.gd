@@ -166,6 +166,8 @@ var sent_removal_count: int = 0
 var unsendable_row_count: int = 0
 var sent_work_change_count: int = 0
 var sent_message_count: int = 0
+## Server diagnostics: structure rows made for join data since the start.
+var join_row_count: int = 0
 ## Client: results from the server that failed validation.
 var rejected_payload_count: int = 0
 ## Client (diagnostics): replication messages received from the server (rows,
@@ -340,10 +342,8 @@ func build_join_fragment(player_id: String) -> Dictionary:
 	_flush_events(peer_id, ALL_CELLS, false)
 	var rows: Array = []
 	var visible: Dictionary[String, bool] = {}
-	for public_row: Dictionary in _building.rows():
+	for public_row: Dictionary in _rows_told_to(peer_id):
 		var structure_id: String = str(public_row.get(BuildingService.KEY_STRUCTURE_ID, ""))
-		if not _is_told_about(peer_id, structure_id):
-			continue
 		var row: Array = _checked_row(public_row, "build_join_fragment")
 		if not row.is_empty():
 			rows.append(row)
@@ -357,6 +357,24 @@ func build_join_fragment(player_id: String) -> Dictionary:
 		ClientStructureState.KEY_STRUCTURES: rows,
 		ClientStructureState.KEY_WORKERS: workers,
 	}
+
+
+## The public rows of the structures a peer is told about: with cell
+## interest the structures of its cells, cell by cell (sorted by id in a
+## cell), otherwise all of them. Only the peer's cells are looked at
+## (busan-phase0: a Busan server holds tens of thousands of structures, and
+## a row of every one of them was made at every join, 220 ms measured, for
+## a peer that usually has no cell yet because its character is not in the
+## world).
+func _rows_told_to(peer_id: int) -> Array[Dictionary]:
+	if network.cell_interest == null:
+		join_row_count += _building.structure_count()
+		return _building.rows()
+	var rows: Array[Dictionary] = []
+	for cell_id: String in network.cell_interest.cells_of(peer_id):
+		rows.append_array(_building.rows_in_cell(_world, cell_id))
+	join_row_count += rows.size()
+	return rows
 
 
 func apply_join_fragment(fragment: Dictionary) -> void:

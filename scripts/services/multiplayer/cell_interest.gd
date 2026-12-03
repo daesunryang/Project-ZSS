@@ -31,8 +31,9 @@ extends RefCounted
 ##     `peers_for_cell(cell_id)` only;
 ##   - begin_peer() gives a peer its first cells WITHOUT signals: they are
 ##     delivered with the join snapshot the caller is building (cells_of()).
-## Within one update a peer first loses cells, then gains cells, each in cell
-## order (x, then z).
+## Within one update a peer first loses cells, in cell order (x, then z),
+## then gains cells, the nearest to its player first (cells equally far in
+## cell order).
 
 ## The peer is to be told about the entities of this cell from now on.
 signal cell_gained(peer_id: int, cell_id: String)
@@ -120,7 +121,12 @@ func update_peer(peer_id: int, in_world: bool, position: Vector3) -> void:
 		if not scope.told.has(cell) and _loaded(WorldCellGrid.id_of(cell)):
 			gained.append(cell)
 	lost.sort_custom(_cell_before)
-	gained.sort_custom(_cell_before)
+	# The nearest cells first (busan-phase0: a cell of the Busan map is
+	# hundreds of structure rows, and what is sent first arrives first).
+	gained.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var near_a: int = WorldCellGrid.distance(a, center)
+		var near_b: int = WorldCellGrid.distance(b, center)
+		return near_a < near_b if near_a != near_b else _cell_before(a, b))
 	for cell: Vector2i in lost:
 		_untell_and_emit(peer_id, scope, cell)
 	for cell: Vector2i in gained:

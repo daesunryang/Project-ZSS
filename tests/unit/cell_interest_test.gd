@@ -59,6 +59,12 @@ func _ids(cells: Array[Vector2i]) -> PackedStringArray:
 	return ids
 
 
+## The cell a log line names.
+func _cell_of_line(line: String) -> Vector2i:
+	var parts: PackedStringArray = line.get_slice(":", 2).split("_")
+	return Vector2i(int(parts[1]), int(parts[2]))
+
+
 func _count(prefix: String) -> int:
 	var count: int = 0
 	for line: String in _log:
@@ -131,7 +137,11 @@ func test_a_peer_that_was_never_begun_gains_everything_it_wants() -> void:
 	_interest.update_peer(PEER_A, true, _at(0, 0))
 	assert_eq(_count("gained:11:"), 25)
 	assert_eq(_count("lost:"), 0)
-	assert_eq(_log[0], "gained:11:cell_-2_-2", "in cell order")
+	assert_eq(_log[0], "gained:11:cell_0_0", "the nearest cell first")
+	for index: int in range(1, 9):
+		assert_eq(WorldCellGrid.distance(_cell_of_line(_log[index]), Vector2i.ZERO), 1, "then the ring around it: %s" % _log[index])
+	assert_eq(_log[1], "gained:11:cell_-1_-1", "a ring in cell order")
+	assert_eq(_log[9], "gained:11:cell_-2_-2")
 	assert_eq(_log[24], "gained:11:cell_2_2")
 
 
@@ -144,7 +154,7 @@ func test_losses_are_announced_before_gains() -> void:
 	assert_eq(_count("gained:11:"), 10)
 	for index: int in range(5):
 		assert_true(_log[index].begins_with("lost:11:cell_-2_"), "the first five lines are the lost column: %s" % _log[index])
-	assert_eq(_log[5], "gained:11:cell_3_-2")
+	assert_eq(_log[5], "gained:11:cell_3_-1", "the nearest of the new cells first")
 	assert_eq(_log[14], "gained:11:cell_4_2")
 	assert_false(_interest.is_interested(PEER_A, "cell_-2_0"))
 	assert_true(_interest.is_interested(PEER_A, "cell_-1_0"), "kept: 3 cells away")

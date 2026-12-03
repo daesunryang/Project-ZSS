@@ -3802,3 +3802,5 @@ godot --headless --path . -- --server --map=busan_namgu --map-regions=namgu_yong
 **하지 않은 것**: 여러 층(F-11)과 2~4층 출입(BSN-19), 남쪽 구역의 화면 확인, export 빌드에서 팩 읽기, 타이틀 화면의 출처 문구, 치울 수 있는 가구 더미, 실내 천장.
 
 **덧붙임 (2026-12-04, BSN-25): 셀을 짓는 때.** 부산 맵에서는 셀이 메모리에 올라오는 틱(`_on_cell_state_changed`, LOADING → PRELOADED)에 그 셀이나 이웃 셀에 플레이어가 있으면 그 틱에 끝까지 짓는다(`cells_built_ahead`). 배경 로딩(F-37)이 셀을 한 틱에 하나씩 올리므로 한 틱에 한 셀이다. 나머지 셀은 전처럼 줄에서 틱마다 `max_pieces_per_tick` 조각씩 짓고, ACTIVE가 될 때 아직 덜 지어진 가까운 셀은 그 자리에서 마저 짓는다(전의 규칙 그대로, 안전망). 절차 생성 맵은 바뀌지 않는다. 부산 건물의 조각 목록은 건물마다 한 번 만들어 읽기 전용으로 둔다(`ProceduralBuilding.keep_pieces`). 목록을 고치려는 코드는 `duplicate()`해서 써야 한다. 측정과 원인은 docs/15 §35.3.
+
+**덧붙임 (2026-12-04, BSN-26): 접속자에게 보내는 순서.** `CellInterest.update_peer`는 잃는 셀을 셀 순서(x, 그다음 z)로, 얻는 셀을 플레이어의 셀에서 가까운 것부터(같은 거리면 셀 순서로) 알린다. `StructureNetModule.build_join_fragment`는 접속자의 셀만 본다(`_rows_told_to`: 셀 순서, 셀 안에서는 구조물 id 순). 관심 모듈이 없으면 전처럼 구조물 전부다. 메시지 형식과 프로토콜 번호는 그대로다. 측정은 docs/15 §35.3.
