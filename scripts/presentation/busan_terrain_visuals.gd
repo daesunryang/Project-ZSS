@@ -79,7 +79,9 @@ void fragment() {
 			}
 		}
 	}
-	vec3 color = COLOR.rgb;
+	// The colour of an instance arrives as it was written (sRGB): make it
+	// linear, as the colours of the uniforms are.
+	vec3 color = pow(COLOR.rgb, vec3(2.2));
 	if (local_normal.y > 0.5) {
 		color = roof_color;
 	} else if (local_normal.y > -0.5) {
@@ -375,7 +377,7 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 		var storeys: int = BusanTerrainGeometry.shell_storeys(levels, tuning)
 		var near: Array[Transform3D] = BusanTerrainGeometry.shell_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
 		var far: Array[Transform3D] = BusanTerrainGeometry.far_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
-		var tint: Color = tuning.shell_wall_colors[posmod(definition.building_id.hash(), tuning.shell_wall_colors.size())]
+		var tint: Color = tuning.shell_color_of(BuildingDecorLayout.profile_of(definition, building.archetype_id), definition.building_id)
 		var footprint: Rect2i = building.footprint()
 		var nudge: float = float(posmod(definition.building_id.hash() / 7, SHELL_NUDGE_STEPS)) * tuning.shell_nudge_m
 		for part: int in range(far.size()):
@@ -489,6 +491,8 @@ func _prepare_boxes() -> void:
 	_box_mesh.size = UNIT_BOX
 	_box_material = StandardMaterial3D.new()
 	_box_material.vertex_color_use_as_albedo = true
+	# The colours of the settings are sRGB, like every other colour drawn.
+	_box_material.vertex_color_is_srgb = true
 	_box_material.roughness = 1.0
 	_box_material.metallic_specular = 0.0
 

@@ -384,6 +384,51 @@ func test_a_tall_building_gets_a_shell_above_its_eaves() -> void:
 	assert_eq(BusanTerrainGeometry.shell_storeys(0, settings), 0)
 
 
+## A building is one colour from the ground to its roof, and its roof lies
+## on top of the storeys that are drawn as a shell (not inside them).
+func test_the_shell_has_the_colour_of_the_first_storey_and_the_roof_lies_on_top() -> void:
+	var settings: BusanPresentationSettings = BusanPresentationSettings.new()
+	assert_eq("
+".join(settings.validate()), "")
+	for profile: String in BuildingDecorLayout.FACADES:
+		var facade: String = BuildingDecorLayout.FACADES[profile]
+		if not settings.shell_facade_colors.has(facade):
+			assert_eq(settings.shell_color_of(profile, "gen_p1_p1_0"), settings.shell_plain_color, "%s has no colour of its own" % facade)
+			continue
+		var seen: Dictionary[Color, bool] = {}
+		for index: int in range(32):
+			var building_id: String = "gen_p1_p1_%d" % index
+			var tint: Color = BuildingDecorLayout.WALL_TINTS[(building_id.hash() >> 3) % BuildingDecorLayout.WALL_TINTS.size()]
+			assert_eq(settings.shell_color_of(profile, building_id), settings.shell_facade_colors[facade] * tint, "%s: the cladding's colour with the building's own tint" % profile)
+			seen[tint] = true
+		assert_true(seen.size() > 1, "test setup: buildings with different tints")
+	for facade: String in ["house_siding", "villa_brick", "apartment_panel"]:
+		assert_true(settings.shell_facade_colors.has(facade), "%s has a colour" % facade)
+	assert_eq(settings.shell_color_of("store", "gen_p1_p1_0"), settings.shell_plain_color, "a building without cladding: the colour of a plain wall")
+	# The roof.
+	var generator: BusanMapGenerator = _generator()
+	var tall: ProceduralBuilding = _find_building(generator, func(building: ProceduralBuilding) -> bool: return generator.levels_of(building) >= 3)
+	var low: ProceduralBuilding = _find_building(generator, func(building: ProceduralBuilding) -> bool: return generator.levels_of(building) == 1)
+	assert_not_null(tall, "test setup: a building of three storeys or more")
+	assert_not_null(low, "test setup: a building of one storey")
+	if tall == null or low == null:
+		return
+	assert_eq(GroundHeight.roof_lift_m(tall), 0.0, "nothing bound: the roof stays on the eaves")
+	GroundHeight.bind(_procedural_terrain())
+	assert_eq(GroundHeight.roof_lift_m(tall), 0.0, "the procedural map: the roof stays on the eaves")
+	GroundHeight.bind(_busan_terrain())
+	var looks: BusanPresentationSettings = BusanPresentationSettings.load_or_default()
+	var storeys: int = BusanTerrainGeometry.shell_storeys(generator.levels_of(tall), looks)
+	assert_true(storeys >= 2)
+	assert_true(absf(GroundHeight.roof_lift_m(tall) - float(storeys) * looks.storey_height_m) <= TOLERANCE, "the roof is lifted by the storeys of the shell")
+	var pad_m: float = generator.tile_height_m(tall.definition.origin_tile)
+	var boxes: Array[Transform3D] = BusanTerrainGeometry.shell_boxes(tall.definition, generator.levels_of(tall), pad_m, MODULE_M, Vector2.ZERO, looks)
+	var top: float = boxes[0].origin.y + boxes[0].basis.get_scale().y * 0.5
+	assert_true(absf(pad_m + BuildingDecorLayout.ROOF_EAVE_M + GroundHeight.roof_lift_m(tall) - top) <= TOLERANCE, "exactly onto the top of the shell")
+	assert_eq(GroundHeight.roof_lift_m(low), 0.0, "one storey: the roof stays on the eaves")
+	assert_eq(GroundHeight.roof_lift_m(null), 0.0, "a hand-made building")
+
+
 func test_a_shop_sign_hangs_outside_its_door_and_uses_no_banned_word() -> void:
 	var generator: BusanMapGenerator = _generator()
 	var settings: BusanPresentationSettings = BusanPresentationSettings.new()

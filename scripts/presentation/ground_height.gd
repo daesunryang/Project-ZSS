@@ -30,6 +30,9 @@ static var _generator: BusanMapGenerator = null
 static var _cell_m: float = 0.0
 static var _module_m: float = 0.0
 static var _cells: Dictionary[Vector2i, BusanCellTerrain] = {}
+## The looks of the Busan map (how high a storey is drawn), loaded when
+## first asked for.
+static var _looks: BusanPresentationSettings = null
 
 
 ## The terrain heights are read from, from now on (TerrainNetModule.client_terrain).
@@ -76,6 +79,19 @@ static func at(position: Vector3) -> float:
 			_cells.clear()
 		_cells[cell] = land
 	return land.height_m_at(Vector2(position.x / _module_m - float(cell.x * land.tiles_per_cell), position.z / _module_m - float(cell.y * land.tiles_per_cell)))
+
+
+## How far above its eaves the roof of a building is drawn: the height of
+## the storeys above the first, which the Busan map draws as a shell
+## (BusanTerrainVisuals). 0.0 on any other map and for a building of one
+## storey, so there the roof lies where it always lay.
+static func roof_lift_m(building: ProceduralBuilding) -> float:
+	_refresh()
+	if _generator == null or building == null:
+		return 0.0
+	if _looks == null:
+		_looks = BusanPresentationSettings.load_or_default()
+	return float(BusanTerrainGeometry.shell_storeys(_generator.levels_of(building), _looks)) * _looks.storey_height_m
 
 
 ## `position` moved up by the height of the ground under it.

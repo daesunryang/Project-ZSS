@@ -334,7 +334,7 @@ func _add_shell(by_asset: Dictionary[String, Array], owners: Dictionary[String, 
 	if not by_asset.has(prop.asset):
 		by_asset[prop.asset] = []
 		owners[prop.asset] = []
-	prop.pose.origin.y += GroundHeight.at(prop.pose.origin)
+	prop.pose.origin.y += GroundHeight.at(prop.pose.origin) + GroundHeight.roof_lift_m(lot.procedural)
 	by_asset[prop.asset].append(prop)
 	owners[prop.asset].append(lot)
 

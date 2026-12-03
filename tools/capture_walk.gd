@@ -25,10 +25,17 @@ extends SceneTree
 ##                            the player has not moved for 3 s (logged as "stuck")
 ##   eye:x,y,z,tx,ty,tz[,fov] look from a free camera (world metres) at a point
 ##   uneye                    back to the game's camera
+##   settle[:seconds]         wait until no new structure has come for 5 s (the first
+##                            storeys of buildings arrive cell by cell), at most this
+##                            many seconds (default 90)
+##   cutout:0|1               0: buildings are not cut open around the line from the
+##                            camera to the player (for pictures from a free camera)
 ##   signs:metres             show the text of every shop sign within this distance
 ##                            (Busan map; a look for wide shots, not what a player sees)
 ##   info                     print where the player is, zombies, draw calls
 ##   scan                     print what the Busan map drew for every cell
+##   buildings:metres         print the buildings of the Busan map within this distance
+##                            (type, storeys, footprint, door, how far people get in)
 ##   capture:a.png            save the viewport beside ZSS_CAPTURE_PATH
 ##   quit                     end the client now (otherwise it runs until --run-seconds)
 ##
@@ -48,6 +55,9 @@ const GOTO_STUCK_M: float = 0.5
 const EYE_FAR_M: float = 900.0
 const MSEC: float = 1000.0
 const FRAME_WINDOW: int = 120
+const SETTLE_DEFAULT_SEC: float = 90.0
+const SETTLE_QUIET_MSEC: int = 5000
+const CUTOUT_PARAM: StringName = &"cutout_radius"
 
 var _dir: String = ""
 var _steps: PackedStringArray = []
@@ -59,6 +69,9 @@ var _done: bool = false
 var _eye: Camera3D = null
 var _until_msec: int = 0
 var _ready_cells: int = 0
+var _settle_until_msec: int = 0
+var _settle_count: int = -1
+var _settle_mark_msec: int = 0
 var _goto_active: bool = false
 var _goto_target: Vector2 = Vector2.ZERO
 var _goto_until_msec: int = 0
@@ -116,6 +129,10 @@ func _process(_delta: float) -> bool:
 			return false
 		_ready_cells = 0
 		print("[walk] ready at %d ms" % Time.get_ticks_msec())
+	if _settle_until_msec > 0:
+		if _settling():
+			return false
+		_settle_until_msec = 0
 	if _goto_active:
 		if _walk():
 			return false
@@ -141,6 +158,15 @@ func _process(_delta: float) -> bool:
 			"ready":
 				_ready_cells = int(value) if value.is_valid_int() else DEFAULT_READY_CELLS
 				return false
+			"settle":
+				_settle_until_msec = Time.get_ticks_msec() + int((float(value) if value.is_valid_float() else SETTLE_DEFAULT_SEC) * MSEC)
+				_settle_count = -1
+				return false
+			"cutout":
+				var busan: Variant = _busan()
+				var material: ShaderMaterial = busan.get("_shell_material") if busan != null else null
+				if material != null:
+					material.set_shader_parameter(CUTOUT_PARAM, busan.settings().shell_cutout_radius if value != "0" else 0.0)
 			"press":
 				Input.action_press(StringName(value))
 				_release = StringName(value)
@@ -199,6 +225,8 @@ func _process(_delta: float) -> bool:
 				_dressed()
 			"scan":
 				_scan()
+			"buildings":
+				_buildings(float(value))
 			"capture":
 				_capture(value)
 			"quit":
@@ -215,6 +243,33 @@ func _busan() -> Variant:
 	var view: Node = _view()
 	var terrain: Variant = view.get("_terrain_visuals") if view != null else null
 	return terrain.get("_busan") if terrain != null else null
+
+
+## How many structures the client knows now (-1: none are drawn yet).
+func _structure_count() -> int:
+	var view: Node = _view()
+	var build: Variant = view.get("_build_presentation") if view != null else null
+	var visuals: StructureVisuals = build.visuals() if build != null else null
+	if visuals == null:
+		return -1
+	var mirror: ClientStructureState = visuals.get("_mirror")
+	return mirror.structure_count() if mirror != null else -1
+
+
+## One frame of settle. False when it is over.
+func _settling() -> bool:
+	var now: int = Time.get_ticks_msec()
+	var count: int = _structure_count()
+	if count != _settle_count:
+		_settle_count = count
+		_settle_mark_msec = now
+	if now >= _settle_until_msec:
+		print("[walk] settle: time over with %d structures" % count)
+		return false
+	if count > 0 and now - _settle_mark_msec >= SETTLE_QUIET_MSEC:
+		print("[walk] settled with %d structures at %d ms" % [count, now])
+		return false
+	return true
 
 
 ## Turns the orbit camera so that "forward" points at a world point.
@@ -299,6 +354,33 @@ func _scan() -> void:
 		for place: Variant in look.signs:
 			print("[walk] sign %s at (%.1f, %.1f, %.1f) facing (%.0f, %.0f) of %s" % [place.text, place.anchor.x, place.anchor.y, place.anchor.z, place.normal.x, place.normal.y, place.building_id])
 	print("[walk] far boxes %d" % busan.far_box_count())
+
+
+## Prints the buildings of the Busan map around the player.
+func _buildings(reach_m: float) -> void:
+	var view: Node = _view()
+	var terrain: Variant = view.get("_terrain_visuals") if view != null else null
+	var client: ClientTerrain = terrain.get("_terrain") if terrain != null else null
+	var generator: BusanMapGenerator = client.generator() as BusanMapGenerator if client != null else null
+	if generator == null:
+		print("[walk] buildings: no Busan map")
+		return
+	var here: Vector3 = _player_position()
+	var cell_m: float = generator.cell_size_m()
+	var reach: int = ceili(reach_m / cell_m)
+	var center: Vector2i = Vector2i(floori(here.x / cell_m), floori(here.z / cell_m))
+	for z: int in range(center.y - reach, center.y + reach + 1):
+		for x: int in range(center.x - reach, center.x + reach + 1):
+			var plan: ProceduralCellPlan = generator.plan_cell(Vector2i(x, z))
+			if plan == null:
+				continue
+			for building: ProceduralBuilding in plan.buildings:
+				var footprint: Rect2i = building.footprint()
+				var middle: Vector2 = Vector2(footprint.position) + Vector2(footprint.size) * 0.5
+				if middle.distance_to(Vector2(here.x, here.z)) > reach_m:
+					continue
+				var access: BusanBuildingAccess = generator.access_of(building)
+				print("[walk] building %s %s storeys %d at %s size %s door side %d ground %.1f m%s%s" % [building.building_id(), building.definition.building_type, generator.levels_of(building), footprint.position, footprint.size, building.definition.door_side, generator.tile_height_m(building.definition.origin_tile), " ENTRANCE BLOCKED" if access.entrance_blocked else "", " stair pile at %s" % str(access.stair_tile) if access.has_stair_pile() else ""])
 
 
 ## Prints where the blocked doors and the furniture piles the client knows

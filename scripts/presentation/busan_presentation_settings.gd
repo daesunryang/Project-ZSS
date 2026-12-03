@@ -74,7 +74,15 @@ const MAX_SIGN_POOL: int = 64
 @export_range(0.0, 1.0) var shell_outset_m: float = 0.1
 ## Width of one window bay, metres.
 @export_range(0.5, 10.0) var shell_bay_m: float = 2.4
-@export var shell_wall_colors: PackedColorArray = [Color(0.71, 0.68, 0.62), Color(0.62, 0.63, 0.64), Color(0.66, 0.61, 0.55), Color(0.58, 0.62, 0.66), Color(0.73, 0.71, 0.68)]
+## The colour of the walls of the storeys above the first, by the cladding
+## of the first storey (BuildingDecorLayout.FACADES: the model that covers
+## its walls), so that a building is one colour from the ground to its
+## roof. Multiplied by the tint that building's cladding has
+## (BuildingDecorLayout.WALL_TINTS).
+@export var shell_facade_colors: Dictionary[String, Color] = {"house_siding": Color(0.65, 0.56, 0.45), "villa_brick": Color(0.55, 0.42, 0.37), "apartment_panel": Color(0.57, 0.59, 0.59)}
+## The same for a building without cladding: the colour of a plain wall
+## piece (dev_wall).
+@export var shell_plain_color: Color = Color(0.66, 0.59, 0.46)
 @export var shell_window_color: Color = Color(0.17, 0.21, 0.27)
 @export var shell_roof_color: Color = Color(0.34, 0.34, 0.35)
 ## A building one of whose cells is at least this many cells from the
@@ -142,11 +150,21 @@ func validate() -> PackedStringArray:
 		errors.append("busan shell_max_levels must be >= 1")
 	if shell_far_from_cells < 1:
 		errors.append("busan shell_far_from_cells must be >= 1")
-	if shell_wall_colors.is_empty() or sign_board_colors.is_empty():
-		errors.append("busan shell_wall_colors and sign_board_colors must not be empty")
+	if sign_board_colors.is_empty():
+		errors.append("busan sign_board_colors must not be empty")
 	if sign_pool_size < 0 or sign_pool_size > MAX_SIGN_POOL:
 		errors.append("busan sign_pool_size must be within [0, %d]" % MAX_SIGN_POOL)
 	return errors
+
+
+## The colour of the walls of a building's upper storeys: `profile` is what
+## BuildingDecorLayout.profile_of says of it.
+func shell_color_of(profile: String, building_id: String) -> Color:
+	var facade: String = BuildingDecorLayout.FACADES.get(profile, "")
+	if not shell_facade_colors.has(facade):
+		return shell_plain_color
+	var tints: Array[Color] = BuildingDecorLayout.WALL_TINTS
+	return shell_facade_colors[facade] * tints[(building_id.hash() >> 3) % tints.size()]
 
 
 ## The settings at `path` when they are there and valid, otherwise the
