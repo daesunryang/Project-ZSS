@@ -291,6 +291,28 @@ func test_every_placement_refusal_has_its_own_reason_and_changes_nothing() -> vo
 	assert_eq(service.drain_events().size(), 4)
 
 
+## busan-phase0: the blocked door and the furniture pile are placed by the
+## Busan map only.
+func test_a_piece_only_the_map_places_is_not_on_the_build_list_and_no_player_can_place_it() -> void:
+	var catalog: StructureCatalog = StructureCatalog.load_directory()
+	assert_eq(catalog.player_buildable_ids(), PackedStringArray([DOOR, FLOOR, "dev_storage_box", WALL]), "the build list")
+	var world: ServerWorld = _world()
+	var service: BuildingService = _building(world)
+	var alice: PlayerState = world.join("alice")
+	var ids_before: int = world.ids.get_next_sequence()
+	for definition_id: String in ["dev_blocked_door", "dev_furniture_pile"]:
+		assert_false(catalog.get_definition(definition_id).player_buildable, definition_id)
+		var refused: ActionResult = service.try_place(world, alice.player_id, definition_id, SPAWN_TILE, 0)
+		assert_false(refused.ok, definition_id)
+		assert_eq(refused.reason, BuildingService.REASON_NOT_PLAYER_BUILDABLE, definition_id)
+	assert_eq(service.structure_count(), 0, "nothing was placed")
+	assert_eq(world.ids.get_next_sequence(), ids_before, "and no id was used")
+	assert_true(StructurePresentationFormatter.REASONS.has(BuildingService.REASON_NOT_PLAYER_BUILDABLE), "the player is told why")
+	# The map still places them.
+	var placed: ActionResult = service.place_structure(world, "dev_blocked_door", SPAWN_TILE, 0)
+	assert_true(placed.ok, placed.reason)
+
+
 func test_cell_limit_and_unloaded_cell_refuse_a_placement() -> void:
 	_building_settings.max_structures_per_cell = 2
 	var world: ServerWorld = _world()

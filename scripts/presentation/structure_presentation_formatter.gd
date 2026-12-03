@@ -12,6 +12,7 @@ const REASONS: Dictionary[String, String] = {
 	"not_joined": "아직 월드에 접속하지 않았습니다",
 	"rate_limited": "요청이 너무 잦습니다",
 	"unknown_structure_definition": "알 수 없는 구조물 종류입니다",
+	"not_player_buildable": "직접 지을 수 없는 구조물입니다",
 	"bad_rotation": "회전값이 올바르지 않습니다",
 	"out_of_bounds": "맵 바깥에는 지을 수 없습니다",
 	"too_far": "너무 멉니다",

@@ -27,6 +27,11 @@ const FULL_PERCENT: int = 100
 @export var definition_id: String = ""
 @export var display_name: String = ""
 @export_enum("tile", "edge") var placement: int = Placement.TILE
+## False for a piece only the map places (busan-phase0: the blocked door
+## and the furniture pile of the Busan map): it is not among the pieces a
+## player builds, and the server refuses a player's request to place it
+## (BuildingService.try_place, not_player_buildable).
+@export var player_buildable: bool = true
 ## True when the standing piece stops the server-side movement of players
 ## and zombies (a door: only while it is closed). Edge pieces only: the
 ## collision looks at tile edges, not at tiles.

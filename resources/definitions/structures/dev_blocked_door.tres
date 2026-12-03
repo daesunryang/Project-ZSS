@@ -7,6 +7,7 @@ script = ExtResource("1_structure")
 definition_id = "dev_blocked_door"
 display_name = "막힌 문"
 placement = 1
+player_buildable = false
 blocks_movement = true
 is_door = false
 max_health = 200.0

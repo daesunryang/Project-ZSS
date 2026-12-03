@@ -135,7 +135,8 @@ func selected_definition_id() -> String:
 
 
 func _select(definition_id: String) -> void:
-	if _catalog.has(definition_id):
+	# Only a piece of the build list (not one only the map places).
+	if _catalog.has(definition_id) and _catalog.get_definition(definition_id).player_buildable:
 		_selected_definition_id = definition_id
 		_rotation_steps = 0
 		_ghost_key = ""

@@ -39,6 +39,7 @@ extends ServerSystem
 ##   1. the player is in the world              not_online
 ##   2. the player can act                      player_dead, player_resting
 ##   3. the definition exists                   unknown_structure_definition
+##      and is one a player may build         not_player_buildable
 ##   4. the rotation is 0..3                    bad_rotation
 ##   5. the tile is inside the play area        out_of_bounds
 ##   6. the piece is within placement range of
@@ -185,6 +186,8 @@ const CAUSE_CANCELLED: String = "cancelled"
 const CAUSE_DEMOLISHED: String = "demolished"
 
 const REASON_UNKNOWN_DEFINITION: String = "unknown_structure_definition"
+## A piece only the map places (StructureDefinition.player_buildable).
+const REASON_NOT_PLAYER_BUILDABLE: String = "not_player_buildable"
 const REASON_BAD_ROTATION: String = "bad_rotation"
 const REASON_OUT_OF_BOUNDS: String = "out_of_bounds"
 const REASON_TOO_FAR: String = "too_far"
@@ -326,6 +329,8 @@ func try_place(world: ServerWorld, player_id: String, definition_id: String, til
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
 	var definition: StructureDefinition = _catalog.get_definition(definition_id)
+	if not definition.player_buildable:
+		return ActionResult.failure(REASON_NOT_PLAYER_BUILDABLE)
 	var slot: Vector3i = StructureGrid.slot_of(definition.placement, tile, rotation)
 	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(slot)) > _settings.placement_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)

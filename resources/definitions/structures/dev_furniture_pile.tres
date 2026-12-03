@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "dev_furniture_pile"
 display_name = "가구 더미"
+player_buildable = false
 placement = 1
 blocks_movement = true
 is_door = false

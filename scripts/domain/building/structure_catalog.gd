@@ -38,6 +38,16 @@ func definition_ids() -> PackedStringArray:
 	return ids
 
 
+## Ids of the definitions a player may build (player_buildable), sorted:
+## the build list.
+func player_buildable_ids() -> PackedStringArray:
+	var ids: PackedStringArray = []
+	for definition_id: String in definition_ids():
+		if _definitions[definition_id].player_buildable:
+			ids.append(definition_id)
+	return ids
+
+
 func size() -> int:
 	return _definitions.size()
 

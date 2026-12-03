@@ -280,3 +280,9 @@ ZSS_CAPTURE_PATH=<폴더>/x.png ZSS_CAPTURE_SCRIPT="ready;settle;sleep:4;settle;
 - 도착 시간(다른 Godot 없음): 새 서버 첫 접속 약 4초, 다 지어진 서버 약 2초. 고치기 전후가 같다. 줄어든 것은 접속 틱(벤치 최대 133 → 54ms).
 - "25~40초"는 `settle`이 끝난 시각(시작 6.5초 + 조용한 5초 포함)을 부하가 있을 때 잰 값이었다. 같은 조건의 예전 값은 없다.
 - 남은 것: 새 서버의 4초는 `max_pieces_per_tick` 24가 정한다(올리면 틱이 길어짐, 두 맵 공통 값). 프로토콜 번호는 바꾸지 않았다.
+
+**4. 건축 목록**
+
+- 막힌 문·가구 더미는 클라이언트 단축키(1~4)에는 원래 없었다. 서버 카탈로그에는 있어서 놓기 요청을 직접 보내면 지을 수 있었다.
+- 고친 것: `StructureDefinition.player_buildable`(두 구조물만 false). 서버 `try_place`가 `not_player_buildable`로 거절하고, `StructureCatalog.player_buildable_ids`가 지을 수 있는 목록이다(BSN-34). 맵이 놓는 길은 그대로.
+- 치우는 방법은 만들지 않았다. 사용자가 정할 것으로 docs/15 §35.3에 열어 두었다.
