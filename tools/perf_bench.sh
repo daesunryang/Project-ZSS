@@ -7,6 +7,10 @@ COMPARE_REF=""
 RUN_CLIENT=1
 HEADLESS_CLIENT=0
 CLIENT_SECONDS="${ZSS_PERF_CLIENT_SECONDS:-10}"
+# busan-phase0: a chosen map (--map=) needs longer before the live server
+# listens and before the client has everything around it.
+WARMUP_SECONDS="${ZSS_PERF_WARMUP_SECONDS:-2}"
+READY_SECONDS="${ZSS_PERF_READY_SECONDS:-15}"
 PORT="${ZSS_PERF_PORT:-24689}"
 CORE_ARGS=()
 
@@ -38,7 +42,7 @@ while [[ $# -gt 0 ]]; do
 			CORE_ARGS+=("$1")
 			shift
 			;;
-		--seed=*|--ticks=*|--players=*|--zombies=*|--items=*|--delta=*|--save-every=*)
+		--seed=*|--ticks=*|--players=*|--zombies=*|--items=*|--delta=*|--save-every=*|--map=*)
 			CORE_ARGS+=("$1")
 			shift
 			;;
@@ -121,11 +125,11 @@ CLIENT_JSON="-"
 if [[ $RUN_CLIENT -eq 1 ]]; then
 	SERVER_OUTPUT="$TEMP_ROOT/live_server.out"
 	CLIENT_OUTPUT="$TEMP_ROOT/client.out"
-	LIVE_SECONDS="$(node -e 'console.log(Number(process.argv[1]) + 12)' "$CLIENT_SECONDS")"
+	LIVE_SECONDS="$(node -e 'console.log(Number(process.argv[1]) + Number(process.argv[2]) + Number(process.argv[3]))' "$CLIENT_SECONDS" "$WARMUP_SECONDS" "${ZSS_PERF_CONNECT_SECONDS:-10}")"
 	"$GODOT" --headless --path "$PROJECT_DIR" --script res://tools/perf_bench.gd -- "${CORE_ARGS[@]}" --serve "--port=$PORT" "--seconds=$LIVE_SECONDS" >"$SERVER_OUTPUT" 2>&1 &
 	SERVER_PID=$!
 	ready=0
-	for _attempt in $(seq 1 150); do
+	for _attempt in $(seq 1 "$((READY_SECONDS * 10))"); do
 		if grep -q '^PERF_BENCH_SERVER_READY' "$SERVER_OUTPUT"; then
 			ready=1
 			break
@@ -152,9 +156,11 @@ if [[ $RUN_CLIENT -eq 1 ]]; then
 	if [[ $HEADLESS_CLIENT -eq 1 ]]; then
 		client_flags+=(--headless)
 	fi
-	expected_zombies="$(node -e 'const r=require(process.argv[1]); console.log(r.requested_counts.zombies)' "$CURRENT_JSON")"
+	# On a chosen map some of the zombies are the map's own, far from the
+	# viewer: the client does not wait for a number of them.
+	expected_zombies="$(node -e 'const r=require(process.argv[1]); console.log(r.map ? 0 : r.requested_counts.zombies)' "$CURRENT_JSON")"
 	set +e
-	ZSS_PERF_CLIENT_SECONDS="$CLIENT_SECONDS" ZSS_PERF_EXPECT_ZOMBIES="$expected_zombies" \
+	ZSS_PERF_CLIENT_SECONDS="$CLIENT_SECONDS" ZSS_PERF_WARMUP_SECONDS="$WARMUP_SECONDS" ZSS_PERF_EXPECT_ZOMBIES="$expected_zombies" \
 		"$GODOT" "${client_flags[@]}" --path "$PROJECT_DIR" --script res://tools/perf_client.gd -- \
 		--client "--connect=127.0.0.1:$PORT" --player-key=perf_viewer 2>&1 | tee "$CLIENT_OUTPUT"
 	client_status=${PIPESTATUS[0]}

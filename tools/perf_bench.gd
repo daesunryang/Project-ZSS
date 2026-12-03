@@ -162,7 +162,8 @@ func _make_scenario(options: Dictionary) -> PerfBenchScenario:
 		int(options["seed"]),
 		int(options["players"]),
 		int(options["zombies"]),
-		int(options["items"])
+		int(options["items"]),
+		str(options["map"])
 	)
 
 
@@ -193,6 +194,7 @@ func _build_report(scenario: PerfBenchScenario, options: Dictionary, samples: Di
 		"engine": Engine.get_version_info().get("string", "unknown"),
 		"machine": "%s; %s" % [OS.get_name(), OS.get_processor_name()],
 		"seed": scenario.seed,
+		"map": scenario.map_id,
 		"requested_counts": {"players": scenario.player_count, "zombies": scenario.zombie_count, "world_items": scenario.world_item_count},
 		"counts": scenario.counts(),
 		"ticks": ticks,
@@ -233,6 +235,7 @@ func _parse_options(args: PackedStringArray) -> Dictionary:
 		"serve": false,
 		"port": DEFAULT_PORT,
 		"seconds": DEFAULT_LIVE_SECONDS,
+		"map": "",
 		"errors": PackedStringArray(),
 	}
 	var errors: PackedStringArray = options["errors"] as PackedStringArray
@@ -255,6 +258,13 @@ func _parse_options(args: PackedStringArray) -> Dictionary:
 			_parse_int_option(options, errors, "port", arg.trim_prefix("--port="), 1, 65535)
 		elif arg.begins_with("--delta="):
 			_parse_float_option(options, errors, "delta", arg.trim_prefix("--delta="), 0.000001, 10.0)
+		elif arg.begins_with("--map="):
+			# busan-phase0: the same bench on a chosen map (docs/18).
+			var wanted_map: String = arg.trim_prefix("--map=")
+			if BusanMapSettings.is_map_id(wanted_map):
+				options["map"] = wanted_map
+			else:
+				errors.append("--map must be one of: %s" % ", ".join(BusanMapSettings.MAP_IDS))
 		elif arg.begins_with("--seconds="):
 			_parse_float_option(options, errors, "seconds", arg.trim_prefix("--seconds="), 1.0, 3600.0)
 		else:

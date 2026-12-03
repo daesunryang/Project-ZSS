@@ -6,6 +6,9 @@ const HOUSE_INSIDE: Vector3 = Vector3(10.5, 0.0, 10.5)
 const HOUSE_FAR_WALL: Vector3 = Vector3(10.5, 0.0, 15.5)
 const ITEM_DEFINITION: String = "dev_test_item"
 const INPUT_TIMEOUT_MSEC: int = 1000
+## With a map chosen (`--map=`): how often another place is tried for a
+## zombie or an item that the map refuses at the first one.
+const MAP_PLACE_ATTEMPTS: int = 64
 
 var seed: int = 0
 var player_count: int = 0
@@ -15,10 +18,18 @@ var config: CompositionConfig = null
 var world: ServerWorld = null
 var bot_player_ids: PackedStringArray = []
 var setup_error: String = ""
+## busan-phase0: "" = the development map alone (what the bench always
+## measured and what its digest is of), otherwise a map of
+## BusanMapSettings.MAP_IDS: the generated map around the development map, or
+## the real Busan map. `anchor` is where the bots stand: inside the
+## development house, on the Busan map where a new character starts.
+var map_id: String = ""
+var anchor: Vector3 = HOUSE_INSIDE
 
 
-static func create(fixed_seed: int, players: int, zombies: int, world_items: int) -> PerfBenchScenario:
+static func create(fixed_seed: int, players: int, zombies: int, world_items: int, wanted_map: String = "") -> PerfBenchScenario:
 	var scenario: PerfBenchScenario = PerfBenchScenario.new()
+	scenario.map_id = wanted_map
 	scenario._setup(fixed_seed, players, zombies, world_items)
 	return scenario
 
@@ -82,6 +93,9 @@ func _setup(fixed_seed: int, players: int, zombies: int, world_items: int) -> vo
 		setup_error = "requested %d zombies, but the configured cap is %d" % [zombies, config.zombie.max_active_zombies]
 		return
 	config.map_content = MapContentDefinition.load_or_null()
+	if not map_id.is_empty():
+		config.procedural_map = ProceduralMapSettings.load_or_null()
+		config.map_id = map_id
 	var errors: PackedStringArray = config.validate()
 	if not errors.is_empty():
 		setup_error = "; ".join(errors)
@@ -123,7 +137,9 @@ func _place_players(players: int) -> void:
 			setup_error = "could not join bot %d" % index
 			world = null
 			return
-		player.position = HOUSE_INSIDE + offsets[index % offsets.size()]
+		if index == 0 and map_id == BusanMapSettings.MAP_ID_BUSAN:
+			anchor = player.position
+		player.position = anchor + offsets[index % offsets.size()]
 		bot_player_ids.append(player.player_id)
 
 
@@ -131,12 +147,18 @@ func _place_world_items(fixed_seed: int, count: int) -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = fixed_seed ^ 0x51A7E
 	for index: int in range(count):
-		var position: Vector3 = Vector3(rng.randf_range(-30.0, 30.0), 0.0, rng.randf_range(-30.0, 30.0))
+		var position: Vector3 = _item_origin() + Vector3(rng.randf_range(-30.0, 30.0), 0.0, rng.randf_range(-30.0, 30.0))
 		var item_id: String = world.inventory.spawn_world_item(ITEM_DEFINITION, 1, world.cell_id_at(position), position)
 		if item_id.is_empty():
 			setup_error = "could not spawn world item %d" % index
 			world = null
 			return
+
+
+## Items lie around the origin, on the Busan map (nothing is at its origin)
+## around the bots.
+func _item_origin() -> Vector3:
+	return anchor if map_id == BusanMapSettings.MAP_ID_BUSAN else Vector3.ZERO
 
 
 func _open_house_door() -> void:
@@ -159,14 +181,26 @@ func _place_zombies(fixed_seed: int, count: int) -> void:
 		var target_id: String = bot_player_ids[index % bot_player_ids.size()]
 		var target: PlayerState = world.get_player(target_id)
 		var position: Vector3
-		if index < blocked_count:
-			position = HOUSE_FAR_WALL + Vector3(rng.randf_range(-2.0, 2.0), 0.0, rng.randf_range(0.0, 2.5))
-		else:
-			var angle: float = rng.randf_range(-PI, PI)
-			var radius: float = rng.randf_range(6.0, 12.0)
-			position = HOUSE_INSIDE + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
-		var yaw: float = ZombiePerception.yaw_towards(target.position - position, 0.0)
-		var spawned: ActionResult = service.spawn_zombie(world, position, yaw)
+		var yaw: float = 0.0
+		var spawned: ActionResult = null
+		# The development map takes every place at once; a chosen map may have
+		# a wall or a building there, then the next place of the same sequence
+		# is tried.
+		for _attempt: int in range(1 if map_id.is_empty() else MAP_PLACE_ATTEMPTS):
+			if index < blocked_count:
+				position = anchor + (HOUSE_FAR_WALL - HOUSE_INSIDE) + Vector3(rng.randf_range(-2.0, 2.0), 0.0, rng.randf_range(0.0, 2.5))
+			else:
+				var angle: float = rng.randf_range(-PI, PI)
+				var radius: float = rng.randf_range(6.0, 12.0)
+				position = anchor + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
+			yaw = ZombiePerception.yaw_towards(target.position - position, 0.0)
+			spawned = service.spawn_zombie(world, position, yaw)
+			if spawned.ok:
+				break
+		if not spawned.ok and not map_id.is_empty() and spawned.reason == "zombie_limit":
+			# The chosen map has zombies of its own around the bots: the world
+			# is at its cap with fewer of the bench's.
+			return
 		if not spawned.ok:
 			setup_error = "could not spawn zombie %d: %s" % [index, spawned.reason]
 			world = null

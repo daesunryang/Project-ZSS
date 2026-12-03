@@ -34,7 +34,9 @@ func _run() -> void:
 		quit(EXIT_FAILED)
 		return
 	var expected_zombies: int = _environment_int("ZSS_PERF_EXPECT_ZOMBIES", 0)
-	var connected: bool = await _wait_for_mirror(network, zombie_module.client_state, expected_zombies)
+	# busan-phase0: a server that still builds a large map answers later.
+	var connect_seconds: float = _environment_float("ZSS_PERF_CONNECT_SECONDS", CONNECT_TIMEOUT_SECONDS)
+	var connected: bool = await _wait_for_mirror(network, zombie_module.client_state, expected_zombies, connect_seconds)
 	if not connected:
 		printerr("error: performance client did not receive the stress scene in time")
 		quit(EXIT_FAILED)
@@ -53,6 +55,9 @@ func _run() -> void:
 	for index: int in range(mini(slow_count, slowest.size())):
 		slow_msec += slowest[index]
 	var one_percent_low: float = 1000.0 / (slow_msec / float(slow_count)) if slow_msec > 0.0 else 0.0
+	var ordered: Array[float] = frame_msec.duplicate()
+	ordered.sort()
+	var frame_median_msec: float = ordered[ordered.size() / 2] if not ordered.is_empty() else 0.0
 	var display_driver: String = DisplayServer.get_name()
 	var gpu_measured: bool = display_driver != "headless"
 	var report: Dictionary = {
@@ -67,7 +72,13 @@ func _run() -> void:
 		"fps_1_percent_low": one_percent_low,
 		"slowest_1_percent_frames": slow_count,
 		"mirrored_zombies": zombie_module.client_state.zombie_count(),
+		# busan-phase0: what the last frame drew (docs/18, map comparison).
+		"frame_median_ms": frame_median_msec,
+		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"objects": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 	}
+	print("[perf-client] frame median %.2f ms; draw calls %d; objects %d; primitives %d" % [frame_median_msec, int(report["draw_calls"]), int(report["objects"]), int(report["primitives"])])
 	print("[perf-client] %d frames in %.3f s; average %.2f FPS; 1%% low %.2f FPS; display=%s; zombies=%d" % [frame_msec.size(), total_msec / 1000.0, average_fps, one_percent_low, display_driver, zombie_module.client_state.zombie_count()])
 	if not gpu_measured:
 		print("[perf-client] headless display: GPU FPS was not measured")
@@ -88,9 +99,9 @@ func _wait_for_bootstrap() -> GameBootstrap:
 	return null
 
 
-func _wait_for_mirror(network: NetworkService, zombies: ClientZombieState, expected_zombies: int) -> bool:
+func _wait_for_mirror(network: NetworkService, zombies: ClientZombieState, expected_zombies: int, timeout_seconds: float) -> bool:
 	var started_usec: int = Time.get_ticks_usec()
-	while _elapsed_seconds(started_usec) < CONNECT_TIMEOUT_SECONDS:
+	while _elapsed_seconds(started_usec) < timeout_seconds:
 		if not network.client_state.local_player_id.is_empty() and (expected_zombies <= 0 or zombies.zombie_count() >= expected_zombies):
 			return true
 		await process_frame

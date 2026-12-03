@@ -35,7 +35,8 @@ function appendLog(logPath, corePath, clientPath, commit, date) {
   const client = clientPath && clientPath !== "-" && fs.existsSync(clientPath) ? readJson(clientPath) : null;
   const counts = core.counts;
   const requested = core.requested_counts;
-  const countText = `seed ${core.seed}; P${requested.players}/Z${requested.zombies}/I${requested.world_items}; 구조물 ${counts.structures}/보관함 ${counts.containers}`;
+  const mapText = core.map ? `; 맵 ${core.map}` : "";
+  const countText = `seed ${core.seed}; P${requested.players}/Z${requested.zombies}/I${requested.world_items}; 구조물 ${counts.structures}/보관함 ${counts.containers}${mapText}`;
   const tick = core.tick;
   const tickText = `${number(tick.median_ms)} / ${number(tick.p95_ms)} / ${number(tick.max_ms)}`;
   const top = core.top_bottlenecks
@@ -46,7 +47,7 @@ function appendLog(logPath, corePath, clientPath, commit, date) {
   if (client) {
     machine += `; ${client.display_driver}; ${client.video_adapter}`;
     fps = client.gpu_measured
-      ? `${number(client.fps_average, 2)} / ${number(client.fps_1_percent_low, 2)}`
+      ? `${number(client.fps_average, 2)} / ${number(client.fps_1_percent_low, 2)}${client.draw_calls ? ` (프레임 중앙값 ${number(client.frame_median_ms, 2)}ms, 드로콜 ${client.draw_calls}, 물체 ${client.objects}, 삼각형 등 ${client.primitives})` : ""}`
       : `N/A (headless GPU 미측정; loop ${number(client.fps_average, 2)} / ${number(client.fps_1_percent_low, 2)})`;
   }
   const row = `| ${safe(date)} | ${safe(commit)} | ${safe(machine)} | ${safe(countText)} | ${safe(tickText)} | ${safe(top)} | ${safe(fps)} | ${number(core.achievable_server_tps, 1)} | \`${safe(core.digest)}\` |\n`;
