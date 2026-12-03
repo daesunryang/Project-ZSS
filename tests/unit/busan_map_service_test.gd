@@ -386,13 +386,42 @@ func test_the_whole_region_builds_without_a_refused_piece() -> void:
 	assert_eq(map.structures_placed, pieces)
 	assert_eq(map.containers_placed, containers)
 	assert_eq(map.zombies_placed, zombies)
-	assert_true(zombies >= 4 * 5, "the cells with ways got their zombies (%d)" % zombies)
+	# BSN-20: no first zombie stands nearer than spawn_safe_radius_m to the
+	# start, so a cell whose every free way tile is that near gets none.
+	# The cells that keep a way tile farther away get theirs, all four.
+	var start: Vector3 = generator.spawn_position()
+	var safe_m: float = config.busan_map.spawn_safe_radius_m
+	assert_true(safe_m > 0.0, "test setup: the rule of the start is on")
+	var cells_with_far_ways: int = 0
+	var cells_with_ways: int = 0
+	for cell: Vector2i in A_CELLS:
+		var ways: int = 0
+		var far_ways: int = 0
+		for z: int in range(cell.y * TILES, (cell.y + 1) * TILES):
+			for x: int in range(cell.x * TILES, (cell.x + 1) * TILES):
+				var way: Vector2i = Vector2i(x, z)
+				var way_surface: int = generator.surface_at(way)
+				if way_surface < BusanMapPack.SURFACE_ROAD_MAJOR or way_surface > BusanMapPack.SURFACE_FOOTPATH or BusanMapPack.water_of(BusanTestPacks.standard_tile(way)) != BusanMapPack.WATER_LAND or _building(world).is_static_tile(way):
+					continue
+				ways += 1
+				if Vector2(float(x) - start.x, float(z) - start.z).length() >= safe_m + 1.0:
+					far_ways += 1
+		cells_with_ways += 1 if ways > 0 else 0
+		cells_with_far_ways += 1 if far_ways > 0 else 0
+		if ways > 0 and far_ways == 0:
+			assert_eq(generator.plan_cell(cell).zombie_positions.size(), 0, "cell %s lies wholly near the start: no first zombie" % str(cell))
+	print("[busan] first zombies: %d in %d cells with ways, %d of them with a way tile farther than %.0f m from the start" % [zombies, cells_with_ways, cells_with_far_ways, safe_m])
+	assert_eq(cells_with_ways, 5, "test setup: five cells of the region have ways")
+	assert_true(cells_with_far_ways >= 4, "test setup: cells with ways away from the start (%d)" % cells_with_far_ways)
+	assert_true(cells_with_far_ways < cells_with_ways, "test setup: the start empties a cell (otherwise this checks nothing of BSN-20)")
+	assert_true(zombies >= 4 * cells_with_far_ways, "the cells with ways away from the start got their zombies (%d)" % zombies)
 	var zombie_service: ZombieService = world.get_system(ZombieService.SYSTEM_ID) as ZombieService
 	for cell: Vector2i in A_CELLS:
 		for zombie_id: String in world.cell_index.entities_in_cell(_id(cell), KIND_ZOMBIE):
 			var tile: Vector2i = generator.tile_at(zombie_service.get_zombie(zombie_id).position)
 			var surface: int = generator.surface_at(tile)
 			assert_true(surface >= BusanMapPack.SURFACE_ROAD_MAJOR and surface <= BusanMapPack.SURFACE_FOOTPATH and not _building(world).is_static_tile(tile), "a zombie stands on a way tile (%s)" % str(tile))
+			assert_true(zombie_service.get_zombie(zombie_id).position.distance_to(start) >= safe_m, "and not near the start (%s)" % str(tile))
 	# Cells around the region hold nothing.
 	for cell: Vector2i in [Vector2i(1, 2), Vector2i(5, 2), Vector2i(3, 1), Vector2i(3, 4), Vector2i(0, 0)]:
 		assert_true(_cells(world).load_cell_now(world, _id(cell)))
