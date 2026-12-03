@@ -252,3 +252,10 @@ ZSS_PERF_WARMUP_SECONDS=60 ZSS_PERF_READY_SECONDS=120 ZSS_PERF_CONNECT_SECONDS=6
 ZSS_CAPTURE_PATH=<폴더>/x.png ZSS_CAPTURE_SCRIPT="ready;settle;sleep:4;settle;info;capture:a.png;quit" "$G" --path . --resolution 1280x720 --script res://tools/capture_walk.gd -- --client --connect=127.0.0.1:24700 --player-key=<키>
 ```
 부산 맵은 옵션이다. 옵션 없이 시작한 서버는 절차 생성 맵이다(`busan_map_settings.tres`의 `enabled = false`).
+
+### 2026-12-04 전체 검사 (총괄, D: 디스크)
+
+- `tools/check.sh` 두 번: 두 번 모두 테스트 1785개 통과·실패 0, "resources still in use" 없음. 두 번 모두 스모크의 멀티플레이 단계가 실패해 종료 코드 1(클라이언트 둘이 접속 못 함).
+- 원인(확인함): 스모크는 서버를 띄우고 2초 뒤 클라이언트를 3초 돌린다. D: 에서는 서버 출력을 파일로 받으면 시작이 약 50초 걸린다(같은 실행을 출력 버리고 돌리면 전체 5.8초, 파일로 받으면 57.6초). 줄마다 디스크에 쓰는 비용이다. 코드 문제로 보이지 않지만 main 을 같은 디스크에서 돌려 비교하지는 못했다.
+- 같은 장면을 출력을 파이프로 받고 클라이언트를 22초 뒤에 띄워 손으로 돌리면 둘 다 "joined world", "character created without a creation screen", 서버·클라이언트 모두 exit_code=0 (프로토콜 26).
+- 그래서 병합 조건(check.sh 종료 코드 0)은 아직 채우지 못했다. 빠른 디스크에서 `tools/check.sh` 를 다시 돌려야 한다.
