@@ -199,3 +199,56 @@ header_len   UTF-8 JSON (아래)
 - 알려진 한계: (1) 구조물(1층 벽)은 관심 반경(2셀)까지만 오는데 껍데기는 3셀까지 그려서, 먼 건물은 1층 없이 껍데기만 보인다. (2) 마당 장식은 원점 높이만 따라간다. (3) 월드 지도 오버레이와 NPC 디버그 표시는 높이를 따르지 않는다. (4) 바다 수면과 해수면 높이의 평평한 땅이 겹칠 수 있다. (5) 셀 경계 법선은 한쪽 셀만으로 계산한다. (6) 옹벽 상자는 화면에서 또렷이 확인하지 못했다. 계단 타일은 시험 위치 주변에 없어서 화면 확인을 못 했다.
 - 막힌 입구·계단 더미는 건드리지 않았다(총괄이 병합 뒤 연결).
 - 실제 창 확인(RTX 2060, 1280×720, 시작 지점 cell_9_13): 프레임 전체 드로우콜 554~819(절차 맵 같은 조건 446~448), 로딩 뒤 120fps 안팎. PC 메모리가 거의 찬 상태라 로딩 시간(15~54초)과 프레임 시간은 믿을 수 없는 값이다.
+
+## 6. 인계 (2026-12-03)
+
+§5(2026-11-30)의 뒤를 잇는다. §5의 문장은 그대로 두었다. 마무리 측정과 캡처는 2026-12-04에 했다.
+
+### 작업 위치가 D: 로 옮겨졌다
+- 앞 작업자는 C: 가 가득 차서 멈췄다. 지금 작업 폴더는 `D:/LAST-HAVEN/Project-ZSS-wt-busan`(브랜치 `busan-phase0`, git 공통 폴더 `D:/LAST-HAVEN/Project-ZSS/.git`)이다. C: 의 사본(`C:/Users/.../Desktop/클로드/Project-ZSS*`)은 얼린 백업이고 쓰지도 지우지도 않았다.
+- 자료는 `D:/LAST-HAVEN/Project-ZSS-downloads/busan`, Godot은 `D:/LAST-HAVEN/godot/Godot_v4.7.2-stable_win64_console.exe`.
+- 실행할 때 `TEMP`·`TMP`·`TMPDIR`·`APPDATA`·`LOCALAPPDATA`를 `D:/LAST-HAVEN/{tmp,appdata,localappdata}`로 돌렸다. 그래서 `user://`는 `D:/LAST-HAVEN/appdata/Godot/app_userdata/LAST HAVEN`이다(시험 저장 `busan_try_saves/fin2_*`가 거기 남아 있다. 지우지 않았다).
+- D: 는 느리다. 가져오기(import)와 테스트 묶음이 C: 때보다 오래 걸린다(묶음 680개에 20분). 시간 측정값에는 디스크 영향이 들어 있다.
+- 임시 도구는 `D:/LAST-HAVEN/scratch/fin2`(캡처 실행 `run.sh`, 길 따라 가는 대본 만들기 `route.mjs`, CRLF를 지키는 치환 `rep.mjs`), 앞 작업자 것은 `D:/LAST-HAVEN/scratch/fin`, `shots_busan`.
+
+### 끝난 것 (커밋됨)
+- 실패하던 테스트 2건의 원인과 수정(b53d361): (1) `busan_map_service_test`의 좀비 수: BSN-20 안전 반경(40m)이 시작 셀 하나를 통째로 비워 20이 아니라 16마리. 테스트가 "길이 반경 밖에 있는 셀"만 세도록 고쳤다. (2) `busan_map_measure_test`의 NPC 집: 명단을 심은 뒤 셀이 내려가 NPC가 메모리에 없었다. 집 셀을 먼저 올리고 세도록 고쳤고, 좀비 경로를 거리 띠별로 재게 했다.
+- 화면 고침(acbf655): 위층 껍데기 색을 1층 외장에 맞춤(BSN-23), 지붕을 껍데기 꼭대기로(BSN-24), 셰이더와 상자 재질의 색 공간(sRGB) 맞춤. `capture_walk.gd`에 `settle`·`cutout`·`buildings`.
+- 캡처 15장(e103752): `art/samples/busan/`(가져오기 제외 `.gdignore`). 목록과 그림마다 보이는 문제는 docs/11 §18.
+- 벤치(ee8d483): `tools/perf_bench.sh --map=procedural|busan_namgu`, 클라이언트 드로콜·프레임 중앙값, docs/18에 두 줄.
+- 문서: docs/03 §10, docs/09 §15.3.5, docs/11 §18, docs/15 §35.2, 이 절.
+- 돌린 테스트: 묶음 680개 통과(파일 78개, 1209초), 화면 묶음 63개 통과, 벤치 묶음 7개 통과. `tools/check.sh` 전체 검사는 돌리지 않았다(지시).
+
+### 안 한 것
+- 2~4층 출입(BSN-19). 엔진에 층이 없다(F-11). 필요한 일은 docs/15 §35.1 끝.
+- 남쪽 구역(`namgu_yongho_south`)의 화면 확인과 해안 캡처.
+- 타이틀 화면의 출처 문구, export 빌드 확인, 치울 수 있는 가구 더미, 실내 천장, 가게 진열창.
+- main 병합, push, PR(지시대로 하지 않음).
+
+### 확인 못 한 것
+- 부산 실시간 서버 틱 p95 112.9ms가 어느 단계에서 나오는지(docs/15 §35.2).
+- 간판 글자 한 글자가 판 없이 벽에 떠 보인 곳의 원인(`d_retaining_wall.png` 왼쪽).
+- 벽돌·패널 껍데기 색은 마지막 캡처 한 번으로만 봤다.
+- 절차 생성 맵 화면이 그대로인지는 같은 자리 캡처를 앞 작업자의 캡처(`shots_busan/p_after1.png`)와 눈으로만 비교했다(픽셀 비교 안 함).
+- 좀비가 계단·옹벽 둘레에서 실제로 걷는 모습(경로 수치만 있음), 접속자 여럿, 다른 PC.
+
+### 임시값
+- BSN-20(안전 반경 40m), BSN-21(막힌 문·가구 더미 그림), BSN-22(3셀부터 먼 건물 상자), BSN-23(껍데기 색), BSN-24(지붕 올리기). 전부 docs/15 §35.2. 화면 수치는 `data/tuning/busan_presentation_settings.tres`.
+
+### 실행 명령
+```
+G="D:/LAST-HAVEN/godot/Godot_v4.7.2-stable_win64_console.exe"
+# 서버(부산)와 클라이언트
+"$G" --headless --path . -- --server --port=24700 --map=busan_namgu --save-root=user://busan_try_saves/<이름>
+"$G" --path . -- --client --connect=127.0.0.1:24700 --player-key=<키> --character-name=<이름>
+# 남쪽 구역까지
+"$G" --headless --path . -- --server --map=busan_namgu --map-regions=namgu_yongho_south --save-root=user://busan_try_saves/<이름>
+# 테스트
+GODOT="$G" bash tools/run_tests.sh --filter=busan_
+# 벤치(두 맵, 같은 조건)
+ZSS_PERF_WARMUP_SECONDS=60 ZSS_PERF_READY_SECONDS=120 ZSS_PERF_CONNECT_SECONDS=60 GODOT="$G" bash tools/perf_bench.sh --map=procedural
+ZSS_PERF_WARMUP_SECONDS=60 ZSS_PERF_READY_SECONDS=120 ZSS_PERF_CONNECT_SECONDS=60 GODOT="$G" bash tools/perf_bench.sh --map=busan_namgu
+# 캡처(대본은 tools/capture_walk.gd 머리말)
+ZSS_CAPTURE_PATH=<폴더>/x.png ZSS_CAPTURE_SCRIPT="ready;settle;sleep:4;settle;info;capture:a.png;quit" "$G" --path . --resolution 1280x720 --script res://tools/capture_walk.gd -- --client --connect=127.0.0.1:24700 --player-key=<키>
+```
+부산 맵은 옵션이다. 옵션 없이 시작한 서버는 절차 생성 맵이다(`busan_map_settings.tres`의 `enabled = false`).

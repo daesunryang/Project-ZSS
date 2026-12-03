@@ -3772,3 +3772,31 @@ NPC가 살 수 있는 종류(`NpcHomeSettings.home_building_types`)는 `house`·
 - 미루지 않는 것: 죽은 플레이어·NPC가 남기는 좀비는 상한이면 전처럼 건너뛴다(docs/15 P2-133, F38-008).
 
 **저장·복원**: `ZombieState`와 셀 문서의 `systems.zombie`는 그대로다. 지역·셀별 수·기다리는 셀 목록은 저장하지 않고, 올라온 것에서 다시 만든다.
+
+### 15.3.5 실제 부산 지도 Phase 0(busan-phase0, docs/00 ADR-030, system id `procedural_map` 그대로)
+
+덧붙임 날짜 2026-12-03. 사용자 원문: "실제 부산 지도" / "처음에는 남구 수영쪽, 나중에 점차 이어 붙이는 걸로 하자" / "일단 그래픽 부담 없이 만들어봐" / "아파트 같은 경우는 2,3,4 층정도만 구현하고 나머지는 계단이 물건으로 막혀있는 식으로 하거나 아니면 입구부터 막혀있는 식으로 조절해". 임시 가정과 측정은 docs/15 §35, 기록은 `notes/busan-phase0.md`. **기본은 꺼져 있다**: 옵션 없이 시작한 서버는 §15.3.1~15.3.4의 절차 생성 맵 그대로다.
+
+**팩**: `data/maps/busan/index.json`과 구역마다 `*.lhmap` 하나(형식 `LHMP` v1, 이진, little-endian, notes §3.2). 변환기는 `tools/busan/`(node, 의존성 없음)이고 원본 자료는 저장소 밖에 둔다. 건물은 브이월드 GIS건물통합정보(CC BY), 도로·물가는 OSM(ODbL)에서 만든다(`CREDITS.md`). 팩에는 셀별 높이(5m 간격), 타일 표면(도로 급·골목·보행로·계단·물·숲·풀), 건물 사각형·종류·층수, 시작 타일이 들어 있다.
+
+**도메인**(`scripts/domain/map_content/busan/`): `BusanMapPack`(읽기·검증), `BusanMapIndex`·`BusanRegionSet`(구역 묶음, 셀 → 구역), `BusanMapGenerator`(셀 계획: `ProceduralMapGenerator`와 같은 `plan_cell` 계약이라 `ProceduralMapService`가 그대로 조각을 놓는다), `BusanCellPlan`·`BusanBuildingPart`(셀 경계를 넘는 건물을 셀별 조각으로), `BusanCellTerrain`(높이, 옹벽·절벽으로 막힌 변, 계단), `BusanBuildingAccess`(높은 건물: 지어지는 층 1, 막힌 입구 `dev_blocked_door`, 계단 자리 가구 더미 `dev_furniture_pile`), `BusanNames`·`BusanNameTable`(지어낸 가게 이름), `BusanMapSettings`(`data/tuning/busan_map_settings.tres`).
+
+**서버**: 맵 종류는 새 월드를 만들 때만 정해진다. `LaunchConfig`의 `--map=procedural|busan_namgu`, `--map-regions=<구역 id,...>` → `CompositionConfig.map_id`·`map_region_ids` → 월드 문서의 `map_id`와 구역 목록(id, 내용 버전, sha256). 저장된 구역의 sha256이 지금 팩과 다르면 시작을 거절한다(BSN-08). 구역은 나중에 덧붙일 수 있고 빼지는 못한다. 부산 월드에는 원점의 개발 아이템·개발 좀비가 없다(원점이 구운 범위 밖). 새 캐릭터는 팩의 시작 타일에 선다(p0: (476.5, 699.5)). 시작 지점에서 `spawn_safe_radius_m`(40m) 안의 타일에는 맵이 처음 놓는 좀비가 서지 않는다(BSN-20). 높이는 서버 규칙에 없다(H1): 이동·경로·시야·전송 좌표는 평면이고, 높이 차가 `wall_step_cm`(100)·`cliff_step_cm`(150)을 넘는 변만 지나갈 수 없는 변이 된다.
+
+**네트워크**: `PROTOCOL_VERSION` 25 → 26(25는 능력 목록). `TerrainNet` 접속 조각에 `map_id`("procedural" 또는 "busan_namgu")와 `regions`(`[[구역 id, 내용 버전, sha256], ...]`, 절차 생성 월드는 빈 배열)가 더해졌다(키 9개). 클라이언트(`ClientTerrain`)는 자기 팩으로 같은 생성기를 만들고, 적힌 팩이 모두 같은 파일이고 지문이 같을 때만 땅과 건물 계획을 안다. 다르면 경고 한 번 뒤 지형을 그리지 않는다(BSN-09). 새 RPC는 없다. 프로토콜 25 클라이언트는 조각을 거절한다.
+
+**화면**(부산 월드에서만, `scripts/presentation/`): `GroundHeight`(표시 전용 정적 높이 조회: 그릴 때만 `lifted()`로 올리고 건축 조준은 `flattened()`로 평면에 되돌린다, 절차 생성 맵에서는 항상 0), `BusanTerrainGeometry`(셀의 땅 메시·색 텍스처·상자 목록 계산), `BusanTerrainVisuals`(셀마다 땅 메시 1개, 계단·옹벽·간판 판 상자 MultiMesh 1개, 위층 껍데기 MultiMesh 1개, 먼 건물 상자, 간판 글자 `Label3D` 풀), `BusanPresentationSettings`(`data/tuning/busan_presentation_settings.tres`), `StructureDressing`(막힌 문·가구 더미를 있는 모델로), `BuildingDecorVisuals._add_shell`(지붕을 껍데기 꼭대기로: `GroundHeight.roof_lift_m`). 구조물(1층 벽)은 관심 반경 2셀까지만 오고 땅은 3셀까지 그리므로, 3셀 이상 떨어진 건물은 상자 하나로 그린다(BSN-22). 그림 설명과 캡처는 docs/11 §18.
+
+**도구**: `tools/capture_walk.gd`(실제 클라이언트 창을 대본대로 걷게 하고 캡처: `goto`, `eye`, `eyerel`, `settle`, `cutout`, `signs`, `info` 등), `tools/perf_bench.sh --map=procedural|busan_namgu`(docs/18: 맵을 고르면 봇이 새 캐릭터 시작 지점에 서고, 맵이 스스로 놓은 좀비도 상한 64에 들어가며, 클라이언트는 드로콜·물체·삼각형·프레임 중앙값을 함께 적는다. `--map` 없이 돌리면 전과 같은 장면·같은 digest다. 큰 맵에서는 `ZSS_PERF_WARMUP_SECONDS`, `ZSS_PERF_READY_SECONDS`, `ZSS_PERF_CONNECT_SECONDS`로 기다리는 시간을 늘린다).
+
+**실행**:
+
+```
+godot --headless --path . -- --server --map=busan_namgu --save-root=user://busan_try_saves/<이름>
+godot --path . -- --client --connect=127.0.0.1:<포트> --player-key=<키>
+godot --headless --path . -- --server --map=busan_namgu --map-regions=namgu_yongho_south --save-root=user://busan_try_saves/<이름>
+```
+
+**테스트**: `tests/unit/busan_*_test.gd` 16개 파일(팩, 색인, 생성기, 지형, 출입, 이름, 서비스, 화면 계산, 측정). 묶음 실행(2026-12-03, `--files=busan_,npc,procedural,client_batch,spawn,structure,build,terrain,zombie,test_tiers`): 680개 통과, 실패 0.
+
+**하지 않은 것**: 여러 층(F-11)과 2~4층 출입(BSN-19), 남쪽 구역의 화면 확인, export 빌드에서 팩 읽기, 타이틀 화면의 출처 문구, 치울 수 있는 가구 더미, 실내 천장.
