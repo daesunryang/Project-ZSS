@@ -58,6 +58,16 @@ func test_a_pack_is_read_back_as_it_was_written() -> void:
 	assert_eq(pack.spawns, [BusanTestPacks.A_SPAWN] as Array[Vector2i])
 	assert_eq(pack.building_count, BusanTestPacks.A_BUILDINGS.size())
 	assert_eq(pack.lot_count, BusanTestPacks.A_LOTS.size())
+	# Basement levels and the use code of a building (0 where none was written).
+	var with_basement: int = 0
+	for building: int in range(pack.building_count):
+		if pack.building_rect(building).position == Vector2i(140, 108):
+			assert_eq(pack.building_basement_levels(building), 2)
+			assert_eq(pack.building_use_code(building), 2000)
+			with_basement += 1
+		else:
+			assert_eq(pack.building_basement_levels(building) + pack.building_use_code(building), 0)
+	assert_eq(with_basement, 1)
 	assert_eq(pack.projection["kind"], BusanMapPack.PROJECTION_KIND)
 	# Cells: the walkable ones and the margin.
 	assert_true(pack.is_walkable_cell(Vector2i(2, 2)) and pack.is_walkable_cell(Vector2i(4, 3)))
@@ -233,6 +243,12 @@ func test_buildings_and_lots_out_of_range_or_order_are_refused() -> void:
 	var kind: Dictionary = BusanTestPacks.standard_spec_a()
 	(kind[BusanTestPacks.KEY_BUILDINGS] as Array).append([110, 190, 8, 8, 9, 1, 0])
 	_refused(BusanTestPacks.pack_bytes(kind), "out of range", "an unknown building kind")
+	var deep: Dictionary = BusanTestPacks.standard_spec_a()
+	(deep[BusanTestPacks.KEY_BUILDINGS] as Array).append([110, 190, 8, 8, 1, 1, 0, BusanMapPack.BUILDING_BASEMENT_MAX + 1, 0])
+	_refused(BusanTestPacks.pack_bytes(deep), "out of range", "more basement levels than a pack can name")
+	var use: Dictionary = BusanTestPacks.standard_spec_a()
+	(use[BusanTestPacks.KEY_BUILDINGS] as Array).append([110, 190, 8, 8, 1, 1, 0, 0, BusanMapPack.BUILDING_USE_MAX + 1])
+	_refused(BusanTestPacks.pack_bytes(use), "out of range", "a use code no register has")
 	var bytes: PackedByteArray = _pack_a()
 	var buildings: Vector2i = BusanTestPacks.section_of(bytes, BusanMapPack.TAG_BUILDINGS)
 	var swapped: PackedByteArray = bytes.duplicate()

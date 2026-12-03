@@ -2,7 +2,8 @@
 // Self-test of the Busan map-pack converter.
 //  1. builds every region twice into temp folders and requires byte-identical output,
 //  2. decodes each pack with lib/decode.mjs (shares no code with the encoder) and checks the format invariants,
-//  3. if packs exist in the repo (data/maps/busan), requires them to equal a fresh build.
+//  3. if packs exist in the repo (data/maps/busan), requires them to equal a fresh build,
+//  4. checks the Transverse Mercator code of the V-World buildings against a second, independent formula.
 // usage: node tools/busan/selftest.mjs [--data=<dir>] [--keep]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,6 +12,8 @@ import crypto from 'node:crypto';
 import { findRepoRoot, loadConfig, parseArgs, resolveDataDir } from './lib/common.mjs';
 import { buildAll } from './lib/build.mjs';
 import { decodePack, tileGrid } from './lib/decode.mjs';
+import { makeTm, parsePrj } from './lib/tm.mjs';
+import { kindOfUse, useNumber } from './lib/convert.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 const root = findRepoRoot();
@@ -44,6 +47,9 @@ function checkPack(buf, region, expectSea) {
   ok(JSON.stringify(h.cell_min) === JSON.stringify(region.cell_min) && JSON.stringify(h.cell_max) === JSON.stringify(region.cell_max) && h.margin_cells === region.margin_cells, T('cell range'));
   ok(JSON.stringify(Object.keys(h.height)) === JSON.stringify(['lattice_m', 'unit', 'origin_tile', 'size']) && h.height.lattice_m === 5 && h.height.unit === 'cm', T('height block'));
   ok(Array.isArray(h.sources) && h.sources.length >= 1 && h.sources.every(s => JSON.stringify(Object.keys(s)) === JSON.stringify(['file', 'sha256', 'license']) && /^[0-9a-f]{64}$/.test(s.sha256)), T('sources'));
+  // buildings are V-World only: no OSM building file among the sources, and the shapefile is named
+  ok(!h.sources.some(s => /building/i.test(s.file) && /ODbL/i.test(s.license)), T('no OSM building source'));
+  ok(h.sources.some(s => s.file.endsWith('.shp') && s.license.startsWith('CC BY')) && h.sources.some(s => s.file.endsWith('.dbf') && s.license.startsWith('CC BY')), T('V-World shapefile among the sources'));
 
   const g = tileGrid(p), m = h.margin_cells;
   const nwx = h.cell_max[0] - h.cell_min[0] + 1, nwz = h.cell_max[1] - h.cell_min[1] + 1;
@@ -84,19 +90,20 @@ function checkPack(buf, region, expectSea) {
   // buildings
   ok(p.bldgBytes === 4 + p.buildings.length * 16, T('BLDG size'));
   const occ = new Uint8Array(g.W * g.H); // 1 building, 2 building halo
-  const kinds = new Array(8).fill(0);
+  const kinds = new Array(8).fill(0), levelBands = new Array(7).fill(0);
   p.buildings.forEach((b, i) => {
     const B = `building ${i} (${b.x},${b.z} ${b.w}x${b.d})`;
     if (i) { const a = p.buildings[i - 1]; ok(a.z < b.z || (a.z === b.z && a.x < b.x), T(B + ' not sorted (z,x)')); }
     ok(b.w >= 4 && b.w <= 80 && b.d >= 4 && b.d <= 80, T(B + ' size out of 4..80'));
-    ok(b.kind <= 7 && b.levels >= 1 && b.levels <= 60 && b.pad === 0, T(B + ' kind/levels/pad'));
+    ok(b.kind <= 7 && b.levels >= 1 && b.levels <= 60 && b.basement <= 15 && b.use <= 33999, T(B + ' kind/levels/basement/use'));
+    levelBands[b.levels >= 20 ? 6 : b.levels >= 10 ? 5 : b.levels >= 5 ? 4 : b.levels - 1]++;
     ok(b.sides >= 1 && b.sides <= 15, T(B + ' sides_mask'));
-    if (!ok(inWalk(b.x, b.z, b.w, b.d), T(B + ' outside walkable cells'))) return;
+    if (!ok(inWalk(b.x - 1, b.z - 1, b.w + 2, b.d + 2), T(B + ' not a tile inside the walkable cells'))) return;
     kinds[b.kind]++;
     let bad = '';
     for (let z = b.z; z < b.z + b.d; z++) for (let x = b.x; x < b.x + b.w; x++) {
       const s = surfAt(x, z), w = waterAt(x, z), k = x - g.ox + (z - g.oz) * g.W;
-      if (s === 1 || s === 2) bad = 'covers a ROAD_MAJOR/MINOR tile';
+      if (s >= 1 && s <= 5) bad = 'covers a street, alley, footpath or steps tile';
       if (w !== 0) bad = 'covers a water tile';
       if (occ[k]) bad = 'overlaps or touches another building';
     }
@@ -105,6 +112,7 @@ function checkPack(buf, region, expectSea) {
       const lx = x - g.ox, lz = z - g.oz;
       if (lx < 0 || lz < 0 || lx >= g.W || lz >= g.H) continue;
       const inside = x >= b.x && x < b.x + b.w && z >= b.z && z < b.z + b.d;
+      if (((g.tiles[lx + lz * g.W] >> 3) & 3) !== 0) ok(false, T(B + ' has water within one tile'));
       if (inside) occ[lx + lz * g.W] = 1; else if (!occ[lx + lz * g.W]) occ[lx + lz * g.W] = 2;
     }
   });
@@ -160,12 +168,17 @@ function checkPack(buf, region, expectSea) {
     ok(!bad, T(Lt + ' ' + bad));
   });
   let maxLots = 0, maxEst = 0, maxCell = '';
-  for (const [k, e] of perCell) {
+  for (let cz = h.cell_min[1]; cz <= h.cell_max[1]; cz++) for (let cx = h.cell_min[0]; cx <= h.cell_max[0]; cx++) {
+    const k = cx + ',' + cz, e = perCell.get(k) || { lots: 0, est: 0 };
     if (e.lots > maxLots) maxLots = e.lots;
-    // estimated structure pieces of the cell: lot floors + lot walls + real-building tiles inside the cell
-    const [cx, cz] = k.split(',').map(Number);
+    // estimated structure pieces of the cell: lot floors + lot walls + real-building floors and outer edges inside the cell
     let bt = 0;
-    for (let z = cz * 50; z < cz * 50 + 50; z++) for (let x = cx * 50; x < cx * 50 + 50; x++) if (occ[x - g.ox + (z - g.oz) * g.W] === 1) bt++;
+    for (let z = cz * 50; z < cz * 50 + 50; z++) for (let x = cx * 50; x < cx * 50 + 50; x++) {
+      const i = x - g.ox + (z - g.oz) * g.W;
+      if (occ[i] !== 1) continue;
+      bt++;
+      if (occ[i - 1] !== 1) bt++; if (occ[i + 1] !== 1) bt++; if (occ[i - g.W] !== 1) bt++; if (occ[i + g.W] !== 1) bt++;
+    }
     if (e.est + bt > maxEst) { maxEst = e.est + bt; maxCell = k; }
   }
   ok(maxEst < STRUCTURE_LIMIT, T(`densest cell ${maxCell} estimates ${maxEst} structure pieces (limit ${STRUCTURE_LIMIT})`));
@@ -187,10 +200,39 @@ function checkPack(buf, region, expectSea) {
     tiles_by_surface: Object.fromEntries(SURF_NAMES.map((n, i) => [n, surface[i]])),
     water_tiles: water[1], bridge_tiles: water[2], forest_tiles: forest, grass_tiles: grass,
     buildings: p.buildings.length, buildings_by_kind: Object.fromEntries(KIND_NAMES.map((n, i) => [n, kinds[i]]).filter(e => e[1])),
+    buildings_by_storeys: Object.fromEntries(['1', '2', '3', '4', '5-9', '10-19', '20+'].map((n, i) => [n, levelBands[i]])),
+    buildings_with_basement: p.buildings.filter(b => b.basement > 0).length, buildings_with_use_code: p.buildings.filter(b => b.use > 0).length,
     lots: p.lots.length, lots_by_zone: Object.fromEntries(ZONE_NAMES.map((n, i) => [n, zones[i]])),
     max_lots_per_cell: maxLots, densest_cell: `${maxCell} ~${maxEst} structure pieces (limit ${STRUCTURE_LIMIT})`,
     height_cm: `${hmin}..${hmax}`, steps_tiles: surface[5], spawns: h.spawns.length, first_spawn: JSON.stringify(h.spawns[0]),
   };
+}
+
+// ---- Transverse Mercator (lib/tm.mjs) against Snyder's series, written out separately here ----
+{
+  const prj = 'PROJCS["Korea_2000_Korea_Central_Belt_2010", GEOGCS["GCS_Korea_2000", DATUM["D_Korea_2000", SPHEROID["GRS_1980", 6378137.0, 298.257222101]], PRIMEM["Greenwich", 0.0], UNIT["degree", 0.017453292519943295]], PROJECTION["Transverse_Mercator"], PARAMETER["central_meridian", 127.0], PARAMETER["latitude_of_origin", 38.0], PARAMETER["scale_factor", 1.0], PARAMETER["false_easting", 200000.0], PARAMETER["false_northing", 600000.0], UNIT["m", 1.0], AUTHORITY["EPSG","5186"]]';
+  const c = parsePrj(prj), tm = makeTm(c);
+  ok(c.epsg === 5186 && c.lon0 === 127 && c.lat0 === 38 && c.k0 === 1 && c.fe === 200000 && c.fn === 600000 && c.a === 6378137 && c.invf === 298.257222101, 'parsePrj reads EPSG:5186');
+  let threw = false;
+  try { parsePrj(prj.replace('Transverse_Mercator', 'Lambert_Conformal_Conic')); } catch { threw = true; }
+  ok(threw, 'parsePrj refuses another projection');
+  const o = tm.forward(127, 38);
+  ok(Math.abs(o[0] - 200000) < 1e-6 && Math.abs(o[1] - 600000) < 1e-6, 'TM: the origin maps to the false easting/northing');
+  const snyder = (lon, lat) => {
+    const f = 1 / c.invf, e2 = f * (2 - f), ep2 = e2 / (1 - e2), rad = Math.PI / 180;
+    const M = p => c.a * ((1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256) * p - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * p) + (15 * e2 * e2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * p) - 35 * e2 ** 3 / 3072 * Math.sin(6 * p));
+    const p = lat * rad, N = c.a / Math.sqrt(1 - e2 * Math.sin(p) ** 2), T = Math.tan(p) ** 2, C = ep2 * Math.cos(p) ** 2, A = (lon - c.lon0) * rad * Math.cos(p);
+    return [c.fe + c.k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120),
+      c.fn + c.k0 * (M(p) - M(c.lat0 * rad) + N * Math.tan(p) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720))];
+  };
+  for (const [lon, lat] of [[129.1105, 35.1135], [129.105, 35.12], [129.0, 35.0], [129.3, 35.3], [128.8, 35.05]]) {
+    const a = tm.forward(lon, lat), b = snyder(lon, lat), back = tm.inverse(a[0], a[1]);
+    ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01, `TM forward agrees with Snyder's series within 1 cm at (${lon}, ${lat}): ${Math.hypot(a[0] - b[0], a[1] - b[1]).toExponential(2)} m`);
+    ok(Math.abs(back[0] - lon) < 1e-9 && Math.abs(back[1] - lat) < 1e-9, `TM inverse(forward) returns (${lon}, ${lat})`);
+  }
+  ok(kindOfUse('02000', 15, 900) === 0 && kindOfUse('02000', 4, 200) === 2 && kindOfUse('01000', 2, 80) === 1 && kindOfUse('01000', 3, 80) === 2 && kindOfUse('04000', 3, 80) === 3 && kindOfUse('06000', 1, 80) === 5
+    && kindOfUse('10000', 4, 80) === 4 && kindOfUse('18000', 1, 80) === 6 && kindOfUse('', 0, 60) === 1 && kindOfUse('', 0, 400) === 7 && kindOfUse('Z3401', 1, 80) === 5 && kindOfUse('Z0000', 1, 80) === 7 && kindOfUse('04201', 1, 80) === 5, 'kindOfUse');
+  ok(useNumber('02000') === 2000 && useNumber('') === 0 && useNumber('Z3001') === 0, 'useNumber');
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lhmp-selftest-'));
@@ -209,7 +251,7 @@ try {
   const index = JSON.parse(idxText);
   ok(!idxText.includes('\r') && idxText.endsWith('\n'), 'index.json uses LF');
   ok(JSON.stringify(Object.keys(index)) === JSON.stringify(['map_id', 'format_version', 'projection', 'attribution', 'regions']), 'index.json key order');
-  ok(index.map_id === cfg.map_id && index.format_version === 1 && index.attribution.includes('OpenStreetMap'), 'index.json head');
+  ok(index.map_id === cfg.map_id && index.format_version === 1 && index.attribution.includes('OpenStreetMap') && index.attribution.includes('국토교통부 GIS건물통합정보(브이월드), CC BY'), 'index.json head (both attributions)');
   ok(JSON.stringify(index.regions.map(r => r.id)) === JSON.stringify(cfg.regions.map(r => r.id)), 'index.json regions follow regions.json order');
   ok(index.regions.filter(r => r.default).length >= 1 && index.regions[0].default === true, 'first region is a default region');
   for (let i = 0; i < index.regions.length; i++) for (let j = i + 1; j < index.regions.length; j++) {

@@ -64,14 +64,15 @@ const RAMP_CM_PER_M: int = 30
 const CLIFF_FROM_X: int = 230
 const CLIFF_Z: Vector2i = Vector2i(150, 180)
 const CLIFF_CM: int = 1000
-## Real buildings: [x, z, w, d, kind, levels, sides_mask].
+## Real buildings: [x, z, w, d, kind, levels, sides_mask] and, when given,
+## [.., basement levels, use code] (0 and 0 without them).
 ## 0 crosses the border of cells (2,2)|(3,2); 1 lies inside cell (2,2);
 ## 2 crosses (2,2)|(2,3) and fits no archetype of its kind (a school);
 ## 3 ends on the last tile of cell (3,2), so its east wall belongs to cell
 ## (4,2); 4 stands on the corner of four cells; 5 stands on the ramp;
 ## 6 touches the stream and is left out; 7 stands by the border to test_b.
 const A_BUILDINGS: Array = [
-	[140, 108, 20, 10, 0, 12, 4],
+	[140, 108, 20, 10, 0, 12, 4, 2, 2000],
 	[106, 106, 8, 8, 1, 2, 4],
 	[125, 140, 10, 20, 4, 3, 2],
 	[188, 118, 12, 8, 3, 4, 4],
@@ -292,8 +293,8 @@ static func pack_bytes(spec: Dictionary, map_id: String = MAP_ID) -> PackedByteA
 		rows.put_32(int(building[1]))
 		for field: int in range(2, 7):
 			rows.put_u8(int(building[field]))
-		rows.put_u8(0)
-		rows.put_u16(0)
+		rows.put_u8(int(building[7]) if building.size() > 7 else 0)
+		rows.put_u16(int(building[8]) if building.size() > 8 else 0)
 	_put_section(out, BusanMapPack.TAG_BUILDINGS, rows.data_array)
 	# LOTS
 	rows = StreamPeerBuffer.new()

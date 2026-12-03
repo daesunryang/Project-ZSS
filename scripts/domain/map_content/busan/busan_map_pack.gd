@@ -18,7 +18,10 @@ extends RefCounted
 ##         of the region and of its backdrop margin.
 ##   TILE  per cell 2500 tiles (x + z * 50) as (u8 count 1..255, u8 value).
 ##   BLDG  u32 count, then per real building i32 x, i32 z, u8 w, u8 d,
-##         u8 kind, u8 levels, u8 sides_mask, u8 0, u16 0, (z, x) ascending.
+##         u8 kind, u8 levels, u8 sides_mask, u8 basement levels (0..15),
+##         u16 use code (0 = none; the five digits of the land register's
+##         "building use code" as a number, 2000 = flats), (z, x) ascending.
+##         The last two were zero in packs baked before 2026-12-03.
 ##   LOTS  u32 count, then per lot i32 x, i32 z, u8 w, u8 d, u8 zone,
 ##         u8 sides_mask, (cz, cx, z, x) ascending.
 ## A tile byte: bits 0-2 the surface (SURFACE_*), bits 3-4 LAND / WATER /
@@ -47,6 +50,8 @@ const HEIGHT_BYTES: int = 2
 ## writers write).
 const CELL_ROW_BYTES: int = 14
 const BUILDING_ROW_BYTES: int = 16
+const BUILDING_BASEMENT_MAX: int = 15
+const BUILDING_USE_MAX: int = 33999
 const LOT_ROW_BYTES: int = 12
 const RLE_PAIR_BYTES: int = 2
 const MAX_HEADER_BYTES: int = 1048576
@@ -136,6 +141,8 @@ var _building_d: PackedByteArray = []
 var _building_kind: PackedByteArray = []
 var _building_levels: PackedByteArray = []
 var _building_sides: PackedByteArray = []
+var _building_basement: PackedByteArray = []
+var _building_use: PackedInt32Array = []
 ## cell -> the real buildings whose first tile lies in it (BLDG order).
 var _owned: Dictionary[Vector2i, PackedInt32Array] = {}
 ## cell -> the real buildings whose footprint, grown by NEAR_TILES tiles,
@@ -332,6 +339,18 @@ func building_kind(index: int) -> int:
 
 func building_levels(index: int) -> int:
 	return _building_levels[index]
+
+
+## Storeys below the ground of a real building (0 = none or not known).
+func building_basement_levels(index: int) -> int:
+	return _building_basement[index]
+
+
+## The use code of a real building (0 = none): the five digits of the
+## register's code as a number, e.g. 1000 single houses, 2000 flats, 3000
+## and 4000 neighbourhood shops, 10000 schools.
+func building_use_code(index: int) -> int:
+	return _building_use[index]
 
 
 ## The sides (edge rotations) of a real building that face a way.
@@ -559,7 +578,9 @@ func _read_buildings(start: int, length: int) -> String:
 		var d: int = _data.decode_u8(at + 9)
 		var kind: int = _data.decode_u8(at + 10)
 		var sides: int = _data.decode_u8(at + 12)
-		if w < BUILDING_MIN_SIDE or w > BUILDING_MAX_SIDE or d < BUILDING_MIN_SIDE or d > BUILDING_MAX_SIDE or kind > BUILDING_KIND_MAX or sides > SIDES_MASK_MAX or _data.decode_u8(at + 13) != 0 or _data.decode_u16(at + 14) != 0:
+		var basement: int = _data.decode_u8(at + 13)
+		var use_code: int = _data.decode_u16(at + 14)
+		if w < BUILDING_MIN_SIDE or w > BUILDING_MAX_SIDE or d < BUILDING_MIN_SIDE or d > BUILDING_MAX_SIDE or kind > BUILDING_KIND_MAX or sides > SIDES_MASK_MAX or basement > BUILDING_BASEMENT_MAX or use_code > BUILDING_USE_MAX:
 			return "building %d is out of range" % index
 		if index > 0 and (z < before.y or (z == before.y and x <= before.x)):
 			return "BLDG rows are not in (z, x) order"
@@ -571,6 +592,8 @@ func _read_buildings(start: int, length: int) -> String:
 		_building_kind.append(kind)
 		_building_levels.append(_data.decode_u8(at + 11))
 		_building_sides.append(sides)
+		_building_basement.append(basement)
+		_building_use.append(use_code)
 		var owner_cell: Vector2i = _cell_of_tile(Vector2i(x, z))
 		_append_index(_owned, owner_cell, index)
 		var low: Vector2i = _cell_of_tile(Vector2i(x - NEAR_TILES, z - NEAR_TILES))

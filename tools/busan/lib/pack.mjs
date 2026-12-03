@@ -64,7 +64,7 @@ export function encodePack(cfg, model, sources) {
     const p = 4 + i * 16;
     bl.writeInt32LE(b.x, p); bl.writeInt32LE(b.z, p + 4);
     bl.writeUInt8(b.w, p + 8); bl.writeUInt8(b.d, p + 9); bl.writeUInt8(b.kind, p + 10); bl.writeUInt8(b.levels, p + 11);
-    bl.writeUInt8(b.sides, p + 12);
+    bl.writeUInt8(b.sides, p + 12); bl.writeUInt8(b.basement, p + 13); bl.writeUInt16LE(b.use, p + 14);
   });
   const lt = Buffer.alloc(4 + model.lots.length * 12);
   lt.writeUInt32LE(model.lots.length, 0);

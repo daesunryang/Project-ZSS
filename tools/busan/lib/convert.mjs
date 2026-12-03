@@ -1,4 +1,5 @@
-// OSM + SRTM -> one region model (tiles, heights, buildings, lots, spawns).
+// OSM (ways, water, land cover) + SRTM (heights) + V-World (buildings) -> one region model
+// (tiles, heights, buildings, lots, spawns). Buildings come from V-World only: no OSM building is read.
 // Everything here is a pure function of the inputs: no Date, no random, sorted iteration.
 import { hash2, makeProjector } from './common.mjs';
 
@@ -17,14 +18,32 @@ const ROAD_CLASS = {
   footway: [4, 2], path: [4, 2], pedestrian: [4, 2], track: [4, 2], cycleway: [4, 2], bridleway: [4, 2],
   steps: [5, 2],
 };
-const KIND_BY_TAG = {
-  apartments: 0, house: 1, detached: 1, residential: 2, terrace: 2, dormitory: 2,
-  commercial: 3, retail: 3, supermarket: 3, office: 3,
-  school: 4, university: 4, kindergarten: 4, college: 4,
-  church: 5, cathedral: 5, chapel: 5, temple: 5, religious: 5,
-  warehouse: 6, industrial: 6, hangar: 6,
+// V-World use code (AL_D010 column A8, "건축물용도코드"): the first two digits name the group.
+// The Busan file only carries group codes (01000, 02000, ...), so flats and villas are told apart by storeys.
+const KIND_BY_USE_GROUP = {
+  3: 3, 4: 3, 5: 3, 7: 3, 9: 3, 13: 3, 14: 3, 15: 3, 16: 3, 27: 3,
+  6: 5,
+  10: 4, 11: 4, 12: 4,
+  17: 6, 18: 6, 19: 6, 20: 6, 21: 6, 22: 6, 30: 6,
 };
 const DEFAULT_LEVELS = [15, 2, 4, 4, 4, 2, 1, 3];
+
+// Pack kind of a V-World building. `levels` 0 = not known, `area` in m2.
+export function kindOfUse(useCode, levels, area) {
+  if (useCode === '') return area < RULES.unlisted_house_area ? 1 : 7;
+  if (/^Z3[0-9]{3}$/.test(useCode)) return useCode.startsWith('Z34') ? 5 : 3;
+  if (!/^[0-9]{5}$/.test(useCode)) return 7;
+  const group = Number(useCode.slice(0, 2));
+  if (group === 1) return levels >= RULES.villa_levels_from ? 2 : 1;
+  if (group === 2) return levels >= RULES.apartment_levels_from ? 0 : 2;
+  if (group === 4 && useCode.startsWith('042')) return 5;
+  return KIND_BY_USE_GROUP[group] ?? 7;
+}
+
+// The u16 use code a pack keeps for a building: the five digits as a number, 0 for none or a letter code.
+export function useNumber(useCode) {
+  return /^[0-9]{5}$/.test(useCode) ? Number(useCode) : 0;
+}
 const FOREST_TAGS = [['natural', ['wood']], ['landuse', ['forest']]];
 const GRASS_TAGS = [['leisure', ['park', 'garden', 'pitch', 'playground']],
   ['landuse', ['grass', 'meadow', 'recreation_ground', 'cemetery']], ['natural', ['grassland']]];
@@ -40,6 +59,11 @@ export const RULES = {
   smooth_radius: 2, smooth_passes: 3, steps_slope: 0.20, lot_slope: 0.35,
   street_reach: 6, commercial_major_reach: 8, commercial_minor_reach: 4, wide_minor_width: 10,
   spawn_edge: 12, spawn_spacing: 20, spawn_max: 8, building_min: 4, building_max: 80, lot_min: 8,
+  // real buildings (V-World)
+  levels_max: 60, basement_max: 15, metres_per_level: 3,
+  apartment_levels_from: 5, villa_levels_from: 3, unlisted_house_area: 150,
+  region_inset: 1,          // free tiles between a building and the edge of its region's walkable cells
+  buildings_keep_ways: true, // a building never covers an alley, footpath or steps tile either
 };
 
 function hasTag(tags, table) {
@@ -370,24 +394,37 @@ export function convertRegion(cfg, region, inputs) {
 
   // ---- real buildings ----
   const bforb = new Uint8Array(N); // tiles a building may not cover
-  for (let i = 0; i < N; i++) if (surf[i] === SURF.MAJOR || surf[i] === SURF.MINOR || water[i] !== WATER.LAND) bforb[i] = 1;
+  const lastForbidden = RULES.buildings_keep_ways ? SURF.STEPS : SURF.MINOR;
+  for (let i = 0; i < N; i++) if ((surf[i] >= SURF.MAJOR && surf[i] <= lastForbidden) || water[i] !== WATER.LAND) bforb[i] = 1;
+  // water within one tile also rules a building out (the engine leaves such a building out)
+  for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) {
+    if (water[x + z * W] === WATER.LAND) continue;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const tx = x + dx, tz = z + dz;
+      if (tx >= 0 && tz >= 0 && tx < W && tz < H) bforb[tx + tz * W] = 1;
+    }
+  }
+  const hasSurvey = new Uint8Array(N); // tiles under any V-World outline, kept or not
   const bnear = new Uint8Array(N); // building footprints grown by one tile
   const cands = [];
   const bLog = [];
-  const bEls = inputs.buildings.filter(e => e.type === 'way' && e.geometry && e.tags && e.tags.building !== undefined).sort((a, b) => a.id - b.id);
-  const skippedBuildingRelations = inputs.buildings.filter(e => e.type === 'relation').length;
-  for (const e of bEls) {
+  const dropped = { outside_region: 0, no_area: 0, small: 0, conflict: 0 };
+  let outlinesInArea = 0, shrunk = 0, levelsFromHeight = 0, levelsDefault = 0;
+  for (const e of inputs.vworld) { // sorted by record number
     if (!isClosed(e.geometry)) continue;
     const pts = toLocal(e.geometry);
+    if (!nearArea(bboxOf(pts), 0)) continue;
+    outlinesInArea++;
+    fillPoly(pts, i => { hasSurvey[i] = 1; });
     const fit = fitRect(pts);
-    if (!fit) continue;
-    if (!(fit.cx >= wx0 && fit.cx < wx1 && fit.cz >= wz0 && fit.cz < wz1)) continue;
-    const kind = KIND_BY_TAG[e.tags.building] ?? 7;
-    let levels = Math.round(parseFloat(e.tags['building:levels']));
-    if (!(levels > 0)) levels = Math.round(parseFloat(e.tags.height) / 3);
-    if (!(levels > 0)) levels = DEFAULT_LEVELS[kind];
-    levels = Math.min(60, Math.max(1, levels));
-    cands.push({ id: e.id, tag: e.tags.building, kind, levels, fit });
+    if (!fit) { dropped.no_area++; continue; }
+    if (!(fit.cx >= wx0 && fit.cx < wx1 && fit.cz >= wz0 && fit.cz < wz1)) { dropped.outside_region++; continue; }
+    const kind = kindOfUse(e.use_code, e.levels, fit.area);
+    let levels = e.levels;
+    if (!(levels > 0) && e.height_cm > 0) { levels = Math.round(e.height_cm / 100 / RULES.metres_per_level); levelsFromHeight++; }
+    if (!(levels > 0)) { levels = DEFAULT_LEVELS[kind]; levelsDefault++; }
+    levels = Math.min(RULES.levels_max, Math.max(1, levels));
+    cands.push({ id: e.rec, tag: e.use_code, kind, levels, basement: Math.min(RULES.basement_max, Math.max(0, e.basement)), use: useNumber(e.use_code), fit });
   }
   cands.sort((a, b) => b.fit.area - a.fit.area || a.id - b.id);
   const buildings = [];
@@ -396,10 +433,11 @@ export function convertRegion(cfg, region, inputs) {
     const f = c.fit;
     const rec = { id: c.id, tag: c.tag, kind: c.kind, levels: c.levels, mode: f.mode, area_m2: Math.round(f.area), fit: [+f.cx.toFixed(2), +f.cz.toFixed(2), +f.w.toFixed(2), +f.d.toFixed(2)].map((v, k) => k === 0 ? +(v + AX).toFixed(2) : k === 1 ? +(v + AZ).toFixed(2) : v) };
     let w = Math.round(f.w), d = Math.round(f.d);
-    if (w < MINB || d < MINB) { rec.status = 'dropped_small'; bLog.push(rec); continue; }
+    if (w < MINB || d < MINB) { rec.status = 'dropped_small'; dropped.small++; bLog.push(rec); continue; }
     w = Math.min(w, MAXB); d = Math.min(d, MAXB);
     let x0 = Math.round(f.cx - w / 2), z0 = Math.round(f.cz - d / 2), x1 = x0 + w, z1 = z0 + d;
-    x0 = Math.max(x0, wx0); z0 = Math.max(z0, wz0); x1 = Math.min(x1, wx1); z1 = Math.min(z1, wz1);
+    const INS = RULES.region_inset, fullArea = w * d;
+    x0 = Math.max(x0, wx0 + INS); z0 = Math.max(z0, wz0 + INS); x1 = Math.min(x1, wx1 - INS); z1 = Math.min(z1, wz1 - INS);
     let ok = x1 - x0 >= MINB && z1 - z0 >= MINB;
     while (ok) {
       let fx = -1, fz = -1;
@@ -416,7 +454,8 @@ export function convertRegion(cfg, region, inputs) {
       if (!best) { ok = false; break; }
       [x0, z0, x1, z1] = best;
     }
-    if (!ok) { rec.status = 'dropped_conflict'; bLog.push(rec); continue; }
+    if (!ok) { rec.status = 'dropped_conflict'; dropped.conflict++; bLog.push(rec); continue; }
+    if ((x1 - x0) * (z1 - z0) < fullArea) shrunk++;
     for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
       const i = x + z * W;
       if (surf[i] >= SURF.ALLEY && surf[i] <= SURF.STEPS) surf[i] = SURF.GROUND;
@@ -424,7 +463,7 @@ export function convertRegion(cfg, region, inputs) {
     for (let z = Math.max(0, z0 - 1); z < Math.min(H, z1 + 1); z++) for (let x = Math.max(0, x0 - 1); x < Math.min(W, x1 + 1); x++) { bforb[x + z * W] = 1; bnear[x + z * W] = 1; }
     rec.status = 'kept'; rec.rect = [x0 + AX, z0 + AZ, x1 - x0, z1 - z0];
     bLog.push(rec);
-    buildings.push({ id: c.id, x: x0, z: z0, w: x1 - x0, d: z1 - z0, kind: c.kind, levels: c.levels, sides: 0 });
+    buildings.push({ id: c.id, x: x0, z: z0, w: x1 - x0, d: z1 - z0, kind: c.kind, levels: c.levels, basement: c.basement, use: c.use, sides: 0 });
   }
 
   // ---- street-facing sides ----
@@ -473,10 +512,35 @@ export function convertRegion(cfg, region, inputs) {
       if (tx >= 0 && tz >= 0 && tx < W && tz < H) road13near[tx + tz * W] = 1;
     }
   }
+  // Blocks: land tiles joined without crossing a street or alley (class 1-3). A block that holds any
+  // V-World outline is surveyed: what stands there is known, so no lot is made up in it. Lots remain the
+  // stand-in for blocks the survey says nothing about.
+  const surveyed = new Uint8Array(N);
+  let blocks = 0, surveyedBlocks = 0;
+  {
+    const open = i => !(surf[i] >= SURF.MAJOR && surf[i] <= SURF.ALLEY) && water[i] === WATER.LAND;
+    const label = new Int32Array(N).fill(-1), stack = new Int32Array(N), members = [];
+    for (let s0 = 0; s0 < N; s0++) {
+      if (label[s0] >= 0 || !open(s0)) continue;
+      let sp = 0, has = false; stack[sp++] = s0; label[s0] = blocks; members.length = 0;
+      while (sp) {
+        const i = stack[--sp], x = i % W, z = (i - x) / W;
+        members.push(i);
+        if (hasSurvey[i]) has = true;
+        if (x > 0 && label[i - 1] < 0 && open(i - 1)) { label[i - 1] = blocks; stack[sp++] = i - 1; }
+        if (x < W - 1 && label[i + 1] < 0 && open(i + 1)) { label[i + 1] = blocks; stack[sp++] = i + 1; }
+        if (z > 0 && label[i - W] < 0 && open(i - W)) { label[i - W] = blocks; stack[sp++] = i - W; }
+        if (z < H - 1 && label[i + W] < 0 && open(i + W)) { label[i + W] = blocks; stack[sp++] = i + W; }
+      }
+      if (has) { surveyedBlocks++; for (const i of members) surveyed[i] = 1; }
+      blocks++;
+    }
+  }
   const free = new Uint8Array(N);
   for (let z = wz0; z < wz1; z++) for (let x = wx0; x < wx1; x++) {
     const i = x + z * W, lx = x % CELL, lz = z % CELL;
     if (lx < 1 || lx >= CELL - 1 || lz < 1 || lz >= CELL - 1) continue;
+    if (surveyed[i]) continue;
     if (surf[i] !== SURF.GROUND || water[i] !== WATER.LAND || (veg[i] & 1) || bnear[i] || road13near[i] || isSteep(x, z)) continue;
     free[i] = 1;
   }
@@ -544,7 +608,8 @@ export function convertRegion(cfg, region, inputs) {
     intermediate: {
       roads: roads.map(r => ({ id: r.id, highway: r.highway, class: r.cls, width: r.width, points: r.pts.map(p => [g2(p[0] + AX), g2(p[1] + AZ)]) })),
       buildings: bLog.slice().sort((a, b) => a.id - b.id),
-      water: { ...waterInfo, skipped_relations_roads_file: skippedRelations, skipped_relations_buildings_file: skippedBuildingRelations },
+      water: { ...waterInfo, skipped_relations_roads_file: skippedRelations },
+      building_stats: { outlines_in_area: outlinesInArea, candidates: cands.length, kept: buildings.length, kept_shrunk: shrunk, dropped, levels_from_height: levelsFromHeight, levels_from_default: levelsDefault, blocks, surveyed_blocks: surveyedBlocks },
     },
   };
 }

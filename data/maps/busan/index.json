@@ -7,13 +7,13 @@
   "lon0": 129.105,
   "radius_m": 6378137
  },
- "attribution": "Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright)",
+ "attribution": "Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright). 건물 데이터: 국토교통부 GIS건물통합정보(브이월드), CC BY",
  "regions": [
   {
    "id": "namgu_yongho_p0",
    "file": "namgu_yongho_p0.lhmap",
-   "content_version": 1,
-   "sha256": "8ac4e973b1942c00c0f28c0e71448bf8af4f56a9e2de58ef3a923a5ad4418ca4",
+   "content_version": 2,
+   "sha256": "a0d4d7cbae1619f289b05d7cc8828d61472eef363fb79c6271c97df9e57de5a5",
    "cell_min": [5,9],
    "cell_max": [14,18],
    "margin_cells": 4,
@@ -22,8 +22,8 @@
   {
    "id": "namgu_yongho_south",
    "file": "namgu_yongho_south.lhmap",
-   "content_version": 1,
-   "sha256": "34e0800d82cf3445a39a2c78ef7650af86288cf1c8a994818f6368bfd0cd3c11",
+   "content_version": 2,
+   "sha256": "33b43f1f7a72b4ffc8e45166e797ab5a66e9eb06c6c4f3a6f2a7e2724ede5ffc",
    "cell_min": [9,19],
    "cell_max": [14,39],
    "margin_cells": 4,

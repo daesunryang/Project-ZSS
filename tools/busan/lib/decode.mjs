@@ -47,7 +47,7 @@ export function decodePack(buf) {
   out.buildings = [];
   for (let i = 0; i < nb; i++) {
     const q = 4 + i * 16;
-    out.buildings.push({ x: b.readInt32LE(q), z: b.readInt32LE(q + 4), w: b[q + 8], d: b[q + 9], kind: b[q + 10], levels: b[q + 11], sides: b[q + 12], pad: b[q + 13] | b.readUInt16LE(q + 14) });
+    out.buildings.push({ x: b.readInt32LE(q), z: b.readInt32LE(q + 4), w: b[q + 8], d: b[q + 9], kind: b[q + 10], levels: b[q + 11], sides: b[q + 12], basement: b[q + 13], use: b.readUInt16LE(q + 14) });
   }
   const l = sec.LOTS, nl = l.readUInt32LE(0);
   out.lotsBytes = l.length;
