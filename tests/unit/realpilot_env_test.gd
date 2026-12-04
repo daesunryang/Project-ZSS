@@ -9,6 +9,8 @@ const BOUNDS_TOLERANCE_M: float = 0.035
 const BOUNDS_TOLERANCE_FRACTION: float = 0.035
 const MAX_PIECE_TRIANGLES: int = 1200
 const MAX_EXTRA_TRIANGLES: int = 120
+## Furniture and vehicles have their own budgets (art-real-furniture, 2026-12-04).
+const FurnitureTest: GDScript = preload("res://tests/unit/realpilot_furniture_test.gd")
 const TEXTURE_PX: int = 512
 const MAX_TEXTURE_FILES: int = 40
 ## One detached house: cladding, window, corner, door surround, structure wall,
@@ -70,7 +72,7 @@ func test_every_pilot_piece_matches_its_style_a_piece() -> void:
 		var triangles: int = _triangles(mesh)
 		total += triangles
 		var extra: bool = RealPilotEnv.is_extra_piece(asset)
-		assert_true(triangles <= (MAX_EXTRA_TRIANGLES if extra else MAX_PIECE_TRIANGLES), "%s triangles %d" % [asset, triangles])
+		assert_true(triangles <= (MAX_EXTRA_TRIANGLES if extra else FurnitureTest.triangle_budget(asset, MAX_PIECE_TRIANGLES)), "%s triangles %d" % [asset, triangles])
 		if not style_bounds.has(asset):
 			continue
 		var mine: AABB = mesh.get_aabb()
@@ -86,8 +88,8 @@ func test_every_pilot_piece_matches_its_style_a_piece() -> void:
 
 func test_a_missing_pilot_piece_falls_back_to_style_a() -> void:
 	StyleAModels.use_environment_model_set(PILOT)
-	assert_null(RealPilotEnv.mesh_for("buildings/fire_engine"), "not part of the pilot")
-	var engine: Mesh = StyleAModels.mesh_for("buildings/fire_engine")
+	assert_null(RealPilotEnv.mesh_for("roof_tile"), "not part of the pilot")
+	var engine: Mesh = StyleAModels.mesh_for("roof_tile")
 	assert_not_null(engine)
 	if engine != null:
 		assert_true(engine.surface_get_material(0) is StandardMaterial3D)
