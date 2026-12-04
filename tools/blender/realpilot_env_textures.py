@@ -77,6 +77,24 @@ TABLE = {
     "roof_green":   dict(src=("ph", "painted_concrete"), size=512, lum=0.34, sat=0.62, con=0.80, recolor=((60, 120, 80), 0.70)),
     "fabric":       dict(src=("ph", "rough_linen"), size=512, lum=0.46, sat=0.00, con=1.40, tint=(1.00, 0.96, 0.90)),
     "wood_furniture": dict(src=("ph", "walnut_veneer_02"), size=512, lum=0.33, sat=0.90, con=1.00),
+    # Busan buildings and streets (branch art-real-busan, 2026-12-04)
+    "shutter":      dict(src=("ph", "painted_metal_shutter"), size=512, lum=0.42, sat=0.55, con=1.10),
+    "conc_wall":    dict(src=("ph", "concrete_wall_004"), size=512, lum=0.42, sat=0.45, con=1.25, stain=(0.30, STAIN_GREY)),
+    "dirty_conc":   dict(src=("ph", "dirty_concrete"), size=512, lum=0.40, sat=0.50, con=1.00),
+    "asphalt_fine": dict(src=("ph", "tarred_gravel"), size=512, lum=0.25, sat=0.60, con=1.10),
+    "brick_red":    dict(src=("acg", "Bricks085"), size=512, lum=0.31, sat=0.85, con=0.95),
+    "paver":        dict(src=("acg", "PavingStones142"), size=512, lum=0.40, sat=0.50, con=1.00),
+    # Poly Haven 2K sets the user approved on 2026-12-04 (read at 2K, written at 512)
+    "tile_brown":   dict(src=("ph", "rectangular_facade_tiles_02"), size=512, lum=0.36, sat=0.85, con=1.05),
+    "tile_stripe":  dict(src=("ph", "square_tiled_wall"), size=512, lum=0.42, sat=0.80, con=1.00),
+    "tile_olive":   dict(src=("ph", "rectangular_facade_tiles"), size=512, lum=0.40, sat=0.75, con=1.10),
+    "precast":      dict(src=("ph", "precast_concrete_wall"), size=512, lum=0.42, sat=0.45, con=1.00),
+    "asphalt_road": dict(src=("ph", "asphalt_04"), size=512, lum=0.27, sat=0.50, con=1.15),
+    "leather":      dict(src=("ph", "brown_leather"), size=512, lum=0.26, sat=0.85, con=1.00),
+    # asked for by the furniture branch (2026-12-04): no new downloads
+    "steel":        dict(src=("synth", "brushed"), size=512, lum=0.50, special="brushed", seed=5),
+    "cardboard":    dict(src=("ph", "rough_linen"), size=512, lum=0.40, sat=0.00, con=0.70, recolor=((176, 138, 92), 1.00)),
+    "straw":        dict(src=("acg", "Grass001"), size=512, lum=0.42, sat=0.00, con=1.25, recolor=((204, 172, 98), 1.00)),
     # RGBA (alpha scissor) maps
     "leaves":       dict(src=("acg", "LeafSet024"), size=512, lum=0.29, sat=0.62, special="scatter",
                          sprite=(0.20, 0.27), cover=0.80, angle=(0.0, 180.0), seed=7, tint=(1.00, 0.98, 0.84)),
@@ -98,7 +116,7 @@ def src_path(dl, src, kind):
         suffix = {"color": "Color", "normal": "NormalGL", "opacity": "Opacity", "disp": "Displacement"}[kind]
         return os.path.join(dl, "ambientcg", name + "_1K-JPG", "%s_1K-JPG_%s.jpg" % (name, suffix))
     folder = os.path.join(dl, "polyhaven", name)
-    stems = {"color": ("_diff_1k.jpg", "_diffuse_1k.jpg"), "normal": ("_nor_gl_1k.jpg",)}[kind]
+    stems = {"color": ("_diff_1k.jpg", "_diffuse_1k.jpg", "_diff_2k.jpg", "_albedo_2k.jpg"), "normal": ("_nor_gl_1k.jpg", "_nor_gl_2k.jpg")}[kind]
     for s in stems:
         p = os.path.join(folder, name + s)
         if os.path.isfile(p):
@@ -256,6 +274,20 @@ def apply_stain(dl, rgb, cfg):
     strength, col = cfg["stain"]
     m = stain_mask(dl, cfg["size"]) * strength
     return rgb * (1.0 + m[..., None] * (np.array(col, np.float32) - 1.0))
+
+
+def build_brushed(cfg):
+    """Brushed stainless steel without a photo: grey noise drawn out along x, tiling."""
+    size = cfg["size"]
+    rng = np.random.default_rng(cfg.get("seed", 1))
+    spectrum = np.fft.fft2(rng.standard_normal((size, size)).astype(np.float32))
+    fx = np.fft.fftfreq(size)[None, :] * size
+    fy = np.fft.fftfreq(size)[:, None] * size
+    streak = np.fft.ifft2(spectrum * np.exp(-(fx / 5.0) ** 2) * np.exp(-(fy / 150.0) ** 2)).real
+    cloud = np.fft.ifft2(spectrum * np.exp(-(fx / 4.0) ** 2 - (fy / 4.0) ** 2)).real
+    l = 1.0 + 0.07 * streak / streak.std() + 0.05 * cloud / cloud.std()
+    rgb = np.clip(l, 0.6, 1.4)[..., None] * np.array((0.98, 1.0, 1.02), np.float32)
+    return fit_lum(rgb.astype(np.float32), cfg["lum"])
 
 
 def build_metal_panel(dl, cfg):
@@ -459,6 +491,8 @@ def main():
             img = build_metal_panel(dl, cfg)
         elif special == "door":
             img = build_door(dl, cfg)
+        elif special == "brushed":
+            img = build_brushed(cfg)
         else:
             img = build_tiling(dl, key, cfg)
         rgba = img.shape[2] == 4

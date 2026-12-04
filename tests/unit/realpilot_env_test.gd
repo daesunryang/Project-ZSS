@@ -1,6 +1,6 @@
 extends TestCase
-## Step 2 environment pilot (branch art-real-env): the default stays Style A,
-## every pilot piece can stand in for its Style A piece (same name, same
+## The photo-textured environment set (branches art-real-env, art-real-busan):
+## it is the client's default, Style A can still be chosen, every pilot piece can stand in for its Style A piece (same name, same
 ## bounds, the two shared pilot materials) and the cost stays inside the budget.
 
 const STYLE_A: String = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A
@@ -10,7 +10,7 @@ const BOUNDS_TOLERANCE_FRACTION: float = 0.035
 const MAX_PIECE_TRIANGLES: int = 1200
 const MAX_EXTRA_TRIANGLES: int = 120
 const TEXTURE_PX: int = 512
-const MAX_TEXTURE_FILES: int = 40
+const MAX_TEXTURE_FILES: int = 56
 ## One detached house: cladding, window, corner, door surround, structure wall,
 ## door, roof, floor and fence.
 const HOUSE_KIT: PackedStringArray = ["buildings/house_siding", "buildings/house_siding_window",
@@ -23,10 +23,14 @@ func after_each() -> void:
 	StyleAModels.use_environment_model_set(STYLE_A)
 
 
-func test_environment_model_set_defaults_to_style_a_and_rejects_unknown_names() -> void:
+func test_environment_model_set_defaults_to_the_photo_set_and_rejects_unknown_names() -> void:
 	var settings: ClientPresentationSettings = ClientPresentationSettings.new()
-	assert_eq(settings.environment_model_set, STYLE_A)
-	assert_eq(ClientPresentationSettings.load_or_default().environment_model_set, STYLE_A)
+	assert_eq(settings.environment_model_set, PILOT)
+	assert_eq(ClientPresentationSettings.load_or_default().environment_model_set, PILOT)
+	# People and zombies stay Style A.
+	assert_eq(settings.actor_model_set, ClientPresentationSettings.ACTOR_MODEL_SET_STYLE_A)
+	StyleAModels.use_environment_model_set(STYLE_A)
+	assert_false(StyleAModels.environment_is_pilot(), "Style A can still be chosen")
 	assert_true(settings.validate().is_empty())
 	settings.environment_model_set = "photo"
 	assert_false(settings.validate().is_empty())
@@ -105,7 +109,7 @@ func test_variants_swap_layers_without_touching_the_base_piece() -> void:
 	assert_ne(base, tile)
 	assert_eq(tile.get_aabb(), base.get_aabb())
 	var brick: int = RealPilotEnv.layer_of("brick")
-	var ext_tile: int = RealPilotEnv.layer_of("ext_tile")
+	var ext_tile: int = RealPilotEnv.layer_of("ext_tile_s")
 	assert_true(_layers_of(base, 0).has(brick) and not _layers_of(base, 0).has(ext_tile))
 	assert_true(_layers_of(tile, 0).has(ext_tile) and not _layers_of(tile, 0).has(brick))
 	assert_null(RealPilotEnv.mesh_for("buildings/villa_brick~nothing"))
@@ -183,7 +187,8 @@ func _pilot_assets(path: String, prefix: String) -> PackedStringArray:
 		if file.ends_with(".glb"):
 			found.append(prefix + file.get_basename())
 	for folder: String in directory.get_directories():
-		if folder != "textures":
+		# "busan": the details of the Busan map (BusanKit) have no Style A pieces; busan_real_visuals_test.
+		if folder != "textures" and folder != "busan":
 			found.append_array(_pilot_assets(path + folder + "/", prefix + folder + "/"))
 	return found
 

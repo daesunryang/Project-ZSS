@@ -17,9 +17,17 @@ const LAYERS_PATH: String = DIRECTORY + "layers.json"
 const MATERIAL_OPAQUE: String = "rp_opaque"
 const MATERIAL_CUTOUT: String = "rp_cutout"
 const MAX_SURFACES: int = 2
-const MAX_LAYERS: int = 40
+const MAX_LAYERS: int = 56
 const SHADER: Shader = preload("res://assets/shaders/realpilot_env.gdshader")
 const SHADER_CUTOUT: Shader = preload("res://assets/shaders/realpilot_env_cutout.gdshader")
+## The merged details of the buildings of one cell of the Busan map (BusanKit).
+const SHADER_PARTS: Shader = preload("res://assets/shaders/realpilot_env_parts.gdshader")
+const PARAM_LAYERS: StringName = &"layers_tex"
+const PARAM_SURFACE: StringName = &"layer_surface"
+const PARAM_TINT: StringName = &"layer_tint"
+const PARAM_MEAN: StringName = &"layer_mean"
+## UV2.y of a vertex of a building in a merged mesh (UV2.x: its number), see the shader.
+const FLAG_PART: float = 0.75
 const SPECIAL_GLASS: String = "glass"
 const SPECIAL_PLAIN: String = "plain"
 const TINT_FLAG_ROTATED: float = 1.0
@@ -32,7 +40,13 @@ const FLAG_WORLD: float = 0.25
 ## Variant suffix: the same mesh with some layers swapped (Korean materials).
 const VARIANT_SEPARATOR: String = "~"
 const VARIANTS: Dictionary[String, Dictionary] = {
-	"tile": {"brick": "ext_tile"},
+	"tile": {"brick": "ext_tile_s"},
+	"red": {"brick": "brick_red"},
+	"brown": {"brick": "tile_brown"},
+	"stripe": {"brick": "tile_stripe"},
+	"olive": {"brick": "tile_olive"},
+	"stucco": {"brick": "dryvit"},
+	"conc": {"panel": "conc_wall"},
 	"dryvit": {"panel": "dryvit"},
 	"green": {"roof_tar": "roof_green"},
 }
@@ -57,7 +71,12 @@ static var _opaque_index: Dictionary[String, int] = {}
 static var _cutout_index: Dictionary[String, int] = {}
 static var _opaque: ShaderMaterial = null
 static var _cutout: ShaderMaterial = null
+static var _parts: ShaderMaterial = null
+## Mean colour of every opaque layer as it is drawn (linear, texture times tint).
+static var _means: Array[Color] = []
 static var _variants: Dictionary[String, Mesh] = {}
+## The layers whose texture file was found.
+static var _textured: Dictionary[String, bool] = {}
 
 
 ## Layer of an opaque key ("brick"), -1 when unknown.
@@ -89,6 +108,30 @@ static func opaque_material() -> ShaderMaterial:
 static func cutout_material() -> ShaderMaterial:
 	_load_layers()
 	return _cutout
+
+
+## The opaque material with the per-building switches of a merged cell mesh
+## (the same texture array; instance parameters part_hide and part_cut).
+static func parts_material() -> ShaderMaterial:
+	_load_layers()
+	if _parts == null and _opaque != null:
+		_parts = ShaderMaterial.new()
+		_parts.shader = SHADER_PARTS
+		_parts.resource_name = "rp_parts"
+		for parameter: StringName in [PARAM_LAYERS, PARAM_SURFACE, PARAM_TINT, PARAM_MEAN]:
+			_parts.set_shader_parameter(parameter, _opaque.get_shader_parameter(parameter))
+	return _parts
+
+
+## The mean colour an opaque layer is drawn with (linear), grey when unknown.
+static func mean_color(key: String) -> Color:
+	var layer: int = layer_of(key)
+	return _means[layer] if layer >= 0 and layer < _means.size() else MISSING_FILL
+
+
+## Vertex colour alpha of an opaque key.
+static func layer_alpha(key: String) -> float:
+	return float(maxi(layer_of(key), 0)) * LAYER_STEP
 
 
 ## Vertex colour of flat ground: the tint, with the layer in alpha.
@@ -148,7 +191,7 @@ static func _variant_mesh(asset: String, variant: String) -> Mesh:
 	var swaps: Dictionary[int, int] = {}
 	for from: String in VARIANTS[variant]:
 		var to: String = VARIANTS[variant][from]
-		if layer_of(from) >= 0 and layer_of(to) >= 0 and not _texture_path(to).is_empty():
+		if layer_of(from) >= 0 and layer_of(to) >= 0 and _textured.has(to):
 			swaps[layer_of(from)] = layer_of(to)
 	if swaps.is_empty():
 		return null
@@ -188,11 +231,12 @@ static func _load_layers() -> void:
 		return
 	var table: Dictionary = document.data
 	var size: int = int(table.get("size", 512))
-	_opaque = _make_material(SHADER, table.get("opaque", []), size, _opaque_index, MATERIAL_OPAQUE)
-	_cutout = _make_material(SHADER_CUTOUT, table.get("cutout", []), size, _cutout_index, MATERIAL_CUTOUT)
+	_opaque = _make_material(SHADER, table.get("opaque", []), size, _opaque_index, MATERIAL_OPAQUE, _means)
+	_cutout = _make_material(SHADER_CUTOUT, table.get("cutout", []), size, _cutout_index, MATERIAL_CUTOUT, [])
 
 
-static func _make_material(shader: Shader, rows: Array, size: int, index: Dictionary[String, int], name: String) -> ShaderMaterial:
+static func _make_material(shader: Shader, rows: Array, size: int, index: Dictionary[String, int], name: String, means: Array[Color]) -> ShaderMaterial:
+	var greens: PackedFloat32Array = []
 	var surfaces: PackedVector4Array = []
 	var tints: PackedVector4Array = []
 	var images: Array[Image] = []
@@ -215,17 +259,37 @@ static func _make_material(shader: Shader, rows: Array, size: int, index: Dictio
 			float(row.get("roughness", 0.9)), float(row.get("metallic", 0.0))))
 		tints.append(Vector4(float(tint[0]), float(tint[1]), float(tint[2]), flag))
 		images.append(_layer_image(str(row.get("texture", "")), special.is_empty()))
+		if images[images.size() - 1] != null:
+			_textured[key] = true
+		var mean: Color = _mean_of(images[images.size() - 1])
+		greens.append(mean.g)
+		means.append(Color(float(tint[0]), float(tint[1]), float(tint[2])) if not special.is_empty() else Color(mean.r * float(tint[0]), mean.g * float(tint[1]), mean.b * float(tint[2])))
 	var material: ShaderMaterial = ShaderMaterial.new()
 	material.shader = shader
 	material.resource_name = name
 	surfaces.resize(MAX_LAYERS)
 	tints.resize(MAX_LAYERS)
+	greens.resize(MAX_LAYERS)
+	material.set_shader_parameter(PARAM_MEAN, greens)
 	material.set_shader_parameter(&"layer_surface", surfaces)
 	material.set_shader_parameter(&"layer_tint", tints)
 	var array: Texture2DArray = _make_array(images, size)
 	if array != null:
 		material.set_shader_parameter(&"layers_tex", array)
 	return material
+
+
+## The mean colour of an image (linear), mid grey for none.
+static func _mean_of(image: Image) -> Color:
+	if image == null:
+		return MISSING_FILL
+	var small: Image = image.duplicate() as Image
+	if small.is_compressed() and small.decompress() != OK:
+		return MISSING_FILL
+	small.clear_mipmaps()
+	while small.get_width() > 1 and small.get_height() > 1:
+		small.shrink_x2()
+	return small.get_pixel(0, 0).srgb_to_linear()
 
 
 ## The compressed image of a texture as imported, or null for a plain or missing layer.

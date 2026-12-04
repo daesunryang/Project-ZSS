@@ -129,3 +129,34 @@
 - 텍스처는 Blender로 만든 2×2 이어 붙이기 견본과 이음매 수치로만 확인했다. Godot 안에서, 게임 카메라 거리와 조명으로는 보지 않았다(2차 작업도 같다).
 - 2차에서 고른 Poly Haven 7개는 API `files/<이름>`의 md5와 받은 파일이 일치하는 것까지 확인했다. 에셋 페이지 자체는 열어 보지 않았다.
 - `Fabric061`은 이 작업 전에 내려받기 폴더에 이미 있던 것이라 출처·날짜를 직접 확인하지 못했고, 쓰지도 않았다.
+
+## 2026-12-04 부산 맵 작업에서 더한 것 (브랜치 art-real-busan)
+
+원본은 저장소에 넣지 않았다. 위치는 `D:/LAST-HAVEN/Project-ZSS-downloads/` 아래다(2026-12-03부터 작업 폴더가 D 드라이브로 옮겨졌다. 위 표의 상대 경로도 이 폴더 기준이다). 2026-11-30 것은 앞선 작업이 후보로 받아 둔 것이고, 2026-12-04 것은 사용자가 내려받기를 승인해 조정자가 받아 둔 것이다(md5 확인은 조정자가 했다). 이 작업에서는 아무것도 내려받지 않았고 로그인하지 않았다. 색 그림만 썼다(노멀·거칠기 맵은 쓰지 않음). 모두 `tools/blender/realpilot_env_textures.py`가 512×512로 줄이고 이어 붙여 만든다.
+
+| 만든 파일 | 원본 | 에셋 페이지 | 라이선스 | 받은 날 | 원본 크기(바이트) | 원본 SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `textures/shutter_albedo.jpg` | `polyhaven/painted_metal_shutter/painted_metal_shutter_diff_1k.jpg` | https://polyhaven.com/a/painted_metal_shutter | CC0 | 2026-11-30 | 627333 | `278394aabcb5a5bd560d9904358682acc5af23666b22bd1f12558789da4aa4d2` |
+| `textures/conc_wall_albedo.jpg` | `polyhaven/concrete_wall_004/concrete_wall_004_diff_1k.jpg` | https://polyhaven.com/a/concrete_wall_004 | CC0 | 2026-11-30 | 531968 | `446261c8d9ae49e5ca9858fe590a71a53cbd3c3b5fcf54f6adcc5c14a649c14f` |
+| `textures/dirty_conc_albedo.jpg` | `polyhaven/dirty_concrete/dirty_concrete_diff_1k.jpg` | https://polyhaven.com/a/dirty_concrete | CC0 | 2026-11-30 | 666452 | `322c588a5e883c27743c9555833ca3c4e95fbb20796a81559bb082a94569ce2c` |
+| `textures/asphalt_fine_albedo.jpg` | `polyhaven/tarred_gravel/tarred_gravel_diff_1k.jpg` | https://polyhaven.com/a/tarred_gravel | CC0 | 2026-11-30 | 729189 | `7b866b32d73f74f2e493f98828391587aed5b2cd24c47619ce7188b40079e627` |
+| `textures/brick_red_albedo.jpg` | `ambientcg/Bricks085_1K-JPG/Bricks085_1K-JPG.zip` | https://ambientcg.com/a/Bricks085 | CC0 1.0 | 2026-11-30 | 4835502 | `93202c41a65e6932e77c7c42519ee5433b90150427ae726042c616c188e570a0` |
+| `textures/paver_albedo.jpg` | `ambientcg/PavingStones142_1K-JPG/PavingStones142_1K-JPG.zip` | https://ambientcg.com/a/PavingStones142 | CC0 1.0 | 2026-11-30 | 8528952 | `13f354afee9eb22c73257610ca0cf2b4fe24db97f990b524c36bcdc7202c2ead` |
+| `textures/tile_brown_albedo.jpg` | `polyhaven/rectangular_facade_tiles_02/rectangular_facade_tiles_02_diff_2k.jpg` | https://polyhaven.com/a/rectangular_facade_tiles_02 | CC0 | 2026-12-04 | 2818495 | `74aed3c4f535a47d6d68d91d9682b2fead263275bf8b96b52fab0d6f435413d3` |
+| `textures/tile_stripe_albedo.jpg` | `polyhaven/square_tiled_wall/square_tiled_wall_diff_2k.jpg` | https://polyhaven.com/a/square_tiled_wall | CC0 | 2026-12-04 | 2211553 | `4738c360c14c7b04f5dee07ef5ba724ab6ed8aeb0627ba0491468a79ba006314` |
+| `textures/tile_olive_albedo.jpg` | `polyhaven/rectangular_facade_tiles/rectangular_facade_tiles_diff_2k.jpg` | https://polyhaven.com/a/rectangular_facade_tiles | CC0 | 2026-12-04 | 2288265 | `a8d604be82d451f08094c628e9a49d88aaa9e981bbdd3363d67df48e5643c542` |
+| `textures/precast_albedo.jpg` | `polyhaven/precast_concrete_wall/precast_concrete_wall_diff_2k.jpg` | https://polyhaven.com/a/precast_concrete_wall | CC0 | 2026-12-04 | 3212562 | `0558dbb8fb0ad824249069b44ac31f0ae2d31c25151d7c84b369648483cc9e7e` |
+| `textures/asphalt_road_albedo.jpg` | `polyhaven/asphalt_04/asphalt_04_diff_2k.jpg` | https://polyhaven.com/a/asphalt_04 | CC0 | 2026-12-04 | 3999385 | `e02ac16d23ea97008c2507cf58bfad7c18a3b5933b5bdea14f7f90f33a784976` |
+| `textures/leather_albedo.jpg` | `polyhaven/brown_leather/brown_leather_albedo_2k.jpg` | https://polyhaven.com/a/brown_leather | CC0 | 2026-12-04 | 2137518 | `b0de2403a31efa31e501b0028c0bd8e504d5bd6318f4a5ce90c550c3067f96d8` |
+
+- `ext_tile_s` 층은 새 파일이 없다. `ext_tile_albedo.jpg`를 1.45m 반복으로 다시 쓴다.
+- 가구 브랜치가 쓸 층(조정자 요청, 이 브랜치에서는 층 목록 끝에만 붙였다. 새로 내려받은 것 없음):
+  - `leather`: 위 표의 Poly Haven `brown_leather`.
+  - `cardboard`(`textures/cardboard_albedo.jpg`): 이미 위 표에 있는 Poly Haven `rough_linen`(CC0, `fabric`의 원본)의 색을 빼고 골판지 갈색으로 칠했다.
+  - `straw`(`textures/straw_albedo.jpg`): ambientCG `Grass001`(https://ambientcg.com/a/Grass001, CC0), 원본 `ambientcg/Grass001_1K-JPG/Grass001_1K-JPG_Color.jpg`, 1764300바이트, SHA-256 `b9b6d61bc3b6137b868a3447eef18737896acd26d58fe2f4b83ce8c0e9d3f8ad`. 앞선 작업이 후보로 받아 둔 것이다(위 "쓰지 않은 것" 목록에 있지만 이제는 쓴다). 색을 빼고 짚 색으로 칠했다.
+  - `steel`(`textures/steel_albedo.jpg`): 사진 없이 스크립트가 만든 결 무늬(잡음을 가로로 늘림). 외부 소재 없음.
+  - `enamel`, `rubber`: 텍스처 없는 단색 층. `wood_furniture_r`: `wood_furniture_albedo.jpg`를 90도 돌려 다시 쓴다(새 파일 없음).
+- `busan/`의 GLB 18개(창 4종, 실외기, 배수관, 가스관, 계량기, 캐노피, 상자, 세로 간판, 가게 유리, 셔터 2종, 물탱크 2종, 옥탑 계단실, 전봇대)는 `tools/blender/realpilot_env_busan.py`가 Blender 5.3에서 처음부터 만든 도형이다. 외부 모델을 가져오지 않았고 텍스처가 들어 있지 않다.
+- 받아 두었지만 쓰지 않은 것(모두 CC0, 내려받기 폴더에만 있음): Poly Haven 텍스처 `brick_wall_13`, `worn_shutter`, `concrete_tile_facade`, 모델 `exterior_aircon_unit`, `rollershutter_door`, `rollershutter_window_01`, `utility_box_01`, `utility_box_02`, `power_box_01`, `modular_pipes`, `modular_pipes_plastic_01`, `street_lamp_01`.
+- 구글 스트리트 뷰 등 거리 사진은 소재로 쓰지 않았다. 가게 이름은 지어낸 이름 그대로다.
+- 확인하지 못한 것: 에셋 페이지를 직접 열어 라이선스 문구를 대조하지 않았다(Poly Haven·ambientCG 사이트 전체 안내가 CC0이다).

@@ -26,6 +26,8 @@ class Lot:
 	var roof_slots: Array[RoofSlot] = []
 	var floor_pending: bool = false
 	var floor_drawn: bool = false
+	## Busan map with the photo-textured set: its Korean cladding and roof, else null.
+	var look: BusanBuildingLook = null
 
 	func _init(building: MapBuildingDefinition, module_m: float, plan: ProceduralBuilding = null) -> void:
 		definition = building
@@ -102,6 +104,9 @@ func _init(parent: Node, settings: TerrainPresentationSettings, map: ClientWorld
 			_assets.insert(_roof_asset_count + index, pilot_roofs[index])
 		_roof_asset_count += pilot_roofs.size()
 		_assets.append_array(BuildingDecorLayout.pilot_shell_asset_names())
+		for name: String in BuildingDecorLayout.busan_shell_asset_names():
+			if not _assets.has(name):
+				_assets.append(name)
 	if _terrain_settings.yard_pieces_per_cell > 0 and _terrain != null:
 		for asset: String in YardDecorLayout.ASSETS:
 			_assets.append(YardDecorLayout.DIRECTORY + asset)
@@ -292,7 +297,10 @@ func _build_cell(cell: Vector2i, generator: ProceduralMapGenerator) -> Cell:
 		seed_value = generator.world_seed
 		visual.plan = generator.plan_cell(cell)
 		for building: ProceduralBuilding in visual.plan.buildings:
-			visual.lots.append(Lot.new(building.definition, _terrain.grid_module_m(), building))
+			var lot_of_plan: Lot = Lot.new(building.definition, _terrain.grid_module_m(), building)
+			if StyleAModels.environment_is_pilot() and not GroundHeight.is_flat():
+				lot_of_plan.look = BusanBuildingLook.of(building.definition.building_type, building.definition.building_id, BusanBuildingLook.block_of(building.definition.origin_tile))
+			visual.lots.append(lot_of_plan)
 	for definition: MapBuildingDefinition in _hand_by_cell.get(cell, []):
 		visual.lots.append(Lot.new(definition, _starter_module_m))
 	var by_asset: Dictionary[String, Array] = {}
@@ -300,6 +308,8 @@ func _build_cell(cell: Vector2i, generator: ProceduralMapGenerator) -> Cell:
 	for lot: Lot in visual.lots:
 		var profile: String = _profile(lot)
 		var roof_profile: String = profile
+		if lot.look != null and not lot.look.roof_profile.is_empty():
+			roof_profile = lot.look.roof_profile
 		if not _meshes.has(BuildingDecorLayout.roof_asset_for(lot.definition, profile, seed_value)):
 			roof_profile = BuildingDecorLayout.fallback_profile(profile)
 		var module_m: float = _module_of(lot)
@@ -310,6 +320,8 @@ func _build_cell(cell: Vector2i, generator: ProceduralMapGenerator) -> Cell:
 		var parapet_variant: String = BuildingDecorLayout.PARAPET_VARIANT if (
 			not BuildingDecorLayout.facade_variant_for(lot.definition, roof_profile).is_empty()
 			and _meshes.has("villa_parapet" + BuildingDecorLayout.PARAPET_VARIANT)) else ""
+		if lot.look != null and not lot.look.facade_profile.is_empty():
+			parapet_variant = lot.look.variant if _meshes.has("villa_parapet" + lot.look.variant) else ""
 		var roofs: Array[BuildingDecorLayout.Prop] = BuildingDecorLayout.roofs_for(
 			lot.definition, roof_profile, module_m, seed_value, lot.parts, _meshes.has("villa_parapet"),
 			roof_variant, parapet_variant)
@@ -365,6 +377,7 @@ func _detail_step(generator: ProceduralMapGenerator) -> bool:
 				hand_buildings = _starter.buildings
 			visual.yard = YardDecorLayout.new(visual.plan, generator.terrain_of(cell, visual.plan),
 				_terrain.grid_module_m(), _terrain_settings, _yard_bounds, hand_buildings, _starter_module_m)
+			visual.yard.korean = StyleAModels.environment_is_pilot() and not GroundHeight.is_flat()
 		var lot: Lot = visual.lots[visual.detail_cursor]
 		visual.detail_cursor += 1
 		_collect_details(lot, visual, generator)
@@ -412,7 +425,8 @@ func _collect_details(lot: Lot, visual: Cell, generator: ProceduralMapGenerator)
 	if lot.procedural != null:
 		interior = lot.procedural.interior_pieces
 		doors = lot.procedural.extra_doors
-		for prop: BuildingDecorLayout.Prop in BuildingDecorLayout.exterior_for(lot.definition, profile, module_m, doors, _bounds):
+		var korean: bool = lot.look != null and not lot.look.facade_profile.is_empty()
+		for prop: BuildingDecorLayout.Prop in BuildingDecorLayout.exterior_for(lot.definition, lot.look.facade_profile if korean else profile, module_m, doors, _bounds, lot.look.variant if korean else BuildingDecorLayout.VARIANT_BY_ID):
 			_add_pose(visual, prop)
 			visual.exterior += 1
 		var floor_asset: String = BuildingDecorLayout.floor_asset_for(profile)

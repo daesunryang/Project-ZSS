@@ -35,6 +35,8 @@ const DOOR_SUFFIX: String = "_door"
 const FACADE_VARIANTS: Dictionary = {"villa_brick": "~tile", "apartment_panel": "~dryvit"}
 const ROOF_VARIANTS: Dictionary = {"roof_villa": "~green", "roof_apartment": "~green", "roof_flat": "~green"}
 const PARAPET_VARIANT: String = "~tile"
+## exterior_for: the variant follows from the building's id (the generated map).
+const VARIANT_BY_ID: String = "?"
 const CORNER_QUADRANTS: Array[Vector2i] = [Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, -1), Vector2i(-1, 1)]
 const GARAGE_PANEL_TILES: int = 3
 
@@ -227,6 +229,10 @@ static func pilot_roof_asset_names() -> Array[String]:
 	for roof: String in ROOF_VARIANTS:
 		names.append(roof + str(ROOF_VARIANTS[roof]))
 	names.append("villa_parapet" + PARAPET_VARIANT)
+	# Busan map: the parapet in every cladding of BusanBuildingLook.
+	for variant: String in BusanBuildingLook.BRICK_VARIANTS:
+		if not variant.is_empty() and not names.has("villa_parapet" + variant):
+			names.append("villa_parapet" + variant)
 	return names
 
 
@@ -244,6 +250,18 @@ static func pilot_shell_asset_names() -> Array[String]:
 			if not variant.is_empty():
 				names.append(asset + variant)
 				names.append(asset + "_window" + variant)
+	return names
+
+
+## Names the pilot streamer loads for the Busan map (BusanBuildingLook): every
+## variant of the two claddings Korean buildings wear, and of the parapet.
+static func busan_shell_asset_names() -> Array[String]:
+	var names: Array[String] = []
+	var variants: Dictionary[String, PackedStringArray] = BusanBuildingLook.facade_variants()
+	for asset: String in variants:
+		for variant: String in variants[asset]:
+			for suffix: String in ["", "_window", CORNER_SUFFIX, DOOR_SUFFIX]:
+				names.append(asset + suffix + variant)
 	return names
 
 
@@ -339,12 +357,12 @@ static func _edge_prop(asset: String, edge: EdgeRun, building: MapBuildingDefini
 
 ## Plan-aligned cladding and exterior fixtures, with every real door left open.
 static func exterior_for(building: MapBuildingDefinition, profile: String, module_m: float,
-		extra_doors: Array[Dictionary], available: Dictionary[String, AABB]) -> Array[Prop]:
+		extra_doors: Array[Dictionary], available: Dictionary[String, AABB], wanted_variant: String = VARIANT_BY_ID) -> Array[Prop]:
 	var props: Array[Prop] = []
 	if not FACADES.has(profile):
 		return props
 	var base: String = FACADES[profile]
-	var variant: String = facade_variant_for(building, profile)
+	var variant: String = facade_variant_for(building, profile) if wanted_variant == VARIANT_BY_ID else wanted_variant
 	if not available.has(base + variant):
 		variant = ""
 	var asset: String = base + variant

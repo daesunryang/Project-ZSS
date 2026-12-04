@@ -20,10 +20,11 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 ## Which people and zombie models to show: "style_a" (the game's art) or
 ## "realpilot" (the step 2 comparison pilot, branch art-real-pilot only).
 @export_enum("style_a", "realpilot") var actor_model_set: String = "style_a"
-## Which building, ground and tree art to show: "style_a" (the game's art) or
-## "realpilot" (the step 2 comparison pilot, branch art-real-env only). A pilot
-## piece that is missing falls back to its Style A piece.
-@export_enum("style_a", "realpilot") var environment_model_set: String = "style_a"
+## Which building, ground and tree art to show: "realpilot" (CC0 photo
+## textures, the default since branch art-real-busan, user 2026-12-04) or
+## "style_a" (the flat-colour art, still complete). A photo piece that is
+## missing falls back to its Style A piece. People and zombies: actor_model_set.
+@export_enum("style_a", "realpilot") var environment_model_set: String = "realpilot"
 
 @export var zombie_idle_color: Color = Color(0.30, 0.68, 0.30, 1.0)
 @export var zombie_investigate_color: Color = Color(0.78, 0.72, 0.22, 1.0)
