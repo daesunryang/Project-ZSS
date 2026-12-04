@@ -3271,3 +3271,10 @@ BSN-19(실제로 지어지는 층 1층뿐)는 그대로다. 사용자 요청(2~4
 - 함께 들어간 것: 부산 건물·땅 사진 텍스처, 가구 1차(45조각), 가구 2차(가죽·에나멜·스틸·골판지·짚·고무 층, 불투명 유리, 차량).
 - 그대로 남은 것: BSN-R2~R9 수치와 35.5 끝의 위험(폰·약한 장치 미측정)은 여전히 [사용자 확인 필요].
 - Fab 에셋(2026-12-04 받음)은 들어가지 않았다. 저장소가 공개라서, Standard 라이선스 에셋을 저장소에 둘지 사용자 결정이 필요하다. [사용자 확인 필요]
+
+### 35.7 덧붙임 (2026-12-05): Fab 에셋은 CC-BY 4개만 쓴다
+- 질문(2026-12-04): Fab 모델을 (가) CC-BY 4개만 쓰기 / (나) 저장소를 비공개로 바꾸고 8개 다 쓰기 / (다) Standard 모델은 저장소 밖에 두기 중 어느 쪽으로 할까. 사용자 (2026-12-05): "가". 35.6 끝의 [사용자 확인 필요] 는 이 답으로 정해졌다.
+- 쓰는 것: Aged 4-Piece Furniture Set (Glowbox3D), Office furniture (a9908244), Abandoned & junk Car (PLEXUS GAME ASSETS), Abandoned Room Interior (Jimbogies). 2026-12-05 에 네 Fab 페이지 모두 라이선스가 CC BY 4.0(creativecommons.org/licenses/by/4.0) 임을 다시 봤다.
+- 쓰지 않는 것: Standard 라이선스 4개(Old & Worn Furniture Pack, Neighborhood Market Kit, Gas Station Drink Cooler, Dirty Plastic Crate). 원본·변환본 모두 저장소에 넣지 않는다. 받은 파일은 저장소 밖(`D:\LAST-HAVEN\Project-ZSS-downloads\fab\`)에만 있다.
+- 원본 파일(GLB·FBX·8K 텍스처)은 CC-BY 것도 저장소에 넣지 않는다. 줄이고 고친 메쉬와 512px 로 줄인 텍스처만 넣고, 바꾼 내용을 적는다(CC BY 4.0 은 변경 표시를 요구한다).
+- 크레딧: 제작자 이름·작품 이름·원본 주소·라이선스·바꾼 내용을 `CREDITS.md` 와 `assets/models/realpilot/env/LICENSES.md` 에 넣는다.
