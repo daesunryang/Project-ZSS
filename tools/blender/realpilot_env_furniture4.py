@@ -18,15 +18,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import realpilot_env_furniture_kit as kit  # noqa: E402
 from realpilot_env_furniture_kit import (BLACK, SHADOW, Piece, bar_handle, carton, fronts, goods, grey, hsh, mix, mul, rot, shift,  # noqa: E402
                                          vnoise, worn)
-from realpilot_env_furniture2 import CHROME, PAINT, STEEL, WOOD, WOOD_DARK, WOOD_PALE, soft_age  # noqa: E402
+from realpilot_env_furniture2 import AGED, CHROME, METAL, PAINT, STEEL, WOOD, WOOD_DARK, WOOD_PALE, soft_age  # noqa: E402
 
 TAU = math.tau
 TYRE = (0.085, 0.085, 0.09)
-GLASS = (0.13, 0.17, 0.19)
+GLASS = (0.06, 0.085, 0.11)
 SAFETY_YELLOW = (0.92, 0.72, 0.16)
 
 
-def rusty(seed=6, low=0.3, amount=1.5, keys=("rust_metal", PAINT)):
+def rusty(seed=6, low=0.3, amount=1.5, keys=("rust_metal", PAINT, AGED)):
     def fn(point, normal, key, color):
         if key not in keys:
             return color
@@ -40,11 +40,14 @@ def wheel(g, center, radius, width, axis, hub=(0.62, 0.63, 0.66), sides=14, flat
     r = radius
     profile = [(r * 0.60, 0.0), (r * 0.92, 0.0), (r, width * 0.14), (r, width * 0.86), (r * 0.92, width), (r * 0.62, width),
                (r * 0.58, width * 0.80), (r * 0.22, width * 0.72), (r * 0.18, width * 0.84), (0.0, width * 0.86)]
-    tones = [TYRE, TYRE, mul(TYRE, grey(1.25)), TYRE, TYRE, mul(hub, grey(0.6)), hub, mul(hub, grey(0.8)), mul(hub, grey(0.5))]
+    tyre = (0.80, 0.80, 0.80)  # the rubber layer is black by itself
+    rubber = [tyre, tyre, (1.0, 1.0, 1.0), tyre, tyre]
+    rim = [mul(hub, grey(0.6)), hub, mul(hub, grey(0.8)), mul(hub, grey(0.5))]
     a = [float(v) for v in axis]
     base = [center[i] - a[i] * width / 2 for i in range(3)]
     start = g.mark()
-    g.lathe(base, profile, "plastic", TYRE, sides=sides, axis=axis, caps="", colors=tones)
+    g.lathe(base, profile[:6], "rubber", tyre, sides=sides, axis=axis, caps="", colors=rubber)
+    g.lathe(base, profile[5:], PAINT, hub, sides=sides, axis=axis, caps="", colors=rim)
     if flat > 0.0:
         for index in range(start, len(g.vertices)):
             x, y, z = g.vertices[index]
@@ -74,8 +77,8 @@ def workbench(asset):
     p.soft.span(-0.58, -0.46, -0.31, -0.13, 0.955, 1.05, PAINT, iron)
     p.soft.span(-0.60, -0.44, -0.20, -0.165, 1.03, 1.104, PAINT, mul(iron, grey(1.1)))
     p.soft.span(-0.60, -0.44, -0.345, -0.31, 0.99, 1.104, PAINT, mul(iron, grey(1.1)))
-    p.round.cyl((-0.52, -0.345, 1.01), (-0.52, -0.16, 1.01), 0.016, PAINT, CHROME, sides=6)
-    p.round.cyl((-0.60, -0.36, 1.01), (-0.44, -0.36, 1.01), 0.007, PAINT, CHROME, sides=4)
+    p.round.cyl((-0.52, -0.345, 1.01), (-0.52, -0.16, 1.01), 0.016, METAL, CHROME, sides=6)
+    p.round.cyl((-0.60, -0.36, 1.01), (-0.44, -0.36, 1.01), 0.007, METAL, CHROME, sides=4)
     # Hammer, saw, jar, rag.
     start = (p.soft.mark(), p.round.mark())
     p.round.cyl((0.0, 0.0, 0.94), (0.30, 0.0, 0.94), 0.014, "wood_furniture", WOOD, sides=6)
@@ -126,8 +129,8 @@ def tool_rack(asset):
         p.fine.span(x - 0.05, x + 0.04, y - 0.018, y + 0.018, top - 0.02, top + 0.03, PAINT, (0.28, 0.28, 0.30))
     for index, x in enumerate((-0.34, -0.25, -0.16, -0.07)):
         length = 0.26 - 0.03 * index
-        p.fine.span(x - 0.012, x + 0.012, y - 0.004, y + 0.004, 1.30 - length, 1.30, PAINT, CHROME)
-        p.fine.span(x - 0.022, x + 0.022, y - 0.005, y + 0.005, 1.29, 1.33, PAINT, CHROME)
+        p.fine.span(x - 0.012, x + 0.012, y - 0.004, y + 0.004, 1.30 - length, 1.30, METAL, CHROME)
+        p.fine.span(x - 0.022, x + 0.022, y - 0.005, y + 0.005, 1.29, 1.33, METAL, CHROME)
     p.hard.quad([(0.10, y, 0.98), (0.40, y, 0.98), (0.40, y, 1.02), (0.14, y, 1.02), (0.14, y, 1.28), (0.10, y, 1.28)], PAINT, (0.74, 0.74, 0.70), (0, -1, 0))
     p.round.pipe([(-0.36, y, 0.92), (-0.30, y, 0.80), (-0.20, y, 0.76), (-0.10, y, 0.80), (-0.04, y, 0.92), (-0.10, y, 1.0), (-0.20, y, 1.03), (-0.30, y, 1.0)],
                  0.012, "plastic", (0.85, 0.45, 0.1), sides=4, closed=True)
@@ -148,43 +151,43 @@ def machine(asset):
     p = Piece("machine")
     green = (0.34, 0.50, 0.42)
     big = p.group(bevel=0.02)
-    big.span(-0.86, 0.86, -0.645, 0.645, 0.0, 0.16, PAINT, mul(green, grey(0.6)), div=0.5)
-    big.span(-0.78, 0.78, -0.55, 0.56, 0.16, 0.90, PAINT, green, skip="b", div=0.45)
-    big.span(-0.74, -0.14, -0.25, 0.54, 0.90, 1.555, PAINT, mul(green, grey(1.08)), skip="b", div=0.4)
-    big.span(0.12, 0.62, 0.12, 0.54, 0.90, 1.36, PAINT, mul(green, grey(0.5)), skip="b")
+    big.span(-0.86, 0.86, -0.645, 0.645, 0.0, 0.16, AGED, mul(green, grey(0.6)), div=0.5)
+    big.span(-0.78, 0.78, -0.55, 0.56, 0.16, 0.90, AGED, green, skip="b", div=0.45)
+    big.span(-0.74, -0.14, -0.25, 0.54, 0.90, 1.555, AGED, mul(green, grey(1.08)), skip="b", div=0.4)
+    big.span(0.12, 0.62, 0.12, 0.54, 0.90, 1.36, AGED, mul(green, grey(0.5)), skip="b")
     # Work table and spindle.
-    p.soft.span(-0.10, 0.74, -0.52, 0.06, 0.90, 0.96, PAINT, (0.50, 0.52, 0.56), skip="b", div=0.3)
+    p.soft.span(-0.10, 0.74, -0.52, 0.06, 0.90, 0.96, AGED, (0.50, 0.52, 0.56), skip="b", div=0.3)
     for y in (-0.38, -0.23, -0.08):
         p.hard.span(-0.08, 0.72, y - 0.012, y + 0.012, 0.9605, 0.961, "plastic", SHADOW, skip="b")
-    p.round.lathe((-0.14, -0.20, 1.20), [(0.10, 0), (0.10, 0.30), (0.07, 0.34), (0.035, 0.36), (0.035, 0.50), (0.0, 0.52)], PAINT, (0.56, 0.58, 0.62),
+    p.round.lathe((-0.14, -0.20, 1.20), [(0.10, 0), (0.10, 0.30), (0.07, 0.34), (0.035, 0.36), (0.035, 0.50), (0.0, 0.52)], AGED, (0.56, 0.58, 0.62),
                   sides=10, axis=(1, 0, 0), caps="b")
-    p.round.lathe((-0.50, -0.25, 1.22), [(0.02, 0), (0.02, 0.05), (0.14, 0.05), (0.14, 0.075), (0.0, 0.08)], PAINT, (0.20, 0.20, 0.22), sides=10, axis=(0, -1, 0), caps="")
-    p.round.cyl((-0.40, -0.345, 1.22), (-0.40, -0.39, 1.22), 0.012, PAINT, CHROME, sides=5)
+    p.round.lathe((-0.50, -0.25, 1.22), [(0.02, 0), (0.02, 0.05), (0.14, 0.05), (0.14, 0.075), (0.0, 0.08)], AGED, (0.20, 0.20, 0.22), sides=10, axis=(0, -1, 0), caps="")
+    p.round.cyl((-0.40, -0.345, 1.22), (-0.40, -0.39, 1.22), 0.012, METAL, CHROME, sides=5)
     # Motor and belt guard.
-    p.round.lathe((0.37, 0.33, 1.36), [(0.0, 0), (0.15, 0.01), (0.17, 0.05), (0.17, 0.30), (0.12, 0.32), (0.0, 0.32)], PAINT, (0.24, 0.30, 0.44), sides=10,
+    p.round.lathe((0.37, 0.33, 1.36), [(0.0, 0), (0.15, 0.01), (0.17, 0.05), (0.17, 0.30), (0.12, 0.32), (0.0, 0.32)], AGED, (0.24, 0.30, 0.44), sides=10,
                   axis=(1, 0, 0), caps="")
     for k in range(6):
-        p.hard.span(0.42 + 0.04 * k, 0.44 + 0.04 * k, 0.15, 0.51, 1.19, 1.535, PAINT, (0.20, 0.26, 0.38), skip="b")
-    p.soft.span(0.12, 0.22, -0.02, 0.50, 0.96, 1.555, PAINT, SAFETY_YELLOW, skip="b")
+        p.hard.span(0.42 + 0.04 * k, 0.44 + 0.04 * k, 0.15, 0.51, 1.19, 1.535, AGED, (0.20, 0.26, 0.38), skip="b")
+    p.soft.span(0.12, 0.22, -0.02, 0.50, 0.96, 1.555, AGED, SAFETY_YELLOW, skip="b")
     # Control box.
-    p.soft.span(-0.68, -0.34, -0.31, -0.25, 0.98, 1.16, PAINT, (0.70, 0.72, 0.78), skip="k")
+    p.soft.span(-0.68, -0.34, -0.31, -0.25, 0.98, 1.16, AGED, (0.70, 0.72, 0.78), skip="k")
     for index, tone in enumerate(((0.80, 0.12, 0.10), (0.16, 0.56, 0.24), (0.9, 0.9, 0.9))):
-        p.round.lathe((-0.62 + 0.11 * index, -0.31, 1.10), [(0.028, 0), (0.028, 0.012), (0.02, 0.022), (0.0, 0.024)], PAINT, tone, sides=7, axis=(0, -1, 0), caps="")
+        p.round.lathe((-0.62 + 0.11 * index, -0.31, 1.10), [(0.028, 0), (0.028, 0.012), (0.02, 0.022), (0.0, 0.024)], AGED, tone, sides=7, axis=(0, -1, 0), caps="")
     p.hard.span(-0.64, -0.40, -0.3105, -0.31, 1.00, 1.04, "plastic", (0.08, 0.10, 0.08), skip="k")
-    p.round.lathe((-0.44, 0.10, 1.555), [(0.03, 0), (0.03, 0.02), (0.045, 0.03), (0.045, 0.09), (0.0, 0.10)], PAINT, (0.92, 0.50, 0.12), sides=8, caps="")
+    p.round.lathe((-0.44, 0.10, 1.555), [(0.03, 0), (0.03, 0.02), (0.045, 0.03), (0.045, 0.09), (0.0, 0.10)], AGED, (0.92, 0.50, 0.12), sides=8, caps="")
     # Door, plate, hazard stripes.
-    fronts(p.fine, [(-0.70, 0.0, 0.22, 0.84), (0.0, 0.70, 0.22, 0.84)], -0.55, PAINT, mul(green, grey(1.05)), thickness=0.012, gap=0.008)
+    fronts(p.fine, [(-0.70, 0.0, 0.22, 0.84), (0.0, 0.70, 0.22, 0.84)], -0.55, AGED, mul(green, grey(1.05)), thickness=0.012, gap=0.008)
     for x in (-0.06, 0.06):
         bar_handle(p.round, x, -0.562, 0.55, 0.14, True, color=(0.2, 0.2, 0.22))
-    p.hard.span(0.30, 0.52, -0.5635, -0.562, 0.66, 0.76, PAINT, (0.80, 0.80, 0.74), skip="k")
+    p.hard.span(0.30, 0.52, -0.5635, -0.562, 0.66, 0.76, AGED, (0.80, 0.80, 0.74), skip="k")
     for k in range(12):
         x0 = -0.84 + 0.14 * k
-        p.hard.quad([(x0, -0.6465, 0.03), (x0 + 0.07, -0.6465, 0.03), (x0 + 0.13, -0.6465, 0.13), (x0 + 0.06, -0.6465, 0.13)], PAINT,
+        p.hard.quad([(x0, -0.6465, 0.03), (x0 + 0.07, -0.6465, 0.03), (x0 + 0.13, -0.6465, 0.13), (x0 + 0.06, -0.6465, 0.13)], AGED,
                     SAFETY_YELLOW if k % 2 else (0.10, 0.10, 0.10), (0, -1, 0))
-    p.round.pipe([(0.70, 0.40, 0.90), (0.84, 0.40, 0.90), (0.84, 0.40, 0.30), (0.78, 0.40, 0.24)], 0.02, PAINT, (0.5, 0.5, 0.52), sides=6)
+    p.round.pipe([(0.70, 0.40, 0.90), (0.84, 0.40, 0.90), (0.84, 0.40, 0.30), (0.78, 0.40, 0.24)], 0.02, AGED, (0.5, 0.5, 0.52), sides=6)
 
     def oil(point, normal, key, color):
-        if key != PAINT:
+        if key != AGED:
             return color
         run = vnoise(point.x * 6.0 + point.y * 6.0, 0.3, 14)
         drip = max(0.0, run - 0.5) * max(0.0, 1.0 - abs(point.z - 0.6) / 0.5) * (abs(normal.z) < 0.5)
@@ -226,10 +229,10 @@ def drum(g, x, y, color, lean=0.0, seed=1, lid=True):
     profile += [(0.246, 0.765), (0.254, 0.785), (0.246, 0.80), (0.236, 0.80), (0.236, 0.775), (0.0, 0.775) if lid else (0.228, 0.05)]
     top = mul(color, grey(0.8)) if lid else SHADOW
     tones = [color] * (len(profile) - 4) + [mul(color, grey(1.15)), mul(color, grey(0.7)), top]
-    g.lathe((x, y, 0.0), profile, PAINT, color, sides=14, caps="", colors=tones)
+    g.lathe((x, y, 0.0), profile, AGED, color, sides=14, caps="", colors=tones)
     if lid:
-        g.lathe((x + 0.13, y + 0.02, 0.775), [(0.03, 0), (0.03, 0.014), (0.0, 0.016)], PAINT, mul(color, grey(0.6)), sides=6, caps="")
-        g.lathe((x - 0.12, y - 0.08, 0.775), [(0.014, 0), (0.014, 0.01), (0.0, 0.012)], PAINT, mul(color, grey(0.6)), sides=5, caps="")
+        g.lathe((x + 0.13, y + 0.02, 0.775), [(0.03, 0), (0.03, 0.014), (0.0, 0.016)], AGED, mul(color, grey(0.6)), sides=6, caps="")
+        g.lathe((x - 0.12, y - 0.08, 0.775), [(0.014, 0), (0.014, 0.01), (0.0, 0.012)], AGED, mul(color, grey(0.6)), sides=5, caps="")
     else:
         g.lathe((x, y, 0.20), [(0.0, 0), (0.228, 0.0)], "plastic", (0.05, 0.045, 0.04), sides=14, caps="")
     if lean:
@@ -243,10 +246,10 @@ def drums(asset):
     drum(p.round, -0.31, -0.24, (0.20, 0.34, 0.60), seed=1)
     drum(p.round, 0.27, 0.22, (0.70, 0.16, 0.12), seed=2)
     drum(p.round, -0.31, 0.34, (0.24, 0.40, 0.30), seed=3, lid=False)
-    p.hard.quad([(-0.42, -0.494, 0.36), (-0.20, -0.494, 0.36), (-0.20, -0.494, 0.50), (-0.42, -0.494, 0.50)], PAINT, (0.92, 0.84, 0.30), (0, -1, 0))
+    p.hard.quad([(-0.42, -0.494, 0.36), (-0.20, -0.494, 0.36), (-0.20, -0.494, 0.50), (-0.42, -0.494, 0.50)], AGED, (0.92, 0.84, 0.30), (0, -1, 0))
 
     def rust(point, normal, key, color):
-        if key != PAINT:
+        if key != AGED:
             return color
         patch = vnoise(point.x * 6.0 + point.y * 9.0, point.z * 6.0, 6)
         low = max(0.0, 1.0 - point.z / 0.22) * 0.7
@@ -288,7 +291,7 @@ def hay_bales(asset):
     """Three small square bales: two on the floor and one across the top, bulging between two
     strings of orange twine, loose straw underneath."""
     p = Piece("hay_bales")
-    straw = (0.95, 0.80, 0.42)
+    straw = (1.0, 0.96, 0.84)
 
     def bale(x, z, turn, seed):
         def bulge(n, q):
@@ -297,7 +300,7 @@ def hay_bales(asset):
             scale = 1.0 - pinch
             return (q.x, q.y * scale + ripple * n.y, q.z * scale + ripple * n.z)
         start = p.round.mark()
-        p.round.pillow((x, 0.0, z), (0.90, 0.70, 0.47), "fabric", mul(straw, grey(0.9 + 0.1 * hsh(seed, 2, 3))), r=0.05, seg=1, div=(7, 2, 1), fn=bulge)
+        p.round.pillow((x, 0.0, z), (0.90, 0.70, 0.47), "straw", mul(straw, grey(0.9 + 0.1 * hsh(seed, 2, 3))), r=0.05, seg=1, div=(7, 2, 1), fn=bulge)
         for tx in (-0.225, 0.225):
             ring = [(x + tx, sy * 0.336, z + sz * 0.222) for sy, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             p.round.pipe(ring, 0.006, "plastic", (0.92, 0.46, 0.10), sides=4, closed=True)
@@ -308,10 +311,10 @@ def hay_bales(asset):
     for index in range(7):
         x = -0.85 + 0.27 * index + 0.05 * hsh(index, 1, 8)
         y = -0.33 + 0.02 * hsh(index, 2, 8)
-        p.hard.quad([(x, y, 0.0), (x + 0.16, y - 0.03, 0.0), (x + 0.12, y + 0.07, 0.012), (x - 0.03, y + 0.06, 0.008)], "fabric", mul(straw, grey(0.85)), (0, 0, 1))
+        p.hard.quad([(x, y, 0.0), (x + 0.16, y - 0.03, 0.0), (x + 0.12, y + 0.07, 0.012), (x - 0.03, y + 0.06, 0.008)], "straw", mul(straw, grey(0.85)), (0, 0, 1))
 
     def dry(point, normal, key, color):
-        if key != "fabric":
+        if key != "straw":
             return color
         return mul(color, grey(0.82 + 0.18 * vnoise(point.x * 9.0 + point.y * 5.0, point.z * 9.0, 5)))
     return p.build(asset, soft_age(0.1, 0.25, dry), soft_age(0.1, 0.25, dry), ao=0.8)
@@ -335,15 +338,15 @@ def pen(asset):
     steel = (0.66, 0.70, 0.78)
     trough = [(-0.55, 0.16), (0.55, 0.16), (0.55, 0.50), (-0.55, 0.50)]
     low = [(-0.50, 0.21), (0.50, 0.21), (0.50, 0.45), (-0.50, 0.45)]
-    p.hard.loft([[(x, y, 0.12) for x, y in low], [(x, y, 0.36) for x, y in trough]], PAINT, steel, caps="s", flip=True)
+    p.hard.loft([[(x, y, 0.12) for x, y in low], [(x, y, 0.36) for x, y in trough]], METAL, steel, caps="s", flip=True)
     p.hard.loft([[(x * 0.97, 0.33 + (y - 0.33) * 0.9, 0.36) for x, y in trough], [(x * 0.98, 0.33 + (y - 0.33) * 0.9, 0.15) for x, y in low]], PAINT,
                 mul(steel, grey(0.7)), caps="", flip=True)
     for x in (-0.45, 0.45):
-        p.hard.span(x - 0.02, x + 0.02, 0.20, 0.46, 0.0, 0.12, PAINT, steel, skip="tb")
+        p.hard.span(x - 0.02, x + 0.02, 0.20, 0.46, 0.0, 0.12, METAL, steel, skip="tb")
 
     def heap(n, q):
         return (q.x, q.y, q.z + 0.03 * math.sin(q.x * 9.0) * (n.z > 0))
-    p.round.pillow((0.0, 0.33, 0.33), (0.92, 0.24, 0.12), "forest_floor", (1.0, 0.86, 0.50), r=0.04, seg=1, div=(4, 1, 0), skip="b", fn=heap)
+    p.round.pillow((0.0, 0.33, 0.33), (0.92, 0.24, 0.12), "straw", (0.95, 0.90, 0.78), r=0.04, seg=1, div=(4, 1, 0), skip="b", fn=heap)
     return p.build(asset, worn(0.15, 0.4, grain=0.10, edge=1.08, extra=rusty(3, 0.2, 0.8, keys=(PAINT,))), soft_age(0.12, 0.3), ao=0.7)
 
 
@@ -371,10 +374,10 @@ def pump(asset):
     # Holster, nozzle and hose on the right side.
     p.soft.span(0.27, 0.34, -0.09, 0.05, 0.62, 0.92, PAINT, (0.20, 0.20, 0.22))
     p.round.pipe([(0.33, -0.02, 0.86), (0.40, -0.03, 0.80), (0.44, -0.04, 0.70)], 0.022, PAINT, (0.20, 0.20, 0.22), sides=6)
-    p.round.pipe([(0.38, -0.02, 0.82), (0.36, -0.02, 0.62)], 0.012, PAINT, CHROME, sides=5)
+    p.round.pipe([(0.38, -0.02, 0.82), (0.36, -0.02, 0.62)], 0.012, METAL, CHROME, sides=5)
     p.round.pipe([(0.44, -0.04, 0.70), (0.455, -0.05, 0.45), (0.44, -0.04, 0.24), (0.38, 0.0, 0.17), (0.31, 0.06, 0.24), (0.29, 0.10, 0.60), (0.29, 0.12, 1.05)], 0.016,
                  "plastic", (0.07, 0.07, 0.07), sides=6)
-    p.round.lathe((0.29, 0.12, 1.02), [(0.03, 0), (0.03, 0.05), (0.0, 0.05)], PAINT, CHROME, sides=6, caps="")
+    p.round.lathe((0.29, 0.12, 1.02), [(0.03, 0), (0.03, 0.05), (0.0, 0.05)], METAL, CHROME, sides=6, caps="")
 
     def grime(point, normal, key, color):
         if key != PAINT:
@@ -393,23 +396,23 @@ def canopy(asset):
     for x in (-1.62, 1.62):
         base = p.group(bevel=0.02)
         base.span(x - 0.16, x + 0.16, -0.72, -0.40, 0.0, 0.30, "concrete", (0.84, 0.82, 0.78))
-        p.soft.span(x - 0.07, x + 0.07, -0.63, -0.49, 0.30, 2.36, PAINT, white, skip="bt", div=0.7)
+        p.soft.span(x - 0.07, x + 0.07, -0.63, -0.49, 0.30, 2.36, AGED, white, skip="bt", div=0.7)
         for k in range(4):
-            p.hard.span(x - 0.162, x + 0.162, -0.722, -0.398, 0.02 + 0.07 * k, 0.055 + 0.07 * k, PAINT, SAFETY_YELLOW if k % 2 == 0 else (0.1, 0.1, 0.1), skip="tb")
-        p.soft.span(x - 0.11, x + 0.11, -0.67, -0.45, 2.30, 2.36, PAINT, white)
+            p.hard.span(x - 0.162, x + 0.162, -0.722, -0.398, 0.02 + 0.07 * k, 0.055 + 0.07 * k, AGED, SAFETY_YELLOW if k % 2 == 0 else (0.1, 0.1, 0.1), skip="tb")
+        p.soft.span(x - 0.11, x + 0.11, -0.67, -0.45, 2.30, 2.36, AGED, white)
     deck = p.group(bevel=0.012)
-    deck.span(-1.81, 1.81, -0.885, 0.885, 2.36, 2.605, PAINT, white, div=0.9)
-    p.hard.span(-1.812, 1.812, -0.887, 0.887, 2.42, 2.53, PAINT, (0.78, 0.14, 0.11), skip="tb")
-    p.hard.span(-1.74, 1.74, -0.82, 0.82, 2.358, 2.36, PAINT, mul(white, grey(0.86)), skip="t", div=0.6)
+    deck.span(-1.81, 1.81, -0.885, 0.885, 2.36, 2.605, AGED, white, div=0.9)
+    p.hard.span(-1.812, 1.812, -0.887, 0.887, 2.42, 2.53, AGED, (0.78, 0.14, 0.11), skip="tb")
+    p.hard.span(-1.74, 1.74, -0.82, 0.82, 2.358, 2.36, AGED, mul(white, grey(0.86)), skip="t", div=0.6)
     for x in (-0.87, 0.0, 0.87):
         p.hard.span(x - 0.006, x + 0.006, -0.82, 0.82, 2.356, 2.358, "plastic", (0.3, 0.3, 0.3), skip="t")
     for x in (-1.2, -0.4, 0.4, 1.2):
-        p.soft.span(x - 0.26, x + 0.26, -0.07, 0.07, 2.33, 2.36, PAINT, (0.70, 0.72, 0.76), skip="t")
-        p.hard.span(x - 0.24, x + 0.24, -0.05, 0.05, 2.328, 2.33, PAINT, (1.0, 1.0, 0.96), skip="t")
-    p.round.pipe([(1.70, 0.80, 2.36), (1.70, 0.80, 2.20), (1.66, 0.70, 2.10)], 0.03, PAINT, (0.6, 0.6, 0.62), sides=6)
+        p.soft.span(x - 0.26, x + 0.26, -0.07, 0.07, 2.33, 2.36, AGED, (0.70, 0.72, 0.76), skip="t")
+        p.hard.span(x - 0.24, x + 0.24, -0.05, 0.05, 2.328, 2.33, AGED, (1.0, 1.0, 0.96), skip="t")
+    p.round.pipe([(1.70, 0.80, 2.36), (1.70, 0.80, 2.20), (1.66, 0.70, 2.10)], 0.03, AGED, (0.6, 0.6, 0.62), sides=6)
 
     def streaks(point, normal, key, color):
-        if key != PAINT or abs(normal.z) > 0.5:
+        if key != AGED or abs(normal.z) > 0.5:
             return color
         run = vnoise(point.x * 5.0 + point.y * 5.0, 0.9, 7)
         return mix(color, mul(color, (0.66, 0.62, 0.52)), max(0.0, run - 0.45) * 1.2 * (point.z > 2.3))
@@ -421,7 +424,7 @@ def repair_car(asset):
     dark glass, bumpers, lamps, mirrors, door shut lines and handles, dished wheels, one tyre
     flat, road dirt along the sills."""
     p = Piece("repair_car")
-    paint = (0.90, 0.91, 0.95)
+    paint = (0.74, 0.74, 0.71)
     trim = (0.13, 0.13, 0.14)
 
     def body(x, w, zb, belt):
@@ -479,10 +482,10 @@ def repair_car(asset):
         if key != PAINT:
             return color
         if color[0] < 0.3 and point.z > 0.82:
-            return mix(color, (0.38, 0.44, 0.48), max(0.0, (point.z - 0.86) / 0.45) * 0.55 + 0.25 * max(0.0, normal.z))
-        dirt = max(0.0, 1.0 - (point.z - 0.2) / 0.45) * 0.55 + 0.25 * vnoise(point.x * 2.5, point.y * 2.5 + point.z * 3.0, 3)
+            return mix(color, (0.26, 0.33, 0.39), max(0.0, (point.z - 0.86) / 0.45) * 0.32 + 0.10 * max(0.0, normal.z))
+        dirt = max(0.0, 1.0 - (point.z - 0.2) / 0.5) * 0.7 + 0.3 * vnoise(point.x * 2.5, point.y * 2.5 + point.z * 3.0, 3) + 0.3 * max(0.0, normal.z) * vnoise(point.x * 3.0, point.y * 3.0, 5)
         rust = max(0.0, vnoise(point.x * 5.0, point.z * 7.0 + point.y, 12) - 0.68) * 3.0 * (point.z < 0.6)
-        color = mix(color, mul(color, (0.62, 0.56, 0.46)), min(1.0, dirt))
+        color = mix(color, mix(mul(color, (0.62, 0.56, 0.46)), (0.27, 0.24, 0.20), 0.45), min(0.8, dirt))
         return mix(color, (0.40, 0.22, 0.12), min(0.8, rust))
     age = soft_age(0.0001, 0.0, road)
     return p.build(asset, age, age, ao=0.7)
@@ -493,7 +496,7 @@ def fire_engine(asset):
     ribbed roller shutters, a pump panel, a roof ladder and hose reel, chequer rear step,
     reflective side stripe."""
     p = Piece("fire_engine")
-    red = (0.76, 0.12, 0.10)
+    red = (0.60, 0.07, 0.06)
     white = (0.94, 0.94, 0.96)
     trim = (0.13, 0.13, 0.14)
     silver = (0.80, 0.82, 0.88)
@@ -511,22 +514,22 @@ def fire_engine(asset):
         return q
     p.round.pillow((0, -1.28, 1.21), (1.84, 1.09, 1.33), PAINT, red, r=0.09, seg=(2, 2, 2), div=(1, 1, 2), skip="b", fn=cab)
     glass_y = -1.835
-    p.hard.quad([(-0.78, glass_y + 0.045, 1.24), (0.78, glass_y + 0.045, 1.24), (0.74, glass_y + 0.105, 1.74), (-0.74, glass_y + 0.105, 1.74)], "plastic", GLASS, (0, -1, 0.1))
-    p.hard.quad([(-0.80, glass_y + 0.04, 1.20), (0.80, glass_y + 0.04, 1.20), (0.78, glass_y + 0.043, 1.24), (-0.78, glass_y + 0.043, 1.24)], "plastic", trim, (0, -1, 0))
+    kit.glass_pane(p.hard, [(-0.78, -1.836, 1.24), (0.78, -1.836, 1.24), (0.74, -1.766, 1.74), (-0.74, -1.766, 1.74)], (0, -1, 0.1), seed=1)
+    p.hard.quad([(-0.80, -1.838, 1.20), (0.80, -1.838, 1.20), (0.78, -1.838, 1.24), (-0.78, -1.838, 1.24)], "plastic", trim, (0, -1, 0))
     for side in (-1, 1):
         x = side * 0.9225
-        p.hard.quad([(x, -1.70, 1.26), (x, -1.20, 1.26), (x, -1.20, 1.72), (x, -1.62, 1.72)], "plastic", GLASS, (side, 0, 0))
-        p.hard.quad([(x, -1.14, 1.26), (x, -0.84, 1.26), (x, -0.84, 1.72), (x, -1.14, 1.72)], "plastic", GLASS, (side, 0, 0))
+        kit.glass_pane(p.hard, [(x, -1.70, 1.26), (x, -1.20, 1.26), (x, -1.20, 1.72), (x, -1.62, 1.72)], (side, 0, 0), seed=2)
+        kit.glass_pane(p.hard, [(x, -1.14, 1.26), (x, -0.84, 1.26), (x, -0.84, 1.72), (x, -1.14, 1.72)], (side, 0, 0), seed=3)
         p.hard.span(x - 0.002, x + 0.002, -1.175, -1.165, 0.72, 1.74, "plastic", trim, skip="tb")
         p.fine.span(x - 0.004, x + 0.012, -1.30, -1.20, 1.12, 1.15, "plastic", trim)
         p.hard.span(x - 0.004, x + 0.004, -1.74, -0.80, 0.86, 0.96, PAINT, (0.95, 0.85, 0.25), skip="tb")
         p.round.pipe([(side * 0.90, -1.74, 1.50), (side * 1.0, -1.80, 1.50), (side * 1.0, -1.80, 1.30)], 0.012, "plastic", trim, sides=4)
         p.round.pillow((side * 1.0, -1.80, 1.44), (0.03, 0.12, 0.26), "plastic", trim, r=0.012, seg=1)
         p.round.pillow((side * 0.66, -1.825, 0.86), (0.30, 0.06, 0.16), PAINT, (1.0, 1.0, 0.94), r=0.025, seg=1)
-        p.round.pipe([(side * 0.70, -1.25, 0.66), (side * 0.70, -1.25, 0.50), (side * 0.935, -1.25, 0.50)], 0.014, PAINT, CHROME, sides=4)
+        p.round.pipe([(side * 0.70, -1.25, 0.66), (side * 0.70, -1.25, 0.50), (side * 0.935, -1.25, 0.50)], 0.014, METAL, CHROME, sides=4)
     p.hard.span(-0.50, 0.50, -1.836, -1.83, 0.78, 0.98, "plastic", (0.05, 0.05, 0.05), skip="k")
     for k in range(4):
-        p.hard.span(-0.48, 0.48, -1.840, -1.836, 0.80 + 0.045 * k, 0.82 + 0.045 * k, PAINT, CHROME, skip="k")
+        p.hard.span(-0.48, 0.48, -1.840, -1.836, 0.80 + 0.045 * k, 0.82 + 0.045 * k, METAL, CHROME, skip="k")
     p.round.pillow((0, -1.80, 0.62), (1.86, 0.20, 0.20), PAINT, white, r=0.05, seg=1, div=(2, 0, 0))
     p.hard.span(-0.24, 0.24, -1.905, -1.90, 0.57, 0.67, PAINT, (0.95, 0.95, 0.92), skip="k")
     # Light bar.
@@ -542,7 +545,7 @@ def fire_engine(asset):
         for index, (y0, y1) in enumerate(((-0.62, 0.02), (0.08, 0.72), (0.78, 1.42))):
             if index == 1:
                 # Pump panel: gauges and outlets.
-                p.hard.span(x - 0.003, x + 0.003, y0, y1, 0.80, 1.60, PAINT, silver, skip="tb")
+                p.hard.span(x - 0.003, x + 0.003, y0, y1, 0.80, 1.60, METAL, silver, skip="tb")
                 for k in range(3):
                     p.round.lathe((x + side * 0.003, y0 + 0.14 + 0.19 * k, 1.42), [(0.06, 0), (0.06, 0.012), (0.05, 0.016), (0.0, 0.016)], PAINT, (0.95, 0.95, 0.92),
                                   sides=8, axis=(side, 0, 0), caps="", colors=[trim, trim, (0.95, 0.95, 0.92)])
@@ -550,34 +553,36 @@ def fire_engine(asset):
                     p.round.lathe((x, y0 + 0.20 + 0.26 * k, 1.02), [(0.065, 0), (0.065, 0.05), (0.05, 0.07), (0.0, 0.07)], PAINT, (0.76, 0.62, 0.28), sides=8,
                                   axis=(side, 0, 0), caps="")
             else:
-                p.hard.span(x - 0.003, x + 0.003, y0, y1, 0.76, 1.62, "metal_siding", (0.92, 0.94, 1.0), skip="tb")
+                p.hard.span(x - 0.003, x + 0.003, y0, y1, 0.76, 1.62, "shutter", (0.80, 0.82, 0.86), skip="tb")
                 p.hard.span(x - 0.008, x + 0.008, y0 + 0.2, y1 - 0.2, 0.80, 0.83, "plastic", trim, skip="")
             p.hard.span(x - 0.005, x + 0.005, y0 - 0.02, y1 + 0.02, 1.62, 1.65, PAINT, mul(red, grey(0.7)), skip="tb")
         p.hard.span(x - 0.004, x + 0.004, -0.70, 1.72, 0.68, 0.75, PAINT, (0.95, 0.85, 0.25), skip="tb")
-        p.round.pipe([(side * 0.86, -0.60, 1.74), (side * 0.86, -0.60, 1.84), (side * 0.86, 1.60, 1.84), (side * 0.86, 1.60, 1.74)], 0.014, PAINT, CHROME, sides=4)
+        p.round.pipe([(side * 0.86, -0.60, 1.74), (side * 0.86, -0.60, 1.84), (side * 0.86, 1.60, 1.84), (side * 0.86, 1.60, 1.74)], 0.014, METAL, CHROME, sides=4)
     # Roof: ladder and hose reel.
     for x in (-0.36, -0.02):
-        p.round.pipe([(x, -0.50, 1.80), (x, 1.66, 1.80)], 0.016, PAINT, silver, sides=5)
+        p.round.pipe([(x, -0.50, 1.80), (x, 1.66, 1.80)], 0.016, METAL, silver, sides=5)
     for k in range(9):
-        p.round.cyl((-0.36, -0.40 + 0.24 * k, 1.80), (-0.02, -0.40 + 0.24 * k, 1.80), 0.011, PAINT, silver, sides=4, caps="")
+        p.round.cyl((-0.36, -0.40 + 0.24 * k, 1.80), (-0.02, -0.40 + 0.24 * k, 1.80), 0.011, METAL, silver, sides=4, caps="")
     canvas = (0.82, 0.76, 0.60)
     p.round.lathe((0.22, 0.60, 1.74), [(0.05, 0), (0.25, 0.0), (0.25, 0.02), (0.20, 0.03), (0.20, 0.33), (0.25, 0.34), (0.25, 0.36), (0.05, 0.36)], "fabric", canvas, sides=12,
                   axis=(1, 0, 0), caps="", colors=[red, red, red, canvas, red, red, red])
-    p.soft.span(0.20, 0.60, -0.50, 0.10, 1.72, 1.86, PAINT, silver)
+    p.soft.span(0.20, 0.60, -0.50, 0.10, 1.72, 1.86, METAL, silver)
     # Rear: step, lamps, shutter.
-    p.soft.span(-0.90, 0.90, 1.72, 1.90, 0.50, 0.56, PAINT, silver)
-    p.hard.span(-0.70, 0.70, 1.72, 1.724, 0.78, 1.60, "metal_siding", (0.92, 0.94, 1.0), skip="f")
+    p.soft.span(-0.90, 0.90, 1.72, 1.90, 0.50, 0.56, METAL, silver)
+    p.hard.span(-0.70, 0.70, 1.72, 1.724, 0.78, 1.60, "shutter", (0.80, 0.82, 0.86), skip="f")
     for side in (-1, 1):
         p.round.pillow((side * 0.80, 1.73, 0.95), (0.14, 0.05, 0.30), PAINT, (0.72, 0.10, 0.08), r=0.02, seg=1)
         p.hard.span(side * 0.86 - 0.05, side * 0.86 + 0.05, 1.70, 1.705, 0.28, 0.66, "plastic", (0.05, 0.05, 0.05), skip="tb")
 
     def road(point, normal, key, color):
-        if key == "plastic" and point.z > 1.2 and abs(normal.z) < 0.9:
-            return mix(color, (0.38, 0.44, 0.48), max(0.0, (point.z - 1.2) / 0.55) * 0.55)
-        if key != PAINT:
-            return color
-        dirt = max(0.0, 1.0 - (point.z - 0.45) / 0.5) * 0.5 + 0.22 * vnoise(point.x * 2.5 + point.y * 2.0, point.z * 3.0, 3)
-        return mix(color, mul(color, (0.62, 0.56, 0.48)), min(1.0, dirt))
+        if key not in (PAINT, METAL, "shutter") or (color[2] > color[0] * 1.15 and color[0] < 0.5):
+            return color  # glass keeps its own bands
+        # Road film low down, rain streaks from the roof edge, dust on top faces.
+        dirt = max(0.0, 1.0 - (point.z - 0.45) / 0.6) * 0.6 + 0.25 * vnoise(point.x * 2.5 + point.y * 2.0, point.z * 3.0, 3)
+        streak = max(0.0, vnoise(point.x * 9.0 + point.y * 9.0, point.z * 0.7, 8) - 0.55) * 1.2 * max(0.0, min(1.0, (point.z - 0.9) / 0.6))
+        dust = 0.35 * max(0.0, normal.z)
+        color = mix(color, mix(mul(color, (0.55, 0.50, 0.44)), (0.27, 0.24, 0.20), 0.5), min(0.85, dirt + streak))
+        return mix(color, (0.42, 0.40, 0.36), min(0.5, dust * (0.6 + 0.4 * vnoise(point.x * 3.0, point.y * 3.0, 5))))
     return p.build(asset, worn(0.0001, 0.0, grain=0.04, dust=0.03, edge=1.1, extra=road), soft_age(0.0001, 0.0, road), ao=0.7)
 
 

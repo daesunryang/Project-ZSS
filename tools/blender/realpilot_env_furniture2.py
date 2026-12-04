@@ -24,15 +24,18 @@ from realpilot_env_furniture_kit import (BLACK, SHADOW, Piece, bar_handle, carto
 WOOD = (0.80, 0.72, 0.62)
 WOOD_DARK = (0.56, 0.48, 0.42)
 WOOD_PALE = (0.98, 0.92, 0.80)
-STEEL = (0.74, 0.77, 0.90)
-IVORY = (1.0, 0.99, 0.97)
-CHROME = (0.66, 0.67, 0.68)
-PAINT = "plaster"
+STEEL = (0.86, 0.87, 0.89)
+IVORY = (0.88, 0.87, 0.83)
+CHROME = (0.80, 0.81, 0.83)
+PAINT = "enamel"  # painted metal, appliances, laminate (round 2: was plaster)
+METAL = "steel"  # bare stainless and chrome
+AGED = "plaster"  # old brushed-on paint that should keep its blotches (lockers, machines, drums)
+UPRIGHT = "wood_furniture_r"  # the same veneer with the grain running up (legs, doors, posts)
 
 
 def fabric_fade(seed=13, amount=1.5):
     def fn(point, normal, key, color):
-        if key != "fabric":
+        if key not in ("fabric", "leather"):
             return color
         blot = vnoise(point.x * 3.0 + 1, point.y * 5.0 + point.z * 4.0, seed)
         return mix(color, mul(color, (0.74, 0.68, 0.58)), max(0.0, blot - 0.52) * amount)
@@ -49,19 +52,19 @@ def sofa(asset):
     """Three-seat fabric sofa: rolled arms, three sat-in seat cushions, three slumped back
     cushions, a plaid throw over one arm and a loose cushion in the corner."""
     p = Piece("sofa")
-    body = (0.46, 0.40, 0.34)
-    seat = (0.54, 0.47, 0.39)
+    body = (0.36, 0.25, 0.18)
+    seat = (0.42, 0.30, 0.21)
     for x in (-0.80, 0.80):
         for y in (-0.31, 0.33):
             p.round.lathe((x, y, 0), [(0.02, 0), (0.03, 0.08)], "wood_furniture", WOOD_DARK, sides=6, caps="")
-    p.soft.span(-0.73, 0.73, -0.375, 0.30, 0.075, 0.31, "fabric", mul(body, grey(0.88)), skip="bk")
+    p.soft.span(-0.73, 0.73, -0.375, 0.30, 0.075, 0.31, "leather", mul(body, grey(0.88)), skip="bk")
     for side in (-1, 1):
         def arm(n, q, side=side):
             # The arm rolls outwards a little at the top.
             q.x += side * 0.012 * max(0.0, n.z) ** 2
             return q
-        p.round.pillow((side * 0.82, -0.005, 0.345), (0.20, 0.80, 0.54), "fabric", body, r=0.085, seg=(2, 1, 2), skip="b", fn=arm)
-    p.round.pillow((0, 0.31, 0.47), (1.84, 0.20, 0.78), "fabric", body, r=0.08, seg=(1, 2, 2), skip="b")
+        p.round.pillow((side * 0.82, -0.005, 0.345), (0.20, 0.80, 0.54), "leather", body, r=0.085, seg=(2, 1, 2), skip="b", fn=arm)
+    p.round.pillow((0, 0.31, 0.47), (1.84, 0.20, 0.78), "leather", body, r=0.08, seg=(1, 2, 2), skip="b")
     for index, x in enumerate((-0.48, 0.0, 0.48)):
         sag = (0.030, 0.018, 0.036)[index]
 
@@ -72,7 +75,7 @@ def sofa(asset):
                 q.y -= 0.014 * (1 - n.x * n.x) * (1 - n.z * n.z)
             return q
         start = p.round.mark()
-        p.round.pillow((x, -0.055, 0.39), (0.475, 0.66, 0.17), "fabric", seat, r=0.05, seg=1, div=(1, 1, 0), skip="bk", fn=sat)
+        p.round.pillow((x, -0.055, 0.39), (0.475, 0.66, 0.17), "leather", seat, r=0.05, seg=1, div=(1, 1, 0), skip="bk", fn=sat)
         p.round.move(start, shift(0, (0.0, -0.004, 0.006)[index], 0) @ rot("Z", (0.0, 1.2, -2.5)[index], (x, -0.055, 0.39)))
     for index, x in enumerate((-0.48, 0.0, 0.48)):
         def puff(n, q):
@@ -81,7 +84,7 @@ def sofa(asset):
             q.z -= 0.012 * (1 - abs(n.x)) * max(0.0, n.z)
             return q
         start = p.round.mark()
-        p.round.pillow((x, 0.155, 0.665), (0.47, 0.15, 0.40), "fabric", seat, r=0.055, seg=1, div=(1, 0, 1), skip="k", fn=puff)
+        p.round.pillow((x, 0.155, 0.665), (0.47, 0.15, 0.40), "leather", seat, r=0.055, seg=1, div=(1, 0, 1), skip="k", fn=puff)
         lean = (-10, -14, -9)[index]
         p.round.move(start, shift(0, 0, (0.0, -0.012, 0.0)[index]) @ rot("Y", (0, 2.5, -1.5)[index], (x, 0.155, 0.5))
                      @ rot("X", lean, (x, 0.155, 0.48)))
@@ -191,7 +194,7 @@ def table(asset):
     for x in (-0.585, 0.585):
         for y in (-0.365, 0.365):
             start = p.soft.mark()
-            p.soft.box((x, y, 0.37), (0.065, 0.065, 0.74), key, WOOD_DARK, skip="t")
+            p.soft.box((x, y, 0.37), (0.065, 0.065, 0.74), UPRIGHT, WOOD_DARK, skip="t")
             for index in range(start, len(p.soft.vertices)):
                 vx, vy, vz = p.soft.vertices[index]
                 squeeze = 0.62 + 0.38 * vz / 0.74
@@ -226,10 +229,10 @@ def chair(asset):
         p.soft.loft([[(x - 0.022, 0.185, 0.0), (x + 0.022, 0.185, 0.0), (x + 0.022, 0.225, 0.0), (x - 0.022, 0.225, 0.0)],
                      [(x - 0.024, 0.165, 0.43), (x + 0.024, 0.165, 0.43), (x + 0.024, 0.213, 0.43), (x - 0.024, 0.213, 0.43)],
                      [(x - 0.02, 0.198, 0.86), (x + 0.02, 0.198, 0.86), (x + 0.02, 0.235, 0.86), (x - 0.02, 0.235, 0.86)]],
-                    key, WOOD_DARK)
+                    UPRIGHT, WOOD_DARK)
         p.soft.loft([[(x - 0.018, -0.228, 0.0), (x + 0.018, -0.228, 0.0), (x + 0.018, -0.192, 0.0), (x - 0.018, -0.192, 0.0)],
                      [(x - 0.024, -0.228, 0.42), (x + 0.024, -0.228, 0.42), (x + 0.024, -0.18, 0.42), (x - 0.024, -0.18, 0.42)]],
-                    key, WOOD_DARK)
+                    UPRIGHT, WOOD_DARK)
         p.hard.span(x - 0.011, x + 0.011, -0.19, 0.19, 0.165, 0.20, key, mul(WOOD_DARK, grey(0.9)), skip="fk")
     p.hard.span(-0.19, 0.19, -0.218, -0.196, 0.24, 0.275, key, mul(WOOD_DARK, grey(0.9)), skip="lr")
     p.soft.span(-0.21, 0.21, -0.225, 0.20, 0.36, 0.425, key, mul(WOOD_DARK, grey(0.92)), skip="tb")
@@ -239,7 +242,7 @@ def chair(asset):
         if n.z > 0:
             q.z -= 0.008 * (1 - n.x * n.x) * (1 - n.y * n.y)
         return q
-    p.round.pillow((0, -0.015, 0.462), (0.41, 0.40, 0.04), "fabric", (0.50, 0.24, 0.20), r=0.018, seg=1, div=(1, 1, 0), skip="b", fn=pad)
+    p.round.pillow((0, -0.015, 0.462), (0.41, 0.40, 0.04), "leather", (0.36, 0.17, 0.13), r=0.018, seg=1, div=(1, 1, 0), skip="b", fn=pad)
     for z0, z1 in ((0.76, 0.85), (0.56, 0.60)):
         p.soft.span(-0.18, 0.18, 0.20, 0.222, z0, z1, key, WOOD, skip="lr")
     for x in (-0.10, 0.0, 0.10):
@@ -283,20 +286,20 @@ def kitchen(asset):
     for i in range(3):
         for j in range(3):
             if (i, j) != (1, 1):
-                p.hard.span(xs[i], xs[i + 1], ys[j], ys[j + 1], 0.84, 0.88, PAINT, steel, div=0.5,
+                p.hard.span(xs[i], xs[i + 1], ys[j], ys[j + 1], 0.84, 0.88, METAL, steel, div=0.5,
                             skip="b" + ("" if i == 0 else "l") + ("" if i == 2 else "r") + ("" if j == 0 else "f") + ("" if j == 2 else "k"))
     basin = mul(steel, grey(0.72))
     ring0 = [(-0.80, -0.21, 0.88), (-0.30, -0.21, 0.88), (-0.30, 0.19, 0.88), (-0.80, 0.19, 0.88)]
     ring1 = [(-0.775, -0.185, 0.73), (-0.325, -0.185, 0.73), (-0.325, 0.165, 0.73), (-0.775, 0.165, 0.73)]
-    p.hard.loft([ring1, ring0], PAINT, basin, caps="", flip=False)
-    p.hard.quad(ring1, PAINT, mul(basin, grey(0.8)), (0, 0, 1))
+    p.hard.loft([ring1, ring0], METAL, basin, caps="", flip=False)
+    p.hard.quad(ring1, METAL, mul(basin, grey(0.8)), (0, 0, 1))
     p.round.lathe((-0.55, -0.01, 0.731), [(0.026, 0), (0.02, 0.004), (0.0, 0.004)], "plastic", BLACK, sides=6, caps="")
-    p.hard.span(-0.98, 0.98, 0.31, 0.33, 0.88, 0.96, PAINT, steel, skip="b", div=0.3)
+    p.hard.span(-0.98, 0.98, 0.31, 0.33, 0.88, 0.96, METAL, steel, skip="b", div=0.3)
     # Tap.
-    p.round.lathe((-0.55, 0.255, 0.88), [(0.032, 0), (0.028, 0.03), (0.018, 0.04)], PAINT, CHROME, sides=8, caps="")
+    p.round.lathe((-0.55, 0.255, 0.88), [(0.032, 0), (0.028, 0.03), (0.018, 0.04)], METAL, CHROME, sides=8, caps="")
     p.round.pipe([(-0.55, 0.255, 0.91), (-0.55, 0.255, 1.07), (-0.55, 0.225, 1.115), (-0.55, 0.14, 1.131), (-0.55, 0.075, 1.105),
-                  (-0.55, 0.06, 1.07)], 0.013, PAINT, CHROME, sides=6)
-    p.round.pipe([(-0.50, 0.255, 0.925), (-0.44, 0.255, 0.95)], 0.008, PAINT, CHROME, sides=4)
+                  (-0.55, 0.06, 1.07)], 0.013, METAL, CHROME, sides=6)
+    p.round.pipe([(-0.50, 0.255, 0.925), (-0.44, 0.255, 0.95)], 0.008, METAL, CHROME, sides=4)
     # Dish rack with two bowls, left of the range.
     wire = (0.60, 0.61, 0.62)
     p.round.pipe([(-0.22, -0.14, 0.89), (0.10, -0.14, 0.89), (0.10, 0.20, 0.89), (-0.22, 0.20, 0.89)], 0.006, "plastic", wire, sides=4, closed=True)
@@ -423,7 +426,7 @@ def cabinet(asset):
     p = Piece("dev_cabinet")
     key = "wood_furniture"
     p.hard.span(-0.37, 0.37, -0.20, 0.21, 0.0, 0.07, "plastic", SHADOW, skip="bt")
-    p.soft.span(-0.39, 0.39, -0.235, 0.225, 0.06, 1.18, key, WOOD, skip="b", div=0.45)
+    p.soft.span(-0.39, 0.39, -0.235, 0.225, 0.06, 1.18, UPRIGHT, WOOD, skip="b", div=0.45)
     p.soft.span(-0.405, 0.405, -0.262, 0.23, 1.18, 1.215, key, mul(WOOD, grey(0.9)))
     p.soft.span(-0.395, 0.395, -0.25, 0.23, 1.215, 1.243, key, WOOD)
     p.hard.span(-0.36, 0.36, -0.2355, -0.23, 0.10, 1.15, "plastic", SHADOW, skip="k")
@@ -433,9 +436,9 @@ def cabinet(asset):
         tone = mul(WOOD, grey(0.97 if side > 0 else 1.0))
         # Stiles and rails round two sunk panels.
         for z0, z1 in ((0.09, 0.60), (0.60, 1.16)):
-            p.fine.span(x0 + 0.05, x1 - 0.05, -0.245, -0.238, z0 + 0.05, z1 - 0.05, key, mul(tone, grey(0.86)), skip="k")
-            p.fine.span(x0, x0 + 0.055, -0.258, -0.238, z0, z1, key, tone, skip="k")
-            p.fine.span(x1 - 0.055, x1, -0.258, -0.238, z0, z1, key, tone, skip="k")
+            p.fine.span(x0 + 0.05, x1 - 0.05, -0.245, -0.238, z0 + 0.05, z1 - 0.05, UPRIGHT, mul(tone, grey(0.86)), skip="k")
+            p.fine.span(x0, x0 + 0.055, -0.258, -0.238, z0, z1, UPRIGHT, tone, skip="k")
+            p.fine.span(x1 - 0.055, x1, -0.258, -0.238, z0, z1, UPRIGHT, tone, skip="k")
             p.fine.span(x0 + 0.055, x1 - 0.055, -0.258, -0.238, z0, z0 + 0.055, key, tone, skip="klr")
             p.fine.span(x0 + 0.055, x1 - 0.055, -0.258, -0.238, z1 - 0.055, z1, key, tone, skip="klr")
         knob(p.round, x0 + 0.028 if side > 0 else x1 - 0.028, -0.258, 0.64, color=(0.62, 0.52, 0.30))
@@ -532,7 +535,7 @@ def stacked_boxes(asset):
     p.hard.move(len(p.hard.vertices) - 8, shift(0, 0.012, 0))
 
     def damp(point, normal, key, color):
-        if key != "fabric":
+        if key != "cardboard":
             return color
         blot = vnoise(point.x * 4.0 + point.y * 3.0, point.z * 4.0, 21)
         return mix(color, mul(color, (0.72, 0.64, 0.52)), max(0.0, blot - 0.5) * 1.6)
@@ -590,11 +593,11 @@ def trailer_kitchen(asset):
     p.soft.span(-0.79, 0.79, -0.285, 0.285, 0.86, 0.90, "wood_furniture", WOOD_DARK)
     p.hard.span(-0.79, 0.79, 0.265, 0.285, 0.90, 0.99, PAINT, IVORY, skip="b")
     steel = mul(STEEL, grey(0.95))
-    p.soft.span(-0.68, -0.13, -0.21, 0.20, 0.90, 0.912, PAINT, steel, skip="b")
+    p.soft.span(-0.68, -0.13, -0.21, 0.20, 0.90, 0.912, METAL, steel, skip="b")
     ring0 = [(-0.62, -0.16, 0.9125), (-0.28, -0.16, 0.9125), (-0.28, 0.15, 0.9125), (-0.62, 0.15, 0.9125)]
-    p.hard.quad(ring0, PAINT, mul(steel, grey(0.38)), (0, 0, 1))
+    p.hard.quad(ring0, METAL, mul(steel, grey(0.38)), (0, 0, 1))
     p.round.lathe((-0.45, 0.0, 0.913), [(0.02, 0), (0.0, 0.001)], "plastic", BLACK, sides=6, caps="")
-    p.round.pipe([(-0.43, 0.19, 0.91), (-0.43, 0.19, 1.07), (-0.43, 0.17, 1.10), (-0.43, 0.09, 1.105), (-0.43, 0.06, 1.07)], 0.012, PAINT, CHROME, sides=6)
+    p.round.pipe([(-0.43, 0.19, 0.91), (-0.43, 0.19, 1.07), (-0.43, 0.17, 1.10), (-0.43, 0.09, 1.105), (-0.43, 0.06, 1.07)], 0.012, METAL, CHROME, sides=6)
     p.soft.span(0.06, 0.70, -0.20, 0.20, 0.90, 0.925, "plastic", (0.10, 0.10, 0.10), skip="b")
     for x in (0.22, 0.54):
         p.round.lathe((x, 0.0, 0.925), [(0.085, 0), (0.08, 0.012), (0.03, 0.012), (0.0, 0.016)], "plastic", (0.05, 0.05, 0.05), sides=8, caps="")
@@ -690,7 +693,7 @@ def desk(asset):
     fronts(p.fine, [(0.25, 0.63, 0.50, 0.70), (0.25, 0.63, 0.31, 0.50), (0.25, 0.63, 0.11, 0.31)], -0.285, PAINT, mul(grey_paint, grey(1.08)), thickness=0.014)
     for z in (0.62, 0.42, 0.24):
         p.hard.span(0.37, 0.51, -0.3005, -0.299, z - 0.012, z + 0.012, "plastic", SHADOW, skip="k")
-        p.hard.span(0.37, 0.51, -0.306, -0.299, z + 0.012, z + 0.018, PAINT, CHROME, skip="k")
+        p.hard.span(0.37, 0.51, -0.306, -0.299, z + 0.012, z + 0.018, METAL, CHROME, skip="k")
     p.hard.span(0.26, 0.62, -0.26, 0.25, 0.0, 0.10, "plastic", SHADOW, skip="bt")
     for y in (-0.27, 0.27):
         p.soft.span(-0.64, -0.60, y - 0.02, y + 0.02, 0.02, 0.715, PAINT, grey_paint, skip="tb")

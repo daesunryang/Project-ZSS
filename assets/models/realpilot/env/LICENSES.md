@@ -176,3 +176,7 @@
 ### Poly Haven 모델 (받았지만 쓰지 않음)
 
 사용자가 승인해 조정자가 받아 둔 CC0 Poly Haven 모델 16개(`sofa_02`, `sofa_03`, `electric_stove`, `drawer_cabinet`, `wooden_bookshelf_worn`, `modern_wooden_cabinet`, `plastic_monobloc_chair_01`, `metal_office_desk`, `SchoolDesk_01`, `SchoolChair_01`, `cardboard_box_01`, `plastic_crate_01`, `trashbag`, `metal_trash_can`, `medical_box`, `old_bed_frame`; 각 https://polyhaven.com/a/<이름>, `D:/LAST-HAVEN/Project-ZSS-downloads/polyhaven/models/`)는 저장소의 어떤 GLB에도 들어가지 않았다. `sofa_02`와 `SchoolDesk_01`+`SchoolChair_01`을 `tools/blender/realpilot_env_furniture_ph.py`로 줄여서 시험해 봤으나 직접 만든 것보다 못해서 버렸다(이유는 `notes/art-real-furniture.md`). 시험 그림 `art/samples/realpilot/furniture/polyhaven_trial_not_used.png`만 그 두 모델(CC0)에서 나온 것이다. 이번 작업에서 새로 받은 파일은 없다.
+
+## 가구 2차 다듬기 (2026-12-04, 브랜치 `art-real-busan`)
+
+가구 GLB 45개를 같은 스크립트(`realpilot_env_furniture2.py`·`3.py`·`4.py`, `realpilot_env_furniture_kit.py`)로 다시 만들었다. 달라진 것은 조각이 가리키는 층 번호와 정점 색, 일부 도형뿐이다(가구용 층 `leather`·`enamel`·`steel`·`cardboard`·`straw`·`rubber`·`wood_furniture_r`과 `shutter`를 쓴다. 층의 텍스처와 출처는 위 건물 쪽 절에 있다). 외부 모델·새 텍스처·새로 받은 파일은 없다. Poly Haven 모델과 Fab 파일은 쓰지 않았다. `art/samples/realpilot/furniture/`의 `*_r2_*` 그림은 모두 이 저장소의 조각을 Godot에서 찍은 것이다.

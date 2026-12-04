@@ -14,6 +14,8 @@ extends SceneTree
 ##   ZSS_REALFURN_COLUMNS pieces per row (default 4)
 ##   ZSS_REALFURN_CELL    cell size in metres "x,z" (default: the largest piece)
 ##   ZSS_REALFURN_TURN    yaw of every piece in degrees (default 0)
+##   ZSS_REALFURN_SEARCHED_FROM  pieces from this index on are drawn the way ContainerMarkers draws a
+##                        searched container (a MultiMesh instance colour of white darkened by 0.28)
 ## room, perf:
 ##   ZSS_REALFURN_ROOM    home | shop | pharmacy | school | workshop | clinic | church | garage
 ##   ZSS_REALFURN_COPIES  perf only: how many copies of the room are drawn (default 1)
@@ -207,7 +209,11 @@ func _build_sheet() -> void:
 		var middle: Vector3 = bounds.get_center()
 		var at := Vector3((float(index % columns) + 0.5) * cell.x, 0.0, (float(index / columns) + 0.5) * cell.y)
 		var basis := Basis(Vector3.UP, turn)
-		_add_mesh(mesh, Transform3D(basis, at - basis * Vector3(middle.x, 0.0, middle.z)))
+		var searched_from: String = OS.get_environment("ZSS_REALFURN_SEARCHED_FROM")
+		if not searched_from.is_empty() and index >= int(searched_from):
+			_add_searched(mesh, Transform3D(basis, at - basis * Vector3(middle.x, 0.0, middle.z)))
+		else:
+			_add_mesh(mesh, Transform3D(basis, at - basis * Vector3(middle.x, 0.0, middle.z)))
 		var label := Label3D.new()
 		label.text = "%s  %d" % [assets[index].get_file(), _triangles_of(mesh)]
 		label.font_size = 36
@@ -255,8 +261,9 @@ func _build_room(room: Dictionary, origin: Vector3) -> void:
 	if wall != null:
 		var bounds: AABB = wall.get_aabb()
 		var tall: float = WALL_HEIGHT_M / bounds.size.y
-		# Back wall along x, then the two side walls along z.
-		_add_mesh(wall, Transform3D(Basis.from_scale(Vector3(size.x / bounds.size.x, tall, 1.0)), origin + Vector3(size.x * 0.5, 0.0, -bounds.size.z * 0.5)))
+		# Back wall along x, then the two side walls along z. The back wall runs past both ends by
+		# one wall thickness so the corners are closed (round 2: they used to meet on a line only).
+		_add_mesh(wall, Transform3D(Basis.from_scale(Vector3((size.x + bounds.size.z * 2.0) / bounds.size.x, tall, 1.0)), origin + Vector3(size.x * 0.5, 0.0, -bounds.size.z * 0.5)))
 		for side: float in [0.0, 1.0]:
 			var basis: Basis = Basis(Vector3.UP, PI * 0.5).scaled_local(Vector3(size.y / bounds.size.x, tall, 1.0))
 			_add_mesh(wall, Transform3D(basis, origin + Vector3(size.x * side + (side - 0.5) * bounds.size.z, 0.0, size.y * 0.5)))
@@ -297,6 +304,22 @@ func _add_mesh(mesh: Mesh, pose: Transform3D) -> void:
 	var instance := MeshInstance3D.new()
 	instance.mesh = mesh
 	instance.transform = pose
+	_world.add_child(instance)
+	_pieces += 1
+	_mesh_triangles += _triangles_of(mesh)
+
+
+## One piece as ContainerMarkers batches a searched container of the pilot set.
+func _add_searched(mesh: Mesh, pose: Transform3D) -> void:
+	var multimesh := MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.mesh = mesh
+	multimesh.instance_count = 1
+	multimesh.set_instance_transform(0, pose)
+	multimesh.set_instance_color(0, Color.WHITE.darkened(0.28))
+	var instance := MultiMeshInstance3D.new()
+	instance.multimesh = multimesh
 	_world.add_child(instance)
 	_pieces += 1
 	_mesh_triangles += _triangles_of(mesh)

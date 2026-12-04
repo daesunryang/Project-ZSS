@@ -359,7 +359,7 @@ def fronts(g, rects, y, key, color, thickness=0.018, gap=0.003, vary=0.05, seed=
         g.span(x0 + gap, x1 - gap, y - thickness, y, z0 + gap, z1 - gap, key, tone, skip="k", div=div)
 
 
-def bar_handle(g, x, y, z, length=0.12, vertical=False, standoff=0.028, radius=0.006, key="plastic", color=(0.62, 0.62, 0.60)):
+def bar_handle(g, x, y, z, length=0.12, vertical=False, standoff=0.028, radius=0.006, key="steel", color=(0.80, 0.81, 0.83)):
     """A bow handle on a front at depth y (the front faces -Y)."""
     d = (0, 0, length / 2) if vertical else (length / 2, 0, 0)
     a = Vector((x, y, z)) - Vector(d)
@@ -368,7 +368,22 @@ def bar_handle(g, x, y, z, length=0.12, vertical=False, standoff=0.028, radius=0
     g.pipe([a, a + out, b + out, b], radius, key, color, sides=4, caps=False)
 
 
-def knob(g, x, y, z, radius=0.014, key="plastic", color=(0.62, 0.62, 0.60)):
+def glass_pane(g, corners, normal, strips=4, seed=1, key="enamel"):
+    """Opaque stand-in for vehicle and showcase glass (round 2): the pane (bottom-left,
+    bottom-right, top-right, top-left) is cut into strips that go from a dark blue-grey at the
+    sill to a pale sky reflection at the top, with one brighter band, on the glossy plain layer.
+    No transparency and no new material."""
+    bl, br, tr, tl = [Vector(c) for c in corners]
+    band = 1 + int(hsh(seed, 3, 7) * (strips - 2)) if strips > 2 else -1
+    for index in range(strips):
+        t0, t1 = index / strips, (index + 1) / strips
+        tone = mix((0.05, 0.075, 0.10), (0.26, 0.33, 0.39), ((t0 + t1) / 2) ** 1.4)
+        if index == band:
+            tone = mix(tone, (0.50, 0.58, 0.64), 0.45)
+        g.quad([tuple(bl.lerp(tl, t0)), tuple(br.lerp(tr, t0)), tuple(br.lerp(tr, t1)), tuple(bl.lerp(tl, t1))], key, tone, normal)
+
+
+def knob(g, x, y, z, radius=0.014, key="steel", color=(0.80, 0.81, 0.83)):
     g.lathe((x, y, z), [(radius * 0.5, 0.0), (radius * 0.5, 0.012), (radius, 0.016), (radius, 0.026), (0.0, 0.030)], key, color,
             sides=6, axis=(0, -1, 0), caps="")
 
@@ -379,11 +394,11 @@ def tube_legs(g, xs, ys, z0, z1, radius, key, color, sides=6):
             g.cyl((x, y, z0), (x, y, z1), radius, key, color, sides=sides, caps="")
 
 
-def carton(g, x, y, z, size, turn=0.0, tone=1.0, tape=True, color=(0.80, 0.62, 0.42), open_flaps=False, hard=None):
+def carton(g, x, y, z, size, turn=0.0, tone=1.0, tape=True, color=(0.74, 0.78, 0.84), open_flaps=False, hard=None):
     """A cardboard box standing on z, with packing tape over the top seam."""
     start = g.mark()
     sx, sy, sz = size
-    g.box((x, y, z + sz / 2), size, "fabric", mul(color, grey(tone)), skip="b", div=0.22)
+    g.box((x, y, z + sz / 2), size, "cardboard", mul(color, grey(tone)), skip="b", div=0.22)
     g.move(start, rot("Z", turn, (x, y, z)))
     target = hard if hard is not None else g
     start = target.mark()
@@ -402,10 +417,10 @@ def carton(g, x, y, z, size, turn=0.0, tone=1.0, tape=True, color=(0.80, 0.62, 0
             hinge = y + side * sy / 2
             target.quad([(x - sx / 2, hinge, z + sz), (x + sx / 2, hinge, z + sz),
                          (x + sx / 2, hinge + side * sy * 0.07, z + sz + sy * 0.36), (x - sx / 2, hinge + side * sy * 0.07, z + sz + sy * 0.36)],
-                        "fabric", flap, (0, -side, 1))
+                        "cardboard", flap, (0, -side, 1))
             target.quad([(x - sx / 2, hinge, z + sz), (x + sx / 2, hinge, z + sz),
                          (x + sx / 2, hinge + side * sy * 0.07, z + sz + sy * 0.36), (x - sx / 2, hinge + side * sy * 0.07, z + sz + sy * 0.36)],
-                        "fabric", mul(flap, grey(0.8)), (0, side, -1))
+                        "cardboard", mul(flap, grey(0.8)), (0, side, -1))
     target.move(start, rot("Z", turn, (x, y, z)))
 
 
