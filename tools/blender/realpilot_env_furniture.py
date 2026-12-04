@@ -1,5 +1,9 @@
 """Step 2 environment pilot: house furniture and loot containers (branch art-real-env).
 
+SUPERSEDED 2026-12-04 (branch art-real-furniture): the eleven pieces are now built by
+realpilot_env_furniture2.py; running this file overwrites them with the older, simpler
+versions. It stays because the furniture kit imports its colour and noise helpers.
+
 Run from the repository root with Blender 5.3:
   blender -b --factory-startup --python-exit-code 1 --python tools/blender/realpilot_env_furniture.py
   (optional: -- --only bed,sofa   builds just those pieces)

@@ -160,3 +160,19 @@
 - 받아 두었지만 쓰지 않은 것(모두 CC0, 내려받기 폴더에만 있음): Poly Haven 텍스처 `brick_wall_13`, `worn_shutter`, `concrete_tile_facade`, 모델 `exterior_aircon_unit`, `rollershutter_door`, `rollershutter_window_01`, `utility_box_01`, `utility_box_02`, `power_box_01`, `modular_pipes`, `modular_pipes_plastic_01`, `street_lamp_01`.
 - 구글 스트리트 뷰 등 거리 사진은 소재로 쓰지 않았다. 가게 이름은 지어낸 이름 그대로다.
 - 확인하지 못한 것: 에셋 페이지를 직접 열어 라이선스 문구를 대조하지 않았다(Poly Haven·ambientCG 사이트 전체 안내가 CC0이다).
+
+## 가구 2차 (2026-12-04, 브랜치 `art-real-furniture`)
+
+실내 가구·소품 GLB 45개. 모두 Blender 5.3에서 스크립트가 처음부터 만든 도형이고 GLB 안에 텍스처가 없다(기존 층 33개와 정점 색만 쓴다). 외부 모델은 들어가지 않았다. 앞 표의 가구 11개(`tools/blender/realpilot_env_furniture.py`)는 이 스크립트들이 같은 이름으로 다시 만든 것으로 바뀌었다.
+
+| 파일 | 만든 스크립트 |
+| --- | --- |
+| `buildings/bed`, `sofa`, `table`, `chair`, `kitchen`, `shelf`, `counter`, `stacked_boxes`, `trailer_bed`, `trailer_kitchen`, `trailer_table`, `cabin_stove`, `desk`, `dev_cabinet`, `dev_crate`, `dev_storage_box`, `dev_storage_box_container` | `tools/blender/realpilot_env_furniture2.py` |
+| `buildings/market_shelf`, `wall_display`, `medicine_shelf`, `pharmacy_counter`, `checkout`, `cart`, `display_case`, `school_desk`, `board`, `lockers`, `pew`, `altar`, `clinic_bed`, `curtain`, `bars`, `hose_rack` | `tools/blender/realpilot_env_furniture3.py` |
+| `buildings/workbench`, `tool_rack`, `machine`, `conveyor`, `drums`, `lumber`, `hay_bales`, `pen`, `pump`, `canopy`, `repair_car`, `fire_engine` | `tools/blender/realpilot_env_furniture4.py` |
+
+공통 도구는 `tools/blender/realpilot_env_furniture_kit.py`다.
+
+### Poly Haven 모델 (받았지만 쓰지 않음)
+
+사용자가 승인해 조정자가 받아 둔 CC0 Poly Haven 모델 16개(`sofa_02`, `sofa_03`, `electric_stove`, `drawer_cabinet`, `wooden_bookshelf_worn`, `modern_wooden_cabinet`, `plastic_monobloc_chair_01`, `metal_office_desk`, `SchoolDesk_01`, `SchoolChair_01`, `cardboard_box_01`, `plastic_crate_01`, `trashbag`, `metal_trash_can`, `medical_box`, `old_bed_frame`; 각 https://polyhaven.com/a/<이름>, `D:/LAST-HAVEN/Project-ZSS-downloads/polyhaven/models/`)는 저장소의 어떤 GLB에도 들어가지 않았다. `sofa_02`와 `SchoolDesk_01`+`SchoolChair_01`을 `tools/blender/realpilot_env_furniture_ph.py`로 줄여서 시험해 봤으나 직접 만든 것보다 못해서 버렸다(이유는 `notes/art-real-furniture.md`). 시험 그림 `art/samples/realpilot/furniture/polyhaven_trial_not_used.png`만 그 두 모델(CC0)에서 나온 것이다. 이번 작업에서 새로 받은 파일은 없다.
