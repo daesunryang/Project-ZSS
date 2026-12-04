@@ -121,7 +121,8 @@ custom_minimum_size = Vector2(380, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 11
 text = "Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright)
-건물 데이터: 국토교통부 GIS건물통합정보(브이월드), CC BY"
+건물 데이터: 국토교통부 GIS건물통합정보(브이월드), CC BY
+가구·폐차 모양과 낡은 칠 무늬 (CC BY 4.0, 줄이고 고쳐 씀): Aged 4-Piece Furniture Set – Glowbox3D, Office furniture – a9908244, Abandoned & junk Car – PLEXUS GAME ASSETS, Abandoned Room Interior – Jimbogies (fab.com)"
 autowrap_mode = 3
 
 [node name="TraitColumn" type="VBoxContainer" parent="Center/Panel/Margin/Columns"]

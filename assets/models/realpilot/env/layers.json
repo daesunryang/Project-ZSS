@@ -781,6 +781,21 @@
    ],
    "rotate": true,
    "special": ""
+  },
+  {
+   "key": "enamel_aged",
+   "texture": "enamel_aged",
+   "mapping": "box",
+   "metres": 1.6,
+   "roughness": 0.45,
+   "metallic": 0.05,
+   "tint": [
+    1.5,
+    1.5,
+    1.5
+   ],
+   "rotate": false,
+   "special": ""
   }
  ],
  "cutout": [

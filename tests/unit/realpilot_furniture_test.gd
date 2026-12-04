@@ -12,7 +12,9 @@ const MAX_FURNITURE_TRIANGLES: int = 2200
 const MAX_VEHICLE_TRIANGLES: int = 4000
 const MAX_AVERAGE_TRIANGLES: int = 1500
 const VEHICLES: PackedStringArray = ["buildings/repair_car", "buildings/fire_engine"]
-## Built by tools/blender/realpilot_env_furniture2.py, 3.py and 4.py.
+## Built by tools/blender/realpilot_env_furniture2.py, 3.py and 4.py. Round 3 (2026-12-05):
+## dev_cabinet, buildings/table, buildings/wall_display and buildings/repair_car come from
+## tools/blender/realpilot_env_furniture_fab.py (CC BY 4.0 models, see CREDITS.md).
 const PIECES: PackedStringArray = [
 	"buildings/bed", "buildings/sofa", "buildings/table", "buildings/chair", "buildings/kitchen", "buildings/shelf",
 	"buildings/counter", "dev_cabinet", "dev_crate", "dev_storage_box", "dev_storage_box_container",

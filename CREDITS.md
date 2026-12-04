@@ -7,3 +7,16 @@
 - 건물 데이터: 국토교통부 GIS건물통합정보(브이월드), CC BY. Building footprints, storeys, basement levels and use codes: Ministry of Land, Infrastructure and Transport "GIS building integrated information" (V-World, dataset AL_D010, Busan, reference date 2026-11-09), CC BY. Every building of the map comes from this data set; no OpenStreetMap building is used.
 
 이 게임의 가게 이름과 사람은 모두 지어낸 것이다.
+
+## 3D models and a texture from Fab (CC BY 4.0)
+
+네 작품 모두 Creative Commons Attribution 4.0 International (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/) 로 공개된 것이다. 원본 파일은 이 저장소에 없다. 저장소에 있는 것은 아래처럼 줄이고 고친 것뿐이다. 제작자가 이 게임을 보증하거나 추천한다는 뜻은 아니다.
+
+| 작품 (Title) | 제작자 (Author) | 원본 (Source) | 라이선스 | 여기서 나온 파일 | 바꾼 내용 (Changes) |
+| --- | --- | --- | --- | --- | --- |
+| Aged 4-Piece Furniture Set | Glowbox3D | https://www.fab.com/listings/9846a420-675a-40e1-961c-cb827de71272 | CC BY 4.0 | `assets/models/realpilot/env/buildings/table.glb` | 원탁 하나만 씀. 7,012 → 380 삼각형으로 줄임(덧붙인 것까지 538), 식탁 자리(1.32 x 0.88 x 0.80 m)에 맞게 타원으로 늘림, 원본 텍스처·재질을 빼고 게임 공용 나무결 층과 정점 색(얼룩·먼지·접촉 그림자)을 입힘, 그릇·신문·컵을 덧붙임 |
+| Office furniture | a9908244 | https://www.fab.com/listings/9807dc0b-9d7d-4f3a-bcdc-a403bfdded68 | CC BY 4.0 | `assets/models/realpilot/env/dev_cabinet.glb`, `assets/models/realpilot/env/buildings/wall_display.glb` | 사이드보드와 책장만 씀(스탠드는 쓰지 않음). 사이드보드 2,466 → 664 삼각형, 0.81 x 0.51 x 1.24 m 로 줄임. 책장은 1.70 x 0.50 x 1.77 m 로 줄이고 면을 나눔(540 → 612 삼각형, 물건까지 884), 선반에 남은 물건을 덧붙임. 둘 다 원본 텍스처·재질을 빼고 공용 층과 정점 색을 입힘 |
+| Abandoned & junk Car | PLEXUS GAME ASSETS | https://www.fab.com/listings/ee5cffe5-c01f-4129-b56b-70871730b5de | CC BY 4.0 | `assets/models/realpilot/env/buildings/repair_car.glb` | 29,406 → 약 3,560 삼각형으로 줄임, 3.61 x 1.71 m 로 줄이고 받침 블록 네 개를 덧붙여 올림, 원본 텍스처를 빼고(밝기만 읽어 정점 색으로 옮김) 공용 녹슨 철 층을 입힘 |
+| Abandoned Room Interior | Jimbogies | https://www.fab.com/listings/f64db0d5-d098-412b-9a93-92114d915af2 | CC BY 4.0 | `assets/models/realpilot/env/textures/enamel_aged_albedo.jpg`, `art/samples/realpilot/furniture/layer_candidates_r3.png` | 모델은 쓰지 않음. 벽 칠 색 그림(4096px) 하나를 512px 로 줄이고 색을 빼고 대비를 올려 "갈라지고 벗겨진 칠" 층으로 씀. 후보 그림은 벽 칠 둘과 바닥을 512px 로 줄여 나란히 놓은 것 |
+
+`art/samples/realpilot/furniture/` 의 `*_r3_*` 그림에는 위 조각들이 찍혀 있다. 만드는 스크립트: `tools/blender/realpilot_env_furniture_fab.py`, `tools/blender/realpilot_env_textures_fab.py`. 자세한 기록: `assets/models/realpilot/env/LICENSES.md` 의 "가구 3차".

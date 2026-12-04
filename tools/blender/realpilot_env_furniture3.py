@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import realpilot_env_furniture_kit as kit  # noqa: E402
 from realpilot_env_furniture_kit import (BLACK, SHADOW, Piece, fronts, goods, grey, hsh, mix, mul, rot, shift,  # noqa: E402
                                          vnoise, worn)
-from realpilot_env_furniture2 import AGED, CHROME, IVORY, METAL, PAINT, STEEL, WOOD, WOOD_DARK, WOOD_PALE, counter_body, fabric_fade, soft_age  # noqa: E402
+from realpilot_env_furniture2 import AGED, CHIPPED, CHROME, IVORY, METAL, PAINT, STEEL, WOOD, WOOD_DARK, WOOD_PALE, counter_body, fabric_fade, soft_age  # noqa: E402
 
 WHITE_STEEL = (0.84, 0.85, 0.86)
 
@@ -30,25 +30,26 @@ def scratched(seed=15, amount=0.14):
     return fn
 
 
-def gondola(p, depth, height, levels, both, frame, deck, back_y=None):
-    """Uprights, back panel and shelf decks of a shop rack. Returns the deck heights."""
+def gondola(p, depth, height, levels, both, frame, deck, back_y=None, paint=PAINT):
+    """Uprights, back panel and shelf decks of a shop rack (painted with the layer `paint`).
+    Returns the deck heights."""
     y_back = depth / 2 if back_y is None else back_y
     half = 0.925 if both else 0.85
     for x in (-half + 0.02, half - 0.02):
-        p.soft.span(x - 0.02, x + 0.02, (-0.03 if both else y_back - 0.06), (0.03 if both else y_back), 0.0, height, PAINT, frame, skip="b")
+        p.soft.span(x - 0.02, x + 0.02, (-0.03 if both else y_back - 0.06), (0.03 if both else y_back), 0.0, height, paint, frame, skip="b")
     panel_y = (-0.012, 0.012) if both else (y_back - 0.03, y_back - 0.012)
-    p.hard.span(-half + 0.04, half - 0.04, panel_y[0], panel_y[1], 0.12, height - 0.02, PAINT, mul(frame, grey(0.94)), div=0.45)
+    p.hard.span(-half + 0.04, half - 0.04, panel_y[0], panel_y[1], 0.12, height - 0.02, paint, mul(frame, grey(0.94)), div=0.45)
     zs = [0.14 + (height - 0.36) * i / (levels - 1) for i in range(levels)]
     for index, z in enumerate(zs):
         reach = depth / 2 * (1.0 if index == 0 else 0.86)
         y0 = -reach if both else y_back - 0.03 - reach * 2 + 0.03
         y1 = reach if both else y_back - 0.03
-        p.soft.span(-half + 0.04, half - 0.04, y0, y1, z - 0.025, z, PAINT, deck, tones={"b": 0.7})
+        p.soft.span(-half + 0.04, half - 0.04, y0, y1, z - 0.025, z, paint, deck, tones={"b": 0.7})
         for y, facing in ((y0 - 0.002, -1),) + (((y1 + 0.002, 1),) if both else ()):
             p.hard.quad([(-half + 0.045, y, z - 0.027), (half - 0.045, y, z - 0.027), (half - 0.045, y, z + 0.008), (-half + 0.045, y, z + 0.008)],
                         "plastic", (0.80, 0.16, 0.14) if index % 2 else (0.92, 0.90, 0.84), (0, facing, 0))
     p.hard.span(-half + 0.03, half - 0.03, (-depth / 2 + 0.03 if both else y_back - depth + 0.06), (depth / 2 - 0.03 if both else y_back), 0.0, 0.115,
-                PAINT, mul(frame, grey(0.7)), skip="b")
+                paint, mul(frame, grey(0.7)), skip="b")
     return zs
 
 
@@ -56,7 +57,7 @@ def market_shelf(asset):
     """Double-sided supermarket gondola: looted shelves with the last boxes, tins and bottles,
     red and white price rails."""
     p = Piece("market_shelf")
-    zs = gondola(p, 0.78, 1.43, 4, True, WHITE_STEEL, (0.90, 0.90, 0.92))
+    zs = gondola(p, 0.78, 1.43, 4, True, WHITE_STEEL, (0.90, 0.90, 0.92), paint=CHIPPED)
     for side in (0, 1):
         marks = (p.hard.mark(), p.round.mark())
         for index, z in enumerate(zs):
@@ -85,7 +86,7 @@ def medicine_shelf(asset):
     """Pharmacy wall shelf: five white decks of small packs and bottles, mostly emptied, under a
     green header with a white cross."""
     p = Piece("medicine_shelf")
-    zs = gondola(p, 0.50, 1.77, 5, False, WHITE_STEEL, WHITE_STEEL)
+    zs = gondola(p, 0.50, 1.77, 5, False, WHITE_STEEL, WHITE_STEEL, paint=CHIPPED)
     for index, z in enumerate(zs):
         goods(p.hard, p.round, -0.78, 0.78, -0.20, z, 0.20, ("pack", "bottle", "pack", "jar", "pack")[index], 11 + index * 9,
               fill=(0.5, 0.45, 0.6, 0.4, 0.3)[index], height=(0.11, 0.15, 0.10, 0.16, 0.10)[index])
@@ -99,7 +100,7 @@ def pharmacy_counter(asset):
     """Pharmacy counter: white laminate with a green band, a pill counting tray, paper bags and
     a spilled bottle."""
     p = Piece("pharmacy_counter")
-    counter_body(p, (PAINT, mul(IVORY, grey(0.9))), (PAINT, IVORY), top=(0.92, 0.94, 0.98), panels=4)
+    counter_body(p, (CHIPPED, mul(IVORY, grey(0.9))), (CHIPPED, IVORY), top=(0.92, 0.94, 0.98), panels=4)
     p.hard.span(-0.826, 0.826, -0.3105, -0.31, 0.68, 0.76, PAINT, (0.20, 0.52, 0.34), skip="k")
     p.fine.span(-0.60, -0.36, -0.14, 0.04, 0.85, 0.862, PAINT, (0.30, 0.44, 0.62))
     for index in range(7):
@@ -119,7 +120,7 @@ def checkout(asset):
     scanner window, a till with a small screen on a pole, a card reader and a bag hook."""
     p = Piece("checkout")
     body = (0.60, 0.64, 0.72)
-    counter_body(p, (PAINT, mul(body, grey(0.85))), (PAINT, body), top=mul(STEEL, grey(0.95)), panels=2)
+    counter_body(p, (CHIPPED, mul(body, grey(0.85))), (CHIPPED, body), top=mul(STEEL, grey(0.95)), panels=2)
     p.hard.span(-0.84, 0.10, -0.26, 0.26, 0.85, 0.858, "plastic", (0.07, 0.07, 0.075), skip="b", div=0.2)
     for y in (-0.275, 0.275):
         p.soft.span(-0.86, 0.12, y - 0.017, y + 0.017, 0.85, 0.885, METAL, STEEL, skip="b")
@@ -321,26 +322,26 @@ def lockers(asset):
     """Three steel lockers: louvred doors with recessed handles and name cards, one door ajar,
     one padlocked, a dented kick plinth and a carton on top."""
     p = Piece("lockers")
-    paint = (0.50, 0.58, 0.72)
-    p.hard.span(-0.66, 0.66, -0.21, 0.23, 0.0, 0.09, AGED, mul(paint, grey(0.55)), skip="bt")
-    p.soft.span(-0.68, 0.68, -0.25, 0.245, 0.09, 1.72, AGED, mul(paint, grey(0.9)), skip="b", div=0.45)
+    paint = (0.25, 0.29, 0.35)  # round 3: darker, the chipped paint layer is brighter than plaster was
+    p.hard.span(-0.66, 0.66, -0.21, 0.23, 0.0, 0.09, CHIPPED, mul(paint, grey(0.55)), skip="bt")
+    p.soft.span(-0.68, 0.68, -0.25, 0.245, 0.09, 1.72, CHIPPED, mul(paint, grey(0.9)), skip="b", div=0.45)
     p.hard.span(-0.66, 0.66, -0.2505, -0.25, 0.11, 1.70, "plastic", SHADOW, skip="k")
     for index, x in enumerate((-0.445, 0.0, 0.445)):
         marks = (p.fine.mark(), p.hard.mark(), p.round.mark())
         tone = mul(paint, grey((1.0, 0.94, 1.04)[index]))
-        p.fine.span(x - 0.215, x + 0.215, -0.268, -0.25, 0.115, 1.695, AGED, tone, skip="k", div=0.4)
+        p.fine.span(x - 0.215, x + 0.215, -0.268, -0.25, 0.115, 1.695, CHIPPED, tone, skip="k", div=0.4)
         for k in range(4):
             for z in (1.50 + 0.035 * k, 0.26 + 0.035 * k):
                 p.hard.quad([(x - 0.12, -0.2685, z), (x + 0.12, -0.2685, z), (x + 0.12, -0.2685, z + 0.016), (x - 0.12, -0.2685, z + 0.016)],
                             "plastic", SHADOW, (0, -1, 0))
                 p.hard.quad([(x - 0.12, -0.2685, z + 0.016), (x + 0.12, -0.2685, z + 0.016), (x + 0.12, -0.276, z + 0.022), (x - 0.12, -0.276, z + 0.022)],
-                            AGED, mul(tone, grey(1.1)), (0, -0.6, 1))
+                            CHIPPED, mul(tone, grey(1.1)), (0, -0.6, 1))
         p.hard.span(x + 0.12, x + 0.18, -0.2685, -0.268, 0.86, 1.00, "plastic", SHADOW, skip="k")
         p.hard.span(x + 0.135, x + 0.165, -0.276, -0.268, 0.90, 0.96, METAL, CHROME, skip="k")
-        p.hard.span(x - 0.07, x + 0.07, -0.2695, -0.268, 1.36, 1.41, AGED, (0.95, 0.93, 0.86), skip="k")
+        p.hard.span(x - 0.07, x + 0.07, -0.2695, -0.268, 1.36, 1.41, CHIPPED, (0.95, 0.93, 0.86), skip="k")
         if index == 1:
             p.round.pipe([(x + 0.14, -0.28, 0.90), (x + 0.14, -0.30, 0.87), (x + 0.16, -0.30, 0.87), (x + 0.16, -0.28, 0.90)], 0.004, METAL, CHROME, sides=4)
-            p.fine.span(x + 0.13, x + 0.17, -0.315, -0.29, 0.825, 0.872, AGED, (0.72, 0.60, 0.26))
+            p.fine.span(x + 0.13, x + 0.17, -0.315, -0.29, 0.825, 0.872, CHIPPED, (0.72, 0.60, 0.26))
         if index == 2:
             turn = rot("Z", -9, (x - 0.215, -0.25, 0))
             p.fine.move(marks[0], turn)
@@ -349,7 +350,7 @@ def lockers(asset):
     kit.carton(p.soft, 0.30, 0.0, 1.72, (0.44, 0.34, 0.10), -6, 0.95, hard=p.hard)
 
     def dents(point, normal, key, color):
-        if key == AGED and normal.y < -0.5:
+        if key == CHIPPED and normal.y < -0.5:
             scratch = vnoise(point.x * 6.0 + 2, point.z * 11.0, 17)
             color = mul(color, grey(0.88 + 0.14 * scratch))
             rust = max(0.0, vnoise(point.x * 4.0, point.z * 3.0, 4) - 0.62) * max(0.0, 1.0 - point.z / 0.8)
@@ -558,7 +559,7 @@ def hose_rack(asset):
 
 MODELS = {
     "market_shelf": (("buildings/market_shelf",), market_shelf, 2600),
-    "wall_display": (("buildings/wall_display",), wall_display, 1500),
+    "wall_display": (("buildings/wall_display",), wall_display, 1500),  # round 3: realpilot_env_furniture_fab.py replaces it
     "medicine_shelf": (("buildings/medicine_shelf",), medicine_shelf, 2600),
     "pharmacy_counter": (("buildings/pharmacy_counter",), pharmacy_counter, 1500),
     "checkout": (("buildings/checkout",), checkout, 1500),

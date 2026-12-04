@@ -30,6 +30,7 @@ CHROME = (0.80, 0.81, 0.83)
 PAINT = "enamel"  # painted metal, appliances, laminate (round 2: was plaster)
 METAL = "steel"  # bare stainless and chrome
 AGED = "plaster"  # old brushed-on paint that should keep its blotches (lockers, machines, drums)
+CHIPPED = "enamel_aged"  # round 3: old paint, cracked and chipped (photo layer from a CC BY 4.0 model, see LICENSES.md)
 UPRIGHT = "wood_furniture_r"  # the same veneer with the grain running up (legs, doors, posts)
 
 
@@ -256,7 +257,7 @@ def kitchen(asset):
     two-ring table gas range with a pot."""
     p = Piece("kitchen")
     p.hard.span(-0.93, 0.93, -0.25, 0.30, 0.0, 0.10, "plastic", SHADOW, skip="bt")
-    p.hard.span(-0.95, 0.95, -0.30, 0.31, 0.10, 0.84, PAINT, mul(IVORY, grey(0.62)), skip="bt")
+    p.hard.span(-0.95, 0.95, -0.30, 0.31, 0.10, 0.84, CHIPPED, mul(IVORY, grey(0.62)), skip="bt")
     bays = (-0.95, -0.32, 0.32, 0.95)
     rects, handles = [], []
     for bay in range(3):
@@ -274,9 +275,9 @@ def kitchen(asset):
             rects += [(x0, middle, 0.11, top), (middle, x1, 0.11, top)]
             handles += [(middle - 0.05, top - 0.13, True), (middle + 0.05, top - 0.13, True)]
     start = p.fine.mark()
-    fronts(p.fine, rects[:1], -0.30, PAINT, IVORY)
+    fronts(p.fine, rects[:1], -0.30, CHIPPED, IVORY)
     p.fine.move(start, rot("Z", -3.0, (-0.95, -0.30, 0)))
-    fronts(p.fine, rects[1:], -0.30, PAINT, IVORY, seed=4)
+    fronts(p.fine, rects[1:], -0.30, CHIPPED, IVORY, seed=4)
     for index, (x, z, vertical) in enumerate(handles):
         if index:
             bar_handle(p.round, x, -0.318, z, 0.13, vertical, color=(0.56, 0.57, 0.58))
@@ -739,12 +740,12 @@ def desk(asset):
 MODELS = {
     "sofa": (("buildings/sofa",), sofa, 2200),
     "bed": (("buildings/bed",), bed, 2200),
-    "table": (("buildings/table",), table, 1500),
+    "table": (("buildings/table",), table, 1500),  # round 3: realpilot_env_furniture_fab.py replaces it
     "chair": (("buildings/chair",), chair, 1500),
     "kitchen": (("buildings/kitchen",), kitchen, 2200),
     "shelf": (("buildings/shelf",), shelf, 2200),
     "counter": (("buildings/counter",), counter, 1500),
-    "cabinet": (("dev_cabinet",), cabinet, 1500),
+    "cabinet": (("dev_cabinet",), cabinet, 1500),  # round 3: realpilot_env_furniture_fab.py replaces it
     "crate": (("dev_crate",), crate, 1500),
     "chest": (("dev_storage_box", "dev_storage_box_container"), chest, 1500),
     "stacked_boxes": (("buildings/stacked_boxes",), stacked_boxes, 1500),

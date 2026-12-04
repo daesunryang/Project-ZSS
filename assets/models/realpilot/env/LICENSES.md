@@ -180,3 +180,24 @@
 ## 가구 2차 다듬기 (2026-12-04, 브랜치 `art-real-busan`)
 
 가구 GLB 45개를 같은 스크립트(`realpilot_env_furniture2.py`·`3.py`·`4.py`, `realpilot_env_furniture_kit.py`)로 다시 만들었다. 달라진 것은 조각이 가리키는 층 번호와 정점 색, 일부 도형뿐이다(가구용 층 `leather`·`enamel`·`steel`·`cardboard`·`straw`·`rubber`·`wood_furniture_r`과 `shutter`를 쓴다. 층의 텍스처와 출처는 위 건물 쪽 절에 있다). 외부 모델·새 텍스처·새로 받은 파일은 없다. Poly Haven 모델과 Fab 파일은 쓰지 않았다. `art/samples/realpilot/furniture/`의 `*_r2_*` 그림은 모두 이 저장소의 조각을 Godot에서 찍은 것이다.
+
+## 가구 3차 (2026-12-05, 브랜치 `art-real-busan`): Fab 의 CC BY 4.0 작품 넷
+
+사용자 결정(2026-12-05 "가", `docs/15_risks_and_open_questions.md` 35.7): Fab 에서 받은 것 가운데 CC BY 4.0 넷만 쓴다. Standard 라이선스 넷(Old & Worn Furniture Pack, Neighborhood Market Kit, Gas Station Drink Cooler, Dirty Plastic Crate)은 쓰지 않았고, 모양을 본뜨지도 않았다. 이 저장소의 어떤 파일에도 들어 있지 않다.
+
+라이선스: Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/ (제작자·작품 이름·원본 주소·라이선스·바꾼 내용을 밝히면 고쳐서 다시 나눠 줄 수 있다). 원본(GLB·FBX·4K 텍스처)은 저장소에 넣지 않았다. 받은 곳과 날짜: Fab, 2026-12-04, 사용자 계정(조정자가 받음). 이 작업에서 새로 받은 파일은 없다.
+
+| 만든 파일 | 작품 · 제작자 | 원본 주소 | 쓴 원본 파일 | 크기(바이트) | SHA-256 | 바꾼 내용 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `buildings/table.glb` | Aged 4-Piece Furniture Set · Glowbox3D | https://www.fab.com/listings/9846a420-675a-40e1-961c-cb827de71272 | `aged_4_piece_furniture_set.glb`(Fab 변환본)의 원탁(`Cylinder.001`) | 26308956 | `74a7378248f82e9bac9fb17bb03632207b0b74c10db41d141662b36387c947a0` | 7,012 → 380 삼각형(이음매 붙이기 + collapse decimate), 덧붙인 것까지 538, 1.23 m 원탁을 1.32 x 0.88 x 0.80 m 타원으로 늘림, 재질·텍스처 제거, `wood_furniture`·`wood_furniture_r` 층, 정점 색 얼룩·AO, 그릇·신문·컵 덧붙임 |
+| `dev_cabinet.glb` | Office furniture · a9908244 | https://www.fab.com/listings/9807dc0b-9d7d-4f3a-bcdc-a403bfdded68 | `office-furniture.zip` 의 `source/Furniture.glb` 가운데 `Sideboard` | 11190996 | `29e69fa236c9772902251c28c672bc50d3a1dcbea74f54140b0b04082aa9c133` | 2,466 → 664 삼각형, 1.33 x 0.79 x 1.45 m 를 0.81 x 0.51 x 1.24 m 로 줄임, 재질·텍스처 제거, 나무결 층 + 유리는 어두운 `enamel` + 손잡이는 `steel`, 정점 색 얼룩·AO |
+| `buildings/wall_display.glb` | 같은 작품 | 같음 | 같은 파일의 `Bookshelf` | 같음 | 같음 | 540 삼각형을 격자로 나눠 612(물건까지 884), 2.0 x 0.42 x 2.5 m 를 1.70 x 0.50 x 1.77 m 로 줄임, 재질·텍스처 제거, 나무결 층, 정점 색 얼룩·AO, 선반 위 물건(직접 만든 상자·깡통) 덧붙임 |
+| `buildings/repair_car.glb` | Abandoned & junk Car · PLEXUS GAME ASSETS | https://www.fab.com/listings/ee5cffe5-c01f-4129-b56b-70871730b5de | `abandoned-junk-car.zip` 의 `source/SM_JUNKCAR1_DEFORMED2.fbx` (+ `textures/JUNKCAR1_SUBSTANCE_Material__9077_BaseColo.png` 은 밝기만 읽음) | 1660288 (+ 15657469) | `6bf2e2db6229dbe51f01220ec719ee1b385cfadf33d4f2e121e73b6e4feb7dbf` (+ `e0fb6893daa6f8eb442ace5c61b0281ed4117b083930467c13d50d6ce471ae12`) | 29,406 → 약 3,560 삼각형, 4.46 x 1.82 x 1.12 m 를 3.61 x 1.71 m 로 줄이고 0.30 m 올림, 받침 블록 넷(직접 만든 도형) 덧붙임, 재질·텍스처 제거, `rust_metal` 층 + 원본 색 그림의 밝기를 흐리게 읽어 정점 색(그을음·녹·재)으로 옮김, AO |
+| `textures/enamel_aged_albedo.jpg` | Abandoned Room Interior · Jimbogies | https://www.fab.com/listings/f64db0d5-d098-412b-9a93-92114d915af2 | `abandoned_room_interior_style_5.glb`(Fab 변환본) 안 재질 `WallPaint01` 의 색 그림(4096x4096 JPEG) | 159848296 | `cddfb79664c3a1ea2cdc115b64c443e74a6bddb12b81ea447482e8dc2f719a6f` | 512x512 로 줄임, 채도 0.30배, 대비 2.4배, 평균 밝기 0.80 으로 맞춤. 층 `enamel_aged`(층 목록 끝에 덧붙임, 불투명 53번째) |
+
+- 만드는 스크립트: `tools/blender/realpilot_env_furniture_fab.py`(조각 넷), `tools/blender/realpilot_env_textures_fab.py`(텍스처와 후보 그림). 둘 다 원본이 없으면 메시지를 내고 아무것도 바꾸지 않는다. Blender 는 `-b --disable-autoexec --factory-startup` 으로 돌렸다(받은 파일 안의 스크립트는 실행되지 않는다. 방 GLB 는 장면으로 열지 않고 JSON 과 JPEG 바이트만 읽는다).
+- 네 조각은 기존 조각과 같은 이름·원점·크기(Style A 상자에 맞춤)이고 불투명 그리기 1번, GLB 안에 텍스처가 없다. `realpilot_env_furniture2.py`·`3.py`·`4.py` 를 다시 돌리면 직접 만든 옛 모양으로 되돌아가므로 그 뒤에 `realpilot_env_furniture_fab.py` 를 돌려야 한다.
+- `enamel_aged` 층을 쓰는 조각(직접 만든 도형 그대로, 가리키는 층만 바뀜): `buildings/kitchen`(문짝·몸통), `market_shelf`, `medicine_shelf`, `pharmacy_counter`, `checkout`, `lockers`.
+- `art/samples/realpilot/furniture/layer_candidates_r3.png`: 같은 GLB 의 `WallPaint01`·`WallPaint02`·`Floor` 색 그림을 512px 로 줄여 나란히 놓은 것(1536x512). `WallPaint02`(녹색 벗겨진 칠)와 `Floor`(더러운 마룻바닥)는 층으로 넣지 않았다.
+- 쓰지 않은 것: 같은 작품들의 신발장·벽선반·TV장(Aged 4-Piece), 스탠드(Office furniture), 방 모델과 나머지 텍스처(Abandoned Room Interior). 맞는 기존 조각이 없어서다.
+- 확인하지 못한 것: Fab 페이지의 라이선스 표시는 조정자가 2026-12-05 에 다시 본 것(35.7)을 따랐고 이 작업에서 페이지를 직접 열지 않았다. 제작자가 따로 정한 표기 문구가 있는지는 확인하지 못했다.

@@ -597,7 +597,7 @@ MODELS = {
     "pen": (("buildings/pen",), pen, 1500),
     "pump": (("buildings/pump",), pump, 1500),
     "canopy": (("buildings/canopy",), canopy, 1500),
-    "repair_car": (("buildings/repair_car",), repair_car, 4000),
+    "repair_car": (("buildings/repair_car",), repair_car, 4000),  # round 3: realpilot_env_furniture_fab.py replaces it
     "fire_engine": (("buildings/fire_engine",), fire_engine, 4000),
 }
 
