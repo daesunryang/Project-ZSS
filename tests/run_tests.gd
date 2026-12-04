@@ -126,6 +126,9 @@ func _run_file(path: String, filter: String) -> int:
 		ran += 1
 		test_case.tree = self
 		test_case.reset_results()
+		# The tests describe Style A unless they choose the photo-textured set
+		# themselves (the client's default since art-real-busan).
+		StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A)
 		await test_case.before_each()
 		await test_case.call(method_name)
 		await test_case.after_each()

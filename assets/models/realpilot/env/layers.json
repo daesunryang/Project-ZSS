@@ -1,0 +1,833 @@
+{
+ "comment": "Texture array layers of the step 2 environment pilot. The order is the layer index baked into vertex colour alpha (index / 255) by tools/blender/realpilot_env_common.py and read by scripts/presentation/realpilot_env.gd. Append only; never reorder.",
+ "size": 512,
+ "opaque": [
+  {
+   "key": "siding",
+   "texture": "siding",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    2.44,
+    2.26,
+    1.84
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "brick",
+   "texture": "brick",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    1.49,
+    1.36
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "panel",
+   "texture": "panel",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.49,
+    1.49,
+    1.44
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "logs",
+   "texture": "logs",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    2.26,
+    1.94,
+    1.49
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "metal_siding",
+   "texture": "metal_siding",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.55,
+   "metallic": 0.35,
+   "tint": [
+    1.63,
+    1.63,
+    1.55
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "corrugated",
+   "texture": "corrugated",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.65,
+   "metallic": 0.3,
+   "tint": [
+    1.63,
+    1.49,
+    1.36
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "plaster",
+   "texture": "plaster",
+   "mapping": "box",
+   "metres": 2.5,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    1.72,
+    1.49
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "trim",
+   "texture": "trim",
+   "mapping": "box",
+   "metres": 1,
+   "roughness": 0.75,
+   "metallic": 0,
+   "tint": [
+    2.26,
+    2.1,
+    1.72
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "door",
+   "texture": "door",
+   "mapping": "uv",
+   "metres": 2,
+   "roughness": 0.7,
+   "metallic": 0,
+   "tint": [
+    1.49,
+    1.36,
+    1.23
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "roof_tile",
+   "texture": "roof_tile",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.8,
+   "metallic": 0,
+   "tint": [
+    2.1,
+    1.63,
+    1.36
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "roof_slate",
+   "texture": "roof_slate",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.7,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    1.84,
+    2.03
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "roof_tar",
+   "texture": "roof_tar",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    2.44,
+    2.44,
+    2.44
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "floor_wood",
+   "texture": "floor_wood",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.7,
+   "metallic": 0,
+   "tint": [
+    2.81,
+    2.44,
+    1.94
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "floor_tile",
+   "texture": "floor_tile",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.5,
+   "metallic": 0,
+   "tint": [
+    1.63,
+    1.63,
+    1.55
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "concrete",
+   "texture": "concrete",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    1.78,
+    1.72
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "grass",
+   "texture": "grass",
+   "mapping": "box",
+   "metres": 4,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1,
+    1,
+    0.79
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "forest_floor",
+   "texture": "forest_floor",
+   "mapping": "box",
+   "metres": 4,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1.49,
+    1.49,
+    1.23
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "dirt",
+   "texture": "dirt",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1.23,
+    1.23,
+    1.11
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "asphalt",
+   "texture": "asphalt",
+   "mapping": "box",
+   "metres": 6,
+   "roughness": 0.85,
+   "metallic": 0,
+   "tint": [
+    1.63,
+    1.63,
+    1.78
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "sidewalk",
+   "texture": "sidewalk",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.23,
+    1.23,
+    1.23
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "gravel",
+   "texture": "gravel",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1.36,
+    1.36,
+    1.28
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "bark",
+   "texture": "bark",
+   "mapping": "uv",
+   "metres": 2,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    2.1,
+    1.94,
+    1.63
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "rock",
+   "texture": "rock",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    1.78,
+    1.78
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "planks",
+   "texture": "planks",
+   "mapping": "box",
+   "metres": 1.5,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    2.44,
+    2.1,
+    1.72
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "planks_v",
+   "texture": "planks",
+   "mapping": "box",
+   "metres": 1.5,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    2.44,
+    2.1,
+    1.72
+   ],
+   "rotate": true,
+   "special": ""
+  },
+  {
+   "key": "rust_metal",
+   "texture": "rust_metal",
+   "mapping": "box",
+   "metres": 1,
+   "roughness": 0.6,
+   "metallic": 0.4,
+   "tint": [
+    1.94,
+    1.78,
+    1.63
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "glass",
+   "texture": "",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.12,
+   "metallic": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "rotate": false,
+   "special": "glass"
+  },
+  {
+   "key": "plastic",
+   "texture": "",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.55,
+   "metallic": 0,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "rotate": false,
+   "special": "plain"
+  },
+  {
+   "key": "ext_tile",
+   "texture": "ext_tile",
+   "mapping": "box",
+   "metres": 2,
+   "roughness": 0.5,
+   "metallic": 0,
+   "tint": [
+    1.63,
+    1.63,
+    1.63
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "dryvit",
+   "texture": "dryvit",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.63,
+    1.63,
+    1.55
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "roof_green",
+   "texture": "roof_green",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.6,
+   "metallic": 0,
+   "tint": [
+    1.49,
+    1.49,
+    1.49
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "fabric",
+   "texture": "fabric",
+   "mapping": "box",
+   "metres": 1,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    1.78,
+    1.78
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "wood_furniture",
+   "texture": "wood_furniture",
+   "mapping": "box",
+   "metres": 1.5,
+   "roughness": 0.6,
+   "metallic": 0,
+   "tint": [
+    2.1,
+    1.94,
+    1.63
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "shutter",
+   "texture": "shutter",
+   "mapping": "box",
+   "metres": 1.2,
+   "roughness": 0.5,
+   "metallic": 0.35,
+   "tint": [
+    1.55,
+    1.6,
+    1.68
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "conc_wall",
+   "texture": "conc_wall",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.6,
+    1.6,
+    1.56
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "dirty_conc",
+   "texture": "dirty_conc",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.95,
+   "metallic": 0,
+   "tint": [
+    1.6,
+    1.58,
+    1.52
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "asphalt_fine",
+   "texture": "asphalt_fine",
+   "mapping": "box",
+   "metres": 3,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.7,
+    1.7,
+    1.78
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "brick_red",
+   "texture": "brick_red",
+   "mapping": "box",
+   "metres": 1.6,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.75,
+    1.42,
+    1.3
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "paver",
+   "texture": "paver",
+   "mapping": "box",
+   "metres": 2.4,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.5,
+    1.46,
+    1.4
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "ext_tile_s",
+   "texture": "ext_tile",
+   "mapping": "box",
+   "metres": 1.45,
+   "roughness": 0.5,
+   "metallic": 0,
+   "tint": [
+    1.63,
+    1.63,
+    1.63
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "tile_brown",
+   "texture": "tile_brown",
+   "mapping": "box",
+   "metres": 2.4,
+   "roughness": 0.55,
+   "metallic": 0,
+   "tint": [
+    1.7,
+    1.55,
+    1.45
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "tile_stripe",
+   "texture": "tile_stripe",
+   "mapping": "box",
+   "metres": 2.2,
+   "roughness": 0.55,
+   "metallic": 0,
+   "tint": [
+    1.6,
+    1.55,
+    1.5
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "tile_olive",
+   "texture": "tile_olive",
+   "mapping": "box",
+   "metres": 2.4,
+   "roughness": 0.55,
+   "metallic": 0,
+   "tint": [
+    1.6,
+    1.6,
+    1.5
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "precast",
+   "texture": "precast",
+   "mapping": "box",
+   "metres": 2.6,
+   "roughness": 0.95,
+   "metallic": 0,
+   "tint": [
+    1.6,
+    1.56,
+    1.48
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "asphalt_road",
+   "texture": "asphalt_road",
+   "mapping": "box",
+   "metres": 4,
+   "roughness": 0.9,
+   "metallic": 0,
+   "tint": [
+    1.45,
+    1.45,
+    1.5
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "leather",
+   "texture": "leather",
+   "mapping": "box",
+   "metres": 1,
+   "roughness": 0.55,
+   "metallic": 0,
+   "tint": [
+    1.9,
+    1.7,
+    1.5
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "enamel",
+   "texture": "",
+   "mapping": "box",
+   "metres": 1,
+   "roughness": 0.3,
+   "metallic": 0.1,
+   "tint": [
+    1,
+    1,
+    1
+   ],
+   "rotate": false,
+   "special": "plain"
+  },
+  {
+   "key": "steel",
+   "texture": "steel",
+   "mapping": "box",
+   "metres": 0.8,
+   "roughness": 0.32,
+   "metallic": 0.6,
+   "tint": [
+    1.5,
+    1.5,
+    1.52
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "cardboard",
+   "texture": "cardboard",
+   "mapping": "box",
+   "metres": 0.6,
+   "roughness": 0.95,
+   "metallic": 0,
+   "tint": [
+    1.6,
+    1.5,
+    1.35
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "straw",
+   "texture": "straw",
+   "mapping": "box",
+   "metres": 0.9,
+   "roughness": 1,
+   "metallic": 0,
+   "tint": [
+    1.75,
+    1.65,
+    1.3
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "rubber",
+   "texture": "",
+   "mapping": "box",
+   "metres": 1,
+   "roughness": 0.92,
+   "metallic": 0,
+   "tint": [
+    0.07,
+    0.07,
+    0.075
+   ],
+   "rotate": false,
+   "special": "plain"
+  },
+  {
+   "key": "wood_furniture_r",
+   "texture": "wood_furniture",
+   "mapping": "box",
+   "metres": 1.5,
+   "roughness": 0.6,
+   "metallic": 0,
+   "tint": [
+    2.1,
+    1.94,
+    1.63
+   ],
+   "rotate": true,
+   "special": ""
+  }
+ ],
+ "cutout": [
+  {
+   "key": "leaves",
+   "texture": "leaves",
+   "mapping": "uv",
+   "metres": 2,
+   "roughness": 0.8,
+   "metallic": 0,
+   "tint": [
+    1.36,
+    1.49,
+    1
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "needles",
+   "texture": "needles",
+   "mapping": "uv",
+   "metres": 2,
+   "roughness": 0.8,
+   "metallic": 0,
+   "tint": [
+    1.78,
+    2.1,
+    1.49
+   ],
+   "rotate": false,
+   "special": ""
+  },
+  {
+   "key": "chain_link",
+   "texture": "chain_link",
+   "mapping": "uv",
+   "metres": 2,
+   "roughness": 0.5,
+   "metallic": 0.6,
+   "tint": [
+    1.49,
+    1.49,
+    1.49
+   ],
+   "rotate": false,
+   "special": ""
+  }
+ ]
+}

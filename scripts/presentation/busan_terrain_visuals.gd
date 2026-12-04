@@ -69,6 +69,37 @@ const PARAM_TILES: StringName = &"tiles"
 const PARAM_PIXELS_PER_TILE: StringName = &"pixels_per_tile"
 ## How many different widths the boxes of buildings have (shell_nudge_m).
 const SHELL_NUDGE_STEPS: int = 5
+## The photo-textured set (StyleAModels.environment_is_pilot, branch
+## art-real-busan): the ground is photos by kind of ground, the shells are
+## photo walls with windows that lie in the wall, and in place of
+## "BusanBoxes" a cell has "BusanKit": ONE mesh of modelled details
+## (BusanKitCell), with more of them in the cells around the player.
+const KIT_NODE: String = "BusanKit"
+const SHELL_SHADER_REAL: Shader = preload("res://assets/shaders/busan_shell_real.gdshader")
+const GROUND_SHADER_REAL: Shader = preload("res://assets/shaders/busan_ground_real.gdshader")
+const PARAM_PART_HIDE: StringName = &"part_hide"
+const PARAM_PART_CUT: StringName = &"part_cut"
+const PARAM_ROOF_LAYER: StringName = &"roof_layer"
+const PARAM_REVEAL_LAYER: StringName = &"reveal_layer"
+const PARAM_KIND_LAYER: StringName = &"kind_layer"
+const PARAM_KIND_TINT: StringName = &"kind_tint"
+const PARAM_FAR_COLOR: StringName = &"far_color"
+const SHELL_ROOF_KEY: String = "roof_green"
+const SHELL_REVEAL_KEY: String = "plaster"
+## A cell this near the player's cell (the larger difference) has the details of BusanKitCell.add_building_detail.
+const KIT_NEAR_CELLS: int = 1
+const PARTS_PER_PARAMETER: int = 4
+const FLAG_STYLE: float = 2.0
+const FLAG_KIT_STOREYS: float = 8.0
+const GROUND_KINDS: int = 16
+## The photo of every kind of ground (BusanTerrainGeometry.GroundKind) and what it is multiplied by.
+const GROUND_PHOTOS: Array[String] = ["dirt", "dirt", "asphalt", "asphalt_road", "asphalt_fine", "paver", "concrete", "dirt", "concrete", "dirty_conc", "forest_floor", "grass", "dirt"]
+## The photo that grows in patches over a kind of ground ("": none).
+const GROUND_OVER: Array[String] = ["grass", "", "", "", "", "", "", "", "", "", "", "", "grass"]
+const PARAM_KIND_OTHER: StringName = &"kind_other"
+const GROUND_PHOTO_TINTS: Array[Color] = [Color(0.95, 0.95, 0.85), Color(0.5, 0.55, 0.55), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.12, 1.12, 1.12), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.55, 1.42, 1.15), Color(0.92, 0.92, 0.92), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(0.95, 0.95, 0.85)]
+## What the ground beyond the drawn cells is the mean of (kinds of ground).
+const FAR_KINDS: PackedInt32Array = [BusanTerrainGeometry.GroundKind.GROUND, BusanTerrainGeometry.GroundKind.GROUND, BusanTerrainGeometry.GroundKind.ROAD_MINOR, BusanTerrainGeometry.GroundKind.PAD]
 const SHELL_SHADER: String = """shader_type spatial;
 // Upper storeys of a building of the Busan map: one unit box per instance.
 // INSTANCE_CUSTOM: x storeys, y width (m), z depth (m), w 1 = this box hides
@@ -239,6 +270,12 @@ class ShellSlot:
 	## The tiles the building covers (world tiles).
 	var footprint: Rect2i = Rect2i()
 	var definition: MapBuildingDefinition = null
+	## The cell whose batch it is in.
+	var cell: Vector2i = Vector2i.ZERO
+	## Photo-textured set: its style of windows (BusanBuildingLook.Style) and
+	## how many of its storeys above the first have real windows now.
+	var style: int = 0
+	var kit_storeys: int = 0
 
 
 ## What was drawn for one cell.
@@ -264,6 +301,17 @@ class CellLook:
 	## Draw items of this class's nodes for the cell (mesh surfaces and
 	## MultiMeshes; the trees' MultiMesh counts one per surface of its mesh).
 	var draw_items: int = 0
+	## Photo-textured set: the node "BusanKit", what it is made of, its two
+	## meshes (few details, and the details of a cell near the player) and
+	## which of them is shown.
+	var kit: MeshInstance3D = null
+	var kit_base: BusanKit.Builder = null
+	var kit_buildings: Array[BusanKitCell.Building] = []
+	var kit_mesh: ArrayMesh = null
+	var kit_mesh_near: ArrayMesh = null
+	var kit_near: bool = false
+	var kit_triangles: int = 0
+	var kit_triangles_near: int = 0
 
 
 var _settings: BusanPresentationSettings = null
@@ -300,6 +348,17 @@ var _cell_m: float = 0.0
 ## The cell the far boxes were chosen for.
 var _far_center: Vector2i = Vector2i.MAX
 var _far_stale: bool = true
+## Photo-textured set (see KIT_NODE).
+var _pilot: bool = false
+var _ground_real: ShaderMaterial = null
+var _palette: PackedColorArray = []
+var _far_color: Color = Color.GRAY
+var _kit_center: Vector2i = Vector2i.MAX
+var _kit_stale: bool = true
+## Cells whose kit names other buildings as taken away or cut open than it shows.
+var _kit_dirty: Dictionary[Vector2i, bool] = {}
+## Times a mesh of details near the player was made since the start.
+var kit_near_builds: int = 0
 
 
 ## `settings`: null = the shipped ones, loaded when a Busan cell is first drawn.
@@ -326,6 +385,7 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 	if terrain == null or terrain.surface.is_empty() or terrain.corner_height_cm.is_empty():
 		return visual
 	var tuning: BusanPresentationSettings = settings()
+	_pilot = StyleAModels.environment_is_pilot() and RealPilotEnv.opaque_material() != null
 	var size: int = terrain.tiles_per_cell
 	var cell_m: float = generator.cell_size_m()
 	var module_m: float = cell_m / float(size)
@@ -371,7 +431,26 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 	# Steps, retaining walls, sign boards: one batch of boxes.
 	var boxes: Array[Transform3D] = []
 	var tints: PackedColorArray = []
-	if terrain.walkable:
+	if terrain.walkable and _pilot:
+		look.kit_base = BusanKit.Builder.new()
+		var works: Vector2i = BusanKitCell.add_ground_works(look.kit_base, terrain, module_m, tuning)
+		look.step_boxes = works.x
+		look.wall_boxes = works.y
+		_add_buildings(look, generator, terrain, cell, origin, module_m, tuning, boxes, tints)
+		boxes.clear()
+		for building: BusanKitCell.Building in look.kit_buildings:
+			BusanKitCell.add_building(look.kit_base, building)
+		look.kit_mesh = look.kit_base.commit()
+		look.kit_triangles = look.kit_base.triangle_count()
+		if look.kit_mesh != null:
+			look.kit = MeshInstance3D.new()
+			look.kit.name = KIT_NODE
+			look.kit.mesh = look.kit_mesh
+			look.kit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ground.add_child(look.kit)
+			look.draw_items += 1
+		_kit_stale = true
+	elif terrain.walkable:
 		for box: Transform3D in BusanTerrainGeometry.step_boxes(terrain, module_m, tuning):
 			boxes.append(box)
 			tints.append(tuning.step_color)
@@ -424,9 +503,13 @@ func update(root: Node3D, focus: Vector3) -> void:
 	_forget_freed()
 	if _shell_material != null:
 		_shell_material.set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
+	if _pilot and RealPilotEnv.parts_material() != null:
+		RealPilotEnv.parts_material().set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
+		RealPilotEnv.parts_material().set_shader_parameter(PARAM_CUTOUT, settings().shell_cutout_radius)
 	_update_far(focus)
 	_update_hidden(focus)
 	_update_cut(root, focus)
+	_update_kit(focus)
 	_update_signs(root, focus)
 	_update_far_ground(root, focus)
 
@@ -437,6 +520,9 @@ func clear() -> void:
 	_cells.clear()
 	_hidden.clear()
 	_cut.clear()
+	_kit_dirty.clear()
+	_kit_stale = true
+	_kit_center = Vector2i.MAX
 	_cut_stale = true
 	_hidden_stale = true
 	_far_stale = true
@@ -516,6 +602,12 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 		var near: Array[Transform3D] = BusanTerrainGeometry.shell_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
 		var far: Array[Transform3D] = BusanTerrainGeometry.far_boxes(definition, levels, pad_m, module_m, Vector2(origin.x, origin.z), tuning)
 		var tint: Color = tuning.shell_color_of(BuildingDecorLayout.profile_of(definition, building.archetype_id), definition.building_id)
+		var building_look: BusanBuildingLook = null
+		if _pilot:
+			building_look = BusanBuildingLook.of(definition.building_type, definition.building_id, BusanBuildingLook.block_of(definition.origin_tile))
+			# The tint of the cladding of its first storey (BuildingDecorLayout.exterior_for).
+			tint = BuildingDecorLayout.WALL_TINTS[(definition.building_id.hash() >> 3) % BuildingDecorLayout.WALL_TINTS.size()]
+			tint.a = RealPilotEnv.layer_alpha(building_look.wall_key)
 		var footprint: Rect2i = building.footprint()
 		var nudge: float = float(posmod(definition.building_id.hash() / 7, SHELL_NUDGE_STEPS)) * tuning.shell_nudge_m
 		for part: int in range(far.size()):
@@ -527,7 +619,10 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 			slot.upper = part < near.size()
 			slot.far_pose = far[part]
 			var extent: Vector3 = far[part].basis.get_scale()
-			slot.far_data = Color(float(storeys + 1), extent.x, extent.z, 0.0)
+			# (Photo-textured set: the storeys above the first, its shader knows the first one below them.)
+			slot.far_data = Color(float(storeys if _pilot else storeys + 1), extent.x, extent.z, 0.0)
+			slot.cell = cell
+			slot.style = building_look.style if building_look != null else 0
 			slot.pose = near[part] if slot.upper else Transform3D(Basis.from_scale(HIDDEN_SCALE), far[part].origin)
 			slot.data = Color(float(storeys), extent.x, extent.z, 0.0)
 			slot.footprint = footprint
@@ -539,6 +634,19 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 				slot.box = _world_box(near[part], origin, tuning.shell_cutout_margin_m)
 			look.shells.append(slot)
 			tints_of_shells.append(tint)
+			if _pilot:
+				var record: BusanKitCell.Building = BusanKitCell.Building.new()
+				record.part = slot.index
+				record.center = near[part].origin if slot.upper else Vector3(far[part].origin.x, pad_m + BuildingDecorLayout.ROOF_EAVE_M, far[part].origin.z)
+				record.size = Vector3(extent.x, near[part].basis.get_scale().y if slot.upper else 0.0, extent.z)
+				record.pad_m = pad_m
+				record.top_m = pad_m + BuildingDecorLayout.ROOF_EAVE_M + float(storeys) * tuning.storey_height_m
+				record.storeys = storeys
+				record.look = building_look
+				record.wall_tint = Color(tint.r, tint.g, tint.b)
+				record.key = definition.building_id.hash() & BusanTerrainGeometry.HASH_MASK
+				record.door_normal = BusanTerrainGeometry.SIDE_NORMALS[posmod(definition.door_side, StructureGrid.ROTATION_COUNT)]
+				look.kit_buildings.append(record)
 			if slot.upper:
 				look.upper_shells += 1
 		var text: String = generator.sign_of(building)
@@ -552,7 +660,13 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 			look.sign_boards += 1
 			# A shop has shop windows beside its door (BSN-29), unless the
 			# cladding of its first storey has windows of its own.
-			if not BuildingDecorLayout.FACADES.has(BuildingDecorLayout.profile_of(definition, building.archetype_id)):
+			var kit_record: BusanKitCell.Building = look.kit_buildings[look.kit_buildings.size() - 1] if _pilot and not look.kit_buildings.is_empty() else null
+			if kit_record != null:
+				kit_record.has_sign = true
+				kit_record.sign_board = board
+				kit_record.sign_color = place.board_color
+			var shop_front: bool = kit_record.look.style == BusanBuildingLook.Style.SHOP if kit_record != null else not BuildingDecorLayout.FACADES.has(BuildingDecorLayout.profile_of(definition, building.archetype_id))
+			if shop_front:
 				var frames: Array[Transform3D] = []
 				var panes: Array[Transform3D] = []
 				var first_tile: Vector2i = cell * size
@@ -561,9 +675,13 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 					return local.x < 0 or local.y < 0 or local.x >= size or local.y >= size or not terrain.is_pad_at(local))
 				for frame: Transform3D in frames:
 					boxes.append(Transform3D(frame.basis, frame.origin - origin))
+					if kit_record != null:
+						kit_record.shop_frames.append(Transform3D(frame.basis, frame.origin - origin))
 					tints.append(tuning.shop_window_frame_color)
 				for pane: Transform3D in panes:
 					boxes.append(Transform3D(pane.basis, pane.origin - origin))
+					if kit_record != null:
+						kit_record.shop_panes.append(Transform3D(pane.basis, pane.origin - origin))
 					tints.append(tuning.shop_window_glass_color)
 				look.shop_window_boxes += frames.size() + panes.size()
 	look.shell_boxes = look.shells.size()
@@ -609,12 +727,16 @@ static func _narrower(box: Transform3D, by_m: float) -> Transform3D:
 func _show(slot: ShellSlot) -> void:
 	if slot.batch == null:
 		return
+	if _pilot:
+		_kit_dirty[slot.cell] = true
 	if slot.hidden:
 		slot.batch.set_instance_transform(slot.index, Transform3D(Basis.from_scale(HIDDEN_SCALE), slot.far_pose.origin))
 		return
 	slot.batch.set_instance_transform(slot.index, slot.far_pose if slot.far else slot.pose)
 	var data: Color = slot.far_data if slot.far else slot.data
 	data.a = 1.0 if slot.cut else 0.0
+	if _pilot:
+		data.a += FLAG_STYLE * float(slot.style) + FLAG_KIT_STOREYS * float(0 if slot.far else slot.kit_storeys)
 	slot.batch.set_instance_custom_data(slot.index, data)
 
 
@@ -622,8 +744,17 @@ func _show(slot: ShellSlot) -> void:
 ## colour texture (its kinds of ground in the alpha).
 func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettings) -> ShaderMaterial:
 	var side: int = BusanTerrainGeometry.texture_side(terrain, tuning)
-	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, BusanTerrainGeometry.ground_image_bytes(terrain, tuning, true))
+	if _pilot:
+		_prepare_ground_real()
+	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, BusanTerrainGeometry.ground_image_bytes(terrain, tuning, true, _palette if _pilot else PackedColorArray()))
 	image.generate_mipmaps()
+	if _pilot:
+		var real: ShaderMaterial = _ground_real.duplicate() as ShaderMaterial
+		real.set_shader_parameter(PARAM_GROUND, ImageTexture.create_from_image(image))
+		real.set_shader_parameter(PARAM_TILES, float(terrain.tiles_per_cell))
+		@warning_ignore("integer_division")
+		real.set_shader_parameter(PARAM_PIXELS_PER_TILE, side / terrain.tiles_per_cell)
+		return real
 	if _ground_shader == null:
 		_ground_shader = Shader.new()
 		_ground_shader.code = GROUND_SHADER
@@ -634,6 +765,46 @@ func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettin
 	@warning_ignore("integer_division")
 	material.set_shader_parameter(PARAM_PIXELS_PER_TILE, side / terrain.tiles_per_cell)
 	return material
+
+
+## The ground of the photo-textured set: which photo every kind of ground
+## is, the mean colour of each (the cell textures and the far ground are
+## painted with them, so that near and far agree).
+func _prepare_ground_real() -> void:
+	if _ground_real != null:
+		return
+	var opaque: ShaderMaterial = RealPilotEnv.opaque_material()
+	var layer_tints: PackedVector4Array = opaque.get_shader_parameter(RealPilotEnv.PARAM_TINT)
+	var layers: PackedInt32Array = []
+	var others: PackedInt32Array = []
+	var tints: PackedVector4Array = []
+	_palette = PackedColorArray()
+	for kind: int in range(GROUND_KINDS):
+		var known: bool = kind < GROUND_PHOTOS.size()
+		var key: String = GROUND_PHOTOS[kind] if known else GROUND_PHOTOS[0]
+		var layer: int = maxi(RealPilotEnv.layer_of(key), 0)
+		var own: Color = GROUND_PHOTO_TINTS[kind] if known else Color.WHITE
+		var of_layer: Vector4 = layer_tints[layer] if layer < layer_tints.size() else Vector4.ONE
+		layers.append(layer)
+		var over: String = GROUND_OVER[kind] if kind < GROUND_OVER.size() else ""
+		others.append(maxi(RealPilotEnv.layer_of(over), 0) if not over.is_empty() else layer)
+		tints.append(Vector4(of_layer.x * own.r, of_layer.y * own.g, of_layer.z * own.b, 1.0))
+		var mean: Color = RealPilotEnv.mean_color(key)
+		if not over.is_empty():
+			mean = mean.lerp(RealPilotEnv.mean_color(over), 0.4)
+		_palette.append(Color(mean.r * own.r, mean.g * own.g, mean.b * own.b).linear_to_srgb())
+	_far_color = Color(0.0, 0.0, 0.0)
+	for kind: int in FAR_KINDS:
+		_far_color += _palette[kind] / float(FAR_KINDS.size())
+	_far_color.a = 1.0
+	_ground_real = ShaderMaterial.new()
+	_ground_real.shader = GROUND_SHADER_REAL
+	for parameter: StringName in [RealPilotEnv.PARAM_LAYERS, RealPilotEnv.PARAM_SURFACE, RealPilotEnv.PARAM_MEAN]:
+		_ground_real.set_shader_parameter(parameter, opaque.get_shader_parameter(parameter))
+	_ground_real.set_shader_parameter(PARAM_KIND_LAYER, layers)
+	_ground_real.set_shader_parameter(PARAM_KIND_TINT, tints)
+	_ground_real.set_shader_parameter(PARAM_KIND_OTHER, others)
+	_ground_real.set_shader_parameter(PARAM_FAR_COLOR, _far_color)
 
 
 func _add_flat(mesh: ArrayMesh, rects: Array[Rect2i], module_m: float, height_m: float, material: StandardMaterial3D) -> int:
@@ -671,6 +842,17 @@ func _prepare_boxes() -> void:
 func _prepare_shells(tuning: BusanPresentationSettings) -> void:
 	if _shell_material != null:
 		return
+	if _pilot:
+		var opaque: ShaderMaterial = RealPilotEnv.opaque_material()
+		_shell_material = ShaderMaterial.new()
+		_shell_material.shader = SHELL_SHADER_REAL
+		for parameter: StringName in [RealPilotEnv.PARAM_LAYERS, RealPilotEnv.PARAM_SURFACE, RealPilotEnv.PARAM_TINT]:
+			_shell_material.set_shader_parameter(parameter, opaque.get_shader_parameter(parameter))
+		_shell_material.set_shader_parameter(PARAM_ROOF_LAYER, maxi(RealPilotEnv.layer_of(SHELL_ROOF_KEY), 0))
+		_shell_material.set_shader_parameter(PARAM_REVEAL_LAYER, maxi(RealPilotEnv.layer_of(SHELL_REVEAL_KEY), 0))
+		_shell_material.set_shader_parameter(PARAM_STOREY, tuning.storey_height_m)
+		_shell_material.set_shader_parameter(PARAM_CUTOUT, tuning.shell_cutout_radius)
+		return
 	var shader: Shader = Shader.new()
 	shader.code = SHELL_SHADER
 	_shell_material = ShaderMaterial.new()
@@ -699,6 +881,8 @@ func _forget_freed() -> void:
 		return
 	for cell: Vector2i in gone:
 		_cells.erase(cell)
+		_kit_dirty.erase(cell)
+	_kit_stale = true
 	_hidden.clear()
 	_cut.clear()
 	_cut_stale = true
@@ -728,6 +912,73 @@ func _update_far(focus: Vector3) -> void:
 				slot.far = far
 				_cut_stale = true
 				_show(slot)
+
+
+## Photo-textured set: gives the cells around the player their details (one
+## mesh is made a call, the others wait for the next), takes them from the
+## cells the player left, and tells every kit which of its buildings are
+## taken away or cut open.
+func _update_kit(focus: Vector3) -> void:
+	if not _pilot or _cell_m <= 0.0:
+		return
+	var center: Vector2i = Vector2i(floori(focus.x / _cell_m), floori(focus.z / _cell_m))
+	if center != _kit_center or _kit_stale:
+		_kit_center = center
+		_kit_stale = false
+		var built: bool = false
+		for cell: Vector2i in _cells:
+			var look: CellLook = _cells[cell]
+			if look.kit_base == null:
+				continue
+			var near: bool = maxi(absi(cell.x - center.x), absi(cell.y - center.y)) <= KIT_NEAR_CELLS
+			if near and look.kit_mesh_near == null:
+				if built:
+					# The next call makes the next one.
+					_kit_stale = true
+					continue
+				built = true
+				_build_kit_near(look)
+			if near == look.kit_near or (near and look.kit_mesh_near == null):
+				continue
+			look.kit_near = near
+			if is_instance_valid(look.kit):
+				look.kit.mesh = look.kit_mesh_near if near else look.kit_mesh
+			for slot: ShellSlot in look.shells:
+				slot.kit_storeys = mini(BusanKitCell.KIT_STOREYS, roundi(slot.data.r)) if near and slot.upper else 0
+				_show(slot)
+	if _kit_dirty.is_empty():
+		return
+	for cell: Vector2i in _kit_dirty:
+		var look: CellLook = _cells.get(cell, null)
+		if look == null or not is_instance_valid(look.kit):
+			continue
+		var hide: PackedFloat32Array = [-1.0, -1.0, -1.0, -1.0]
+		var cut: PackedFloat32Array = [-1.0, -1.0, -1.0, -1.0]
+		var hidden: int = 0
+		var cuts: int = 0
+		for slot: ShellSlot in look.shells:
+			if slot.hidden and hidden < PARTS_PER_PARAMETER:
+				hide[hidden] = float(slot.index)
+				hidden += 1
+			elif slot.cut and cuts < PARTS_PER_PARAMETER:
+				cut[cuts] = float(slot.index)
+				cuts += 1
+		look.kit.set_instance_shader_parameter(PARAM_PART_HIDE, Vector4(hide[0], hide[1], hide[2], hide[3]))
+		look.kit.set_instance_shader_parameter(PARAM_PART_CUT, Vector4(cut[0], cut[1], cut[2], cut[3]))
+	_kit_dirty.clear()
+
+
+func _build_kit_near(look: CellLook) -> void:
+	var builder: BusanKit.Builder = BusanKit.Builder.new()
+	builder.vertices = look.kit_base.vertices.duplicate()
+	builder.normals = look.kit_base.normals.duplicate()
+	builder.colors = look.kit_base.colors.duplicate()
+	builder.flags = look.kit_base.flags.duplicate()
+	for building: BusanKitCell.Building in look.kit_buildings:
+		BusanKitCell.add_building_detail(builder, building, BusanKitCell.KIT_STOREYS, settings().storey_height_m)
+	look.kit_mesh_near = builder.commit()
+	look.kit_triangles_near = builder.triangle_count()
+	kit_near_builds += 1
 
 
 ## Takes away the shell of the building the player stands in.
@@ -914,6 +1165,13 @@ func _update_far_ground(root: Node3D, focus: Vector3) -> void:
 	if arrays.is_empty():
 		_far_ground.mesh = null
 		return
+	if _pilot and _ground_real != null:
+		# The colour the ground of the drawn cells fades to (busan_ground_real.gdshader).
+		var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+		for index: int in range(colors.size()):
+			if colors[index] == tuning.far_ground_color:
+				colors[index] = _far_color
+		arrays[Mesh.ARRAY_COLOR] = colors
 	if _far_material == null:
 		_far_material = StandardMaterial3D.new()
 		_far_material.vertex_color_use_as_albedo = true

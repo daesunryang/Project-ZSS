@@ -27,6 +27,9 @@ const LAWN_TINTS: Array[Color] = [Color.WHITE, Color(0.95, 0.98, 0.90), Color(0.
 
 var piece_count: int = 0
 var _plan: ProceduralCellPlan
+## Busan map with the photo-textured set: a detached house has a block wall
+## around its yard, no picket fence, lawn or mailbox.
+var korean: bool = false
 var _module_m: float
 var _land: Rect2
 var _bounds: Dictionary[String, AABB]
@@ -115,6 +118,13 @@ func pieces_for(building: ProceduralBuilding) -> Array[BuildingDecorLayout.Prop]
 			_houses_left -= 1
 			var normal: Vector2 = _normal(side)
 			var yard: Rect2 = plot.grow(HOUSE_SIDE_M).expand(_edge(plot, normal) + normal * HOUSE_FRONT_M)
+			if korean:
+				_add_drives(output, definition, "concrete_drive", 4.0, 1.38)
+				for offset: int in [0, 1, 3, 2]:
+					_add_fence(output, "block_wall", yard, (side + offset) % 4, 0.0, 1.0)
+				_place_near(output, "gas_cylinder" if variant % 3 == 0 else "shrub", plot, side, variant >> 5, 1.3)
+				_place_near(output, "trash_bin", plot, side, variant >> 3, 1.35)
+				return output
 			_add_drives(output, definition, "gravel_drive" if variant % 2 == 0 else "concrete_drive", 6.0, 1.58)
 			_place_near(output, "mailbox", plot, side, variant, HOUSE_FRONT_M + 0.42)
 			_add_lawn(output, yard, LAWN_TINTS[(variant >> 4) % LAWN_TINTS.size()])

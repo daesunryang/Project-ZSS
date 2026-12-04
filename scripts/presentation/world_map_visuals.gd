@@ -64,6 +64,16 @@ func sync(map: ClientWorldMap) -> void:
 	_ground.name = GROUND_NODE
 	_ground.mesh = plane
 	_ground.material_override = _ground_material
+	if StyleAModels.environment_is_pilot() and RealPilotEnv.opaque_material() != null:
+		# Step 2 pilot: the same rectangle with the pilot's ground texture.
+		var half: Vector2 = plane.size * 0.5
+		var color: Color = RealPilotEnv.ground_color(RealPilotEnv.GROUND_BASE)
+		var textured: ArrayMesh = ArrayMesh.new()
+		textured.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, TerrainVisuals.pilot_flat_arrays(
+			PackedVector3Array([Vector3(-half.x, 0, -half.y), Vector3(half.x, 0, -half.y), Vector3(half.x, 0, half.y), Vector3(-half.x, 0, half.y)]),
+			PackedColorArray([color, color, color, color]), TerrainPresentation.QUAD_INDICES))
+		_ground.mesh = textured
+		_ground.material_override = RealPilotEnv.opaque_material()
 	_ground.position = ground[WorldMapPresentation.KEY_POSITION]
 	_root.add_child(_ground)
 	_edges = Node3D.new()

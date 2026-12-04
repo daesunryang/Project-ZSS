@@ -37,6 +37,8 @@ extends SceneTree
 ##   farground:0|1            hide or show the far ground of the Busan map (to count
 ##                            what it costs: info, farground:0, wait:30, info)
 ##   info                     print where the player is, zombies, draw calls
+##   gpu:frames               measure the GPU time of the game's viewport over this many
+##                            frames: median, 95th percentile, draw calls, primitives
 ##   scan                     print what the Busan map drew for every cell
 ##   buildings:metres         print the buildings of the Busan map within this distance
 ##                            (type, storeys, footprint, door, how far people get in)
@@ -63,6 +65,7 @@ const SETTLE_DEFAULT_SEC: float = 90.0
 const SETTLE_QUIET_MSEC: int = 5000
 const SETTLE_SAY_MSEC: int = 1000
 const CUTOUT_PARAM: StringName = &"cutout_radius"
+const GPU_SKIP_FRAMES: int = 30
 
 var _dir: String = ""
 var _steps: PackedStringArray = []
@@ -86,6 +89,12 @@ var _goto_mark_msec: int = 0
 var _frame_usec: int = 0
 ## Real time between the last frames, microseconds.
 var _frames: PackedInt64Array = []
+## gpu step: frames still to measure, and what was measured (ms, draw calls, primitives).
+var _gpu_left: int = 0
+var _gpu_skipped: int = 0
+var _gpu_ms: PackedFloat64Array = []
+var _gpu_draws: PackedInt64Array = []
+var _gpu_primitives: PackedInt64Array = []
 
 
 func _initialize() -> void:
@@ -95,6 +104,11 @@ func _initialize() -> void:
 		_done = true
 	_dir = path.get_base_dir()
 	_steps = OS.get_environment("ZSS_CAPTURE_SCRIPT").split(";", false)
+	# ZSS_ENV_SET=style_a|realpilot: the building and ground models, whatever the settings file says.
+	var env_set: String = OS.get_environment("ZSS_ENV_SET")
+	if not env_set.is_empty():
+		StyleAModels.use_environment_model_set(env_set)
+		print("[walk] environment model set: %s" % StyleAModels.environment_model_set())
 	var scene: PackedScene = load(MAIN_SCENE) as PackedScene
 	if scene == null:
 		push_error("[walk] main scene could not be loaded: " + MAIN_SCENE)
@@ -142,6 +156,9 @@ func _process(_delta: float) -> bool:
 	if _goto_active:
 		if _walk():
 			return false
+	if _gpu_left > 0:
+		_gpu_sample()
+		return false
 	if _wait > 0:
 		_wait -= 1
 		if _wait == 0 and not _held.is_empty():
@@ -236,6 +253,16 @@ func _process(_delta: float) -> bool:
 					hud.visible = value != "0"
 			"info":
 				_info()
+			"prims":
+				_prims()
+			"gpu":
+				# gpu:240 measures the GPU time of this many frames (after 30 frames).
+				RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+				_gpu_left = maxi(int(value), 1) + GPU_SKIP_FRAMES
+				_gpu_ms.clear()
+				_gpu_draws.clear()
+				_gpu_primitives.clear()
+				return false
 			"dressed":
 				_dressed()
 			"scan":
@@ -252,6 +279,61 @@ func _process(_delta: float) -> bool:
 				push_error("[walk] unknown step: %s" % step)
 	_done = true
 	return false
+
+
+## One frame of the gpu step; prints the result after the last one.
+func _gpu_sample() -> void:
+	_gpu_left -= 1
+	if _gpu_skipped < GPU_SKIP_FRAMES:
+		_gpu_skipped += 1
+		return
+	_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()))
+	_gpu_draws.append(int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+	_gpu_primitives.append(int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)))
+	if _gpu_left > 0:
+		return
+	_gpu_skipped = 0
+	_gpu_ms.sort()
+	_gpu_draws.sort()
+	_gpu_primitives.sort()
+	var count: int = _gpu_ms.size()
+	@warning_ignore("integer_division")
+	print("[walk] gpu %d frames: median %.3f ms, p95 %.3f ms, max %.3f ms; draw calls median %d (min %d, max %d); primitives median %d; texture memory %.1f MB, video memory %.1f MB" % [count, _gpu_ms[count / 2], _gpu_ms[mini(count * 95 / 100, count - 1)], _gpu_ms[count - 1], _gpu_draws[count / 2], _gpu_draws[0], _gpu_draws[count - 1], _gpu_primitives[count / 2], Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
+
+
+## prims: the triangles of everything in the scene by mesh, the largest first
+## (whether seen or not): where a jump in "primitives" comes from.
+func _prims() -> void:
+	var totals: Dictionary[String, int] = {}
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		stack.append_array(node.get_children())
+		var mesh: Mesh = null
+		var count: int = 1
+		if node is MultiMeshInstance3D and (node as MultiMeshInstance3D).multimesh != null:
+			mesh = (node as MultiMeshInstance3D).multimesh.mesh
+			count = (node as MultiMeshInstance3D).multimesh.visible_instance_count
+			if count < 0:
+				count = (node as MultiMeshInstance3D).multimesh.instance_count
+		elif node is MeshInstance3D:
+			mesh = (node as MeshInstance3D).mesh
+		if mesh == null or not (node as Node3D).is_visible_in_tree():
+			continue
+		var faces: int = 0
+		for surface: int in range(mesh.get_surface_count()):
+			var length: int = mesh.surface_get_array_index_len(surface) if mesh is ArrayMesh else 0
+			if length <= 0 and mesh is ArrayMesh:
+				length = mesh.surface_get_array_len(surface)
+			faces += length / 3
+		if not (mesh is ArrayMesh):
+			faces = mesh.get_faces().size() / 3
+		var label: String = mesh.resource_path.get_file() if not mesh.resource_path.is_empty() else (mesh.resource_name if not mesh.resource_name.is_empty() else str(node.name).rstrip("0123456789_-"))
+		totals[label] = totals.get(label, 0) + faces * count
+	var names: Array = totals.keys()
+	names.sort_custom(func(a: String, b: String) -> bool: return totals[a] > totals[b])
+	for index: int in range(mini(names.size(), 18)):
+		print("[walk] prims %9d %s" % [totals[names[index]], names[index]])
 
 
 func _busan() -> Variant:

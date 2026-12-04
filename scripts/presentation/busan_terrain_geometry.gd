@@ -203,7 +203,10 @@ static func texture_side(terrain: BusanCellTerrain, settings: BusanPresentationS
 ## or darker by a hash of where it is in the world. `with_kind`: RGBA8,
 ## the alpha of a pixel is the kind of ground of its tile (GroundKind)
 ## times KIND_ALPHA_STEP.
-static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresentationSettings, with_kind: bool = false) -> PackedByteArray:
+## `palette`: the colour of every kind of ground (by GroundKind) in place of
+## the colours of the settings (the photo-textured set: the mean colour of
+## the photo of that kind).
+static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresentationSettings, with_kind: bool = false, palette: PackedColorArray = PackedColorArray()) -> PackedByteArray:
 	var size: int = terrain.tiles_per_cell
 	var per_tile: int = settings.backdrop_pixels_per_tile if terrain.backdrop else settings.ground_pixels_per_tile
 	var side: int = size * per_tile
@@ -219,7 +222,7 @@ static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresent
 	for tile_z: int in range(size):
 		for tile_x: int in range(size):
 			var kind: int = tile_kind(terrain, tile_x + tile_z * size)
-			var color: Color = kind_color(kind, settings) * tint
+			var color: Color = (palette[kind] if kind < palette.size() else kind_color(kind, settings)) * tint
 			for sub_z: int in range(per_tile):
 				var z: int = tile_z * per_tile + sub_z
 				for sub_x: int in range(per_tile):
@@ -342,6 +345,63 @@ static func _add_wall(boxes: Array[Transform3D], terrain: BusanCellTerrain, corn
 		var middle: Vector2 = (Vector2(corner) + Vector2(along) * 0.5) * module_m + Vector2(across) * offset
 		var scale: Vector3 = Vector3(settings.wall_thickness_m if runs_z else module_m, top - bottom, module_m if runs_z else settings.wall_thickness_m)
 		boxes.append(Transform3D(Basis.from_scale(scale), Vector3(middle.x, (top + bottom) * 0.5, middle.y)))
+
+
+## The same walls as wall_boxes (one for one, in the same order), each as the
+## eight corners of a block whose top follows the ground along the wall
+## instead of standing level over each tile (no saw teeth on a slope): the
+## four of its bottom, then the four of its top above them, going round.
+## For the photo-textured set (BusanKit).
+static func wall_prisms(terrain: BusanCellTerrain, module_m: float, settings: BusanPresentationSettings) -> Array[PackedVector3Array]:
+	var prisms: Array[PackedVector3Array] = []
+	var size: int = terrain.tiles_per_cell
+	if terrain.wall_edge_keys.is_empty() or terrain.corner_height_cm.is_empty():
+		return prisms
+	var walls: Dictionary[int, bool] = {}
+	for key: int in terrain.wall_edge_keys:
+		walls[key] = true
+	var first: Vector2i = terrain.cell * size
+	for z: int in range(size + 1):
+		for x: int in range(size + 1):
+			if z < size and walls.has(StructureGrid.slot_key(Vector3i(first.x + x, first.y + z, StructureGrid.Layer.EDGE_LOW_X))):
+				_add_prism(prisms, terrain, Vector2i(x, z), true, module_m, settings)
+			if x < size and walls.has(StructureGrid.slot_key(Vector3i(first.x + x, first.y + z, StructureGrid.Layer.EDGE_LOW_Z))):
+				_add_prism(prisms, terrain, Vector2i(x, z), false, module_m, settings)
+	return prisms
+
+
+static func _add_prism(prisms: Array[PackedVector3Array], terrain: BusanCellTerrain, corner: Vector2i, runs_z: bool, module_m: float, settings: BusanPresentationSettings) -> void:
+	var size: int = terrain.tiles_per_cell
+	var along: Vector2i = Vector2i(0, 1) if runs_z else Vector2i(1, 0)
+	var across: Vector2i = Vector2i(1, 0) if runs_z else Vector2i(0, 1)
+	var edge_a: float = float(terrain.corner_cm(corner)) / CM_PER_M
+	var edge_b: float = float(terrain.corner_cm(corner + along)) / CM_PER_M
+	var edge_m: float = (edge_a + edge_b) * 0.5
+	for direction: int in [-1, 1]:
+		var far: Vector2i = corner + across * direction
+		if far.x < 0 or far.y < 0 or far.x > size or far.y > size:
+			continue
+		var far_a: float = float(terrain.corner_cm(far)) / CM_PER_M
+		var far_b: float = float(terrain.corner_cm(far + along)) / CM_PER_M
+		var far_m: float = (far_a + far_b) * 0.5
+		if absf(far_m - edge_m) < settings.wall_min_rise_m:
+			continue
+		var holds_edge: bool = far_m < edge_m
+		var top_a: float = edge_a - settings.wall_top_inset_m if holds_edge else maxf(far_a, edge_a) + settings.wall_top_inset_m
+		var top_b: float = edge_b - settings.wall_top_inset_m if holds_edge else maxf(far_b, edge_b) + settings.wall_top_inset_m
+		var bottom: float = minf(minf(edge_a, edge_b), minf(far_a, far_b)) - settings.wall_sink_m
+		var near_m: float = settings.wall_gap_m * float(direction)
+		var out_m: float = (settings.wall_gap_m + settings.wall_thickness_m) * float(direction)
+		var a: Vector2 = Vector2(corner) * module_m
+		var b: Vector2 = Vector2(corner + along) * module_m
+		var side: Vector2 = Vector2(across)
+		var a_in: Vector2 = a + side * near_m
+		var a_out: Vector2 = a + side * out_m
+		var b_in: Vector2 = b + side * near_m
+		var b_out: Vector2 = b + side * out_m
+		prisms.append(PackedVector3Array([
+			Vector3(a_in.x, bottom, a_in.y), Vector3(a_out.x, bottom, a_out.y), Vector3(b_out.x, bottom, b_out.y), Vector3(b_in.x, bottom, b_in.y),
+			Vector3(a_in.x, top_a, a_in.y), Vector3(a_out.x, top_a, a_out.y), Vector3(b_out.x, top_b, b_out.y), Vector3(b_in.x, top_b, b_in.y)]))
 
 
 # ------------------------------------------------------------ storey shells
