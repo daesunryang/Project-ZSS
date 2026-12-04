@@ -25,14 +25,14 @@ const MAX_SIGN_POOL: int = 64
 ## A pixel is brighter or darker than its tile's colour by at most this
 ## share (a hash of the pixel: the same on every client).
 @export_range(0.0, 0.5) var color_variation: float = 0.06
-@export var ground_color: Color = Color(0.58, 0.51, 0.38)
-@export var road_major_color: Color = Color(0.4, 0.4, 0.43)
-@export var road_minor_color: Color = Color(0.46, 0.46, 0.48)
-@export var alley_color: Color = Color(0.55, 0.54, 0.52)
+@export var ground_color: Color = Color(0.62, 0.56, 0.43)
+@export var road_major_color: Color = Color(0.52, 0.5, 0.46)
+@export var road_minor_color: Color = Color(0.56, 0.54, 0.49)
+@export var alley_color: Color = Color(0.61, 0.59, 0.54)
 @export var footpath_color: Color = Color(0.76, 0.73, 0.66)
 @export var steps_color: Color = Color(0.62, 0.61, 0.58)
 @export var sand_color: Color = Color(0.78, 0.71, 0.53)
-@export var paved_color: Color = Color(0.5, 0.5, 0.5)
+@export var paved_color: Color = Color(0.58, 0.56, 0.52)
 @export var green_color: Color = Color(0.33, 0.46, 0.24)
 @export var forest_color: Color = Color(0.2, 0.33, 0.17)
 @export var water_bed_color: Color = Color(0.2, 0.3, 0.34)
@@ -83,7 +83,19 @@ const MAX_SIGN_POOL: int = 64
 ## The same for a building without cladding: the colour of a plain wall
 ## piece (dev_wall).
 @export var shell_plain_color: Color = Color(0.66, 0.59, 0.46)
-@export var shell_window_color: Color = Color(0.17, 0.21, 0.27)
+## The glass of a window of the storeys above the first (BSN-27). A window
+## is as large as a window of the first storey: its width and height, how
+## high its sill is above the floor of its storey, how wide its frame is
+## (also the bar down its middle).
+@export var shell_window_color: Color = Color(0.34, 0.46, 0.54)
+@export_range(0.2, 5.0) var shell_window_width_m: float = 0.95
+@export_range(0.2, 5.0) var shell_window_height_m: float = 1.1
+@export_range(0.0, 3.0) var shell_window_sill_m: float = 0.9
+@export_range(0.0, 0.5) var shell_window_frame_m: float = 0.07
+@export var shell_window_frame_color: Color = Color(0.8, 0.82, 0.8)
+## This share of the windows has a drawn curtain of this colour.
+@export_range(0.0, 1.0) var shell_curtain_share: float = 0.22
+@export var shell_curtain_color: Color = Color(0.7, 0.68, 0.6)
 @export var shell_roof_color: Color = Color(0.34, 0.34, 0.35)
 ## A building one of whose cells is at least this many cells from the
 ## player's cell is drawn from the ground up as one plain box (BSN-22): the
@@ -100,6 +112,43 @@ const MAX_SIGN_POOL: int = 64
 ## The shells are cut open around the line from the camera to the local
 ## player: tangent of the half angle of the hole (0 = never cut).
 @export_range(0.0, 1.0) var shell_cutout_radius: float = 0.3
+## Only a shell that hides the player is cut open (BSN-28): one whose box,
+## grown by this much, the line from the camera to the player passes
+## through.
+@export_range(0.0, 5.0) var shell_cutout_margin_m: float = 0.4
+
+@export_group("Shop windows")
+## A building with a sign gets a shop window on each side of its door
+## (BSN-29): boxes on the wall, nothing can be seen through them. A window
+## is at most this many tiles wide (0 = no shop windows).
+@export_range(0, 8) var shop_window_max_tiles: int = 3
+## Its lower edge above the ground of the building, and its height.
+@export_range(0.0, 2.0) var shop_window_sill_m: float = 0.55
+@export_range(0.2, 2.5) var shop_window_height_m: float = 1.5
+## Free wall at each end of a window.
+@export_range(0.0, 0.45) var shop_window_margin_m: float = 0.18
+## Width of the frame, also between the panes (one pane a tile).
+@export_range(0.01, 0.4) var shop_window_frame_m: float = 0.08
+## How far the back of the frame is from the edge the wall stands on, and
+## how thick the frame is; the panes stand out a little more.
+@export_range(0.0, 0.5) var shop_window_wall_offset_m: float = 0.085
+@export_range(0.01, 0.3) var shop_window_depth_m: float = 0.05
+@export_range(0.0, 0.1) var shop_window_pane_out_m: float = 0.012
+@export var shop_window_frame_color: Color = Color(0.8, 0.82, 0.8)
+@export var shop_window_glass_color: Color = Color(0.38, 0.5, 0.57)
+
+@export_group("Far ground")
+## Beyond the cells that are drawn, the ground goes on as one coarse mesh
+## (BSN-30): a vertex per cell corner at the surveyed height, this many
+## cells from the player's cell each way (0 = none).
+@export_range(0, 40) var far_ground_radius_cells: int = 12
+## How far it lies under the surveyed height.
+@export_range(0.0, 5.0) var far_ground_sink_m: float = 0.3
+@export var far_ground_color: Color = Color(0.5, 0.47, 0.38)
+## Where no pack has heights (the sea, land that was not baked).
+@export var far_unknown_color: Color = Color(0.3, 0.37, 0.41)
+## The far ground is made again at most this often, seconds.
+@export_range(0.0, 10.0) var far_ground_refresh_sec: float = 0.5
 
 @export_group("Signs")
 ## Label3D nodes of all signs together: only the nearest signs have text.
@@ -136,11 +185,11 @@ func validate() -> PackedStringArray:
 		errors.append("busan backdrop_step_tiles must be >= 1")
 	if step_treads_per_tile < 1 or step_treads_per_tile > MAX_TREADS:
 		errors.append("busan step_treads_per_tile must be within [1, %d]" % MAX_TREADS)
-	for size: float in [color_variation, step_min_rise_m, step_sink_m, wall_min_rise_m, wall_gap_m, wall_sink_m, wall_top_inset_m, shell_outset_m, shell_far_sink_m, shell_nudge_m, shell_cutout_radius, sign_margin_m, sign_wall_offset_m]:
+	for size: float in [color_variation, step_min_rise_m, step_sink_m, wall_min_rise_m, wall_gap_m, wall_sink_m, wall_top_inset_m, shell_outset_m, shell_far_sink_m, shell_nudge_m, shell_cutout_radius, shell_cutout_margin_m, shell_window_sill_m, shell_window_frame_m, shell_curtain_share, shop_window_sill_m, shop_window_margin_m, shop_window_wall_offset_m, shop_window_pane_out_m, far_ground_sink_m, far_ground_refresh_sec, sign_margin_m, sign_wall_offset_m]:
 		if not is_finite(size) or size < 0.0:
 			errors.append("busan presentation sizes must be finite and >= 0")
 			break
-	for size: float in [wall_thickness_m, storey_height_m, shell_bay_m, sign_text_distance_m, sign_height_m, sign_board_height_m, sign_board_thickness_m, sign_letter_width_m, sign_min_width_m, sign_max_width_m, sign_pixel_size]:
+	for size: float in [wall_thickness_m, storey_height_m, shell_bay_m, shell_window_width_m, shell_window_height_m, shop_window_height_m, shop_window_frame_m, shop_window_depth_m, sign_text_distance_m, sign_height_m, sign_board_height_m, sign_board_thickness_m, sign_letter_width_m, sign_min_width_m, sign_max_width_m, sign_pixel_size]:
 		if not is_finite(size) or size <= 0.0:
 			errors.append("busan presentation sizes must be finite and > 0")
 			break
@@ -148,6 +197,8 @@ func validate() -> PackedStringArray:
 		errors.append("busan sign_min_width_m must not be above sign_max_width_m")
 	if shell_max_levels < 1:
 		errors.append("busan shell_max_levels must be >= 1")
+	if shop_window_max_tiles < 0 or far_ground_radius_cells < 0:
+		errors.append("busan shop_window_max_tiles and far_ground_radius_cells must be >= 0")
 	if shell_far_from_cells < 1:
 		errors.append("busan shell_far_from_cells must be >= 1")
 	if sign_board_colors.is_empty():

@@ -9,11 +9,13 @@ extends RefCounted
 ## Per drawn cell (all without shadows, nothing transparent):
 ##   - "TerrainFlat_<cell id>": ONE mesh of the ground at its heights with
 ##     one small colour texture (streets, alleys, paths, steps, sand,
-##     pavement, grass, forest), a vertex per tile corner in a cell people
+##     pavement, grass, forest; GROUND_SHADER keeps the borders between
+##     them clean), a vertex per tile corner in a cell people
 ##     walk in and one per 5 m in the backdrop margin; a second and third
 ##     surface (flat) only in a cell with water or bridges;
 ##   - under it "BusanBoxes": ONE MultiMesh of boxes for the slabs of
-##     steps, the retaining walls and the boards of shop signs;
+##     steps, the retaining walls, the boards of shop signs and the shop
+##     windows beside the doors of the buildings that have a sign;
 ##   - under it "BusanShells": ONE MultiMesh of boxes, one for every
 ##     rectangle of every building of the cell (windows by a shader): near
 ##     the player the storeys above the first (nothing for a building of
@@ -23,18 +25,24 @@ extends RefCounted
 ##   - "TerrainTrees_<cell id>": the trees, as on the procedural map, each
 ##     standing on the ground.
 ## Besides: "BusanSigns", at most `sign_pool_size` Label3D for the whole
-## map: the texts of the signs nearest to the local player.
+## map: the texts of the signs nearest to the local player. And
+## "BusanFarGround": ONE coarse mesh of the ground beyond the drawn cells,
+## so that the ground does not end where the drawn cells end.
 ##
 ## Because the nodes of a cell hang under its ground mesh, TerrainVisuals
 ## frees them with it; this class notices and forgets the cell.
 ##
 ## Seeing the player: the shell of the building the player stands in is
-## taken away (like its roof, BuildingDecorVisuals), and every shell is cut
-## open around the line from the camera to the player (shader, opaque).
+## taken away (like its roof, BuildingDecorVisuals), and a shell that hides
+## the player (the line from the camera to the player passes through its
+## box) is cut open around that line (shader, opaque). No other shell is
+## cut: a building beside the player is whole.
 
 const BOXES_NODE: String = "BusanBoxes"
 const SHELLS_NODE: String = "BusanShells"
 const SIGNS_NODE: String = "BusanSigns"
+const FAR_GROUND_NODE: String = "BusanFarGround"
+const MSEC_PER_SEC: float = 1000.0
 const SIGN_PREFIX: String = "BusanSign_"
 const UNIT_BOX: Vector3 = Vector3.ONE
 ## Where the shells are cut open around: this high above the player's feet.
@@ -49,28 +57,50 @@ const PARAM_ROOF: StringName = &"roof_color"
 const PARAM_BAY: StringName = &"bay_m"
 const PARAM_FOCUS: StringName = &"focus_position"
 const PARAM_CUTOUT: StringName = &"cutout_radius"
+const PARAM_FRAME: StringName = &"frame_color"
+const PARAM_CURTAIN: StringName = &"curtain_color"
+const PARAM_CURTAIN_SHARE: StringName = &"curtain_share"
+const PARAM_STOREY: StringName = &"storey_m"
+const PARAM_WINDOW_SIZE: StringName = &"window_m"
+const PARAM_SILL: StringName = &"sill_m"
+const PARAM_FRAME_WIDTH: StringName = &"frame_m"
+const PARAM_GROUND: StringName = &"ground"
+const PARAM_TILES: StringName = &"tiles"
+const PARAM_PIXELS_PER_TILE: StringName = &"pixels_per_tile"
 ## How many different widths the boxes of buildings have (shell_nudge_m).
 const SHELL_NUDGE_STEPS: int = 5
 const SHELL_SHADER: String = """shader_type spatial;
 // Upper storeys of a building of the Busan map: one unit box per instance.
-// INSTANCE_CUSTOM: x storeys, y width (m), z depth (m).
-uniform vec3 window_color : source_color = vec3(0.17, 0.21, 0.27);
+// INSTANCE_CUSTOM: x storeys, y width (m), z depth (m), w 1 = this box hides
+// the player and is cut open around the line from the camera to the player.
+uniform vec3 window_color : source_color = vec3(0.25, 0.35, 0.42);
+uniform vec3 frame_color : source_color = vec3(0.8, 0.82, 0.8);
+uniform vec3 curtain_color : source_color = vec3(0.7, 0.68, 0.6);
 uniform vec3 roof_color : source_color = vec3(0.34, 0.34, 0.35);
 uniform float bay_m = 2.4;
+uniform float storey_m = 2.8;
+uniform vec2 window_m = vec2(0.95, 1.1);
+uniform float sill_m = 0.9;
+uniform float frame_m = 0.07;
+uniform float curtain_share = 0.22;
 uniform vec3 focus_position = vec3(0.0);
 uniform float cutout_radius = 0.0;
 varying vec3 local_position;
 varying vec3 local_normal;
-varying vec3 extent;
+varying vec4 extent;
+
+float hash_of(vec2 at) {
+	return fract(sin(dot(at, vec2(12.9898, 78.233))) * 43758.5453);
+}
 
 void vertex() {
 	local_position = VERTEX + vec3(0.5);
 	local_normal = NORMAL;
-	extent = INSTANCE_CUSTOM.xyz;
+	extent = INSTANCE_CUSTOM;
 }
 
 void fragment() {
-	if (cutout_radius > 0.0) {
+	if (cutout_radius > 0.0 && extent.w > 0.5) {
 		vec3 focus_view = (VIEW_MATRIX * vec4(focus_position, 1.0)).xyz;
 		if (focus_view.z < 0.0 && VERTEX.z > focus_view.z) {
 			vec2 offset = VERTEX.xy / -VERTEX.z - focus_view.xy / -focus_view.z;
@@ -90,21 +120,92 @@ void fragment() {
 		float across = faces_x ? local_position.z : local_position.x;
 		float bays = max(round(run / bay_m), 1.0);
 		float rows = max(extent.x, 1.0);
-		float u = fract(across * bays);
-		float v = fract(local_position.y * rows);
-		// Soft edges as wide as a pixel, and the mean colour where a bay
-		// or a storey is smaller than two pixels (no shimmer far away or
-		// along a wall seen from its end).
-		float du = max(fwidth(across * bays), 0.0001);
-		float dv = max(fwidth(local_position.y * rows), 0.0001);
-		float window_u = smoothstep(0.16 - du, 0.16 + du, u) * (1.0 - smoothstep(0.84 - du, 0.84 + du, u));
-		float window_v = smoothstep(0.3 - dv, 0.3 + dv, v) * (1.0 - smoothstep(0.76 - dv, 0.76 + dv, v));
-		window_u = mix(window_u, 0.68, clamp(du * 2.0 - 0.5, 0.0, 1.0));
-		window_v = mix(window_v, 0.46, clamp(dv * 2.0 - 0.5, 0.0, 1.0));
-		color = mix(color, window_color, window_u * window_v);
+		// One window a bay and a storey, as large as a window of the first
+		// storey (window_m), in a frame, its sill sill_m above the floor.
+		vec2 cell = vec2(across * bays, local_position.y * rows);
+		vec2 at = fract(cell);
+		vec2 pitch = vec2(run / bays, storey_m);
+		vec2 half_glass = min(window_m / pitch, vec2(0.86)) * 0.5;
+		vec2 half_frame = half_glass + vec2(frame_m) / pitch;
+		vec2 middle = vec2(0.5, clamp((sill_m + window_m.y * 0.5) / storey_m, half_frame.y, 1.0 - half_frame.y));
+		vec2 off = abs(at - middle);
+		// Soft edges as wide as a pixel.
+		vec2 soft = max(fwidth(cell), vec2(0.0001));
+		vec2 in_glass = vec2(1.0) - smoothstep(half_glass - soft, half_glass + soft, off);
+		vec2 in_frame = vec2(1.0) - smoothstep(half_frame - soft, half_frame + soft, off);
+		// A pane is brighter toward its top (the sky in it), a little
+		// different from the next one, some have a curtain, and a bar runs
+		// down its middle.
+		// (Whole numbers only: what is carried from the vertices is not exact.)
+		float pick = hash_of(floor(cell) + round(vec2(extent.y, extent.z) * 7.0) + vec2(faces_x ? 13.0 : 0.0, round(local_normal.x + local_normal.z)));
+		float up = clamp((at.y - middle.y) / max(half_glass.y, 0.0001) * 0.5 + 0.5, 0.0, 1.0);
+		vec3 pane = window_color * mix(0.7, 1.3, up) * mix(0.82, 1.12, pick);
+		if (fract(pick * 7.0) < curtain_share) {
+			pane = mix(pane, curtain_color, 0.75);
+		}
+		float half_bar = 0.5 * frame_m / pitch.x;
+		pane = mix(pane, frame_color, 1.0 - smoothstep(half_bar - soft.x, half_bar + soft.x, off.x));
+		vec3 near = mix(mix(color, frame_color, in_frame.x * in_frame.y), pane, in_glass.x * in_glass.y);
+		// Where a bay or a storey is smaller than two pixels: the mean
+		// colour (no shimmer far away or along a wall seen from its end).
+		vec3 mean = mix(color, window_color, 4.0 * half_glass.x * half_glass.y);
+		color = mix(near, mean, clamp(max(soft.x, soft.y) * 2.0 - 0.5, 0.0, 1.0));
 	}
 	ALBEDO = color;
 	ROUGHNESS = 0.92;
+}
+"""
+## The ground of a cell: its colour texture read so that the border between
+## two kinds of ground is a clean line (BSN-31). The texture has a few
+## pixels a tile and the kind of ground of a pixel's tile in its alpha
+## (BusanTerrainGeometry.ground_image_bytes). Around a point the four
+## nearest tiles are weighed as a plain smooth texture would weigh them,
+## and the kind of ground that has more than half of the weight is drawn
+## alone: a border runs straight where tiles step along a diagonal, and it
+## is as sharp as a pixel. Far away (a tile smaller than a pixel or two) the
+## smooth texture with its mipmaps is drawn instead.
+const GROUND_SHADER: String = """shader_type spatial;
+uniform sampler2D ground : source_color, filter_linear_mipmap, repeat_disable;
+uniform float tiles = 50.0;
+uniform int pixels_per_tile = 2;
+// 1.0 when two alphas name one kind of ground.
+float same(float a, float b) {
+	return step(abs(a - b), 0.02);
+}
+
+void fragment() {
+	vec2 at = UV * tiles - vec2(0.5);
+	vec2 soft = fwidth(at);
+	float far = clamp(max(soft.x, soft.y) * 1.5 - 0.5, 0.0, 1.0);
+	vec3 color = texture(ground, UV).rgb;
+	if (far < 1.0) {
+		ivec2 low = ivec2(floor(at));
+		vec2 part = at - floor(at);
+		ivec2 last = ivec2(int(tiles) - 1);
+		vec4 c00 = texelFetch(ground, clamp(low, ivec2(0), last) * pixels_per_tile, 0);
+		vec4 c10 = texelFetch(ground, clamp(low + ivec2(1, 0), ivec2(0), last) * pixels_per_tile, 0);
+		vec4 c01 = texelFetch(ground, clamp(low + ivec2(0, 1), ivec2(0), last) * pixels_per_tile, 0);
+		vec4 c11 = texelFetch(ground, clamp(low + ivec2(1, 1), ivec2(0), last) * pixels_per_tile, 0);
+		float w00 = (1.0 - part.x) * (1.0 - part.y);
+		float w10 = part.x * (1.0 - part.y);
+		float w01 = (1.0 - part.x) * part.y;
+		float w11 = part.x * part.y;
+		// The weight of the kind of ground of each of the four tiles.
+		float s00 = w00 + w10 * same(c10.a, c00.a) + w01 * same(c01.a, c00.a) + w11 * same(c11.a, c00.a);
+		float s10 = w10 + w00 * same(c00.a, c10.a) + w01 * same(c01.a, c10.a) + w11 * same(c11.a, c10.a);
+		float s01 = w01 + w00 * same(c00.a, c01.a) + w10 * same(c10.a, c01.a) + w11 * same(c11.a, c01.a);
+		float s11 = w11 + w00 * same(c00.a, c11.a) + w10 * same(c10.a, c11.a) + w01 * same(c01.a, c11.a);
+		float edge = clamp(max(soft.x, soft.y) * 0.75, 0.02, 0.5);
+		w00 *= smoothstep(0.5 - edge, 0.5 + edge, s00) + 0.001;
+		w10 *= smoothstep(0.5 - edge, 0.5 + edge, s10) + 0.001;
+		w01 *= smoothstep(0.5 - edge, 0.5 + edge, s01) + 0.001;
+		w11 *= smoothstep(0.5 - edge, 0.5 + edge, s11) + 0.001;
+		vec3 sharp = (c00.rgb * w00 + c10.rgb * w10 + c01.rgb * w01 + c11.rgb * w11) / (w00 + w10 + w01 + w11);
+		color = mix(sharp, color, far);
+	}
+	ALBEDO = color;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
 }
 """
 
@@ -129,6 +230,12 @@ class ShellSlot:
 	## What is shown now.
 	var far: bool = false
 	var hidden: bool = false
+	## The line from the camera to the player passes through it: cut open.
+	var cut: bool = false
+	## Where it is in the world, grown by `shell_cutout_margin_m`: near the
+	## player (no size for a building of one storey) and far from it.
+	var box: AABB = AABB()
+	var far_box: AABB = AABB()
 	## The tiles the building covers (world tiles).
 	var footprint: Rect2i = Rect2i()
 	var definition: MapBuildingDefinition = null
@@ -145,6 +252,9 @@ class CellLook:
 	var step_boxes: int = 0
 	var wall_boxes: int = 0
 	var sign_boards: int = 0
+	## Shop windows, and the boxes they are made of (frames and panes).
+	var shop_windows: int = 0
+	var shop_window_boxes: int = 0
 	## Boxes of the buildings (instances of "BusanShells"), and how many of
 	## them have storeys above the first.
 	var shell_boxes: int = 0
@@ -161,6 +271,21 @@ var _cells: Dictionary[Vector2i, CellLook] = {}
 var _box_mesh: BoxMesh = null
 var _box_material: StandardMaterial3D = null
 var _shell_material: ShaderMaterial = null
+var _ground_shader: Shader = null
+var _generator: BusanMapGenerator = null
+var _tiles: int = 0
+## The shells that are cut open now, and what they were chosen for.
+var _cut: Array[ShellSlot] = []
+var _cut_eye: Vector3 = Vector3.INF
+var _cut_target: Vector3 = Vector3.INF
+var _cut_stale: bool = true
+var _far_ground: MeshInstance3D = null
+var _far_material: StandardMaterial3D = null
+var _far_ground_center: Vector2i = Vector2i.MAX
+var _far_ground_stale: bool = true
+var _far_ground_msec: int = 0
+## Times the far ground was made since the start.
+var far_ground_builds: int = 0
 var _water_material: StandardMaterial3D = null
 var _bridge_material: StandardMaterial3D = null
 var _sign_root: Node3D = null
@@ -206,6 +331,8 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 	var module_m: float = cell_m / float(size)
 	_module_m = module_m
 	_cell_m = cell_m
+	_generator = generator
+	_tiles = size
 	var origin: Vector3 = TerrainPresentation.cell_origin(cell, cell_m)
 	var cell_id: String = WorldCellGrid.id_of(cell)
 	var look: CellLook = CellLook.new()
@@ -253,7 +380,7 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 			boxes.append(box)
 			tints.append(tuning.wall_color)
 		look.wall_boxes = boxes.size() - look.step_boxes
-		_add_buildings(look, generator, cell, origin, module_m, tuning, boxes, tints)
+		_add_buildings(look, generator, terrain, cell, origin, module_m, tuning, boxes, tints)
 	if not boxes.is_empty():
 		_prepare_boxes()
 		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
@@ -283,6 +410,8 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 	_signs_stale = true
 	_hidden_stale = true
 	_far_stale = true
+	_cut_stale = true
+	_far_ground_stale = true
 	return visual
 
 
@@ -297,7 +426,9 @@ func update(root: Node3D, focus: Vector3) -> void:
 		_shell_material.set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
 	_update_far(focus)
 	_update_hidden(focus)
+	_update_cut(root, focus)
 	_update_signs(root, focus)
+	_update_far_ground(root, focus)
 
 
 ## Forgets every cell (TerrainVisuals freed them all) and takes the texts
@@ -305,9 +436,16 @@ func update(root: Node3D, focus: Vector3) -> void:
 func clear() -> void:
 	_cells.clear()
 	_hidden.clear()
+	_cut.clear()
+	_cut_stale = true
 	_hidden_stale = true
 	_far_stale = true
 	_far_center = Vector2i.MAX
+	_far_ground_stale = true
+	_far_ground_center = Vector2i.MAX
+	if is_instance_valid(_far_ground):
+		_far_ground.queue_free()
+	_far_ground = null
 	_signs_stale = true
 	_sign_focus = Vector3.INF
 	for label: Label3D in _sign_labels:
@@ -362,7 +500,7 @@ func hidden_shell_id() -> String:
 # ------------------------------------------------------------ building
 
 ## The storey shells and sign boards of the buildings of a cell.
-func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i, origin: Vector3, module_m: float, tuning: BusanPresentationSettings, boxes: Array[Transform3D], tints: PackedColorArray) -> void:
+func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: BusanCellTerrain, cell: Vector2i, origin: Vector3, module_m: float, tuning: BusanPresentationSettings, boxes: Array[Transform3D], tints: PackedColorArray) -> void:
 	var plan: ProceduralCellPlan = generator.plan_cell(cell)
 	if plan == null or plan.buildings.is_empty():
 		return
@@ -396,6 +534,9 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 			slot.cell_low = Vector2i(floori(float(footprint.position.x) / float(size)), floori(float(footprint.position.y) / float(size)))
 			slot.cell_high = Vector2i(floori(float(footprint.end.x - 1) / float(size)), floori(float(footprint.end.y - 1) / float(size)))
 			slot.definition = definition
+			slot.far_box = _world_box(far[part], origin, tuning.shell_cutout_margin_m)
+			if slot.upper:
+				slot.box = _world_box(near[part], origin, tuning.shell_cutout_margin_m)
 			look.shells.append(slot)
 			tints_of_shells.append(tint)
 			if slot.upper:
@@ -409,6 +550,22 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 			boxes.append(board)
 			tints.append(place.board_color)
 			look.sign_boards += 1
+			# A shop has shop windows beside its door (BSN-29), unless the
+			# cladding of its first storey has windows of its own.
+			if not BuildingDecorLayout.FACADES.has(BuildingDecorLayout.profile_of(definition, building.archetype_id)):
+				var frames: Array[Transform3D] = []
+				var panes: Array[Transform3D] = []
+				var first_tile: Vector2i = cell * size
+				look.shop_windows += BusanTerrainGeometry.add_shop_windows(frames, panes, definition, pad_m, module_m, tuning, func(tile: Vector2i) -> bool:
+					var local: Vector2i = tile - first_tile
+					return local.x < 0 or local.y < 0 or local.x >= size or local.y >= size or not terrain.is_pad_at(local))
+				for frame: Transform3D in frames:
+					boxes.append(Transform3D(frame.basis, frame.origin - origin))
+					tints.append(tuning.shop_window_frame_color)
+				for pane: Transform3D in panes:
+					boxes.append(Transform3D(pane.basis, pane.origin - origin))
+					tints.append(tuning.shop_window_glass_color)
+				look.shop_window_boxes += frames.size() + panes.size()
 	look.shell_boxes = look.shells.size()
 	if look.shells.is_empty():
 		return
@@ -433,6 +590,13 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, cell: Vector2i
 	look.draw_items += 1
 
 
+## Where a box of a cell (counted from the cell's low corner `origin`) is
+## in the world, grown by `margin_m`.
+static func _world_box(box: Transform3D, origin: Vector3, margin_m: float) -> AABB:
+	var size: Vector3 = box.basis.get_scale()
+	return AABB(origin + box.origin - size * 0.5, size).grow(margin_m)
+
+
 ## The same box, `by_m` narrower along x and z.
 static func _narrower(box: Transform3D, by_m: float) -> Transform3D:
 	var size: Vector3 = box.basis.get_scale()
@@ -449,19 +613,26 @@ func _show(slot: ShellSlot) -> void:
 		slot.batch.set_instance_transform(slot.index, Transform3D(Basis.from_scale(HIDDEN_SCALE), slot.far_pose.origin))
 		return
 	slot.batch.set_instance_transform(slot.index, slot.far_pose if slot.far else slot.pose)
-	slot.batch.set_instance_custom_data(slot.index, slot.far_data if slot.far else slot.data)
+	var data: Color = slot.far_data if slot.far else slot.data
+	data.a = 1.0 if slot.cut else 0.0
+	slot.batch.set_instance_custom_data(slot.index, data)
 
 
-func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettings) -> StandardMaterial3D:
+## The material of the ground of a cell: GROUND_SHADER with the cell's own
+## colour texture (its kinds of ground in the alpha).
+func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettings) -> ShaderMaterial:
 	var side: int = BusanTerrainGeometry.texture_side(terrain, tuning)
-	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGB8, BusanTerrainGeometry.ground_image_bytes(terrain, tuning))
+	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, BusanTerrainGeometry.ground_image_bytes(terrain, tuning, true))
 	image.generate_mipmaps()
-	var material: StandardMaterial3D = StandardMaterial3D.new()
-	material.albedo_texture = ImageTexture.create_from_image(image)
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	material.texture_repeat = false
-	material.roughness = 1.0
-	material.metallic_specular = 0.0
+	if _ground_shader == null:
+		_ground_shader = Shader.new()
+		_ground_shader.code = GROUND_SHADER
+	var material: ShaderMaterial = ShaderMaterial.new()
+	material.shader = _ground_shader
+	material.set_shader_parameter(PARAM_GROUND, ImageTexture.create_from_image(image))
+	material.set_shader_parameter(PARAM_TILES, float(terrain.tiles_per_cell))
+	@warning_ignore("integer_division")
+	material.set_shader_parameter(PARAM_PIXELS_PER_TILE, side / terrain.tiles_per_cell)
 	return material
 
 
@@ -508,6 +679,13 @@ func _prepare_shells(tuning: BusanPresentationSettings) -> void:
 	_shell_material.set_shader_parameter(PARAM_ROOF, tuning.shell_roof_color)
 	_shell_material.set_shader_parameter(PARAM_BAY, tuning.shell_bay_m)
 	_shell_material.set_shader_parameter(PARAM_CUTOUT, tuning.shell_cutout_radius)
+	_shell_material.set_shader_parameter(PARAM_FRAME, tuning.shell_window_frame_color)
+	_shell_material.set_shader_parameter(PARAM_CURTAIN, tuning.shell_curtain_color)
+	_shell_material.set_shader_parameter(PARAM_CURTAIN_SHARE, tuning.shell_curtain_share)
+	_shell_material.set_shader_parameter(PARAM_STOREY, tuning.storey_height_m)
+	_shell_material.set_shader_parameter(PARAM_WINDOW_SIZE, Vector2(tuning.shell_window_width_m, tuning.shell_window_height_m))
+	_shell_material.set_shader_parameter(PARAM_SILL, tuning.shell_window_sill_m)
+	_shell_material.set_shader_parameter(PARAM_FRAME_WIDTH, tuning.shell_window_frame_m)
 
 
 # ------------------------------------------------------------ following the player
@@ -522,8 +700,11 @@ func _forget_freed() -> void:
 	for cell: Vector2i in gone:
 		_cells.erase(cell)
 	_hidden.clear()
+	_cut.clear()
+	_cut_stale = true
 	_hidden_stale = true
 	_far_stale = true
+	_far_ground_stale = true
 	_signs_stale = true
 
 
@@ -545,6 +726,7 @@ func _update_far(focus: Vector3) -> void:
 			var far: bool = distance >= from
 			if far != slot.far:
 				slot.far = far
+				_cut_stale = true
 				_show(slot)
 
 
@@ -566,10 +748,13 @@ func _update_hidden(focus: Vector3) -> void:
 	for slot: ShellSlot in _hidden:
 		if not inside.has(slot):
 			slot.hidden = false
+			_cut_stale = true
 			_show(slot)
 	for slot: ShellSlot in inside:
 		if not _hidden.has(slot):
 			slot.hidden = true
+			slot.cut = false
+			_cut_stale = true
 			_show(slot)
 	_hidden = inside
 
@@ -636,3 +821,117 @@ func _prepare_signs(root: Node3D, tuning: BusanPresentationSettings) -> void:
 		label.visible = false
 		_sign_root.add_child(label)
 		_sign_labels.append(label)
+
+
+## Marks the shells that hide the player: those whose box (grown by
+## `shell_cutout_margin_m`) the line from the camera to the player passes
+## through. The shader cuts only these open (BSN-28): a building beside
+## that line stays whole, so nobody looks into a house from the street.
+func _update_cut(root: Node3D, focus: Vector3) -> void:
+	var camera: Camera3D = root.get_viewport().get_camera_3d() if root.is_inside_tree() else null
+	if camera == null:
+		_cut_along(false, Vector3.INF, Vector3.INF)
+		return
+	_cut_along(true, camera.global_position, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
+
+
+## Chooses the shells that are cut open for a camera at `eye` that looks at
+## the player at `target` (`has_eye` false: no camera, none is cut).
+func _cut_along(has_eye: bool, eye: Vector3, target: Vector3) -> void:
+	var found: Array[ShellSlot] = []
+	if has_eye and settings().shell_cutout_radius > 0.0 and _cell_m > 0.0:
+		if not _cut_stale and eye.is_equal_approx(_cut_eye) and target.is_equal_approx(_cut_target):
+			return
+		_cut_eye = eye
+		_cut_target = target
+		# A building is in the batch of one cell and may reach into the next.
+		var low: Vector2i = Vector2i(floori(minf(eye.x, target.x) / _cell_m) - 1, floori(minf(eye.z, target.z) / _cell_m) - 1)
+		var high: Vector2i = Vector2i(floori(maxf(eye.x, target.x) / _cell_m) + 1, floori(maxf(eye.z, target.z) / _cell_m) + 1)
+		for cell: Vector2i in _cells:
+			if cell.x < low.x or cell.y < low.y or cell.x > high.x or cell.y > high.y:
+				continue
+			for slot: ShellSlot in _cells[cell].shells:
+				if slot.hidden:
+					continue
+				var box: AABB = slot.far_box if slot.far else slot.box
+				if box.size.y > 0.0 and (box.has_point(eye) or box.has_point(target) or box.intersects_segment(eye, target) != null):
+					found.append(slot)
+	elif _cut.is_empty() and not _cut_stale:
+		return
+	else:
+		_cut_eye = Vector3.INF
+		_cut_target = Vector3.INF
+	_cut_stale = false
+	for slot: ShellSlot in _cut:
+		if not found.has(slot):
+			slot.cut = false
+			_show(slot)
+	for slot: ShellSlot in found:
+		if not slot.cut:
+			slot.cut = true
+			_show(slot)
+	_cut = found
+
+
+## Ids of the buildings whose shells are cut open now, sorted.
+func cut_shell_ids() -> PackedStringArray:
+	var ids: Dictionary[String, bool] = {}
+	for slot: ShellSlot in _cut:
+		ids[slot.definition.building_id] = true
+	var sorted: PackedStringArray = PackedStringArray(ids.keys())
+	sorted.sort()
+	return sorted
+
+
+## Keeps the ground beyond the drawn cells (BSN-30, "BusanFarGround", one
+## mesh for the whole map): made again when the player comes into another
+## cell or the set of drawn cells changed, at most every
+## `far_ground_refresh_sec`.
+func _update_far_ground(root: Node3D, focus: Vector3) -> void:
+	var tuning: BusanPresentationSettings = settings()
+	if tuning.far_ground_radius_cells <= 0 or _generator == null or _cell_m <= 0.0:
+		return
+	var center: Vector2i = Vector2i(floori(focus.x / _cell_m), floori(focus.z / _cell_m))
+	if center != _far_ground_center:
+		_far_ground_stale = true
+	if not _far_ground_stale:
+		return
+	var now: int = Time.get_ticks_msec()
+	if is_instance_valid(_far_ground) and center == _far_ground_center and now - _far_ground_msec < int(tuning.far_ground_refresh_sec * MSEC_PER_SEC):
+		return
+	_far_ground_stale = false
+	_far_ground_center = center
+	_far_ground_msec = now
+	var drawn: Dictionary[Vector2i, bool] = {}
+	for cell: Vector2i in _cells:
+		drawn[cell] = true
+	var arrays: Array = BusanTerrainGeometry.far_ground_arrays(center, tuning.far_ground_radius_cells, _cell_m, _far_height, drawn, tuning)
+	if not is_instance_valid(_far_ground):
+		_far_ground = MeshInstance3D.new()
+		_far_ground.name = FAR_GROUND_NODE
+		_far_ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(_far_ground)
+	if arrays.is_empty():
+		_far_ground.mesh = null
+		return
+	if _far_material == null:
+		_far_material = StandardMaterial3D.new()
+		_far_material.vertex_color_use_as_albedo = true
+		_far_material.vertex_color_is_srgb = true
+		_far_material.roughness = 1.0
+		_far_material.metallic_specular = 0.0
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, _far_material)
+	_far_ground.mesh = mesh
+	far_ground_builds += 1
+
+
+## The surveyed height at a cell corner (in cells) for the far ground.
+func _far_height(corner: Vector2i) -> Vector2:
+	return _generator.surveyed_height_at_corner(corner * _tiles) if _generator != null else Vector2.ZERO
+
+
+## The node of the far ground, or null.
+func far_ground() -> MeshInstance3D:
+	return _far_ground if is_instance_valid(_far_ground) else null

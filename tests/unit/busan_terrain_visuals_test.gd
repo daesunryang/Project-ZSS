@@ -285,6 +285,17 @@ func test_the_ground_texture_shows_what_the_tiles_are() -> void:
 			assert_eq(BusanTerrainGeometry.tile_color(land, index, settings), settings.pad_color)
 			break
 	assert_eq(pads, 1, "test setup: the cell has a building")
+	# With the kind of ground of every pixel's tile in a fourth byte (what
+	# the ground shader reads): the same colours.
+	var with_kind: PackedByteArray = BusanTerrainGeometry.ground_image_bytes(land, settings, true)
+	assert_eq(with_kind.size(), side * side * 4)
+	var kind_at: int = (local.x * settings.ground_pixels_per_tile + local.y * settings.ground_pixels_per_tile * side) * 4
+	assert_eq(with_kind[kind_at], bytes[at])
+	assert_eq(with_kind[kind_at + 2], bytes[at + 2])
+	assert_eq(with_kind[kind_at + 3], BusanTerrainGeometry.GroundKind.ROAD_MINOR * BusanTerrainGeometry.KIND_ALPHA_STEP)
+	assert_eq(BusanTerrainGeometry.tile_kind(pond, 10 + 15 * TILES), BusanTerrainGeometry.GroundKind.WATER_BED)
+	for kind: int in BusanTerrainGeometry.GroundKind.values():
+		assert_true(kind * BusanTerrainGeometry.KIND_ALPHA_STEP <= 255, "every kind fits a byte")
 	settings.color_variation = 0.06
 	assert_eq(BusanTerrainGeometry.ground_image_bytes(land, settings), BusanTerrainGeometry.ground_image_bytes(land, settings))
 	assert_ne(BusanTerrainGeometry.ground_image_bytes(land, settings), bytes, "pixels vary")
@@ -466,6 +477,195 @@ func test_a_shop_sign_hangs_outside_its_door_and_uses_no_banned_word() -> void:
 			break
 
 
+func test_a_shop_has_shop_windows_beside_its_door() -> void:
+	var generator: BusanMapGenerator = _generator()
+	var settings: BusanPresentationSettings = BusanPresentationSettings.new()
+	var windows: int = 0
+	for x: int in range(2, 5):
+		for z: int in range(2, 4):
+			for building: ProceduralBuilding in generator.plan_cell(Vector2i(x, z)).buildings:
+				if generator.sign_of(building).is_empty():
+					continue
+				var frames: Array[Transform3D] = []
+				var panes: Array[Transform3D] = []
+				var pad_m: float = generator.tile_height_m(building.definition.origin_tile)
+				var made: int = BusanTerrainGeometry.add_shop_windows(frames, panes, building.definition, pad_m, MODULE_M, settings)
+				assert_eq(frames.size(), made)
+				assert_true(made <= 2, "one window on each side of the door at most")
+				assert_true(panes.size() >= frames.size(), "a pane a tile")
+				windows += made
+				var footprint: Rect2 = Rect2(Vector2(building.footprint().position), Vector2(building.footprint().size))
+				var normal: Vector2 = BusanTerrainGeometry.SIDE_NORMALS[posmod(building.definition.door_side, StructureGrid.ROTATION_COUNT)]
+				var tangent: Vector2 = Vector2(-normal.y, normal.x)
+				var door_tile: Vector2i = MapBuildingPlan.door_piece(building.definition)[MapBuildingPlan.KEY_TILE]
+				var door_middle: Vector2 = (Vector2(door_tile) + Vector2(0.5, 0.5)) * MODULE_M
+				for frame: Transform3D in frames:
+					var size: Vector3 = frame.basis.get_scale()
+					var flat: Vector2 = Vector2(frame.origin.x, frame.origin.z)
+					assert_false(footprint.has_point(flat), "a window of %s is outside the walls" % building.building_id())
+					assert_true(footprint.grow(settings.shop_window_wall_offset_m + settings.shop_window_depth_m + TOLERANCE).has_point(flat), "on the wall")
+					assert_true(footprint.has_point(flat - normal * 0.5), "the wall the door is in")
+					assert_true(size.x <= float(settings.shop_window_max_tiles) * MODULE_M + TOLERANCE)
+					assert_true(absf(size.y - settings.shop_window_height_m) <= TOLERANCE)
+					assert_true(absf(frame.origin.y - pad_m - settings.shop_window_sill_m - settings.shop_window_height_m * 0.5) <= TOLERANCE, "it stands on the ground of the building")
+					assert_true(absf((flat - door_middle).dot(tangent)) - size.x * 0.5 >= 0.5 * MODULE_M - TOLERANCE, "it leaves the door free")
+				for pane: Transform3D in panes:
+					assert_true(pane.basis.get_scale().y < settings.shop_window_height_m, "a pane is inside the frame")
+				# Where another building stands against the wall there is no window.
+				var none: Array[Transform3D] = []
+				assert_eq(BusanTerrainGeometry.add_shop_windows(none, none, building.definition, pad_m, MODULE_M, settings, func(_tile: Vector2i) -> bool: return false), 0)
+				assert_true(none.is_empty())
+	assert_true(windows > 0, "test setup: a shop with free wall beside its door")
+	settings.shop_window_max_tiles = 0
+	var off: Array[Transform3D] = []
+	var shop: ProceduralBuilding = _find_building(generator, func(building: ProceduralBuilding) -> bool: return not generator.sign_of(building).is_empty())
+	assert_eq(BusanTerrainGeometry.add_shop_windows(off, off, shop.definition, 0.0, MODULE_M, settings), 0, "turned off")
+
+
+func test_the_ground_goes_on_beyond_the_drawn_cells_as_one_coarse_mesh() -> void:
+	var generator: BusanMapGenerator = _generator()
+	var settings: BusanPresentationSettings = BusanPresentationSettings.new()
+	var height_of: Callable = func(corner: Vector2i) -> Vector2: return generator.surveyed_height_at_corner(corner * TILES)
+	var drawn: Dictionary[Vector2i, bool] = {TOWN_CELL: true}
+	var arrays: Array = BusanTerrainGeometry.far_ground_arrays(TOWN_CELL, 2, CELL_M, height_of, drawn, settings)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	assert_eq(vertices.size(), 36, "a vertex per cell corner of 5 x 5 cells")
+	assert_eq((arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size(), 24 * 6, "the drawn cell is left out")
+	assert_eq((arrays[Mesh.ARRAY_COLOR] as PackedColorArray).size(), 36)
+	# The low corner of the middle cell: where it is in the world, at the
+	# surveyed height (a little under it).
+	var corner: int = 2 + 2 * 6
+	var surveyed: Vector2 = generator.surveyed_height_at_corner(TOWN_CELL * TILES)
+	assert_eq(surveyed.y, 1.0, "test setup: the pack has a height there")
+	assert_true(surveyed.x > 0.0)
+	assert_true(vertices[corner].distance_to(Vector3(100.0, surveyed.x - settings.far_ground_sink_m, 100.0)) <= 0.001, str(vertices[corner]))
+	assert_eq((arrays[Mesh.ARRAY_COLOR] as PackedColorArray)[corner], settings.far_ground_color)
+	# Where nothing was baked: level, in the colour of what is not known.
+	assert_eq(generator.surveyed_height_at_corner(Vector2i(-40, -40) * TILES), Vector2.ZERO)
+	var nowhere: Array = BusanTerrainGeometry.far_ground_arrays(Vector2i(-40, -40), 1, CELL_M, height_of, {}, settings)
+	for color: Color in nowhere[Mesh.ARRAY_COLOR] as PackedColorArray:
+		assert_eq(color, settings.far_unknown_color)
+	for vertex: Vector3 in nowhere[Mesh.ARRAY_VERTEX] as PackedVector3Array:
+		assert_true(absf(vertex.y + settings.far_ground_sink_m) <= TOLERANCE)
+	# Nothing when every cell is drawn, and when it is turned off.
+	assert_eq(BusanTerrainGeometry.far_ground_arrays(TOWN_CELL, 0, CELL_M, height_of, {}, settings), [])
+	var all: Dictionary[Vector2i, bool] = {}
+	for x: int in range(1, 4):
+		for z: int in range(1, 4):
+			all[Vector2i(x, z)] = true
+	assert_eq(BusanTerrainGeometry.far_ground_arrays(TOWN_CELL, 1, CELL_M, height_of, all, settings), [])
+	# Drawn: one node for the whole map, without a shadow.
+	var terrain: ClientTerrain = _busan_terrain()
+	GroundHeight.bind(terrain)
+	var visuals: TerrainVisuals = TerrainVisuals.new(_parent, _looks(1))
+	visuals.bind(terrain)
+	var busan: BusanTerrainVisuals = visuals._busan
+	var street: Vector3 = Vector3(float(STREET_TILE.x) + 0.5, 0.0, float(STREET_TILE.y) + 0.5)
+	_draw(visuals, street)
+	var far: MeshInstance3D = busan.far_ground()
+	assert_not_null(far, "the far ground is drawn")
+	if far != null:
+		assert_eq(far.name, StringName(BusanTerrainVisuals.FAR_GROUND_NODE))
+		assert_eq(far.mesh.get_surface_count(), 1, "one draw item")
+		assert_eq(far.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	assert_true(busan.far_ground_builds >= 1)
+	var builds: int = busan.far_ground_builds
+	visuals.update(street, true)
+	visuals.update(street + Vector3(0.3, 0.0, 0.0), true)
+	assert_true(busan.far_ground_builds <= builds + 1, "it is not made again while the player stays in a cell")
+	visuals.clear()
+
+
+func test_only_a_shell_that_hides_the_player_is_cut_open() -> void:
+	var terrain: ClientTerrain = _busan_terrain()
+	var generator: BusanMapGenerator = terrain.generator() as BusanMapGenerator
+	GroundHeight.bind(terrain)
+	var visuals: TerrainVisuals = TerrainVisuals.new(_parent, _looks(1))
+	visuals.bind(terrain)
+	var busan: BusanTerrainVisuals = visuals._busan
+	var tall: ProceduralBuilding = _find_building(generator, func(building: ProceduralBuilding) -> bool: return building.cell == TOWN_CELL and generator.levels_of(building) >= 2)
+	assert_not_null(tall, "test setup: a building of several storeys in the cell")
+	if tall == null:
+		return
+	var street: Vector3 = Vector3(float(STREET_TILE.x) + 0.5, 0.0, float(STREET_TILE.y) + 0.5)
+	_draw(visuals, street)
+	visuals.update(street, true)
+	assert_eq(busan.cut_shell_ids(), PackedStringArray(), "without a camera no shell is cut")
+	var slot: BusanTerrainVisuals.ShellSlot = null
+	for candidate: BusanTerrainVisuals.ShellSlot in busan.look_of(TOWN_CELL).shells:
+		if candidate.definition == tall.definition and candidate.upper:
+			slot = candidate
+			break
+	assert_not_null(slot)
+	if slot == null:
+		return
+	assert_true(slot.box.size.y > 0.0 and slot.far_box.size.y > slot.box.size.y, "the box of the shell, and of the whole building")
+	# The player stands west of the building, the camera looks down at it
+	# across the building: the line passes through the shell.
+	var middle: Vector3 = slot.box.get_center()
+	var player: Vector3 = Vector3(slot.box.position.x - 2.0, slot.box.position.y - 1.5, middle.z)
+	var eye: Vector3 = middle + (middle - player)
+	busan._cut_along(true, eye, player)
+	assert_true(slot.cut, "the shell between the camera and the player is cut open")
+	assert_true(busan.cut_shell_ids().has(tall.building_id()))
+	# The same view from beside the building: it stays whole.
+	var aside: Vector3 = Vector3(0.0, 0.0, slot.box.size.z + 3.0)
+	busan._cut_along(true, eye + aside, player + aside)
+	assert_false(slot.cut, "a building beside the line is not cut")
+	assert_false(busan.cut_shell_ids().has(tall.building_id()))
+	# A camera above the street that looks at a player on the street.
+	busan._cut_along(true, street + Vector3(0.0, 9.0, 6.0), street + Vector3.UP)
+	assert_false(slot.cut)
+	# Back behind the building, then no camera.
+	busan._cut_along(true, eye, player)
+	assert_true(slot.cut)
+	busan._cut_along(false, Vector3.INF, Vector3.INF)
+	assert_false(slot.cut)
+	assert_eq(busan.cut_shell_ids(), PackedStringArray())
+	assert_true(BusanTerrainVisuals.SHELL_SHADER.contains("extent.w > 0.5"), "the shader cuts only a box that is marked")
+	visuals.clear()
+
+
+func test_a_container_behind_a_wall_has_no_label_on_the_busan_map_only() -> void:
+	var containers: ContainerCatalog = ContainerCatalog.load_directory()
+	var looks: ClientPresentationSettings = ClientPresentationSettings.new()
+	var markers: ContainerMarkers = ContainerMarkers.new(_parent, containers, looks)
+	var definition_id: String = containers.definition_ids()[0]
+	var inside: Vector3 = Vector3(102.5, 0.0, 103.5)
+	var outside: Vector3 = Vector3(104.5, 0.0, 103.5)
+	var mirror: Dictionary = {
+		"in": {ClientContainerState.KEY_DEFINITION_ID: definition_id, ClientContainerState.KEY_POSITION: inside, ClientContainerState.KEY_SEARCHED: false},
+		"out": {ClientContainerState.KEY_DEFINITION_ID: definition_id, ClientContainerState.KEY_POSITION: outside, ClientContainerState.KEY_SEARCHED: false},
+	}
+	# A wall along x = 103.5: a place west of it is hidden from a place east of it.
+	var asked: Array[Vector3] = []
+	markers.sight_blocked = func(from: Vector3, to: Vector3) -> bool:
+		asked.append(to)
+		return (from.x < 103.5) != (to.x < 103.5)
+	var street: Vector3 = Vector3(105.5, 0.0, 103.5)
+	# The procedural map (level ground): as before, every near label shows.
+	markers.sync(mirror, street)
+	assert_eq(markers.label_count(), 2, "the rule is for the Busan map only")
+	assert_true(asked.is_empty(), "nothing is looked up on level ground")
+	# The Busan map: the one behind the wall has no label; its body stays.
+	GroundHeight.bind(_busan_terrain())
+	assert_false(GroundHeight.is_flat())
+	markers.sync(mirror, street)
+	assert_eq(markers.label_count(), 1)
+	assert_null(markers.label_of("in"), "behind the wall: no label that could show through it")
+	assert_not_null(markers.label_of("out"))
+	assert_eq(markers.body_instance_count(), 2)
+	# The player walks in: the label of the room shows, the other one goes.
+	markers.update_focus(Vector3(101.5, 0.0, 103.5))
+	assert_not_null(markers.label_of("in"))
+	assert_null(markers.label_of("out"))
+	# Without the rule (no build presentation): every near label.
+	markers.sight_blocked = Callable()
+	markers.update_focus(street)
+	assert_eq(markers.label_count(), 2)
+	markers.sync({})
+
+
 # ------------------------------------------------------------ nodes
 
 func test_a_drawn_cell_is_one_ground_mesh_with_two_batches_at_most() -> void:
@@ -490,9 +690,13 @@ func test_a_drawn_cell_is_one_ground_mesh_with_two_batches_at_most() -> void:
 	assert_eq(ground.position, Vector3(100.0, 0.0, 100.0))
 	assert_eq(ground.mesh.get_surface_count(), 1, "no water in this cell: one surface")
 	assert_eq(ground.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-	var material: StandardMaterial3D = ground.mesh.surface_get_material(0) as StandardMaterial3D
-	assert_eq(material.albedo_texture.get_width(), look.texture_side)
-	assert_eq(material.transparency, BaseMaterial3D.TRANSPARENCY_DISABLED)
+	var material: ShaderMaterial = ground.mesh.surface_get_material(0) as ShaderMaterial
+	assert_not_null(material, "the ground is drawn by the ground shader")
+	if material != null:
+		assert_eq((material.get_shader_parameter(BusanTerrainVisuals.PARAM_GROUND) as Texture2D).get_width(), look.texture_side)
+		assert_eq(float(material.get_shader_parameter(BusanTerrainVisuals.PARAM_TILES)), float(TILES))
+		assert_eq(int(material.get_shader_parameter(BusanTerrainVisuals.PARAM_PIXELS_PER_TILE)), busan.settings().ground_pixels_per_tile)
+		assert_false(BusanTerrainVisuals.GROUND_SHADER.contains("ALPHA"), "nothing transparent")
 	assert_true(ground.get_child_count() <= 2, "boxes and shells, nothing else")
 	var boxes: MultiMeshInstance3D = ground.get_node_or_null(BusanTerrainVisuals.BOXES_NODE) as MultiMeshInstance3D
 	var shells: MultiMeshInstance3D = ground.get_node_or_null(BusanTerrainVisuals.SHELLS_NODE) as MultiMeshInstance3D
@@ -501,7 +705,7 @@ func test_a_drawn_cell_is_one_ground_mesh_with_two_batches_at_most() -> void:
 		assert_eq(shells.multimesh.instance_count, look.shell_boxes)
 		assert_eq(shells.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	if boxes != null:
-		assert_eq(boxes.multimesh.instance_count, look.step_boxes + look.wall_boxes + look.sign_boards)
+		assert_eq(boxes.multimesh.instance_count, look.step_boxes + look.wall_boxes + look.sign_boards + look.shop_window_boxes)
 	var trees: int = 0 if visuals.visual_of(TOWN_CELL).trees == null else visuals.visual_of(TOWN_CELL).trees.multimesh.mesh.get_surface_count()
 	assert_eq(look.draw_items, 1 + int(boxes != null) + int(shells != null) + trees)
 	# The cell with the pond and the stream has flat water besides.

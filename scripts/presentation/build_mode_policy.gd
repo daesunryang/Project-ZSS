@@ -168,3 +168,47 @@ static func target_structure(ray_origin: Vector3, ray_direction: Vector3, player
 			best_id = structure_id
 			best_along = along
 	return best_id
+
+
+## True when a standing piece that stops movement (a wall, a closed door)
+## is between two places of the world, as far as the mirrored structures
+## say: every tile edge the straight line crosses is looked up. Used to
+## keep the label of a container behind a wall from showing (busan-phase0).
+static func wall_between(from: Vector3, to: Vector3, module_m: float, mirror: ClientStructureState, catalog: StructureCatalog) -> bool:
+	var x: float = from.x / module_m
+	var z: float = from.z / module_m
+	var run_x: float = to.x / module_m - x
+	var run_z: float = to.z / module_m - z
+	var tile: Vector2i = Vector2i(floori(x), floori(z))
+	var last: Vector2i = Vector2i(floori(to.x / module_m), floori(to.z / module_m))
+	var step_x: int = 1 if run_x > 0.0 else -1
+	var step_z: int = 1 if run_z > 0.0 else -1
+	# How far along the line (0..1) the next line of the grid is crossed.
+	var next_x: float = (float(tile.x + (1 if run_x > 0.0 else 0)) - x) / run_x if run_x != 0.0 else INF
+	var next_z: float = (float(tile.y + (1 if run_z > 0.0 else 0)) - z) / run_z if run_z != 0.0 else INF
+	var pace_x: float = absf(1.0 / run_x) if run_x != 0.0 else INF
+	var pace_z: float = absf(1.0 / run_z) if run_z != 0.0 else INF
+	for crossing: int in range(absi(last.x - tile.x) + absi(last.y - tile.y)):
+		if next_x < next_z:
+			if _stops_sight(Vector3i(tile.x + (1 if step_x > 0 else 0), tile.y, StructureGrid.Layer.EDGE_LOW_X), mirror, catalog):
+				return true
+			tile.x += step_x
+			next_x += pace_x
+		else:
+			if _stops_sight(Vector3i(tile.x, tile.y + (1 if step_z > 0 else 0), StructureGrid.Layer.EDGE_LOW_Z), mirror, catalog):
+				return true
+			tile.y += step_z
+			next_z += pace_z
+	return false
+
+
+## True for an edge with a standing wall or a closed door on it.
+static func _stops_sight(slot: Vector3i, mirror: ClientStructureState, catalog: StructureCatalog) -> bool:
+	var structure_id: String = mirror.structure_id_at(slot)
+	if structure_id.is_empty():
+		return false
+	var entry: Dictionary = mirror.get_structure(structure_id)
+	var definition: StructureDefinition = catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
+	if definition == null or not definition.blocks_movement or not (str(entry.get(ClientStructureState.KEY_STATE, "")) in ["completed", "damaged"]):
+		return false
+	return not (definition.is_door and entry.get(ClientStructureState.KEY_DOOR_OPEN, false) == true)

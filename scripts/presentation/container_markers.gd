@@ -16,6 +16,12 @@ var _entries: Dictionary[String, Dictionary] = {}
 var _transforms: Dictionary[String, Transform3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
 var _focus: Vector3 = Vector3.ZERO
+## (from, to) -> bool: true when a wall stands between two places. Set by
+## the client view. On the Busan map (the only map with heights) a
+## container behind a wall has no label: a label turns to the camera, so
+## its end came through the wall of a house and hung there as one or two
+## letters (busan-phase0, docs/11 §18). Not used on the procedural map.
+var sight_blocked: Callable = Callable()
 var _mesh: BoxMesh = BoxMesh.new()
 
 
@@ -118,13 +124,13 @@ func _update_labels() -> void:
 	var max_distance_sq: float = _settings.container_label_distance_m * _settings.container_label_distance_m
 	for container_id: String in _labels.keys():
 		var position: Vector3 = _entries.get(container_id, {}).get(ClientContainerState.KEY_POSITION, Vector3.INF)
-		if not _entries.has(container_id) or position.distance_squared_to(_focus) > max_distance_sq:
+		if not _entries.has(container_id) or position.distance_squared_to(_focus) > max_distance_sq or _is_behind_wall(position):
 			_labels[container_id].free()
 			_labels.erase(container_id)
 	for container_id: String in _entries:
 		var entry: Dictionary = _entries[container_id]
 		var position: Vector3 = entry[ClientContainerState.KEY_POSITION]
-		if position.distance_squared_to(_focus) > max_distance_sq:
+		if position.distance_squared_to(_focus) > max_distance_sq or _is_behind_wall(position):
 			continue
 		var anchor: Node3D = _labels.get(container_id, null)
 		if anchor == null:
@@ -135,6 +141,12 @@ func _update_labels() -> void:
 		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
 		label.text = ClientPresentationFormatter.container_label(entry, _catalog)
 		label.position.y = _heights[container_id] + _settings.container_label_margin_m
+
+
+## True when the label of a container at `position` is not shown because a
+## wall stands between it and the local player (Busan map only).
+func _is_behind_wall(position: Vector3) -> bool:
+	return sight_blocked.is_valid() and not GroundHeight.is_flat() and bool(sight_blocked.call(_focus, position))
 
 
 func _is_drawable(entry: Variant) -> bool:

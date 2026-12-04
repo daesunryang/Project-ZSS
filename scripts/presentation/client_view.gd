@@ -533,6 +533,8 @@ func _bind_network() -> void:
 		var building: BuildingSettings = BuildingSettings.load_or_default()
 		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, StructureCatalog.load_directory(), _item_catalog, structure_module, _state)
 		_terrain_visuals.enable_building_decor(_map, structure_module.client_state, building.grid_module_m)
+		if _container_markers != null:
+			_container_markers.sight_blocked = _build_presentation.wall_between
 		structure_module.client_state.changed.connect(_on_visual_surfaces_changed)
 	_dialogue_module = _network.get_module(NpcDialogueNetModule.MODULE_NAME) as NpcDialogueNetModule
 	if _dialogue_module != null:

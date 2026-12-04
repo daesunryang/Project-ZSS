@@ -144,6 +144,23 @@ func height_at(position: Vector3) -> float:
 	return terrain.height_m_at(Vector2(position.x / _module_m - float(cell.x * _tiles_per_cell), position.z / _module_m - float(cell.y * _tiles_per_cell)))
 
 
+## The surveyed height of a tile corner of the world, metres, without the
+## levelling under buildings, and whether any pack has a height there:
+## Vector2(height, 1.0), or Vector2(0.0, 0.0) outside what was baked. Shown
+## only (the far ground of BusanTerrainVisuals). No cell is worked out.
+@warning_ignore("integer_division")
+func surveyed_height_at_corner(corner: Vector2i) -> Vector2:
+	if not is_usable():
+		return Vector2.ZERO
+	var chosen: int = -1
+	for dz: int in range(-1, 1):
+		for dx: int in range(-1, 1):
+			chosen = _first_region(chosen, _height_source(_cell_of_tile(corner + Vector2i(dx, dz))))
+	if chosen < 0:
+		return Vector2.ZERO
+	return Vector2(float(_regions.packs[chosen].height_cm_at(corner) * _busan.height_scale_permille / PERMILLE) / BusanCellTerrain.CM_PER_M, 1.0)
+
+
 ## The height of a tile of the world (the mean of its corners), metres.
 func tile_height_m(tile: Vector2i) -> float:
 	if not is_usable():

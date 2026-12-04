@@ -10,6 +10,13 @@ extends RefCounted
 
 const CM_PER_M: float = 100.0
 const BYTES_PER_PIXEL: int = 3
+const BYTES_PER_PIXEL_WITH_KIND: int = 4
+## Kinds of ground a tile is drawn as (tile_kind). The texture a cell is
+## drawn with keeps the kind of every pixel's tile in its alpha,
+## KIND_ALPHA_STEP apart, so that the shader knows where one kind of
+## ground ends and the next begins (BusanTerrainVisuals.GROUND_SHADER).
+enum GroundKind { NONE, WATER_BED, ROAD_MAJOR, ROAD_MINOR, ALLEY, FOOTPATH, STEPS, SAND, PAVED, PAD, FOREST, GREEN, GROUND }
+const KIND_ALPHA_STEP: int = 16
 const COLOR_MAX: float = 255.0
 const HASH_PIXEL_X: int = 374761393
 const HASH_PIXEL_Z: int = 668265263
@@ -119,37 +126,71 @@ static func ground_arrays(terrain: BusanCellTerrain, module_m: float, step_tiles
 
 # ------------------------------------------------------------ ground colours
 
-## The colour of a tile of a cell: water bed, then the way it is part of,
-## then the levelled ground of a building, forest, grass, plain ground.
-static func tile_color(terrain: BusanCellTerrain, index: int, settings: BusanPresentationSettings) -> Color:
+## The kind of ground (GroundKind) a tile of a cell is drawn as: water
+## bed, then the way it is part of (a bridge is a small road), then the
+## levelled ground of a building, forest, grass, plain ground.
+static func tile_kind(terrain: BusanCellTerrain, index: int) -> int:
 	var water: int = terrain.river[index] if index < terrain.river.size() else ProceduralCellTerrain.LAND
 	if water == ProceduralCellTerrain.WATER:
-		return settings.water_bed_color
+		return GroundKind.WATER_BED
 	match terrain.surface[index] if index < terrain.surface.size() else BusanCellTerrain.SURFACE_GROUND:
 		BusanCellTerrain.SURFACE_ROAD_MAJOR:
-			return settings.road_major_color
+			return GroundKind.ROAD_MAJOR
 		BusanCellTerrain.SURFACE_ROAD_MINOR:
-			return settings.road_minor_color
+			return GroundKind.ROAD_MINOR
 		BusanCellTerrain.SURFACE_ALLEY:
-			return settings.alley_color
+			return GroundKind.ALLEY
 		BusanCellTerrain.SURFACE_FOOTPATH:
-			return settings.footpath_color
+			return GroundKind.FOOTPATH
 		BusanCellTerrain.SURFACE_STEPS:
-			return settings.steps_color
+			return GroundKind.STEPS
 		BusanCellTerrain.SURFACE_SAND:
-			return settings.sand_color
+			return GroundKind.SAND
 		BusanCellTerrain.SURFACE_PAVED:
-			return settings.paved_color
+			return GroundKind.PAVED
 	if water == ProceduralCellTerrain.BRIDGE:
-		return settings.road_minor_color
+		return GroundKind.ROAD_MINOR
 	if index < terrain.pad.size() and terrain.pad[index] != 0:
-		return settings.pad_color
+		return GroundKind.PAD
 	var flags: int = terrain.flags[index] if index < terrain.flags.size() else 0
 	if flags & BusanCellTerrain.FLAG_FOREST != 0:
-		return settings.forest_color
+		return GroundKind.FOREST
 	if flags & BusanCellTerrain.FLAG_GREEN != 0:
-		return settings.green_color
+		return GroundKind.GREEN
+	return GroundKind.GROUND
+
+
+## The colour of a kind of ground.
+static func kind_color(kind: int, settings: BusanPresentationSettings) -> Color:
+	match kind:
+		GroundKind.WATER_BED:
+			return settings.water_bed_color
+		GroundKind.ROAD_MAJOR:
+			return settings.road_major_color
+		GroundKind.ROAD_MINOR:
+			return settings.road_minor_color
+		GroundKind.ALLEY:
+			return settings.alley_color
+		GroundKind.FOOTPATH:
+			return settings.footpath_color
+		GroundKind.STEPS:
+			return settings.steps_color
+		GroundKind.SAND:
+			return settings.sand_color
+		GroundKind.PAVED:
+			return settings.paved_color
+		GroundKind.PAD:
+			return settings.pad_color
+		GroundKind.FOREST:
+			return settings.forest_color
+		GroundKind.GREEN:
+			return settings.green_color
 	return settings.ground_color
+
+
+## The colour of a tile of a cell: that of its kind of ground.
+static func tile_color(terrain: BusanCellTerrain, index: int, settings: BusanPresentationSettings) -> Color:
+	return kind_color(tile_kind(terrain, index), settings)
 
 
 ## Pixels along one side of a cell's colour texture.
@@ -159,13 +200,16 @@ static func texture_side(terrain: BusanCellTerrain, settings: BusanPresentationS
 
 ## The colour texture of a cell as RGB8 bytes, row first, texture_side()
 ## pixels a side: every tile in its colour, every pixel a little brighter
-## or darker by a hash of where it is in the world.
-static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresentationSettings) -> PackedByteArray:
+## or darker by a hash of where it is in the world. `with_kind`: RGBA8,
+## the alpha of a pixel is the kind of ground of its tile (GroundKind)
+## times KIND_ALPHA_STEP.
+static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresentationSettings, with_kind: bool = false) -> PackedByteArray:
 	var size: int = terrain.tiles_per_cell
 	var per_tile: int = settings.backdrop_pixels_per_tile if terrain.backdrop else settings.ground_pixels_per_tile
 	var side: int = size * per_tile
+	var pixel_bytes: int = BYTES_PER_PIXEL_WITH_KIND if with_kind else BYTES_PER_PIXEL
 	var bytes: PackedByteArray = []
-	bytes.resize(side * side * BYTES_PER_PIXEL)
+	bytes.resize(side * side * pixel_bytes)
 	if terrain.surface.is_empty():
 		return bytes
 	var tint: Color = settings.backdrop_tint if terrain.backdrop else Color.WHITE
@@ -174,13 +218,16 @@ static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresent
 	var spread: float = settings.color_variation * 2.0 / float(HASH_LEVELS - 1)
 	for tile_z: int in range(size):
 		for tile_x: int in range(size):
-			var color: Color = tile_color(terrain, tile_x + tile_z * size, settings) * tint
+			var kind: int = tile_kind(terrain, tile_x + tile_z * size)
+			var color: Color = kind_color(kind, settings) * tint
 			for sub_z: int in range(per_tile):
 				var z: int = tile_z * per_tile + sub_z
 				for sub_x: int in range(per_tile):
 					var x: int = tile_x * per_tile + sub_x
 					var factor: float = 1.0 - settings.color_variation + spread * float(pixel_hash(first_x + x, first_z + z) % HASH_LEVELS)
-					var at: int = (x + z * side) * BYTES_PER_PIXEL
+					var at: int = (x + z * side) * pixel_bytes
+					if with_kind:
+						bytes[at + 3] = kind * KIND_ALPHA_STEP
 					bytes[at] = clampi(roundi(color.r * factor * COLOR_MAX), 0, 255)
 					bytes[at + 1] = clampi(roundi(color.g * factor * COLOR_MAX), 0, 255)
 					bytes[at + 2] = clampi(roundi(color.b * factor * COLOR_MAX), 0, 255)
@@ -379,3 +426,116 @@ static func sign_board(place: SignPlace, settings: BusanPresentationSettings) ->
 ## board, looking the way the sign looks.
 static func sign_text_transform(place: SignPlace, settings: BusanPresentationSettings, clearance_m: float) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, atan2(place.normal.x, place.normal.y)), place.anchor + Vector3(place.normal.x, 0.0, place.normal.y) * (settings.sign_board_thickness_m + clearance_m))
+
+
+# ------------------------------------------------------------ shop windows
+
+## The shop windows of a building with a sign (BSN-29), as unit boxes
+## scaled and placed (world metres): on each side of its outer door one
+## window on the wall the door is in, as wide as the wall goes on straight
+## there (at most `shop_window_max_tiles` tiles). A window is one box of
+## frame (added to `frames`) and one pane a tile in front of it (added to
+## `panes`). `pad_height_m`: the height of the building's levelled ground.
+## `is_open`: (world tile) -> bool, false for a tile outside the wall that
+## another building stands on. Returns the number of windows.
+static func add_shop_windows(frames: Array[Transform3D], panes: Array[Transform3D], definition: MapBuildingDefinition, pad_height_m: float, module_m: float, settings: BusanPresentationSettings, is_open: Callable = Callable()) -> int:
+	if settings.shop_window_max_tiles <= 0:
+		return 0
+	var side: int = posmod(definition.door_side, StructureGrid.ROTATION_COUNT)
+	var out: Vector2i = StructureGrid.SIDE_DIRECTIONS[side]
+	var along: Vector2i = Vector2i(-out.y, out.x)
+	var door: Dictionary = MapBuildingPlan.door_piece(definition)
+	var door_tile: Vector2i = door.get(MapBuildingPlan.KEY_TILE, definition.origin_tile)
+	var normal: Vector2 = SIDE_NORMALS[side]
+	var turn: Basis = Basis(Vector3.UP, atan2(normal.x, normal.y))
+	var height: float = settings.shop_window_height_m
+	var middle_y: float = pad_height_m + settings.shop_window_sill_m + height * 0.5
+	var windows: int = 0
+	for direction: int in [-1, 1]:
+		var run: int = 0
+		while run < settings.shop_window_max_tiles:
+			var tile: Vector2i = door_tile + along * direction * (run + 1)
+			var local: Vector2i = tile - definition.origin_tile
+			if not definition.has_tile(local) or definition.has_tile(local + out):
+				break
+			if is_open.is_valid() and not bool(is_open.call(tile + out)):
+				break
+			run += 1
+		var width: float = float(run) * module_m - settings.shop_window_margin_m * 2.0
+		var pane_width: float = (width - settings.shop_window_frame_m * float(run + 1)) / float(maxi(run, 1))
+		if run <= 0 or pane_width <= 0.0 or height <= settings.shop_window_frame_m * 2.0:
+			continue
+		# The middle of the stretch of wall, on the edge the wall stands on.
+		var first: Vector2 = Vector2(door_tile + along * direction) + Vector2(0.5, 0.5)
+		var last: Vector2 = Vector2(door_tile + along * direction * run) + Vector2(0.5, 0.5)
+		var on_edge: Vector2 = ((first + last) * 0.5 + normal * 0.5) * module_m
+		var frame_out: float = settings.shop_window_wall_offset_m + settings.shop_window_depth_m * 0.5
+		var frame_at: Vector2 = on_edge + normal * frame_out
+		frames.append(Transform3D(turn.scaled_local(Vector3(width, height, settings.shop_window_depth_m)), Vector3(frame_at.x, middle_y, frame_at.y)))
+		var pane_depth: float = settings.shop_window_depth_m + settings.shop_window_pane_out_m
+		var pane_at: Vector2 = on_edge + normal * (settings.shop_window_wall_offset_m + pane_depth * 0.5)
+		# Along the wall as the window is seen from outside (the box's own x).
+		var across: Vector2 = Vector2(turn.x.x, turn.x.z)
+		for pane: int in range(run):
+			var offset: float = -width * 0.5 + settings.shop_window_frame_m + pane_width * 0.5 + float(pane) * (pane_width + settings.shop_window_frame_m)
+			var at: Vector2 = pane_at + across * offset
+			panes.append(Transform3D(turn.scaled_local(Vector3(pane_width, height - settings.shop_window_frame_m * 2.0, pane_depth)), Vector3(at.x, middle_y, at.y)))
+		windows += 1
+	return windows
+
+
+# ------------------------------------------------------------ far ground
+
+## Mesh arrays (Mesh.ARRAY_*) of the ground beyond the cells that are drawn
+## (BSN-30): the square of `radius` cells around the cell `center`, a
+## vertex per cell corner, without the cells of `drawn`. World metres.
+## `height_of`: (cell corner, in cells) -> Vector2(height in metres, 1.0
+## when a pack has a height there else 0.0). Empty when nothing is left.
+static func far_ground_arrays(center: Vector2i, radius: int, cell_m: float, height_of: Callable, drawn: Dictionary[Vector2i, bool], settings: BusanPresentationSettings) -> Array:
+	if radius <= 0 or cell_m <= 0.0 or not height_of.is_valid():
+		return []
+	var row: int = radius * 2 + 2
+	var low: Vector2i = center - Vector2i(radius, radius)
+	var heights: PackedFloat32Array = []
+	heights.resize(row * row)
+	var vertices: PackedVector3Array = []
+	vertices.resize(row * row)
+	var colors: PackedColorArray = []
+	colors.resize(row * row)
+	for z: int in range(row):
+		for x: int in range(row):
+			var corner: Vector2i = low + Vector2i(x, z)
+			var found: Vector2 = height_of.call(corner)
+			var at: int = x + z * row
+			heights[at] = found.x - settings.far_ground_sink_m
+			vertices[at] = Vector3(float(corner.x) * cell_m, heights[at], float(corner.y) * cell_m)
+			colors[at] = settings.far_ground_color if found.y > 0.5 else settings.far_unknown_color
+	var normals: PackedVector3Array = []
+	normals.resize(row * row)
+	var last: int = row - 1
+	for z: int in range(row):
+		for x: int in range(row):
+			var low_x: int = maxi(x - 1, 0)
+			var high_x: int = mini(x + 1, last)
+			var low_z: int = maxi(z - 1, 0)
+			var high_z: int = mini(z + 1, last)
+			var slope_x: float = (heights[high_x + z * row] - heights[low_x + z * row]) / (float(high_x - low_x) * cell_m)
+			var slope_z: float = (heights[x + high_z * row] - heights[x + low_z * row]) / (float(high_z - low_z) * cell_m)
+			normals[x + z * row] = Vector3(-slope_x, 1.0, -slope_z).normalized()
+	var indices: PackedInt32Array = []
+	for z: int in range(last):
+		for x: int in range(last):
+			if drawn.has(low + Vector2i(x, z)):
+				continue
+			var at: int = x + z * row
+			# Clockwise seen from above, like the ground of a cell.
+			indices.append_array(PackedInt32Array([at, at + 1, at + row, at + 1, at + row + 1, at + row]))
+	if indices.is_empty():
+		return []
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = indices
+	return arrays

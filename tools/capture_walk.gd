@@ -34,6 +34,8 @@ extends SceneTree
 ##                            camera to the player (for pictures from a free camera)
 ##   signs:metres             show the text of every shop sign within this distance
 ##                            (Busan map; a look for wide shots, not what a player sees)
+##   farground:0|1            hide or show the far ground of the Busan map (to count
+##                            what it costs: info, farground:0, wait:30, info)
 ##   info                     print where the player is, zombies, draw calls
 ##   scan                     print what the Busan map drew for every cell
 ##   buildings:metres         print the buildings of the Busan map within this distance
@@ -221,6 +223,11 @@ func _process(_delta: float) -> bool:
 				if busan != null:
 					busan.settings().sign_text_distance_m = float(value)
 					busan.set("_signs_stale", true)
+			"farground":
+				var busan: Variant = _busan()
+				var far: MeshInstance3D = null if busan == null else busan.far_ground() as MeshInstance3D
+				if far != null:
+					far.visible = value != "0"
 			"hud":
 				# hud:0 hides the text panels for a picture, hud:1 shows them.
 				var view: Node = _view()

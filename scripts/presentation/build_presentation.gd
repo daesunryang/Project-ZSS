@@ -142,6 +142,12 @@ func _select(definition_id: String) -> void:
 		_ghost_key = ""
 
 
+## True when a wall or a closed door stands between two places of the
+## world, as far as the mirrored structures say (BuildModePolicy).
+func wall_between(from: Vector3, to: Vector3) -> bool:
+	return BuildModePolicy.wall_between(from, to, _grid.module_m, _mirror, _catalog)
+
+
 func _local_position() -> Vector3:
 	var player_id: String = _world.local_player_id
 	return _world.position_of(player_id) if not player_id.is_empty() and _world.players.has(player_id) else Vector3.ZERO

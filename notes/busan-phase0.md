@@ -286,3 +286,35 @@ ZSS_CAPTURE_PATH=<폴더>/x.png ZSS_CAPTURE_SCRIPT="ready;settle;sleep:4;settle;
 - 막힌 문·가구 더미는 클라이언트 단축키(1~4)에는 원래 없었다. 서버 카탈로그에는 있어서 놓기 요청을 직접 보내면 지을 수 있었다.
 - 고친 것: `StructureDefinition.player_buildable`(두 구조물만 false). 서버 `try_place`가 `not_player_buildable`로 거절하고, `StructureCatalog.player_buildable_ids`가 지을 수 있는 목록이다(BSN-34). 맵이 놓는 길은 그대로.
 - 치우는 방법은 만들지 않았다. 사용자가 정할 것으로 docs/15 §35.3에 열어 두었다.
+
+**3. 화면** (BSN-27 ~ BSN-33, docs/15 §35.3. 그림은 docs/11 §18 덧붙임)
+
+- 위층 창: 1층 창 크기로 줄이고 틀·살·커튼·밝기 차이를 셰이더로 그림. 전에는 약 1.63 × 1.29m의 검은 칸이었다.
+- 가게 진열창: 문 양옆 얇은 상자(벽은 그대로). 셀의 상자 묶음에 넣어 그리기 호출은 늘지 않는다.
+- 1층 벽의 떠 있는 글자: 간판이 아니라 집 안 보관함 이름표("… (수색 전)")의 끝이 벽을 뚫고 나온 것. 부산 맵에서만 벽 뒤 보관함의 이름표를 만들지 않는다.
+- 잘라 보기: 카메라 → 플레이어 선분이 지나는 껍데기만 자른다. 전에는 화면의 원 안에 걸리는 껍데기를 모두 잘랐다.
+- 어둡고 남색: 해질녘 아님(시간 조명 없음). 부산 도로 색이 파란 회색이었다. 부산 땅 색만 바꿨다. 그늘의 푸른 빛과 먼 안개는 공통 조명이라 그대로.
+- 땅 경계: 텍스처 알파에 땅 종류를 넣고 셰이더가 경계를 또렷하게 그린다. 계단·옹벽 상자는 그대로(고치지 않음).
+- 7×7셀 밖: 실측 높이를 따르는 거친 땅 한 장(600m까지).
+- `tools/capture_walk.gd`: 자유 카메라(`eye`·`eyerel`) 뒤에는 `wait:10`을 넣어야 그 화면이 찍힌다(같은 프레임에 찍으면 앞 화면이 나온다). `farground:0|1` 단계 추가.
+- 전 캡처의 카메라 값은 남아 있지 않았다. 이번 대본(서버 `--map=busan_namgu`, 클라이언트 1280×720):
+
+```
+ready;settle:60;info;wait:10;capture:a_game_spawn.png;
+hud:0;eyerel:0,420,1,0,0,0;wait:10;capture:g_top.png;eyerel:-150,110,190,0,0,0;wait:10;capture:g_oblique.png;uneye;hud:1;
+goto:476.5,767.5;goto:499.5,768.5;goto:545.5,768.5;goto:545.5,692.5;settle:30;info;
+hud:0;eye:547.5,22.5,683.5,536.2,21.2,682.5;wait:10;capture:f_shop_sign.png;eye:549,25,714,538,20,684;wait:10;capture:f_shop_street.png;uneye;hud:1;
+goto:545.5,768.5;goto:471.5,767.5;goto:412.5,767.5;goto:412.5,722.5;settle:30;info;
+hud:0;face:411,720.5;wait:10;capture:e_apartment_blocked_door.png;
+eye:440,52,770,405,27,712;wait:10;capture:e_apartment_block.png;eye:427,31,711,415,25,717;wait:10;capture:e_apartment_furniture_pile.png;uneye;hud:1;
+goto:412.5,767.5;goto:353.5,767.5;goto:353.5,794.5;settle:30;info;
+hud:0;wait:10;capture:b_hill.png;eyerel:25,45,35,0,0,0;wait:10;capture:b_hill_from_above.png;eyerel:0,6,28,0,2,-10;wait:10;capture:d_retaining_wall.png;uneye;hud:1;
+goto:347.5,798.5;goto:289.5,832.5;goto:286.5,832.5;goto:286.5,833.5;goto:281.5,835.5;goto:280.5,835.5;goto:280.5,845.5;goto:281.5,851.5;goto:281.5,852.5;goto:285.5,861.5;goto:285.5,862.5;goto:289.5,871.5;goto:289.5,872.5;goto:292.5,877.5;settle:20;info;
+wait:10;capture:c_steps_game.png;hud:0;eyerel:7,5,-9,0,1,2;wait:10;capture:c_steps.png;quit
+```
+
+절차 생성 맵(서버 `--map=procedural`): `ready;settle:20;info;wait:10;capture:h_procedural_game.png;hud:0;eyerel:25,45,35,0,0,0;wait:10;capture:h_procedural_from_above.png;quit`
+
+- 그리기 호출: 같은 자리·같은 화면에서 먼 땅을 켜고 끄면 760 / 759(먼 땅 = 1, 삼각형 1,122개). 진열창·창·땅 셰이더는 기존 묶음·재질을 쓰므로 0. 시작 지점 게임 화면은 고치기 전 771~846, 뒤 822~827(좀비·시점에 따라 흔들림). 다른 자리의 전 수치는 카메라 방향이 달라 견줄 수 없다.
+- 절차 생성 맵의 게임 화면은 전 캡처와 눈으로 같았다(그리기 호출 447 → 456, 보이는 좀비 차이).
+- 가구 더미 캡처는 따로 걸어가서 찍었다(`goto:476.5,767.5;goto:412.5,767.5;goto:412.5,722.5` 뒤 위의 eye). 왼쪽 건물의 둥근 구멍은 자유 카메라와 플레이어 사이를 가리는 껍데기가 잘린 것이다.

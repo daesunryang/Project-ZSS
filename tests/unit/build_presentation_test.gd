@@ -50,6 +50,32 @@ func test_ground_hit_tile_edge_rotation_and_preview_checks_are_pure() -> void:
 	assert_false(BuildModePolicy.preview_is_valid(wall, mirror, Vector3.ZERO, Vector2(-2.0, -2.0), Vector2(2.0, 2.0), 4.0, 1.0), "mirror occupancy makes the ghost red")
 
 
+func test_a_standing_wall_or_a_closed_door_is_between_two_places() -> void:
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var south: Vector3 = Vector3(0.5, 0.0, -0.5)
+	var north: Vector3 = Vector3(0.5, 0.0, 0.5)
+	assert_false(BuildModePolicy.wall_between(south, north, 1.0, mirror, catalog), "nothing stands there")
+	# A wall on the low-Z edge of tile (0, 0): a blueprint is not a wall yet.
+	assert_true(mirror.apply_rows([_row()]) == 1)
+	assert_false(BuildModePolicy.wall_between(south, north, 1.0, mirror, catalog), "a blueprint hides nothing")
+	assert_true(mirror.apply_rows([_row("dev_wall", Vector2i.ZERO, 0, "completed")]) == 1)
+	assert_true(BuildModePolicy.wall_between(south, north, 1.0, mirror, catalog))
+	assert_true(BuildModePolicy.wall_between(north, south, 1.0, mirror, catalog), "from either side")
+	assert_true(BuildModePolicy.wall_between(Vector3(0.2, 0.0, -3.5), Vector3(0.8, 0.0, 4.5), 1.0, mirror, catalog), "a long line through the same edge")
+	assert_false(BuildModePolicy.wall_between(Vector3(1.5, 0.0, -0.5), Vector3(1.5, 0.0, 0.5), 1.0, mirror, catalog), "beside the wall")
+	assert_false(BuildModePolicy.wall_between(south, Vector3(0.9, 0.0, -0.1), 1.0, mirror, catalog), "on the same side")
+	assert_false(BuildModePolicy.wall_between(Vector3(-0.5, 0.0, 0.5), Vector3(0.5, 0.0, 0.5), 1.0, mirror, catalog), "across the other edge of the tile")
+	assert_false(BuildModePolicy.wall_between(north, north, 1.0, mirror, catalog), "one place")
+	# A door: closed it hides, open it does not.
+	var door: Array = _row("dev_door", Vector2i.ZERO, 0, "completed")
+	assert_true(mirror.apply_rows([door]) == 1)
+	assert_true(BuildModePolicy.wall_between(south, north, 1.0, mirror, catalog), "a closed door")
+	door[6] = true
+	assert_true(mirror.apply_rows([door]) == 1)
+	assert_false(BuildModePolicy.wall_between(south, north, 1.0, mirror, catalog), "an open door")
+
+
 func test_default_camera_aim_pulls_a_wall_inside_range_and_off_the_player_edges() -> void:
 	var camera: CameraSettings = CameraSettings.load_or_default()
 	var presentation: ClientPresentationSettings = ClientPresentationSettings.load_or_default()

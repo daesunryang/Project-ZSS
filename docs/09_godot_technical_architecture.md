@@ -3806,3 +3806,10 @@ godot --headless --path . -- --server --map=busan_namgu --map-regions=namgu_yong
 **덧붙임 (2026-12-04, BSN-26): 접속자에게 보내는 순서.** `CellInterest.update_peer`는 잃는 셀을 셀 순서(x, 그다음 z)로, 얻는 셀을 플레이어의 셀에서 가까운 것부터(같은 거리면 셀 순서로) 알린다. `StructureNetModule.build_join_fragment`는 접속자의 셀만 본다(`_rows_told_to`: 셀 순서, 셀 안에서는 구조물 id 순). 관심 모듈이 없으면 전처럼 구조물 전부다. 메시지 형식과 프로토콜 번호는 그대로다. 측정은 docs/15 §35.3.
 
 **덧붙임 (2026-12-04, BSN-34): 맵만 놓는 구조물.** `StructureDefinition.player_buildable`(기본 true)이 false인 정의(`dev_blocked_door`, `dev_furniture_pile`)는 `BuildingService.try_place`가 정의·회전·영역 검사(`unknown_structure_definition`·`bad_rotation`·`out_of_bounds`) 다음, 사거리 검사(`too_far`) 앞에서 `not_player_buildable`로 거절한다(아무것도 바뀌지 않는다). 서버 규칙으로 놓는 길(`place_structure`·`place_completed_structure`, 맵 생성)은 이 값을 보지 않는다. `StructureCatalog.player_buildable_ids()`가 플레이어가 지을 수 있는 정의 목록이고, 클라이언트의 `BuildPresentation._select`도 그 정의만 고른다. 메시지 형식·저장 형식·프로토콜 번호는 그대로다.
+
+**덧붙임 (2026-12-04, BSN-27 ~ BSN-33): 부산 화면.** 모두 클라이언트 표현층이고 서버·프로토콜·저장은 바뀌지 않았다.
+
+- `BusanTerrainGeometry`(순수 기하): `GroundKind`·`tile_kind`·`kind_color`, `ground_image_bytes(…, with_kind)`(RGBA, 알파 = 종류 × `KIND_ALPHA_STEP` 16), `add_shop_windows`(가게의 문 양옆 진열창 틀·유리 상자), `far_ground_arrays`(그려진 셀을 뺀 먼 땅 메시 배열).
+- `BusanTerrainVisuals`: 땅은 `GROUND_SHADER`(`ShaderMaterial`, 매개변수 `ground`·`tiles`·`pixels_per_tile`)로 그린다. 위층 껍데기 셰이더는 창을 칸·층마다 하나씩 그리고, 인스턴스 사용자 값의 w가 1인 상자만 잘라 낸다. 어느 껍데기를 자를지는 `_update_cut` → `_cut_along(has_eye, eye, target)`이 프레임마다(카메라·플레이어가 그대로면 건너뜀) 고른다: 카메라 → 플레이어 선분과 껍데기 상자(`ShellSlot.box`, 먼 건물은 `far_box`)의 교차. `cut_shell_ids()`가 지금 잘린 건물 id다. 먼 땅은 노드 하나(`BusanFarGround`, `_update_far_ground`), 높이는 `BusanMapGenerator.surveyed_height_at_corner`(팩의 실측 높이, 없으면 0과 "모름").
+- `ContainerMarkers.sight_blocked`(Callable)를 `ClientView`가 `BuildPresentation.wall_between`으로 잇는다. 판정은 `BuildModePolicy.wall_between(from, to, module_m, mirror, catalog)`(순수 함수: 선분이 지나는 타일 변마다 서 있는 막는 구조물이나 닫힌 문이 있는지). `GroundHeight.is_flat()`이 거짓일 때(부산 맵)만 쓴다.
+- `tools/capture_walk.gd`: `farground:0|1` 단계(먼 땅을 숨기고 그리기 호출을 비교).
