@@ -4,10 +4,22 @@ extends RefCounted
 
 const DIRECTORY: String = "res://assets/models/style_a/"
 const ITEM_DIRECTORY: String = "items/"
+## Step 2 comparison pilot (one textured person, one textured zombie).
+const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
+## Ground speed (m/s) at which each pilot travel clip plays without foot sliding,
+## as measured by tools/blender/realpilot_characters.py --mixamo.
+const PILOT_STRIDE_MPS: Dictionary[String, Dictionary] = {
+	"person": {&"walk": 0.93, &"run": 2.32, &"crawl": 0.24},
+	"zombie": {&"walk": 0.40, &"run": 2.54, &"crawl": 0.16},
+}
+## From this ground speed the pilot shows its run clip instead of a sped-up walk.
+const PILOT_RUN_FROM_MPS: Dictionary[String, float] = {"person": 1.6, "zombie": 1.3}
 
 static var _meshes: Dictionary[String, Mesh] = {}
 static var _actors: Dictionary[String, PackedScene] = {}
 static var _actor_lod_distance_m: float = 0.0
+static var _actor_model_set: String = ""
+static var _environment_model_set: String = ""
 
 
 static func actor_scene_for(asset: String) -> PackedScene:
@@ -26,6 +38,63 @@ static func actor_lod_distance_m() -> float:
 	return _actor_lod_distance_m
 
 
+## The model set is read once. Unknown values fall back to Style A.
+static func actor_model_set() -> String:
+	if _actor_model_set.is_empty():
+		use_actor_model_set(ClientPresentationSettings.load_or_default().actor_model_set)
+	return _actor_model_set
+
+
+## Development tools and tests switch the set without editing the settings file.
+static func use_actor_model_set(model_set: String) -> void:
+	var known: bool = ClientPresentationSettings.ACTOR_MODEL_SETS.has(model_set)
+	_actor_model_set = model_set if known else ClientPresentationSettings.ACTOR_MODEL_SET_STYLE_A
+
+
+## The environment set is read once. Unknown values fall back to Style A.
+static func environment_model_set() -> String:
+	if _environment_model_set.is_empty():
+		use_environment_model_set(ClientPresentationSettings.load_or_default().environment_model_set)
+	return _environment_model_set
+
+
+## Development tools and tests switch the set without editing the settings file.
+## Meshes loaded for the other set are forgotten.
+static func use_environment_model_set(model_set: String) -> void:
+	var known: bool = ClientPresentationSettings.ENVIRONMENT_MODEL_SETS.has(model_set)
+	var wanted: String = model_set if known else ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A
+	if wanted != _environment_model_set:
+		_meshes.clear()
+	_environment_model_set = wanted
+
+
+static func environment_is_pilot() -> bool:
+	return environment_model_set() == ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT
+
+
+## The pilot has exactly "person" and "zombie". Null when the set is Style A or the file is missing.
+static func pilot_actor_scene_for(asset: String) -> PackedScene:
+	if actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
+		return null
+	var key: String = "pilot/" + asset
+	if not _actors.has(key):
+		var path: String = PILOT_DIRECTORY + asset + ".glb"
+		_actors[key] = load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
+	return _actors[key]
+
+
+static func pilot_stride_mps(asset: String) -> Dictionary[StringName, float]:
+	var strides: Dictionary[StringName, float] = {}
+	var measured: Dictionary = PILOT_STRIDE_MPS.get(asset, {})
+	for clip: StringName in measured:
+		strides[clip] = float(measured[clip])
+	return strides
+
+
+static func pilot_run_from_mps(asset: String) -> float:
+	return PILOT_RUN_FROM_MPS.get(asset, INF)
+
+
 static func _load_scene(asset: String) -> PackedScene:
 	var path: String = DIRECTORY + asset + ".glb"
 	return load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
@@ -42,8 +111,8 @@ static func item_asset_for(definition_id: String) -> String:
 static func mesh_for(asset: String) -> Mesh:
 	if _meshes.has(asset):
 		return _meshes[asset]
-	var scene: PackedScene = _load_scene(asset)
-	var mesh: Mesh = null
+	var mesh: Mesh = RealPilotEnv.mesh_for(asset) if environment_is_pilot() else null
+	var scene: PackedScene = _load_scene(asset) if mesh == null else null
 	if scene != null:
 		var root: Node = scene.instantiate()
 		var parts: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)

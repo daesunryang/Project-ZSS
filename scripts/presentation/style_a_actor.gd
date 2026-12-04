@@ -17,6 +17,11 @@ const LIE: StringName = &"lie"
 const PRONE: StringName = &"prone"
 const SWING: StringName = &"swing"
 const ATTACK: StringName = &"attack"
+# Optional clips. Only the motion-capture pilot models carry them.
+const HIT: StringName = &"hit"
+const CRAWL: StringName = &"crawl"
+const PACE_MIN: float = 0.6
+const PACE_MAX: float = 1.8
 const ZOMBIE_VARIANTS: PackedStringArray = ["workwear", "suit", "patient", "police", "firefighter", "student", "delivery"]
 const CASUAL_TOPS: PackedStringArray = ["jacket", "tee", "hoodie", "vest"]
 const BOTTOMS: PackedStringArray = ["pants", "shorts", "skirt"]
@@ -79,6 +84,11 @@ var _weapon_attachment: BoneAttachment3D
 var _weapon_pivot: Node3D
 var _weapon: Node3D
 var _weapon_id: String = ""
+# Travel clips with a measured ground speed are played faster or slower to match
+# the actor's speed. Empty for Style A models, which keeps their timing as it was.
+var _stride_mps: Dictionary[StringName, float] = {}
+var _run_from_mps: float = INF
+var _speed_mps: float = 0.0
 
 
 ## Select client art from an entity ID and retain the legacy GLB as a fallback.
@@ -86,7 +96,12 @@ static func create(asset: String, entity_id: String = "", job_outfit: String = "
 	var variant: String = asset
 	if asset == "zombie":
 		variant = ZOMBIE_VARIANTS[CharacterCapsuleLook.cosmetic_index(entity_id, "zombie", ZOMBIE_VARIANTS.size())]
-	var actor: StyleAActor = _instantiate("actors/" + variant, asset == "zombie")
+	var actor: StyleAActor = _instantiate_scene(StyleAModels.pilot_actor_scene_for(asset), asset == "zombie")
+	if actor != null and actor._animation.has_animation(HIT):
+		actor._stride_mps = StyleAModels.pilot_stride_mps(asset)
+		actor._run_from_mps = StyleAModels.pilot_run_from_mps(asset)
+	if actor == null:
+		actor = _instantiate("actors/" + variant, asset == "zombie")
 	if actor == null:
 		actor = _instantiate(asset, asset == "zombie")
 	if actor != null and asset == "person":
@@ -96,7 +111,10 @@ static func create(asset: String, entity_id: String = "", job_outfit: String = "
 
 
 static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
-	var scene: PackedScene = StyleAModels.actor_scene_for(asset)
+	return _instantiate_scene(StyleAModels.actor_scene_for(asset), zombie)
+
+
+static func _instantiate_scene(scene: PackedScene, zombie: bool) -> StyleAActor:
 	if scene == null:
 		return null
 	var actor: StyleAActor = StyleAActor.new()
@@ -117,7 +135,7 @@ static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 		if not actor._animation.has_animation(clip):
 			actor.free()
 			return null
-	for clip: StringName in [IDLE, WALK, RUN]:
+	for clip: StringName in [IDLE, WALK, RUN, CRAWL]:
 		if actor._animation.has_animation(clip):
 			actor._animation.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	actor.set_process(false)
@@ -179,7 +197,8 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 		var elapsed: float = float(maxi(1, tick - _last_tick)) / tick_rate
 		var speed: float = Vector2(offset.x, offset.z).length() / elapsed
 		if speed > MOVING_MIN_MPS and speed < TELEPORT_MIN_MPS:
-			_locomotion = RUN if speed >= run_mps and _animation.has_animation(RUN) else WALK
+			_locomotion = RUN if speed >= minf(run_mps, _run_from_mps) and _animation.has_animation(RUN) else WALK
+			_speed_mps = speed
 			_movement_left = MOVEMENT_HOLD_SEC
 			set_process(true)
 		_last_tick = tick
@@ -194,7 +213,7 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 		_one_shot = &""
 		_clear_weapon()
 		rotation.y = _yaw + PI
-		_play(posture)
+		_play(_posture_clip(posture))
 	elif _one_shot == &"":
 		rotation.y = _yaw + PI
 		_play(_locomotion)
@@ -207,6 +226,8 @@ func _process(delta: float) -> void:
 		_locomotion = IDLE
 		if _posture == &"" and _one_shot == &"" and not _combat_stopped:
 			_play(IDLE)
+		elif _posture == PRONE and not _combat_stopped and not _combat_falling and _animation.assigned_animation == CRAWL:
+			_play(PRONE)
 
 
 ## Display a weapon only for a swing with a server-confirmed weapon ID.
@@ -234,6 +255,37 @@ func set_combat_flash(material: Material) -> void:
 		if not _combat_overlays.has(part):
 			_combat_overlays[part] = part.material_overlay
 		part.material_overlay = material
+	_react_to_hit()
+
+
+## A model with a hit clip flinches once per flash. A swing or a pose is not interrupted.
+func _react_to_hit() -> void:
+	if _animation == null or not _animation.has_animation(HIT):
+		return
+	if _posture != &"" or _combat_falling or _combat_stopped or _one_shot != &"":
+		return
+	_one_shot = HIT
+	_play(HIT)
+
+
+## A prone actor that is moving crawls when the model has a crawl clip.
+func _posture_clip(posture: StringName) -> StringName:
+	if posture == PRONE and _movement_left > 0.0 and _animation.has_animation(CRAWL):
+		return CRAWL
+	return posture
+
+
+func _pace_for(clip: StringName) -> float:
+	if not _stride_mps.has(clip) or _speed_mps <= 0.0:
+		return 1.0
+	return clampf(_speed_mps / _stride_mps[clip], PACE_MIN, PACE_MAX)
+
+
+func _set_pace(pace: float) -> void:
+	if _combat_stopped:
+		_combat_speed = pace
+	else:
+		_animation.speed_scale = pace
 
 
 ## Displace only the imported model. Snapshots still own the actor root position.
@@ -269,6 +321,8 @@ func begin_combat_fall(duration: float) -> bool:
 	if _animation == null or _last_tick < 0 or _combat_falling or _animation.assigned_animation == LIE:
 		return false
 	_combat_falling = true
+	if not _stride_mps.is_empty():
+		_set_pace(1.0)
 	_posture = LIE
 	_set_prone_feet(false)
 	_one_shot = &""
@@ -368,6 +422,8 @@ func _clear_weapon() -> void:
 
 
 func _play(clip: StringName) -> void:
+	if not _stride_mps.is_empty():
+		_set_pace(_pace_for(clip))
 	if _animation.assigned_animation == clip:
 		return
 	_set_prone_feet(clip == PRONE)

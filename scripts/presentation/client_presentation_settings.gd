@@ -4,6 +4,12 @@ extends Resource
 ## Product-facing values are PROVISIONAL (docs/15 §8).
 
 const DEFAULT_PATH: String = "res://data/tuning/client_presentation_settings.tres"
+const ACTOR_MODEL_SET_STYLE_A: String = "style_a"
+const ACTOR_MODEL_SET_REALPILOT: String = "realpilot"
+const ACTOR_MODEL_SETS: PackedStringArray = [ACTOR_MODEL_SET_STYLE_A, ACTOR_MODEL_SET_REALPILOT]
+const ENVIRONMENT_MODEL_SET_STYLE_A: String = "style_a"
+const ENVIRONMENT_MODEL_SET_REALPILOT: String = "realpilot"
+const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A, ENVIRONMENT_MODEL_SET_REALPILOT]
 
 @export_range(0.1, 5.0) var zombie_capsule_radius_m: float = 0.38
 @export_range(0.2, 10.0) var zombie_capsule_height_m: float = 1.70
@@ -11,6 +17,13 @@ const DEFAULT_PATH: String = "res://data/tuning/client_presentation_settings.tre
 @export var dead_player_color: Color = Color(0.25, 0.28, 0.32, 1.0)
 ## Camera distance from the centre of a Style A actor to its simpler mesh.
 @export_range(1.0, 100.0, 0.5, "or_greater") var actor_lod_distance_m: float = 18.0
+## Which people and zombie models to show: "style_a" (the game's art) or
+## "realpilot" (the step 2 comparison pilot, branch art-real-pilot only).
+@export_enum("style_a", "realpilot") var actor_model_set: String = "style_a"
+## Which building, ground and tree art to show: "style_a" (the game's art) or
+## "realpilot" (the step 2 comparison pilot, branch art-real-env only). A pilot
+## piece that is missing falls back to its Style A piece.
+@export_enum("style_a", "realpilot") var environment_model_set: String = "style_a"
 
 @export var zombie_idle_color: Color = Color(0.30, 0.68, 0.30, 1.0)
 @export var zombie_investigate_color: Color = Color(0.78, 0.72, 0.22, 1.0)
@@ -291,6 +304,10 @@ func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if not is_finite(actor_lod_distance_m) or actor_lod_distance_m <= 0.0:
 		errors.append("actor_lod_distance_m must be finite and > 0")
+	if not ACTOR_MODEL_SETS.has(actor_model_set):
+		errors.append("actor_model_set must be style_a or realpilot")
+	if not ENVIRONMENT_MODEL_SETS.has(environment_model_set):
+		errors.append("environment_model_set must be style_a or realpilot")
 	if zombie_capsule_radius_m <= 0.0 or zombie_capsule_height_m < zombie_capsule_radius_m * 2.0:
 		errors.append("zombie capsule height must be at least twice its radius")
 	if npc_capsule_radius_m <= 0.0 or npc_capsule_height_m < npc_capsule_radius_m * 2.0:

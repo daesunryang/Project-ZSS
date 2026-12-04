@@ -11,6 +11,7 @@ extends RefCounted
 
 ## Corners and index steps of one flat rectangle.
 const QUAD_VERTICES: int = 4
+const PAVEMENT_MIN_ROAD_TILES: int = 3
 const QUAD_INDICES: PackedInt32Array = [0, 1, 2, 0, 2, 3]
 ## Numbers of the hash that varies a tree by its cell and tile.
 const HASH_CELL_X: int = 73856093
@@ -126,6 +127,22 @@ static func road_rects(road_sides: int, road_tiles: int, size: int) -> Array[Rec
 		rects.append(Rect2i(0, from, width, to - from))
 	if road_sides & ProceduralCellTerrain.ROAD_HIGH_X != 0:
 		rects.append(Rect2i(size - width, from, width, to - from))
+	return rects
+
+
+## Step 2 pilot: one tile of pavement along the inner edge of every street
+## strip that is at least PAVEMENT_MIN_ROAD_TILES wide. Looks only.
+static func pavement_rects(road_sides: int, road_tiles: int, size: int) -> Array[Rect2i]:
+	var rects: Array[Rect2i] = []
+	if road_tiles < PAVEMENT_MIN_ROAD_TILES:
+		return rects
+	for road: Rect2i in road_rects(road_sides, road_tiles, size):
+		if road.size.x >= road.size.y:
+			var row: int = road.end.y - 1 if road.position.y == 0 else road.position.y
+			rects.append(Rect2i(road.position.x, row, road.size.x, 1))
+		else:
+			var column: int = road.end.x - 1 if road.position.x == 0 else road.position.x
+			rects.append(Rect2i(column, road.position.y, 1, road.size.y))
 	return rects
 
 
