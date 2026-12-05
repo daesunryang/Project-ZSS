@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="VisionSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/vision/vision_settings.gd" id="1_vision"]
+
+[resource]
+script = ExtResource("1_vision")
+enabled = true
+sight_radius_m = 30.0
+view_half_angle_deg = 80.0
+behind_radius_m = 3.0
+eye_height_m = 1.6
+angle_bins = 720
+yaw_step_deg = 4.0
+remembered_brightness = 0.28
+unseen_brightness = 0.08
+outdoor_unseen_brightness = 0.45
+window_tiles = 96
+ceiling_height_m = 2.55
+cut_height_m = 1.0
+cut_start_m = 0.4
+camera_wall_margin_m = 0.35
+camera_min_distance_m = 0.8
+camera_release_mps = 12.0
