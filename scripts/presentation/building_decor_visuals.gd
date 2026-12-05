@@ -71,6 +71,8 @@ var _roof_asset_count: int = BuildingDecorLayout.ROOF_ASSETS.size()
 var _bounds: Dictionary[String, AABB] = {}
 var _yard_bounds: Dictionary[String, AABB] = {}
 var _meshes: Dictionary[String, Mesh] = {}
+## The vision (docs/11 §2.22) is on: the windows of the cladding are drawn without their glass.
+var _clear_window_glass: bool = VisionSettings.load_or_default().enabled
 var _model_loader: Callable
 var _asset_cursor: int = 0
 var _cells: Dictionary[Vector2i, Cell] = {}
@@ -407,7 +409,11 @@ func _detail_step(generator: ProceduralMapGenerator) -> bool:
 			poses.append(prop.pose)
 			colors.append(prop.tint)
 			tinted = tinted or prop.tint != Color.WHITE
-		batch.multimesh = StyleAModels.make_batch(_meshes[asset], poses, colors if tinted else PackedColorArray())
+		var mesh: Mesh = _meshes[asset]
+		if _clear_window_glass and StyleAModels.environment_is_pilot() and BuildingDecorLayout.is_window_asset(asset):
+			# The wall piece behind it draws the pane as glass one looks through (StructureVisuals).
+			mesh = RealPilotEnv.without_glass(mesh)
+		batch.multimesh = StyleAModels.make_batch(mesh, poses, colors if tinted else PackedColorArray())
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		visual.detail_root.add_child(batch)
 	visual.poses.clear()
@@ -426,7 +432,9 @@ func _collect_details(lot: Lot, visual: Cell, generator: ProceduralMapGenerator)
 		interior = lot.procedural.interior_pieces
 		doors = lot.procedural.extra_doors
 		var korean: bool = lot.look != null and not lot.look.facade_profile.is_empty()
-		for prop: BuildingDecorLayout.Prop in BuildingDecorLayout.exterior_for(lot.definition, lot.look.facade_profile if korean else profile, module_m, doors, _bounds, lot.look.variant if korean else BuildingDecorLayout.VARIANT_BY_ID):
+		# (No cladding behind the glass of a shop front, BusanKitCell.)
+		var open_edges: Array[Vector3i] = BusanKitCell.glass_front_edges(generator as BusanMapGenerator, visual.plan.cell, lot.procedural) if korean and visual.plan != null else ([] as Array[Vector3i])
+		for prop: BuildingDecorLayout.Prop in BuildingDecorLayout.exterior_for(lot.definition, lot.look.facade_profile if korean else profile, module_m, doors, _bounds, lot.look.variant if korean else BuildingDecorLayout.VARIANT_BY_ID, open_edges):
 			_add_pose(visual, prop)
 			visual.exterior += 1
 		var floor_asset: String = BuildingDecorLayout.floor_asset_for(profile)
@@ -472,6 +480,19 @@ func _update_focus_lots() -> void:
 		if cell != _center and _cells.has(cell):
 			for lot: Lot in _cells[cell].lots:
 				if lot.procedural == null:
+					_focus_lots.append(lot)
+	if GroundHeight.is_flat():
+		return
+	# So can a building of the Busan map: the player may stand in the part
+	# that lies in the next cell, and its roof is taken away all the same.
+	for z: int in range(-1, 2):
+		for x: int in range(-1, 2):
+			var cell: Vector2i = _center + Vector2i(x, z)
+			if cell == _center or not _cells.has(cell):
+				continue
+			var bounds: Rect2 = Rect2(Vector2(cell) * _map.cell_size_m, Vector2.ONE * _map.cell_size_m)
+			for lot: Lot in _cells[cell].lots:
+				if lot.procedural != null and not bounds.encloses(lot.footprint):
 					_focus_lots.append(lot)
 
 

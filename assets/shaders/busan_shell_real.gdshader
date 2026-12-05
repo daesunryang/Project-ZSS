@@ -35,8 +35,11 @@ uniform vec3 glass_curtain : source_color = vec3(0.34, 0.33, 0.30);
 uniform vec3 focus_position = vec3(0.0);
 uniform float cutout_radius = 0.0;
 
+#include "vision.gdshaderinc"
+
 varying vec3 local_position;
 varying vec3 local_normal;
+varying vec3 vision_at;
 varying flat vec4 extent;
 varying flat int layer;
 varying flat vec3 size_m;
@@ -61,6 +64,7 @@ void vertex() {
 	COLOR.a = 1.0;
 	size_m = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	eye_m = ((inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz - VERTEX) * size_m;
+	vision_at = vision_point((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz, normalize(MODEL_NORMAL_MATRIX * NORMAL + vec3(0.0, 1.0e-6, 0.0)));
 }
 
 void fragment() {
@@ -171,7 +175,14 @@ void fragment() {
 			}
 		}
 	}
-	ALBEDO = color;
-	EMISSION = glow;
+	// What the local player sees (vision.gdshaderinc).
+	float ceiling;
+	bool cut;
+	float lit = vision_light(vision_at, ceiling, cut);
+	if (cut) {
+		discard;
+	}
+	ALBEDO = color * lit;
+	EMISSION = glow * lit;
 	ROUGHNESS = rough;
 }

@@ -60,6 +60,8 @@ uniform float mean_to_m = 100.0;
 uniform float border_wobble = 0.55;
 uniform float detail_strength = 0.6;
 
+#include "vision.gdshaderinc"
+
 varying vec3 world;
 
 float value_noise(vec2 p) {
@@ -223,7 +225,10 @@ void fragment() {
 		color = mix(sharp, color, max(far, 0.8 * smoothstep(mean_from_m, mean_to_m, distance_m)));
 	}
 	float gone = smoothstep(far_from_m, far_to_m, distance_m);
-	ALBEDO = mix(color, far_color, gone);
+	// What the local player sees (vision.gdshaderinc); the ground is never cut away.
+	float ceiling;
+	bool cut;
+	ALBEDO = mix(color, far_color, gone) * vision_light(world, ceiling, cut);
 	ROUGHNESS = mix(0.95, 1.0, gone);
 	SPECULAR = mix(0.2, 0.0, gone);
 }

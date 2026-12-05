@@ -57,6 +57,14 @@ const FRONT_DEPTH_M: float = 0.24
 const FRONT_FOOTING_M: float = 0.6
 const FRONT_FOOTING_TINT: Color = Color(0.62, 0.62, 0.6)
 const FRONT_SHUT_SHARE: float = 0.2
+## Behind a bay with glass: how far inside the edge the same bay stands, seen
+## from the room, and how thick the wall above its head is.
+const FRONT_INSIDE_M: float = 0.06
+const FRONT_LINTEL_M: float = 0.2
+## The pieces of a bay of a shop front (BusanKit): glass from top to bottom, the shutter half down, the shutter down.
+const BAY_OPEN: String = "shop_bay"
+const BAY_HALF: String = "shop_bay_half"
+const BAY_SHUT: String = "shop_bay_shut"
 const FRONT_SOME_SHUT_SHARE: float = 0.22
 const FASCIA_TOP_M: float = 3.28
 ## The face of the band above the bays, before the edge the wall stands on.
@@ -147,7 +155,72 @@ class Building:
 
 ## A number 0 .. 1 that depends on the building and `salt` only.
 static func chance(building: Building, salt: int) -> float:
-	return float(BusanTerrainGeometry.pixel_hash(building.key, salt) % HASH_LEVELS) / float(HASH_LEVELS)
+	return chance_of(building.key, salt)
+
+
+## The same for a building's key (its id's hash, BusanTerrainGeometry.HASH_MASK).
+static func chance_of(key: int, salt: int) -> float:
+	return float(BusanTerrainGeometry.pixel_hash(key, salt) % HASH_LEVELS) / float(HASH_LEVELS)
+
+
+## The piece in a bay of a shop front: `side` -1 or 1 of the door, `index`
+## bays from the door. How the shop was left: open, all its shutters down, or
+## some of them.
+static func bay_piece(key: int, side: int, index: int) -> String:
+	var left: float = chance_of(key, 400)
+	if left < FRONT_SHUT_SHARE:
+		return BAY_SHUT
+	if left < FRONT_SHUT_SHARE + FRONT_SOME_SHUT_SHARE:
+		var pick: float = chance_of(key, 410 + side * 7 + index)
+		return BAY_HALF if pick < 0.4 else (BAY_SHUT if pick < 0.7 else BAY_OPEN)
+	return BAY_OPEN
+
+
+## Whole tiles of wall beside the door of a shop that its front covers
+## (BusanTerrainGeometry.shop_front_runs), for a building of the plan of `cell`
+## whose land is `terrain`.
+static func front_runs(definition: MapBuildingDefinition, terrain: BusanCellTerrain, cell: Vector2i, tiles_per_cell: int) -> Vector2i:
+	var first_tile: Vector2i = cell * tiles_per_cell
+	return BusanTerrainGeometry.shop_front_runs(definition, FRONT_MAX_TILES, func(tile: Vector2i) -> bool:
+		var local: Vector2i = tile - first_tile
+		return local.x < 0 or local.y < 0 or local.x >= tiles_per_cell or local.y >= tiles_per_cell or not terrain.is_pad_at(local))
+
+
+## The edges (tile x, tile z, side) on which a building of the plan of `cell`
+## of the Busan map has a shop front with glass (open_bay_edges), empty when
+## it has no shop front: the photo-textured set draws one on a shop that has a sign.
+static func glass_front_edges(generator: BusanMapGenerator, cell: Vector2i, building: ProceduralBuilding) -> Array[Vector3i]:
+	var none: Array[Vector3i] = []
+	if generator == null or building == null or building.definition == null or not StyleAModels.environment_is_pilot():
+		return none
+	var definition: MapBuildingDefinition = building.definition
+	var look: BusanBuildingLook = BusanBuildingLook.of(definition.building_type, definition.building_id, BusanBuildingLook.block_of(definition.origin_tile))
+	if look == null or look.style != BusanBuildingLook.Style.SHOP or generator.sign_of(building).is_empty():
+		return none
+	var terrain: BusanCellTerrain = generator.terrain_of(cell) as BusanCellTerrain
+	if terrain == null:
+		return none
+	return open_bay_edges(definition, front_runs(definition, terrain, cell, terrain.tiles_per_cell))
+
+
+## The edges (tile x, tile z, side) behind the bays of a shop front that show
+## glass (BAY_OPEN, BAY_HALF): one can look into the shop there, and neither
+## wall nor cladding is drawn behind them.
+static func open_bay_edges(definition: MapBuildingDefinition, runs: Vector2i) -> Array[Vector3i]:
+	var edges: Array[Vector3i] = []
+	var side: int = posmod(definition.door_side, StructureGrid.ROTATION_COUNT)
+	var out: Vector2i = StructureGrid.SIDE_DIRECTIONS[side]
+	# (BusanTerrainGeometry.shop_front_runs: runs.x lies toward this direction.)
+	var along: Vector2i = Vector2i(-out.y, out.x)
+	var door: Dictionary = MapBuildingPlan.door_piece(definition)
+	var door_tile: Vector2i = door.get(MapBuildingPlan.KEY_TILE, definition.origin_tile)
+	var key: int = definition.building_id.hash() & BusanTerrainGeometry.HASH_MASK
+	for bay_side: int in [-1, 1]:
+		for index: int in range(runs.x if bay_side < 0 else runs.y):
+			if bay_piece(key, bay_side, index) != BAY_SHUT:
+				var tile: Vector2i = door_tile - along * bay_side * (index + 1)
+				edges.append(Vector3i(tile.x, tile.y, side))
+	return edges
 
 
 ## The steps and retaining walls of a cell. Returns (slabs of steps, walls).
@@ -226,20 +299,22 @@ static func _add_shop_front(builder: BusanKit.Builder, building: Building) -> vo
 	var module: float = front.module_m
 	var foot: Vector3 = front.door + out * FRONT_WALL_OUT_M
 	var bay_scale: Vector3 = Vector3(module, 1.0, 1.0)
-	# How the shop was left: open, all its shutters down, or some of them.
-	var left: float = chance(building, 400)
-	var shut: bool = left < FRONT_SHUT_SHARE
-	var some: bool = not shut and left < FRONT_SHUT_SHARE + FRONT_SOME_SHUT_SHARE
+	# The bays and the frame of the door belong to no building's switches: they
+	# stay when the player stands in the shop (the vision cut lowers them, vision.gdshaderinc).
 	for side: int in [-1, 1]:
 		var run: int = front.run_low if side < 0 else front.run_high
 		for index: int in range(run):
 			var at: Vector3 = foot + along * (float(side * (index + 1)) * module)
-			var name: String = "shop_bay_shut" if shut else "shop_bay"
-			if some:
-				var pick: float = chance(building, 410 + side * 7 + index)
-				name = "shop_bay_half" if pick < 0.4 else ("shop_bay_shut" if pick < 0.7 else "shop_bay")
-			builder.add(BusanKit.piece(name), BusanKit.wall_pose(at, normal, bay_scale), building.part)
-	builder.add(BusanKit.piece("shop_door_frame"), BusanKit.wall_pose(foot, normal, bay_scale), building.part)
+			var name: String = bay_piece(building.key, side, index)
+			builder.add(BusanKit.piece(name), BusanKit.wall_pose(at, normal, bay_scale))
+			if name == BAY_SHUT:
+				continue
+			# A bay with glass has no wall behind it (StructureVisuals.WALL_OPEN):
+			# the same bay seen from inside, and the wall above its head.
+			var on_edge: Vector3 = at - out * FRONT_WALL_OUT_M
+			builder.add(BusanKit.piece(name), BusanKit.wall_pose(on_edge - out * FRONT_INSIDE_M, -normal, bay_scale))
+			builder.add_box(BusanKit.wall_pose(on_edge + Vector3.UP * ((FRONT_HEAD_M + BuildingDecorLayout.ROOF_EAVE_M) * 0.5), normal, Vector3(module, BuildingDecorLayout.ROOF_EAVE_M - FRONT_HEAD_M, FRONT_LINTEL_M)), RealPilotEnv.layer_alpha(LAYER_FASCIA), building.wall_tint)
+	builder.add(BusanKit.piece("shop_door_frame"), BusanKit.wall_pose(foot, normal, bay_scale))
 	var low: float = -(float(front.run_low) + 0.5) * module
 	var high: float = (float(front.run_high) + 0.5) * module
 	var footing_at: Vector3 = foot + along * ((low + high) * 0.5) + out * (FRONT_DEPTH_M * 0.5) - Vector3.UP * (FRONT_FOOTING_M * 0.5 + 0.01)

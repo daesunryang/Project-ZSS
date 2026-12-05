@@ -686,9 +686,7 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 					tints.append(tuning.shop_window_glass_color)
 				if kit_record != null:
 					# Photo-textured set: a shop front in place of the two windows.
-					var runs: Vector2i = BusanTerrainGeometry.shop_front_runs(definition, BusanKitCell.FRONT_MAX_TILES, func(tile: Vector2i) -> bool:
-						var local: Vector2i = tile - first_tile
-						return local.x < 0 or local.y < 0 or local.x >= size or local.y >= size or not terrain.is_pad_at(local))
+					var runs: Vector2i = BusanKitCell.front_runs(definition, terrain, cell, size)
 					var foot: Vector2 = BusanTerrainGeometry.door_foot(definition, module_m)
 					var front: BusanKitCell.ShopFront = BusanKitCell.ShopFront.new()
 					front.door = Vector3(foot.x, pad_m, foot.y) - origin

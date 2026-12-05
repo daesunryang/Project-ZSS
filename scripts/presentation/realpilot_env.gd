@@ -22,6 +22,7 @@ const SHADER: Shader = preload("res://assets/shaders/realpilot_env.gdshader")
 const SHADER_CUTOUT: Shader = preload("res://assets/shaders/realpilot_env_cutout.gdshader")
 ## The merged details of the buildings of one cell of the Busan map (BusanKit).
 const SHADER_PARTS: Shader = preload("res://assets/shaders/realpilot_env_parts.gdshader")
+const SHADER_OPENING: Shader = preload("res://assets/shaders/realpilot_env_opening.gdshader")
 const PARAM_LAYERS: StringName = &"layers_tex"
 const PARAM_SURFACE: StringName = &"layer_surface"
 const PARAM_TINT: StringName = &"layer_tint"
@@ -72,6 +73,9 @@ static var _cutout_index: Dictionary[String, int] = {}
 static var _opaque: ShaderMaterial = null
 static var _cutout: ShaderMaterial = null
 static var _parts: ShaderMaterial = null
+static var _opening: ShaderMaterial = null
+## Meshes without their panes of glass (without_glass), by the id of the mesh they were made of.
+static var _glassless: Dictionary[int, Mesh] = {}
 ## Mean colour of every opaque layer as it is drawn (linear, texture times tint).
 static var _means: Array[Color] = []
 static var _variants: Dictionary[String, Mesh] = {}
@@ -121,6 +125,56 @@ static func parts_material() -> ShaderMaterial:
 		for parameter: StringName in [PARAM_LAYERS, PARAM_SURFACE, PARAM_TINT, PARAM_MEAN]:
 			_parts.set_shader_parameter(parameter, _opaque.get_shader_parameter(parameter))
 	return _parts
+
+
+## The opaque material for a wall piece with a window in it: the same texture
+## array; the shader opens the window (docs/11 §2.22).
+static func opening_material() -> ShaderMaterial:
+	_load_layers()
+	if _opening == null and _opaque != null:
+		_opening = ShaderMaterial.new()
+		_opening.shader = SHADER_OPENING
+		_opening.resource_name = "rp_opening"
+		for parameter: StringName in [PARAM_LAYERS, PARAM_SURFACE, PARAM_TINT, PARAM_MEAN]:
+			_opening.set_shader_parameter(parameter, _opaque.get_shader_parameter(parameter))
+	return _opening
+
+
+## `mesh` without the triangles of its glass layers, `mesh` itself when it has
+## none: the cladding of a ground floor with a window, whose glass the wall
+## piece behind it draws as glass one looks through (docs/11 §2.22).
+static func without_glass(mesh: Mesh) -> Mesh:
+	_load_layers()
+	if mesh == null or _opaque == null:
+		return mesh
+	var id: int = mesh.get_instance_id()
+	if _glassless.has(id):
+		return _glassless[id]
+	var tints: Array = _opaque.get_shader_parameter(PARAM_TINT)
+	var clear: ArrayMesh = ArrayMesh.new()
+	var changed: bool = false
+	for surface: int in range(mesh.get_surface_count()):
+		var arrays: Array = mesh.surface_get_arrays(surface)
+		var material: Material = mesh.surface_get_material(surface)
+		if material == _opaque and arrays[Mesh.ARRAY_COLOR] != null and arrays[Mesh.ARRAY_INDEX] != null:
+			var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			var kept: PackedInt32Array = PackedInt32Array()
+			for corner: int in range(0, indices.size() - 2, 3):
+				var layer: int = roundi(colors[indices[corner]].a * 255.0)
+				if layer >= 0 and layer < tints.size() and is_equal_approx((tints[layer] as Vector4).w, TINT_FLAG_GLASS):
+					changed = true
+				else:
+					kept.append(indices[corner])
+					kept.append(indices[corner + 1])
+					kept.append(indices[corner + 2])
+			if kept.is_empty():
+				continue
+			arrays[Mesh.ARRAY_INDEX] = kept
+		clear.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		clear.surface_set_material(clear.get_surface_count() - 1, material)
+	_glassless[id] = clear if changed else mesh
+	return _glassless[id]
 
 
 ## The mean colour an opaque layer is drawn with (linear), grey when unknown.

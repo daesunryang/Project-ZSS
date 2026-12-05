@@ -45,6 +45,12 @@ extends SceneTree
 ##   surface:x,z,half         print the surfaces of the Busan map around a world tile, a letter a
 ##                            tile (. ground, M major road, m minor road, a alley, f footpath,
 ##                            s steps, S sand, p paved, # levelled ground of a building, ^ forest, , green)
+##   door:1|0                 ask the server to open (1) or close (0) the nearest door within 4 m
+##   zombie:x,z               show a standing zombie at a world point on this client only (the
+##                            server knows nothing of it): for pictures of who is drawn and who is not
+##   layout:metres            print, for every building within this distance, its outer doors and the
+##                            walls and doors inside it
+##   vision                   print what the local player's vision is doing (docs/11 §2.22)
 ##   capture:a.png            save the viewport beside ZSS_CAPTURE_PATH
 ##   quit                     end the client now (otherwise it runs until --run-seconds)
 ##
@@ -69,6 +75,8 @@ const SETTLE_QUIET_MSEC: int = 5000
 const SETTLE_SAY_MSEC: int = 1000
 const CUTOUT_PARAM: StringName = &"cutout_radius"
 const GPU_SKIP_FRAMES: int = 30
+const DOOR_REACH_M: float = 4.0
+const FAKE_ZOMBIE_PREFIX: String = "walk_zombie_"
 
 var _dir: String = ""
 var _steps: PackedStringArray = []
@@ -98,6 +106,8 @@ var _gpu_skipped: int = 0
 var _gpu_ms: PackedFloat64Array = []
 var _gpu_draws: PackedInt64Array = []
 var _gpu_primitives: PackedInt64Array = []
+## zombie step: where the zombies of this client only stand.
+var _fake_zombies: Array[Vector3] = []
 
 
 func _initialize() -> void:
@@ -136,6 +146,7 @@ func _process(_delta: float) -> bool:
 		if _frames.size() > FRAME_WINDOW:
 			_frames.remove_at(0)
 	_frame_usec = now_usec
+	_show_fake_zombies()
 	if _done:
 		return false
 	if not _release.is_empty():
@@ -275,6 +286,20 @@ func _process(_delta: float) -> bool:
 			"surface":
 				var numbers: PackedFloat64Array = value.split_floats(",")
 				_surface(Vector2i(int(numbers[0]), int(numbers[1])), int(numbers[2]) if numbers.size() > 2 else 30)
+			"door":
+				_door(value != "0")
+			"zombie":
+				var numbers: PackedFloat64Array = value.split_floats(",")
+				_fake_zombies.append(Vector3(numbers[0], 0.0, numbers[1]))
+			"layout":
+				_layout(float(value))
+			"vision":
+				_vision()
+			"visionpause":
+				# visionpause:1 switches the vision (docs/11 §2.22) off, visionpause:0 on again: to compare.
+				var paused_presenter: VisionPresenter = _view().get("_vision") as VisionPresenter
+				if paused_presenter != null:
+					paused_presenter.paused = value == "1"
 			"capture":
 				_capture(value)
 			"quit":
@@ -285,6 +310,100 @@ func _process(_delta: float) -> bool:
 				push_error("[walk] unknown step: %s" % step)
 	_done = true
 	return false
+
+
+## Keeps the zombies of the zombie step in the client's mirror (a snapshot of
+## the server drops them) and has them drawn.
+func _show_fake_zombies() -> void:
+	if _fake_zombies.is_empty():
+		return
+	var view: Node = _view()
+	var mirror: ClientZombieState = view.get("_zombie_state") as ClientZombieState if view != null else null
+	if mirror == null:
+		return
+	var added: bool = false
+	for index: int in range(_fake_zombies.size()):
+		var zombie_id: String = FAKE_ZOMBIE_PREFIX + str(index)
+		if not mirror.zombies.has(zombie_id):
+			mirror.zombies[zombie_id] = {"position": _fake_zombies[index], "yaw": 0.0, "state": ClientZombieState.STATE_IDLE}
+			added = true
+	if added:
+		view.call("_sync_zombie_visuals")
+
+
+## Asks the server to open or close the nearest door within DOOR_REACH_M.
+func _door(open: bool) -> void:
+	var view: Node = _view()
+	var network: Variant = view.get("_network") if view != null else null
+	var module: StructureNetModule = network.get_module(StructureNetModule.MODULE_NAME) as StructureNetModule if network != null else null
+	if module == null:
+		print("[walk] door: no structure module")
+		return
+	var mirror: ClientStructureState = module.client_state
+	var here: Vector3 = _player_position()
+	var best: String = ""
+	var best_distance: float = DOOR_REACH_M
+	for structure_id: String in mirror.structure_ids():
+		var entry: Dictionary = mirror.get_structure(structure_id)
+		if not str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")).contains("door"):
+			continue
+		var slot: Vector3i = mirror.slot_of(structure_id)
+		var at: Vector2 = Vector2(float(slot.x) + (0.0 if slot.z == StructureGrid.Layer.EDGE_LOW_X else 0.5), float(slot.y) + (0.0 if slot.z == StructureGrid.Layer.EDGE_LOW_Z else 0.5))
+		var distance: float = at.distance_to(Vector2(here.x, here.z))
+		if distance < best_distance:
+			best_distance = distance
+			best = structure_id
+	if best.is_empty():
+		print("[walk] door: none within %.1f m" % DOOR_REACH_M)
+		return
+	print("[walk] door %s at %s (%.1f m): asked to %s, request %d" % [best, str(mirror.slot_of(best)), best_distance, "open" if open else "close", module.request_door(best, open)])
+
+
+## Prints the outer doors and the inner walls and doors of the buildings within reach.
+func _layout(reach_m: float) -> void:
+	var view: Node = _view()
+	var terrain: Variant = view.get("_terrain_visuals") if view != null else null
+	var client: ClientTerrain = terrain.get("_terrain") if terrain != null else null
+	var generator: ProceduralMapGenerator = client.generator() if client != null else null
+	if generator == null:
+		print("[walk] layout: no generated map")
+		return
+	var here: Vector3 = _player_position()
+	var cell_m: float = generator.cell_size_m()
+	var center: Vector2i = Vector2i(floori(here.x / cell_m), floori(here.z / cell_m))
+	for z: int in range(center.y - 1, center.y + 2):
+		for x: int in range(center.x - 1, center.x + 2):
+			var plan: ProceduralCellPlan = generator.plan_cell(Vector2i(x, z))
+			if plan == null:
+				continue
+			for building: ProceduralBuilding in plan.buildings:
+				var footprint: Rect2i = building.footprint()
+				if (Vector2(footprint.position) + Vector2(footprint.size) * 0.5).distance_to(Vector2(here.x, here.z)) > reach_m:
+					continue
+				var door: Dictionary = MapBuildingPlan.door_piece(building.definition)
+				print("[walk] layout %s at %s size %s: door %s side %d; extra doors %s" % [building.building_id(), footprint.position, footprint.size, str(door[MapBuildingPlan.KEY_TILE]), int(door[MapBuildingPlan.KEY_ROTATION]), str(building.extra_doors.map(func(piece: Dictionary) -> String: return "%s/%d" % [str(piece[MapBuildingPlan.KEY_TILE]), int(piece[MapBuildingPlan.KEY_ROTATION])]))])
+				var inner: PackedStringArray = []
+				for piece: Dictionary in building.interior_pieces:
+					inner.append("%s %s/%d" % [str(piece[MapBuildingPlan.KEY_DEFINITION_ID]).trim_prefix("dev_"), str(piece[MapBuildingPlan.KEY_TILE]), int(piece[MapBuildingPlan.KEY_ROTATION])])
+				print("[walk] layout   inside: %s" % ", ".join(inner))
+
+
+## Prints what the local player's vision is doing.
+func _vision() -> void:
+	var view: Node = _view()
+	var presenter: VisionPresenter = view.get("_vision") as VisionPresenter if view != null else null
+	var field: VisionField = presenter.field() if presenter != null else null
+	if field == null:
+		print("[walk] vision: off")
+		return
+	var shown: int = 0
+	var mirror: ClientZombieState = view.get("_zombie_state") as ClientZombieState
+	var total: int = mirror.zombie_count() if mirror != null else 0
+	if mirror != null:
+		for zombie_id: String in mirror.zombie_ids():
+			shown += int(presenter.shows(mirror.get_zombie(zombie_id).get("position", Vector3.ZERO) as Vector3))
+	var camera: Camera3D = view.get("_camera") as Camera3D
+	print("[walk] vision on %s, inside %s (%s), eye tile %s, sight worked out %d times, zombies drawn %d of %d, camera %.2f m from the player" % [str(presenter.is_on()), str(field.is_inside()), field.building_id(field.own_building()), str(field.eye_tile()), field.recompute_count(), shown, total, camera.global_position.distance_to(GroundHeight.lifted(_player_position())) if camera != null else 0.0])
 
 
 ## One frame of the gpu step; prints the result after the last one.
@@ -303,8 +422,11 @@ func _gpu_sample() -> void:
 	_gpu_draws.sort()
 	_gpu_primitives.sort()
 	var count: int = _gpu_ms.size()
+	var gpu_sum: float = 0.0
+	for gpu_time: float in _gpu_ms:
+		gpu_sum += gpu_time
 	@warning_ignore("integer_division")
-	print("[walk] gpu %d frames: median %.3f ms, p95 %.3f ms, max %.3f ms; draw calls median %d (min %d, max %d); primitives median %d; texture memory %.1f MB, video memory %.1f MB" % [count, _gpu_ms[count / 2], _gpu_ms[mini(count * 95 / 100, count - 1)], _gpu_ms[count - 1], _gpu_draws[count / 2], _gpu_draws[0], _gpu_draws[count - 1], _gpu_primitives[count / 2], Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
+	print("[walk] gpu %d frames: mean %.3f ms, min %.3f ms, p10 %.3f ms, median %.3f ms, p95 %.3f ms, max %.3f ms; draw calls median %d (min %d, max %d); primitives median %d; texture memory %.1f MB, video memory %.1f MB" % [count, gpu_sum / float(count), _gpu_ms[0], _gpu_ms[count / 10], _gpu_ms[count / 2], _gpu_ms[mini(count * 95 / 100, count - 1)], _gpu_ms[count - 1], _gpu_draws[count / 2], _gpu_draws[0], _gpu_draws[count - 1], _gpu_primitives[count / 2], Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0])
 
 
 ## prims: the triangles of everything in the scene by mesh, the largest first

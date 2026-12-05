@@ -24,3 +24,38 @@ window/size/viewport_height=720
 [rendering]
 
 renderer/rendering_method="forward_plus"
+
+[shader_globals]
+
+vision_sight_tex={
+"type": "sampler2D",
+"value": ""
+}
+vision_map_tex={
+"type": "sampler2D",
+"value": ""
+}
+vision_sight={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+vision_map={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+vision_eye={
+"type": "vec4",
+"value": Vector4(0, 0, 0, -1)
+}
+vision_view={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+vision_cut={
+"type": "vec4",
+"value": Vector4(1e+09, 0, 0, 0)
+}
+vision_own={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}

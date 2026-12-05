@@ -12,6 +12,9 @@ const AXE_ITEMS: PackedStringArray = ["melee_fire_axe", "melee_hatchet", "melee_
 var _root: Node3D
 var _catalog: ItemCatalog
 var _settings: ClientPresentationSettings
+## Asked for every item (its position): false hides it from the local player
+## (VisionPresenter.shows). Not valid: every item is drawn.
+var shows: Callable = Callable()
 var _batches: Array[MultiMeshInstance3D] = []
 var _heights: Dictionary[String, float] = {}
 var _entries: Dictionary[String, Dictionary] = {}
@@ -40,7 +43,7 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 	_ids.clear()
 	_transforms.clear()
 	for item_id: Variant in world_items:
-		if typeof(item_id) == TYPE_STRING and _is_drawable(world_items[item_id]):
+		if typeof(item_id) == TYPE_STRING and _is_drawable(world_items[item_id]) and (not shows.is_valid() or bool(shows.call((world_items[item_id] as Dictionary)[ClientWorldState.KEY_POSITION]))):
 			_entries[item_id] = (world_items[item_id] as Dictionary).duplicate()
 			_ids.append(item_id)
 	_ids.sort()

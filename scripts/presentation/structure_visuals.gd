@@ -28,6 +28,15 @@ const BATCH_TILES: int = 32
 const LABEL_NAME: String = "ProgressLabel"
 ## Batches of the parts StructureDressing draws a structure as.
 const DRESSING_KEY: String = "dressing|"
+## The wall of the buildings of the map. Where the cladding outside it has a
+## window the same piece is drawn with a material that opens a window in it
+## (docs/11 §2.22, RealPilotEnv.opening_material). Those walls are batched
+## over WINDOW_BATCH_REGIONS x WINDOW_BATCH_REGIONS regions (1: a batch a
+## region; more regions a batch are fewer draw calls and more triangles drawn
+## out of view, which measured slower: notes/vision-los.md).
+const WALL_DEFINITION_ID: String = "dev_wall"
+const WINDOW_BATCH_NAME: String = "dev_wall_window"
+const WINDOW_BATCH_REGIONS: int = 1
 
 ## What is drawn of the structures of one region.
 class RegionLook:
@@ -41,6 +50,8 @@ class RegionLook:
 	var unfinished: PackedStringArray = []
 	var door_total: int = 0
 	var dressed_total: int = 0
+	## Where its walls with a window stand (drawn in the batch of several regions).
+	var window_poses: Array[Transform3D] = []
 
 
 var _root: Node3D
@@ -66,6 +77,12 @@ var _completed_storage: Dictionary[Vector3, bool] = {}
 var _focus: Vector3 = Vector3.ZERO
 ## The mirror changed since the batches were built.
 var _stale: bool = false
+## Asked for every standing wall: what stands on its edge slot of the building
+## grid (VisionField.GLAZED_NONE, GLAZED_WINDOW, GLAZED_FRONT); unset: plain walls.
+var wall_look: Callable = Callable()
+## The batches of the walls with a window, and those to make again.
+var _window_batches: Dictionary[Vector2i, MultiMeshInstance3D] = {}
+var _window_dirty: Dictionary[Vector2i, bool] = {}
 
 
 func _init(root: Node3D, mirror: ClientStructureState, catalog: StructureCatalog, items: ItemCatalog, grid: StructureGrid, settings: ClientPresentationSettings) -> void:
@@ -96,6 +113,7 @@ func flush() -> void:
 	for region: Vector2i in _dirty:
 		_rebuild_region(region)
 	_dirty.clear()
+	_rebuild_window_batches()
 	_storage_stale = true
 	_update_labels()
 
@@ -187,6 +205,7 @@ func batch_instance_count() -> int:
 	for region: Vector2i in _regions:
 		var look: RegionLook = _regions[region]
 		total += look.dressed_total
+		total += look.window_poses.size()
 		for key: String in look.batches:
 			if not key.ends_with("|leaf") and not key.begins_with(DRESSING_KEY):
 				total += look.batches[key].multimesh.instance_count
@@ -255,6 +274,8 @@ func _rebuild() -> void:
 	_region_of_id.clear()
 	_dirty.clear()
 	_all_dirty = false
+	for key: Vector2i in _window_batches:
+		_window_dirty[key] = true
 	_transforms.clear()
 	_doors.clear()
 	for structure_id: String in _mirror.structure_ids():
@@ -265,6 +286,7 @@ func _rebuild() -> void:
 		_regions[region].ids[structure_id] = true
 	for region: Vector2i in _regions.keys():
 		_rebuild_region(region, false)
+	_rebuild_window_batches()
 	_storage_stale = true
 	_update_labels()
 
@@ -286,6 +308,34 @@ func _free_region(look: RegionLook) -> void:
 	look.dressed_total = 0
 
 
+## The batch of walls with a window a region belongs to.
+static func _window_batch_of(region: Vector2i) -> Vector2i:
+	return Vector2i(floori(float(region.x) / float(WINDOW_BATCH_REGIONS)), floori(float(region.y) / float(WINDOW_BATCH_REGIONS)))
+
+
+## Makes the batches of walls with a window again whose regions were rebuilt.
+func _rebuild_window_batches() -> void:
+	for key: Vector2i in _window_dirty:
+		if _window_batches.has(key):
+			_window_batches[key].free()
+			_window_batches.erase(key)
+		var poses: Array[Transform3D] = []
+		for z: int in range(key.y * WINDOW_BATCH_REGIONS, (key.y + 1) * WINDOW_BATCH_REGIONS):
+			for x: int in range(key.x * WINDOW_BATCH_REGIONS, (key.x + 1) * WINDOW_BATCH_REGIONS):
+				var look: RegionLook = _regions.get(Vector2i(x, z), null)
+				if look != null:
+					poses.append_array(look.window_poses)
+		if poses.is_empty():
+			continue
+		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		batch.name = BATCH_PREFIX + WINDOW_BATCH_NAME + ("" if key == Vector2i.ZERO else "_" + WorldCellGrid.id_of(key))
+		batch.multimesh = StyleAModels.make_batch(StyleAModels.mesh_for(WALL_DEFINITION_ID), poses)
+		batch.material_override = RealPilotEnv.opening_material()
+		_root.add_child(batch)
+		_window_batches[key] = batch
+	_window_dirty.clear()
+
+
 ## Rebuilds the batches and door nodes of one region from the mirror.
 func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 	var look: RegionLook = _regions.get(region, null)
@@ -294,6 +344,9 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 	if counted:
 		region_rebuild_total += 1
 	_free_region(look)
+	if not look.window_poses.is_empty():
+		look.window_poses.clear()
+		_window_dirty[_window_batch_of(region)] = true
 	if look.ids.is_empty():
 		_regions.erase(region)
 		return
@@ -322,6 +375,21 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 			look.dressed_total += 1
 			_dress(structure_id, definition.definition_id, slot, region_id, dressing)
 			continue
+		if complete and wall_look.is_valid() and definition.definition_id == WALL_DEFINITION_ID and StyleAModels.environment_is_pilot() and StyleAModels.mesh_for(WALL_DEFINITION_ID) != null:
+			var glazed: int = wall_look.call(slot)
+			if glazed == VisionField.GLAZED_FRONT:
+				# The glass of a shop front stands there (BusanKitCell): the wall is not drawn.
+				_transforms[structure_id] = _body_transform(structure_id, definition, false)
+				continue
+			if glazed == VisionField.GLAZED_WINDOW:
+				# (The pose a wall piece has in its batch, _make_batch.)
+				var pose: Transform3D = _body_transform(structure_id, definition, false)
+				pose.origin = GroundHeight.lifted(_grid.slot_anchor(slot))
+				pose.basis = pose.basis.scaled_local(Vector3(_grid.module_m, 1.0, _grid.module_m) if definition.visual_size_m == Vector3.ZERO else _mesh_size(definition) / StyleAModels.mesh_for(WALL_DEFINITION_ID).get_aabb().size)
+				_transforms[structure_id] = pose
+				look.window_poses.append(pose)
+				_window_dirty[_window_batch_of(region)] = true
+				continue
 		var key: String = "%s|%s%s" % [definition.definition_id, "solid" if complete else "blueprint", region_id]
 		if not ids_by_batch.has(key):
 			ids_by_batch[key] = PackedStringArray()

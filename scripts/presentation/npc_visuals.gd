@@ -12,6 +12,10 @@ const SWING_HALF_ANGLE: float = PI / 3.0
 const SWING_DURATION_SEC: float = 0.22
 const SWING_COLOR: Color = Color(1.0, 0.71, 0.30)
 
+## Asked for every NPC (its position as the server has it): false hides it
+## from the local player (VisionPresenter.shows). Not valid: everybody is drawn.
+var shows: Callable = Callable()
+
 var _root: Node3D
 var _settings: ClientPresentationSettings
 var _batch: MultiMeshInstance3D
@@ -55,7 +59,7 @@ func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -
 	_transforms.clear()
 	var ids: PackedStringArray = []
 	for npc_id: Variant in npcs:
-		if typeof(npc_id) == TYPE_STRING and _is_drawable(npcs[npc_id]):
+		if typeof(npc_id) == TYPE_STRING and _is_drawable(npcs[npc_id]) and (not shows.is_valid() or bool(shows.call((npcs[npc_id] as Dictionary)[NpcNetProtocol.KEY_POSITION]))):
 			_entries[npc_id] = (npcs[npc_id] as Dictionary).duplicate(true)
 			ids.append(npc_id)
 	ids.sort()

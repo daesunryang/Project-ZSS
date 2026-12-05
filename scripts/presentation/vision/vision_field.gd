@@ -187,6 +187,11 @@ func building_floor_y(number: int) -> float:
 	return _buildings[number].floor_y if number >= 0 and number < _buildings.size() else 0.0
 
 
+## The tiles a building lies within (its plan may leave some of them out).
+func building_rect(number: int) -> Rect2i:
+	return _buildings[number].rect if number >= 0 and number < _buildings.size() else Rect2i()
+
+
 ## The building the local player stands in, NO_BUILDING outside.
 func own_building() -> int:
 	return _own

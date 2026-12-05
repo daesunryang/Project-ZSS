@@ -32,6 +32,7 @@ const WINDOW_SPACING_TILES: int = 3
 ## corner, the cladding around a door, and material variants of some pieces.
 const CORNER_SUFFIX: String = "_corner"
 const DOOR_SUFFIX: String = "_door"
+const WINDOW_SUFFIX: String = "_window"
 const FACADE_VARIANTS: Dictionary = {"villa_brick": "~tile", "apartment_panel": "~dryvit"}
 const ROOF_VARIANTS: Dictionary = {"roof_villa": "~green", "roof_apartment": "~green", "roof_flat": "~green"}
 const PARAPET_VARIANT: String = "~tile"
@@ -249,7 +250,7 @@ static func pilot_shell_asset_names() -> Array[String]:
 				names.append(asset + suffix + variant)
 			if not variant.is_empty():
 				names.append(asset + variant)
-				names.append(asset + "_window" + variant)
+				names.append(asset + WINDOW_SUFFIX + variant)
 	return names
 
 
@@ -260,7 +261,7 @@ static func busan_shell_asset_names() -> Array[String]:
 	var variants: Dictionary[String, PackedStringArray] = BusanBuildingLook.facade_variants()
 	for asset: String in variants:
 		for variant: String in variants[asset]:
-			for suffix: String in ["", "_window", CORNER_SUFFIX, DOOR_SUFFIX]:
+			for suffix: String in ["", WINDOW_SUFFIX, CORNER_SUFFIX, DOOR_SUFFIX]:
 				names.append(asset + suffix + variant)
 	return names
 
@@ -355,9 +356,65 @@ static func _edge_prop(asset: String, edge: EdgeRun, building: MapBuildingDefini
 	return Prop.new(asset, Transform3D(basis, Vector3(at.x, height, at.y)), Rect2i(), tint)
 
 
-## Plan-aligned cladding and exterior fixtures, with every real door left open.
+## Whether an asset is the piece of a cladding that has a window in it (exterior_for).
+static func is_window_asset(asset: String) -> bool:
+	for profile: String in FACADES:
+		if asset.begins_with(str(FACADES[profile]) + WINDOW_SUFFIX):
+			return true
+	return false
+
+
+## The slots of the building grid of edges given as (tile x, tile z, side).
+static func slots_of_edges(edges: Array[Vector3i]) -> Array[Vector3i]:
+	var slots: Array[Vector3i] = []
+	for edge: Vector3i in edges:
+		slots.append(StructureGrid.slot_of(StructureDefinition.Placement.EDGE, Vector2i(edge.x, edge.y), edge.z))
+	return slots
+
+
+## Edges (tile x, tile z, side) that get no cladding, like the doors: the
+## glass of a shop front stands there (BusanKitCell).
+static func _leave_open(door_slots: Dictionary[Vector3i, bool], building: MapBuildingDefinition, open_edges: Array[Vector3i]) -> void:
+	for edge: Vector3i in open_edges:
+		door_slots[Vector3i(edge.x - building.origin_tile.x, edge.y - building.origin_tile.y, edge.z)] = true
+
+
+## Where along a run of wall (tiles from its start) the cladding has a window;
+## `start`: the first tile that is free (after a garage door).
+static func window_steps(start: int, length: int) -> PackedInt32Array:
+	return PackedInt32Array(range(start + 1, length, WINDOW_SPACING_TILES))
+
+
+## The edges of the building grid (StructureGrid slots) on which the cladding
+## of `exterior_for` has a window, for a `profile` it has a facade for.
+static func window_slots(building: MapBuildingDefinition, profile: String, extra_doors: Array[Dictionary], open_edges: Array[Vector3i] = []) -> Array[Vector3i]:
+	var slots: Array[Vector3i] = []
+	if not FACADES.has(profile):
+		return slots
+	var outer_doors: Array[Dictionary] = [MapBuildingPlan.door_piece(building)]
+	outer_doors.append_array(extra_doors)
+	var door_slots: Dictionary[Vector3i, bool] = {}
+	for door: Dictionary in outer_doors:
+		var tile: Vector2i = (door[MapBuildingPlan.KEY_TILE] as Vector2i) - building.origin_tile
+		door_slots[Vector3i(tile.x, tile.y, door[MapBuildingPlan.KEY_ROTATION])] = true
+	_leave_open(door_slots, building, open_edges)
+	var runs: Array[EdgeRun] = _boundary_runs(building, door_slots)
+	var bay: EdgeRun = null
+	if profile == "repair_garage":
+		for edge: EdgeRun in runs:
+			if edge.side == building.door_side and edge.length >= GARAGE_PANEL_TILES and (bay == null or edge.length > bay.length):
+				bay = edge
+	for edge: EdgeRun in runs:
+		var along: Vector2i = Vector2i.RIGHT if edge.side % 2 == 0 else Vector2i.DOWN
+		for at: int in window_steps(GARAGE_PANEL_TILES if edge == bay else 0, edge.length):
+			slots.append(StructureGrid.slot_of(StructureDefinition.Placement.EDGE, building.origin_tile + edge.tile + along * at, edge.side))
+	return slots
+
+
+## Plan-aligned cladding and exterior fixtures, with every real door left
+## open, and the edges of `open_edges` (tile x, tile z, side) too.
 static func exterior_for(building: MapBuildingDefinition, profile: String, module_m: float,
-		extra_doors: Array[Dictionary], available: Dictionary[String, AABB], wanted_variant: String = VARIANT_BY_ID) -> Array[Prop]:
+		extra_doors: Array[Dictionary], available: Dictionary[String, AABB], wanted_variant: String = VARIANT_BY_ID, open_edges: Array[Vector3i] = []) -> Array[Prop]:
 	var props: Array[Prop] = []
 	if not FACADES.has(profile):
 		return props
@@ -378,6 +435,7 @@ static func exterior_for(building: MapBuildingDefinition, profile: String, modul
 			props.append(_edge_prop("trailer_step", EdgeRun.new(tile, side, 1), building, module_m, 0.0, Color.WHITE, false))
 		if available.has(base + DOOR_SUFFIX + variant):
 			props.append(_edge_prop(base + DOOR_SUFFIX + variant, EdgeRun.new(tile, side, 1), building, module_m, 0.0, tint, false))
+	_leave_open(door_slots, building, open_edges)
 	var runs: Array[EdgeRun] = _boundary_runs(building, door_slots) if available.has(asset) else []
 	var bay: EdgeRun = null
 	if profile == "repair_garage" and available.has("repair_roller_door"):
@@ -391,9 +449,9 @@ static func exterior_for(building: MapBuildingDefinition, profile: String, modul
 			var panel: EdgeRun = EdgeRun.new(edge.tile, edge.side, GARAGE_PANEL_TILES)
 			props.append(_edge_prop("repair_roller_door", panel, building, module_m))
 			start = GARAGE_PANEL_TILES
-		var window_asset: String = base + "_window" + variant
+		var window_asset: String = base + WINDOW_SUFFIX + variant
 		if available.has(window_asset):
-			for at: int in range(start + 1, edge.length, WINDOW_SPACING_TILES):
+			for at: int in window_steps(start, edge.length):
 				var blank: EdgeRun = EdgeRun.new(edge.tile + along * start, edge.side, at - start)
 				props.append(_edge_prop(asset, blank, building, module_m, 0.0, tint))
 				var window: EdgeRun = EdgeRun.new(edge.tile + along * at, edge.side, 1)
@@ -428,7 +486,7 @@ static func shell_asset_names() -> Array[String]:
 	for asset: String in FACADES.values():
 		if asset not in names:
 			names.append(asset)
-			names.append(asset + "_window")
+			names.append(asset + WINDOW_SUFFIX)
 	names.append_array(EXTERIOR_ASSETS)
 	return names
 

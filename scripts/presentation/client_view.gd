@@ -125,6 +125,9 @@ var _map: ClientWorldMap = null
 var _world_map: WorldMapVisuals = null
 ## F-34: rivers, bridges, trees and streets around the local player.
 var _terrain_visuals: TerrainVisuals = null
+## What the local player sees: line of sight, darkening, camera pull-in (docs/11 §2.22).
+var _vision: VisionPresenter = null
+var _vision_hidden_items: int = 0
 ## busan-phase0: the terrain GroundHeight reads the drawn heights from
 ## (unbound when this view goes away).
 var _ground_terrain: ClientTerrain = null
@@ -214,6 +217,9 @@ func _ready() -> void:
 	_world_map = WorldMapVisuals.new(_world_map_root, _presentation)
 	_terrain_visuals = TerrainVisuals.new(self, TerrainPresentationSettings.load_or_default())
 	_npc_visuals = NpcVisuals.new(_npcs_root, _presentation)
+	_vision = VisionPresenter.new()
+	_npc_visuals.shows = _vision.shows
+	_world_item_markers.shows = _vision.shows
 	_combat_feel = CombatFeel.new(CombatFeelSettings.load_or_default(), _camera, _combat_actor, _combat_position)
 	add_child(_combat_feel)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
@@ -269,6 +275,8 @@ func _apply_hud_style() -> void:
 
 
 func _exit_tree() -> void:
+	if _vision != null:
+		_vision.shutdown()
 	GroundHeight.unbind(_ground_terrain)
 	if _npc_debug_presentation != null:
 		_npc_debug_presentation.shutdown()
@@ -308,6 +316,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(_delta: float) -> void:
 	var in_world: bool = _state != null and _state.players.has(_state.local_player_id)
+	_update_vision(in_world)
 	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
 		_item_surfaces_stale = true
 	if _item_surfaces_stale:
@@ -324,8 +333,8 @@ func _process(_delta: float) -> void:
 		_refresh_dialogue_hud()
 
 
-func _physics_process(_delta: float) -> void:
-	_update_camera()
+func _physics_process(delta: float) -> void:
+	_update_camera(delta)
 	if Input.is_action_just_pressed(ClientInputActions.NPC_DEBUG_OVERLAY) and _npc_debug_presentation != null:
 		_npc_debug_presentation.toggle()
 		_npc_debug_panel.visible = _npc_debug_presentation.is_open()
@@ -531,7 +540,12 @@ func _bind_network() -> void:
 	var structure_module: StructureNetModule = _network.get_module(StructureNetModule.MODULE_NAME) as StructureNetModule
 	if structure_module != null:
 		var building: BuildingSettings = BuildingSettings.load_or_default()
-		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, StructureCatalog.load_directory(), _item_catalog, structure_module, _state)
+		var structure_catalog: StructureCatalog = StructureCatalog.load_directory()
+		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, structure_catalog, _item_catalog, structure_module, _state)
+		_vision.bind(structure_module.client_state, structure_catalog, _ground_terrain, building.grid_module_m, MapContentDefinition.load_or_null())
+		# A wall with a window in its cladding is drawn with one; none behind the glass of a shop front.
+		_build_presentation.visuals().wall_look = _vision.wall_look
+		_vision.looks_changed = _build_presentation.visuals().mark_stale
 		_terrain_visuals.enable_building_decor(_map, structure_module.client_state, building.grid_module_m)
 		if _container_markers != null:
 			_container_markers.sight_blocked = _build_presentation.wall_between
@@ -949,9 +963,12 @@ func _sync_zombie_visuals() -> void:
 					actor.scale.y = _presentation.zombie_capsule_height_m / StyleAActor.MODEL_HEIGHT_M
 					actor.name = "ZombieBody_" + zombie_id
 					_zombies_root.add_child(actor)
+			var shown: bool = _vision == null or _vision.shows(entry.get("position", Vector3.ZERO) as Vector3)
 			if actor == null:
-				fallback.append(transform)
+				if shown:
+					fallback.append(transform)
 				continue
+			actor.visible = shown
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
 				_combat_feel.show_fall(actor)
@@ -1189,7 +1206,37 @@ func _refresh_event_log() -> void:
 	_event_log_label.visible = not _event_lines.is_empty()
 
 
-func _update_camera() -> void:
+## Once a frame: what the local player sees (docs/11 §2.22). The pictures the
+## shaders read follow the player; whoever stands out of view is not drawn.
+func _update_vision(in_world: bool) -> void:
+	if _vision == null:
+		return
+	var eye: Vector3 = _local_player_position()
+	_vision.update(eye, GroundHeight.lifted(eye), _yaw, _camera.global_position if _camera != null else Vector3.ZERO, in_world)
+	if not _vision.is_on():
+		return
+	for zombie_id: String in _zombie_actors:
+		var actor: StyleAActor = _zombie_actors[zombie_id]
+		if actor != null and _zombie_state != null:
+			actor.visible = _vision.shows(_zombie_state.get_zombie(zombie_id).get("position", Vector3.ZERO) as Vector3)
+	if _state != null:
+		for player_id: String in _player_visuals:
+			_player_visuals[player_id].visible = player_id == _state.local_player_id or _vision.shows(_state.position_of(player_id))
+		if _vision.take_changed():
+			# Items and NPCs are drawn in batches: they are laid out again only when another one is hidden or shown.
+			var hidden: PackedStringArray = []
+			for item_id: Variant in _state.world_items:
+				var entry: Variant = _state.world_items[item_id]
+				if typeof(entry) == TYPE_DICTIONARY and typeof((entry as Dictionary).get(ClientWorldState.KEY_POSITION)) == TYPE_VECTOR3 and not _vision.shows((entry as Dictionary)[ClientWorldState.KEY_POSITION]):
+					hidden.append(str(item_id))
+			var signature: int = hash(hidden)
+			if signature != _vision_hidden_items:
+				_vision_hidden_items = signature
+				_item_surfaces_stale = true
+			_sync_npc_visuals()
+
+
+func _update_camera(delta: float = 0.0) -> void:
 	if _camera == null or _settings == null:
 		return
 	var player_position: Vector3 = Vector3.ZERO
@@ -1199,6 +1246,9 @@ func _update_camera() -> void:
 	_camera.global_position = CameraOrbitMath.camera_position_above_ground(target, _yaw, _pitch, _camera_distance_m, player_position.y, _settings.minimum_ground_clearance_m)
 	if not GroundHeight.is_flat():
 		_camera.global_position.y = maxf(_camera.global_position.y, GroundHeight.at(_camera.global_position) + _settings.minimum_ground_clearance_m)
+	if _vision != null:
+		# Not through the wall of a building the player is not in (docs/11 §2.22).
+		_camera.global_position = _vision.camera_position(target, _camera.global_position, delta)
 	_camera.look_at(target, Vector3.UP)
 
 
