@@ -9,6 +9,8 @@ const WALL_HALF_LENGTH: int = 12
 const TIMED_ROUNDS: int = 20
 const TIME_BOUND_MS: float = 1.0
 const USEC_PER_MSEC: float = 1000.0
+const RANDOM_SEED: int = 777
+const RANDOM_WINDOWS: int = 12
 
 
 func _los() -> VisionLos:
@@ -209,6 +211,139 @@ func test_settings_file_is_valid_and_matches_defaults() -> void:
 	broken.angle_bins = 0
 	broken.view_half_angle_deg = 0.0
 	assert_eq(broken.validate().size(), 2, "broken settings are reported")
+
+
+## The faster compute and in_view (2026-12-06 "다듬어줘") answer exactly what the
+## plain way answers: every edge into the ring, then every tile asks the ring.
+func test_same_answers_as_asking_every_tile() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = RANDOM_SEED
+	for bins: int in [BINS, 500]:
+		var los: VisionLos = VisionLos.new(RADIUS, bins)
+		var differ: int = 0
+		var view_differ: int = 0
+		for _trial: int in RANDOM_WINDOWS:
+			var grid: VisionGrid = VisionGrid.new()
+			var density: float = rng.randf_range(0.0, 0.45)
+			for z: int in range(-RADIUS - 3, RADIUS + 4):
+				for x: int in range(-RADIUS - 3, RADIUS + 4):
+					if rng.randf() < density:
+						grid.set_edge(Vector3i(x, z, StructureGrid.Layer.EDGE_LOW_X), true)
+					if rng.randf() < density:
+						grid.set_edge(Vector3i(x, z, StructureGrid.Layer.EDGE_LOW_Z), true)
+					if rng.randf() < 0.3:
+						grid.set_flag(Vector2i(x, z), VisionLos.INTERIOR, true)
+					if rng.randf() < 0.1:
+						grid.set_flag(Vector2i(x, z), VisionLos.SEEN, true)
+			var flags: PackedByteArray = grid.window(Vector2i.ZERO, los.window_radius())
+			var seen: PackedByteArray = los.compute(flags)
+			if seen != _plain_compute(los, bins, flags):
+				differ += 1
+			var forward: Vector2 = Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+			var half_angle: float = deg_to_rad(rng.randf_range(10.0, 180.0))
+			var behind: float = rng.randf_range(0.0, 6.0)
+			var fresh: PackedInt32Array = PackedInt32Array()
+			var view: PackedByteArray = los.in_view(seen, forward, half_angle, behind, flags, fresh)
+			var plain_fresh: PackedInt32Array = PackedInt32Array()
+			var plain_view: PackedByteArray = _plain_in_view(los, seen, forward, half_angle, behind, flags, plain_fresh)
+			if view != plain_view or fresh != plain_fresh:
+				view_differ += 1
+		assert_eq(differ, 0, "line of sight differs from the plain way (%d bins)" % bins)
+		assert_eq(view_differ, 0, "view differs from the plain way (%d bins)" % bins)
+
+
+func test_view_of_an_older_line_of_sight_is_still_right() -> void:
+	var los: VisionLos = _los()
+	var older: PackedByteArray = los.compute(_grid_with_wall([0]).window(Vector2i.ZERO, los.window_radius()))
+	var expected: PackedByteArray = los.in_view(older, Vector2(1.0, 0.0), deg_to_rad(80.0), 3.0)
+	los.compute(VisionGrid.new().window(Vector2i.ZERO, los.window_radius()))
+	assert_eq(los.in_view(older, Vector2(1.0, 0.0), deg_to_rad(80.0), 3.0), expected, "same view after another compute")
+	assert_true(_sees(los, expected, Vector2i(WALL_X + 5, 0)), "through the gap")
+	assert_false(_sees(los, expected, Vector2i(WALL_X + 5, 4)), "behind the wall")
+
+
+func _f32(value: float) -> float:
+	return PackedFloat32Array([value])[0]
+
+
+## The plain way, as VisionLos did it before 2026-12-06 (float32 where it kept float32).
+func _plain_compute(los: VisionLos, bins: int, flags: PackedByteArray) -> PackedByteArray:
+	var depth: PackedFloat32Array = PackedFloat32Array()
+	depth.resize(bins)
+	depth.fill(VisionLos.FAR)
+	var tiles: Array[Vector2i] = _plain_tiles()
+	for tile: Vector2i in tiles:
+		var flag: int = flags[los.index_of(tile)]
+		var low: Vector2 = Vector2(tile) - Vector2(VisionLos.HALF, VisionLos.HALF)
+		if flag & VisionLos.BLOCK_LOW_X != 0:
+			_plain_edge(depth, bins, low, low + Vector2(0.0, 1.0), low.x, true)
+		if flag & VisionLos.BLOCK_LOW_Z != 0:
+			_plain_edge(depth, bins, low, low + Vector2(1.0, 0.0), low.y, false)
+	var seen: PackedByteArray = PackedByteArray()
+	seen.resize(los.side() * los.side())
+	for tile: Vector2i in tiles:
+		if tile == Vector2i.ZERO:
+			seen[los.index_of(tile)] = VisionLos.REACHED
+			continue
+		var centre: Vector2 = Vector2(tile)
+		var distance: float = _f32(centre.length())
+		var side_step: Vector2 = Vector2(-centre.y, centre.x) / centre.length() * VisionLos.SIDE_RAY_TILES
+		for ray: Vector2 in [centre, centre + side_step, centre - side_step]:
+			if distance < depth[posmod(roundi(ray.angle() / TAU * float(bins)), bins)]:
+				seen[los.index_of(tile)] = VisionLos.REACHED
+				break
+	return seen
+
+
+func _plain_edge(depth: PackedFloat32Array, bins: int, from: Vector2, to: Vector2, plane: float, along_x: bool) -> void:
+	var a: float = from.angle()
+	var sweep: float = wrapf(to.angle() - a, -PI, PI)
+	var low: float = a if sweep >= 0.0 else to.angle()
+	var step: float = TAU / float(bins)
+	var first: int = ceili(low / step - 1.0e-4)
+	var last: int = floori((low + absf(sweep)) / step + 1.0e-4)
+	for n: int in maxi(last - first + 1, 0):
+		var bin: int = posmod(first + n, bins)
+		var angle: float = float(bin) / float(bins) * TAU
+		var c: float = cos(angle) if along_x else sin(angle)
+		var inv: float = 0.0 if absf(c) < VisionLos.MIN_COS else _f32(1.0 / c)
+		var reach: float = plane * inv
+		if reach > 0.0 and reach < depth[bin]:
+			depth[bin] = reach
+
+
+func _plain_in_view(los: VisionLos, seen: PackedByteArray, forward: Vector2, half_angle: float, behind: float,
+		flags: PackedByteArray, fresh: PackedInt32Array) -> PackedByteArray:
+	var view: PackedByteArray = PackedByteArray()
+	view.resize(los.side() * los.side())
+	var facing: Vector2 = forward.normalized() if forward.length_squared() > 0.0 else Vector2(0.0, -1.0)
+	var cos_half: float = cos(clampf(half_angle, 0.0, PI))
+	for tile: Vector2i in _plain_tiles():
+		var index: int = los.index_of(tile)
+		if seen[index] == 0:
+			continue
+		var distance: float = -1.0 if tile == Vector2i.ZERO else _f32(Vector2(tile).length())
+		if distance <= behind or _f32(float(tile.x)) * facing.x + _f32(float(tile.y)) * facing.y >= cos_half * distance:
+			view[index] = VisionLos.REACHED
+			if flags[index] & (VisionLos.INTERIOR | VisionLos.SEEN) == VisionLos.INTERIOR:
+				fresh.append(index)
+	return view
+
+
+## The tiles within the radius, nearest first (ties: lower z, then lower x).
+func _plain_tiles() -> Array[Vector2i]:
+	var tiles: Array[Vector2i] = []
+	for dz: int in range(-RADIUS, RADIUS + 1):
+		for dx: int in range(-RADIUS, RADIUS + 1):
+			if Vector2(dx, dz).length() <= float(RADIUS) + VisionLos.HALF:
+				tiles.append(Vector2i(dx, dz))
+	tiles.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da: int = a.x * a.x + a.y * a.y
+		var db: int = b.x * b.x + b.y * b.y
+		if da != db:
+			return da < db
+		return a.y < b.y if a.y != b.y else a.x < b.x)
+	return tiles
 
 
 ## A town-like window: recompute cost (docs/15: at most 1 ms a recompute, provisional).

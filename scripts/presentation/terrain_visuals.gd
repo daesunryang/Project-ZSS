@@ -71,6 +71,8 @@ var _root: Node3D
 var _settings: TerrainPresentationSettings
 var _terrain: ClientTerrain = null
 var _building_decor: BuildingDecorVisuals
+## BuildingDecorVisuals.set_cut_area, kept for a streamer made later.
+var _cut_area: Rect2 = Rect2()
 ## Every cell that was worked out and is still within reach.
 var _cells: Dictionary[Vector2i, CellVisual] = {}
 ## Wanted cells that are not worked out yet, the nearest first.
@@ -200,6 +202,17 @@ func enable_building_decor(map: ClientWorldMap, structures: ClientStructureState
 	if map != null:
 		_building_decor = BuildingDecorVisuals.new(_root.get_parent(), _settings, map, _terrain,
 			structures, MapContentDefinition.load_or_null(), module_m)
+		_building_decor.set_cut_area(_cut_area)
+
+
+## The building the local player stands in (docs/11 §2.22): its cladding
+## and the details of the Busan map are cut by the cutaway, with a dark top
+## (BuildingDecorVisuals and BusanTerrainVisuals set_cut_area).
+func set_cut_area(area: Rect2) -> void:
+	_cut_area = area
+	_busan.set_cut_area(area)
+	if _building_decor != null:
+		_building_decor.set_cut_area(area)
 
 
 ## Called from the display update, independently of physics and HUD signals.

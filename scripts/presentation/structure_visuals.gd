@@ -28,15 +28,25 @@ const BATCH_TILES: int = 32
 const LABEL_NAME: String = "ProgressLabel"
 ## Batches of the parts StructureDressing draws a structure as.
 const DRESSING_KEY: String = "dressing|"
-## The wall of the buildings of the map. Where the cladding outside it has a
-## window the same piece is drawn with a material that opens a window in it
-## (docs/11 §2.22, RealPilotEnv.opening_material). Those walls are batched
-## over WINDOW_BATCH_REGIONS x WINDOW_BATCH_REGIONS regions (1: a batch a
-## region; more regions a batch are fewer draw calls and more triangles drawn
-## out of view, which measured slower: notes/vision-los.md).
+## The wall of the buildings of the map. While what the local player sees
+## is on (wall_look set, the photo-textured set: docs/11 §2.22) a wall whose
+## cladding has a window is drawn with RealPilotEnv.wall_material(), the
+## window opened in it (INSTANCE_CUSTOM.r 1, WINDOW_CUSTOM), in the batch of
+## the walls with a window of its region (WINDOW_KIND). The other walls and
+## the doors of the regions the cut area touches (set_cut_area: the building
+## the local player stands in) are drawn with wall_material() and
+## RealPilotEnv.cut_material(), which the cutaway cuts; elsewhere as before
+## it (2026-12-06: those materials cost every pixel of them a pass of the
+## fragment shader in the depth prepass, so they are used only where needed).
+## Then the walls of a region cast their shadows from one batch of all of
+## them with the material of the piece (SHADOW_KIND, shadows only): the
+## shadows are as before, cost the shadow passes no more than before, and a
+## batch of walls with a window adds no draw call there.
 const WALL_DEFINITION_ID: String = "dev_wall"
-const WINDOW_BATCH_NAME: String = "dev_wall_window"
-const WINDOW_BATCH_REGIONS: int = 1
+const WINDOW_KIND: String = "window"
+const SHADOW_KIND: String = "shadow"
+const WINDOW_CUSTOM: Color = Color(1.0, 0.0, 0.0, 0.0)
+const NO_WINDOW_CUSTOM: Color = Color(0.0, 0.0, 0.0, 0.0)
 
 ## What is drawn of the structures of one region.
 class RegionLook:
@@ -50,8 +60,10 @@ class RegionLook:
 	var unfinished: PackedStringArray = []
 	var door_total: int = 0
 	var dressed_total: int = 0
-	## Where its walls with a window stand (drawn in the batch of several regions).
-	var window_poses: Array[Transform3D] = []
+	## Keys of the batches drawn with another material while the region lies
+	## in the cut area, and that material (null outside it).
+	var cut_looks: Dictionary[String, Material] = {}
+	var in_cut: bool = false
 
 
 var _root: Node3D
@@ -78,11 +90,14 @@ var _focus: Vector3 = Vector3.ZERO
 ## The mirror changed since the batches were built.
 var _stale: bool = false
 ## Asked for every standing wall: what stands on its edge slot of the building
-## grid (VisionField.GLAZED_NONE, GLAZED_WINDOW, GLAZED_FRONT); unset: plain walls.
+## grid (VisionField.GLAZED_NONE, GLAZED_WINDOW, GLAZED_FRONT); unset: plain
+## walls and what the local player sees is off (as before it).
 var wall_look: Callable = Callable()
-## The batches of the walls with a window, and those to make again.
-var _window_batches: Dictionary[Vector2i, MultiMeshInstance3D] = {}
-var _window_dirty: Dictionary[Vector2i, bool] = {}
+## The walls (ids) that have a window opened in them.
+var _windows: Dictionary[String, bool] = {}
+## The building the local player stands in and the ring of its outer walls
+## (world x, z), empty outside a building: set_cut_area().
+var _cut_area: Rect2 = Rect2()
 
 
 func _init(root: Node3D, mirror: ClientStructureState, catalog: StructureCatalog, items: ItemCatalog, grid: StructureGrid, settings: ClientPresentationSettings) -> void:
@@ -113,7 +128,6 @@ func flush() -> void:
 	for region: Vector2i in _dirty:
 		_rebuild_region(region)
 	_dirty.clear()
-	_rebuild_window_batches()
 	_storage_stale = true
 	_update_labels()
 
@@ -205,9 +219,8 @@ func batch_instance_count() -> int:
 	for region: Vector2i in _regions:
 		var look: RegionLook = _regions[region]
 		total += look.dressed_total
-		total += look.window_poses.size()
 		for key: String in look.batches:
-			if not key.ends_with("|leaf") and not key.begins_with(DRESSING_KEY):
+			if not key.ends_with("|leaf") and not key.begins_with(DRESSING_KEY) and key.get_slice("|", 1) != SHADOW_KIND:
 				total += look.batches[key].multimesh.instance_count
 	return total
 
@@ -274,8 +287,6 @@ func _rebuild() -> void:
 	_region_of_id.clear()
 	_dirty.clear()
 	_all_dirty = false
-	for key: Vector2i in _window_batches:
-		_window_dirty[key] = true
 	_transforms.clear()
 	_doors.clear()
 	for structure_id: String in _mirror.structure_ids():
@@ -286,7 +297,6 @@ func _rebuild() -> void:
 		_regions[region].ids[structure_id] = true
 	for region: Vector2i in _regions.keys():
 		_rebuild_region(region, false)
-	_rebuild_window_batches()
 	_storage_stale = true
 	_update_labels()
 
@@ -296,11 +306,13 @@ func _free_region(look: RegionLook) -> void:
 	for batch: MultiMeshInstance3D in look.batches.values():
 		batch.free()
 	look.batches.clear()
+	look.cut_looks.clear()
 	for structure_id: String in look.drawn:
 		if _doors.has(structure_id):
 			_doors[structure_id].free()
 			_doors.erase(structure_id)
 		_transforms.erase(structure_id)
+		_windows.erase(structure_id)
 	look.drawn.clear()
 	look.storage.clear()
 	look.unfinished.clear()
@@ -308,32 +320,42 @@ func _free_region(look: RegionLook) -> void:
 	look.dressed_total = 0
 
 
-## The batch of walls with a window a region belongs to.
-static func _window_batch_of(region: Vector2i) -> Vector2i:
-	return Vector2i(floori(float(region.x) / float(WINDOW_BATCH_REGIONS)), floori(float(region.y) / float(WINDOW_BATCH_REGIONS)))
+## Whether a wall is drawn with a window opened in it (WINDOW_CUSTOM).
+func has_window(structure_id: String) -> bool:
+	flush()
+	return _windows.has(structure_id)
 
 
-## Makes the batches of walls with a window again whose regions were rebuilt.
-func _rebuild_window_batches() -> void:
-	for key: Vector2i in _window_dirty:
-		if _window_batches.has(key):
-			_window_batches[key].free()
-			_window_batches.erase(key)
-		var poses: Array[Transform3D] = []
-		for z: int in range(key.y * WINDOW_BATCH_REGIONS, (key.y + 1) * WINDOW_BATCH_REGIONS):
-			for x: int in range(key.x * WINDOW_BATCH_REGIONS, (key.x + 1) * WINDOW_BATCH_REGIONS):
-				var look: RegionLook = _regions.get(Vector2i(x, z), null)
-				if look != null:
-					poses.append_array(look.window_poses)
-		if poses.is_empty():
+## Whether what the local player sees is on for the structures (docs/11 §2.22).
+func _vision_on() -> bool:
+	return wall_look.is_valid() and StyleAModels.environment_is_pilot()
+
+
+## While the local player stands inside a building (VisionPresenter
+## cut_area_changed): the building and the ring of its outer walls in world
+## metres (x, z); empty outside a building. The walls and doors of the
+## regions it touches are drawn with the materials the cutaway cuts, those
+## of the others as before it. Only materials change: nothing is rebuilt.
+func set_cut_area(area: Rect2) -> void:
+	if area == _cut_area:
+		return
+	_cut_area = area
+	for region: Vector2i in _regions:
+		var look: RegionLook = _regions[region]
+		var inside: bool = in_cut_area(region)
+		if inside == look.in_cut:
 			continue
-		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		batch.name = BATCH_PREFIX + WINDOW_BATCH_NAME + ("" if key == Vector2i.ZERO else "_" + WorldCellGrid.id_of(key))
-		batch.multimesh = StyleAModels.make_batch(StyleAModels.mesh_for(WALL_DEFINITION_ID), poses)
-		batch.material_override = RealPilotEnv.opening_material()
-		_root.add_child(batch)
-		_window_batches[key] = batch
-	_window_dirty.clear()
+		look.in_cut = inside
+		for key: String in look.cut_looks:
+			look.batches[key].material_override = look.cut_looks[key] if inside else null
+
+
+## Whether the cut area (set_cut_area) touches a region of the batches.
+func in_cut_area(region: Vector2i) -> bool:
+	if not _cut_area.has_area():
+		return false
+	var side: float = float(BATCH_TILES) * _grid.module_m
+	return Rect2(Vector2(region) * side, Vector2(side, side)).intersects(_cut_area)
 
 
 ## Rebuilds the batches and door nodes of one region from the mirror.
@@ -344,12 +366,10 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 	if counted:
 		region_rebuild_total += 1
 	_free_region(look)
-	if not look.window_poses.is_empty():
-		look.window_poses.clear()
-		_window_dirty[_window_batch_of(region)] = true
 	if look.ids.is_empty():
 		_regions.erase(region)
 		return
+	look.in_cut = in_cut_area(region)
 	var region_id: String = "" if region == Vector2i.ZERO else "|" + WorldCellGrid.id_of(region)
 	var ids_by_batch: Dictionary[String, PackedStringArray] = {}
 	var dressing: Dictionary[String, Array] = {}
@@ -375,29 +395,28 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 			look.dressed_total += 1
 			_dress(structure_id, definition.definition_id, slot, region_id, dressing)
 			continue
-		if complete and wall_look.is_valid() and definition.definition_id == WALL_DEFINITION_ID and StyleAModels.environment_is_pilot() and StyleAModels.mesh_for(WALL_DEFINITION_ID) != null:
+		if complete and definition.definition_id == WALL_DEFINITION_ID and _vision_on() and StyleAModels.mesh_for(WALL_DEFINITION_ID) != null:
 			var glazed: int = wall_look.call(slot)
 			if glazed == VisionField.GLAZED_FRONT:
 				# The glass of a shop front stands there (BusanKitCell): the wall is not drawn.
 				_transforms[structure_id] = _body_transform(structure_id, definition, false)
 				continue
 			if glazed == VisionField.GLAZED_WINDOW:
-				# (The pose a wall piece has in its batch, _make_batch.)
-				var pose: Transform3D = _body_transform(structure_id, definition, false)
-				pose.origin = GroundHeight.lifted(_grid.slot_anchor(slot))
-				pose.basis = pose.basis.scaled_local(Vector3(_grid.module_m, 1.0, _grid.module_m) if definition.visual_size_m == Vector3.ZERO else _mesh_size(definition) / StyleAModels.mesh_for(WALL_DEFINITION_ID).get_aabb().size)
-				_transforms[structure_id] = pose
-				look.window_poses.append(pose)
-				_window_dirty[_window_batch_of(region)] = true
-				continue
-		var key: String = "%s|%s%s" % [definition.definition_id, "solid" if complete else "blueprint", region_id]
+				_windows[structure_id] = true
+		var kind: String = WINDOW_KIND if _windows.has(structure_id) else ("solid" if complete else "blueprint")
+		var key: String = "%s|%s%s" % [definition.definition_id, kind, region_id]
 		if not ids_by_batch.has(key):
 			ids_by_batch[key] = PackedStringArray()
 		ids_by_batch[key].append(structure_id)
+	var shadows: Array[Transform3D] = []
 	for key: String in ids_by_batch:
 		var ids: PackedStringArray = ids_by_batch[key]
 		ids.sort()
-		_make_batch(look, key, ids)
+		_make_batch(look, key, ids, shadows)
+	if not shadows.is_empty():
+		var key: String = "%s|%s%s" % [WALL_DEFINITION_ID, SHADOW_KIND, region_id]
+		_add_batch(look, key, StyleAModels.mesh_for(WALL_DEFINITION_ID), shadows, null)
+		look.batches[key].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	for key: String in dressing:
 		var poses: Array[Transform3D] = []
 		poses.assign(dressing[key])
@@ -416,7 +435,9 @@ func _dress(structure_id: String, definition_id: String, slot: Vector3i, region_
 		dressing[key].append(frame * (part[StructureDressing.KEY_POSE] as Transform3D))
 
 
-func _make_batch(look: RegionLook, key: String, ids: PackedStringArray) -> void:
+## `shadows`: where the walls drawn with the materials of what the local
+## player sees stand (they cast their shadows from the batch of SHADOW_KIND).
+func _make_batch(look: RegionLook, key: String, ids: PackedStringArray, shadows: Array[Transform3D]) -> void:
 	var first: Dictionary = _mirror.get_structure(ids[0])
 	var definition: StructureDefinition = _catalog.get_definition(str(first[ClientStructureState.KEY_DEFINITION_ID]))
 	var complete: bool = _is_complete(first)
@@ -435,6 +456,15 @@ func _make_batch(look: RegionLook, key: String, ids: PackedStringArray) -> void:
 			model_scale = target_size / mesh.get_aabb().size
 	var transforms: Array[Transform3D] = []
 	var leaves: Array[Transform3D] = []
+	# What the local player sees (docs/11 §2.22): walls with a window opened
+	# in them, and in the cut area walls and doors the cutaway cuts.
+	var vision: bool = imported and _vision_on() and definition.is_edge()
+	var wall: bool = vision and definition.definition_id == WALL_DEFINITION_ID
+	var window: bool = wall and _windows.has(ids[0])
+	var customs: PackedColorArray = PackedColorArray()
+	if wall:
+		customs.resize(ids.size())
+		customs.fill(WINDOW_CUSTOM if window else NO_WINDOW_CUSTOM)
 	for structure_id: String in ids:
 		var transform: Transform3D = _body_transform(structure_id, definition, false)
 		if imported:
@@ -448,18 +478,35 @@ func _make_batch(look: RegionLook, key: String, ids: PackedStringArray) -> void:
 			leaves.append(_transforms[structure_id])
 		else:
 			_transforms[structure_id] = transform
-	_add_batch(look, key, mesh, transforms, null if imported else _material(complete))
+	var material: Material = null if imported else _material(complete)
+	var cut: Material = null
+	if vision:
+		cut = RealPilotEnv.override_for(mesh, RealPilotEnv.wall_material() if wall else RealPilotEnv.cut_material())
+		if window:
+			# Wherever it stands: the window is looked through from outside too.
+			material = cut
+			cut = null
+	_add_batch(look, key, mesh, transforms, material, customs, cut)
+	if wall:
+		look.batches[key].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shadows.append_array(transforms)
 	if not leaves.is_empty():
-		_add_batch(look, key + "|leaf", StyleAModels.mesh_for("door_leaf"), leaves, null)
+		var leaf: Mesh = StyleAModels.mesh_for("door_leaf")
+		_add_batch(look, key + "|leaf", leaf, leaves, null, PackedColorArray(), RealPilotEnv.override_for(leaf, RealPilotEnv.cut_material()) if vision else null)
 
 
-func _add_batch(look: RegionLook, key: String, mesh: Mesh, transforms: Array[Transform3D], material: Material) -> void:
+## `cut`: the material of the batch while its region lies in the cut area
+## (null: always `material`); `material` is then null, the mesh's own.
+func _add_batch(look: RegionLook, key: String, mesh: Mesh, transforms: Array[Transform3D], material: Material,
+		customs: PackedColorArray = PackedColorArray(), cut: Material = null) -> void:
 	var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	batch.name = BATCH_PREFIX + key.replace("|", "_")
-	batch.multimesh = StyleAModels.make_batch(mesh, transforms)
-	batch.material_override = material
+	batch.multimesh = StyleAModels.make_batch(mesh, transforms, PackedColorArray(), customs)
+	batch.material_override = cut if cut != null and look.in_cut else material
 	_root.add_child(batch)
 	look.batches[key] = batch
+	if cut != null:
+		look.cut_looks[key] = cut
 
 
 func _make_door(structure_id: String, entry: Dictionary, definition: StructureDefinition) -> void:

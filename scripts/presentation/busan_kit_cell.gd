@@ -299,22 +299,26 @@ static func _add_shop_front(builder: BusanKit.Builder, building: Building) -> vo
 	var module: float = front.module_m
 	var foot: Vector3 = front.door + out * FRONT_WALL_OUT_M
 	var bay_scale: Vector3 = Vector3(module, 1.0, 1.0)
-	# The bays and the frame of the door belong to no building's switches: they
-	# stay when the player stands in the shop (the vision cut lowers them, vision.gdshaderinc).
+	# While what the local player sees is on (docs/11 §2.22) the bays and the
+	# frame of the door belong to no building's switches: they stay when the
+	# player stands in the shop (the cutaway cuts them, vision.gdshaderinc).
+	# Off: they go with the building, as before.
+	var vision: bool = VisionSettings.load_or_default().enabled
+	var part: int = -1 if vision else building.part
 	for side: int in [-1, 1]:
 		var run: int = front.run_low if side < 0 else front.run_high
 		for index: int in range(run):
 			var at: Vector3 = foot + along * (float(side * (index + 1)) * module)
 			var name: String = bay_piece(building.key, side, index)
-			builder.add(BusanKit.piece(name), BusanKit.wall_pose(at, normal, bay_scale))
-			if name == BAY_SHUT:
+			builder.add(BusanKit.piece(name), BusanKit.wall_pose(at, normal, bay_scale), part)
+			if name == BAY_SHUT or not vision:
 				continue
 			# A bay with glass has no wall behind it (StructureVisuals.WALL_OPEN):
 			# the same bay seen from inside, and the wall above its head.
 			var on_edge: Vector3 = at - out * FRONT_WALL_OUT_M
 			builder.add(BusanKit.piece(name), BusanKit.wall_pose(on_edge - out * FRONT_INSIDE_M, -normal, bay_scale))
 			builder.add_box(BusanKit.wall_pose(on_edge + Vector3.UP * ((FRONT_HEAD_M + BuildingDecorLayout.ROOF_EAVE_M) * 0.5), normal, Vector3(module, BuildingDecorLayout.ROOF_EAVE_M - FRONT_HEAD_M, FRONT_LINTEL_M)), RealPilotEnv.layer_alpha(LAYER_FASCIA), building.wall_tint)
-	builder.add(BusanKit.piece("shop_door_frame"), BusanKit.wall_pose(foot, normal, bay_scale))
+	builder.add(BusanKit.piece("shop_door_frame"), BusanKit.wall_pose(foot, normal, bay_scale), part)
 	var low: float = -(float(front.run_low) + 0.5) * module
 	var high: float = (float(front.run_high) + 0.5) * module
 	var footing_at: Vector3 = foot + along * ((low + high) * 0.5) + out * (FRONT_DEPTH_M * 0.5) - Vector3.UP * (FRONT_FOOTING_M * 0.5 + 0.01)

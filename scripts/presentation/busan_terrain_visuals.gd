@@ -328,6 +328,9 @@ var _cut: Array[ShellSlot] = []
 var _cut_eye: Vector3 = Vector3.INF
 var _cut_target: Vector3 = Vector3.INF
 var _cut_stale: bool = true
+## The building the local player stands in and the ring of its outer walls
+## (world x, z), empty outside a building: set_cut_area().
+var _cut_area: Rect2 = Rect2()
 var _far_ground: MeshInstance3D = null
 var _far_material: StandardMaterial3D = null
 var _far_ground_center: Vector2i = Vector2i.MAX
@@ -487,6 +490,7 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 		root.add_child(visual.trees)
 		look.draw_items += tree_mesh.get_surface_count()
 	_cells[cell] = look
+	_apply_cut(cell, look)
 	_signs_stale = true
 	_hidden_stale = true
 	_far_stale = true
@@ -505,14 +509,36 @@ func update(root: Node3D, focus: Vector3) -> void:
 	if _shell_material != null:
 		_shell_material.set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
 	if _pilot and RealPilotEnv.parts_material() != null:
-		RealPilotEnv.parts_material().set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
-		RealPilotEnv.parts_material().set_shader_parameter(PARAM_CUTOUT, settings().shell_cutout_radius)
+		for parts: ShaderMaterial in [RealPilotEnv.parts_material(), RealPilotEnv.parts_cap_material()]:
+			parts.set_shader_parameter(PARAM_FOCUS, GroundHeight.lifted(focus) + Vector3.UP * FOCUS_HEIGHT_M)
+			parts.set_shader_parameter(PARAM_CUTOUT, settings().shell_cutout_radius)
 	_update_far(focus)
 	_update_hidden(focus)
 	_update_cut(root, focus)
 	_update_kit(focus)
 	_update_signs(root, focus)
 	_update_far_ground(root, focus)
+
+
+## While the local player stands inside a building (docs/11 §2.22,
+## VisionPresenter.cut_area_changed): the building and the ring of its outer
+## walls in world metres (x, z); empty outside a building. The details of the
+## cells it touches are drawn with RealPilotEnv.parts_cap_material() (a dark
+## top where the cutaway cuts a piece), the others as before.
+func set_cut_area(area: Rect2) -> void:
+	if area == _cut_area:
+		return
+	_cut_area = area
+	for cell: Vector2i in _cells:
+		_apply_cut(cell, _cells[cell])
+
+
+func _apply_cut(cell: Vector2i, look: CellLook) -> void:
+	if look.kit == null or not is_instance_valid(look.kit):
+		return
+	var material: ShaderMaterial = RealPilotEnv.parts_cap_material() if BuildingDecorVisuals.cell_touches(cell, _cell_m, _cut_area) else null
+	if look.kit.material_override != material:
+		look.kit.material_override = material
 
 
 ## Forgets every cell (TerrainVisuals freed them all) and takes the texts

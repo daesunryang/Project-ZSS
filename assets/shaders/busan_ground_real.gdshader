@@ -226,9 +226,7 @@ void fragment() {
 	}
 	float gone = smoothstep(far_from_m, far_to_m, distance_m);
 	// What the local player sees (vision.gdshaderinc); the ground is never cut away.
-	float ceiling;
-	bool cut;
-	ALBEDO = mix(color, far_color, gone) * vision_light(world, ceiling, cut);
+	ALBEDO = mix(color, far_color, gone) * vision_light(world);
 	ROUGHNESS = mix(0.95, 1.0, gone);
 	SPECULAR = mix(0.2, 0.0, gone);
 }

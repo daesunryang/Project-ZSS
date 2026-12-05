@@ -22,7 +22,14 @@ const SHADER: Shader = preload("res://assets/shaders/realpilot_env.gdshader")
 const SHADER_CUTOUT: Shader = preload("res://assets/shaders/realpilot_env_cutout.gdshader")
 ## The merged details of the buildings of one cell of the Busan map (BusanKit).
 const SHADER_PARTS: Shader = preload("res://assets/shaders/realpilot_env_parts.gdshader")
-const SHADER_OPENING: Shader = preload("res://assets/shaders/realpilot_env_opening.gdshader")
+## What the local player sees (docs/11 §2.22): a wall piece of the building
+## grid (cut away, a window opened where INSTANCE_CUSTOM.r is 1), and doors
+## and cladding (cut away).
+const SHADER_WALL: Shader = preload("res://assets/shaders/realpilot_env_wall.gdshader")
+const SHADER_CUT: Shader = preload("res://assets/shaders/realpilot_env_cut.gdshader")
+## The details of the cells of the building the local player stands in:
+## SHADER_PARTS, two-sided with a dark top where the cutaway cuts a piece.
+const SHADER_PARTS_CAP: Shader = preload("res://assets/shaders/realpilot_env_parts_cap.gdshader")
 const PARAM_LAYERS: StringName = &"layers_tex"
 const PARAM_SURFACE: StringName = &"layer_surface"
 const PARAM_TINT: StringName = &"layer_tint"
@@ -73,7 +80,9 @@ static var _cutout_index: Dictionary[String, int] = {}
 static var _opaque: ShaderMaterial = null
 static var _cutout: ShaderMaterial = null
 static var _parts: ShaderMaterial = null
-static var _opening: ShaderMaterial = null
+static var _wall: ShaderMaterial = null
+static var _cut: ShaderMaterial = null
+static var _parts_cap: ShaderMaterial = null
 ## Meshes without their panes of glass (without_glass), by the id of the mesh they were made of.
 static var _glassless: Dictionary[int, Mesh] = {}
 ## Mean colour of every opaque layer as it is drawn (linear, texture times tint).
@@ -127,17 +136,55 @@ static func parts_material() -> ShaderMaterial:
 	return _parts
 
 
-## The opaque material for a wall piece with a window in it: the same texture
-## array; the shader opens the window (docs/11 §2.22).
-static func opening_material() -> ShaderMaterial:
+## parts_material() for the cells the building the local player stands in
+## touches (docs/11 §2.22, BusanTerrainVisuals.set_cut_area): the dark top
+## where the cutaway cuts a piece. Its focus and cut-out radius are set with
+## those of parts_material().
+static func parts_cap_material() -> ShaderMaterial:
 	_load_layers()
-	if _opening == null and _opaque != null:
-		_opening = ShaderMaterial.new()
-		_opening.shader = SHADER_OPENING
-		_opening.resource_name = "rp_opening"
-		for parameter: StringName in [PARAM_LAYERS, PARAM_SURFACE, PARAM_TINT, PARAM_MEAN]:
-			_opening.set_shader_parameter(parameter, _opaque.get_shader_parameter(parameter))
-	return _opening
+	if _parts_cap == null and _opaque != null:
+		_parts_cap = _like_opaque(SHADER_PARTS_CAP, "rp_parts_cap")
+	return _parts_cap
+
+
+## The opaque material for the wall pieces of the building grid while what
+## the local player sees is on (docs/11 §2.22): the same texture array; the
+## cutaway cuts them, and INSTANCE_CUSTOM.r 1 opens a window in one.
+static func wall_material() -> ShaderMaterial:
+	_load_layers()
+	if _wall == null and _opaque != null:
+		_wall = _like_opaque(SHADER_WALL, "rp_wall")
+	return _wall
+
+
+## The opaque material for doors and cladding while what the local player
+## sees is on (docs/11 §2.22): the same texture array; the cutaway cuts them.
+static func cut_material() -> ShaderMaterial:
+	_load_layers()
+	if _cut == null and _opaque != null:
+		_cut = _like_opaque(SHADER_CUT, "rp_cut")
+	return _cut
+
+
+## `material` for a mesh drawn with the opaque material only (null otherwise):
+## the override that makes a batch of it the same with another shader.
+static func override_for(mesh: Mesh, material: ShaderMaterial) -> ShaderMaterial:
+	_load_layers()
+	if mesh == null or material == null or mesh.get_surface_count() == 0:
+		return null
+	for surface: int in range(mesh.get_surface_count()):
+		if mesh.surface_get_material(surface) != _opaque:
+			return null
+	return material
+
+
+static func _like_opaque(shader: Shader, resource_name: String) -> ShaderMaterial:
+	var material: ShaderMaterial = ShaderMaterial.new()
+	material.shader = shader
+	material.resource_name = resource_name
+	for parameter: StringName in [PARAM_LAYERS, PARAM_SURFACE, PARAM_TINT, PARAM_MEAN]:
+		material.set_shader_parameter(parameter, _opaque.get_shader_parameter(parameter))
+	return material
 
 
 ## `mesh` without the triangles of its glass layers, `mesh` itself when it has

@@ -9,18 +9,21 @@
 //                     player stands in (and the ring of its outer walls),
 //                     a the height (world y) up to which the tile is darkened
 //                     from outside (the ceiling of a ground floor).
-// vertex():   vision_at = vision_point(world position, world normal);
-// fragment(): float ceiling; bool cut;
-//             float lit = vision_light(vision_at, ceiling, cut);
+// vertex() or fragment(): vision_at = vision_point(world position, world normal);
+// fragment(): float lit = vision_light(vision_at);
 //             then ALBEDO (and EMISSION) *= lit.
-// `cut`: the fragment is of a wall of the player's own building that stands
-// between the camera and the player: a shader that discards anyway discards
-// it. The plain opaque shader never discards and reads no picture in
-// vertex() (its depth and shadow passes stay cheap): it lowers the vertices
-// instead, vision_lowered() in vertex(), within the rectangle vision_own.
-// `ceiling`: the height (world y) of the ceiling of the ground floor there,
-// VISION_OPEN_CEILING and more in the open; glass below the ceiling of a
-// building is glass one looks through (vision_glass_keeps).
+// vision_ceiling(vision_at): the height (world y) of the ceiling of the
+// ground floor there, VISION_OPEN_CEILING and more in the open; glass below
+// the ceiling of a building is glass one looks through (vision_glass_streak).
+//
+// The cutaway (2026-12-06 "다듬어줘"): while the player is inside a building,
+// what of it stands between the camera and the player is cut off at a height
+// (vision_cuts). Only the surfaces that can stand there discard: walls, doors,
+// cladding and the details of the buildings (RealPilotEnv.wall_material,
+// cut_material, parts_material) and the storeys above (busan_shell_real). The
+// plain opaque surface (furniture, floors) never does, so its depth and
+// shadow passes stay as cheap as before. vision_cuts reads no picture and is
+// not used in the shadow pass: light and shadow stay as they were.
 
 global uniform sampler2D vision_sight_tex : filter_linear, repeat_disable;
 global uniform sampler2D vision_map_tex : filter_linear, repeat_disable;
@@ -59,25 +62,36 @@ vec3 vision_point(vec3 world, vec3 world_normal) {
 	return vec3(world.x + world_normal.x * VISION_WALL_OFFSET_M, world.y, world.z + world_normal.z * VISION_WALL_OFFSET_M);
 }
 
-// vertex(): the height (world y) a vertex at `world` is drawn at: lowered to
-// the cut where the cut takes it away, else its own. Only for vision_cut.x < VISION_NO_CUT.
-float vision_lowered(vec3 world) {
-	bool own = world.x > vision_own.x && world.z > vision_own.y && world.x < vision_own.z && world.z < vision_own.w;
-	return own && world.y > vision_cut.x && dot(world.xz - vision_eye.xy, vision_cut.yz) > vision_cut.w ? vision_cut.x : world.y;
+// True where the cutaway is on at a point (world), whatever its height: on
+// the player's own building (the rectangle vision_own) and on the camera's
+// side of the player. Reads no picture.
+bool vision_in_cutaway(vec3 world) {
+	return vision_cut.x < VISION_NO_CUT && world.x > vision_own.x && world.z > vision_own.y && world.x < vision_own.z && world.z < vision_own.w
+		&& dot(world.xz - vision_eye.xy, vision_cut.yz) > vision_cut.w;
+}
+
+// True where the cutaway takes a point (world) of a surface that can be cut
+// away: in the cutaway and higher than the cut.
+bool vision_cuts(vec3 world) {
+	return world.y > vision_cut.x && vision_in_cutaway(world);
+}
+
+// The ceiling of the ground floor at a point (see above), far below anything while all this is off.
+float vision_ceiling(vec3 at) {
+	if (vision_map.w < 0.5) {
+		return -1.0e9;
+	}
+	return textureLod(vision_map_tex, (at.xz - vision_map.xy) * vision_map.z, 0.0).a;
 }
 
 // How bright a fragment is drawn (multiply the colour by it).
-float vision_light(vec3 at, out float ceiling, out bool cut) {
-	ceiling = -1.0e9;
-	cut = false;
+float vision_light(vec3 at) {
 	if (vision_map.w < 0.5) {
 		return 1.0;
 	}
 	// (textureLod: the pictures have one level, and the second one is only read where it is needed.)
 	vec4 map = textureLod(vision_map_tex, (at.xz - vision_map.xy) * vision_map.z, 0.0);
-	ceiling = map.a;
 	vec2 to = at.xz - vision_eye.xy;
-	cut = map.b > 0.5 && at.y > vision_cut.x && dot(to, vision_cut.yz) > vision_cut.w;
 	float unseen = mix(map.g, vision_view.z, map.r);
 	if (unseen > VISION_FULL || (vision_sight.w < 0.5 && at.y > map.a)) {
 		// The open seen from the open, and from outside the roofs and the
@@ -92,8 +106,21 @@ float vision_light(vec3 at, out float ceiling, out bool cut) {
 	return mix(unseen, 1.0, sight * view);
 }
 
-// Glass one looks through, without a pass of its own: of a pane `cover` (0 .. 1)
-// of the pixels are kept and the rest let through. True: keep this pixel.
-bool vision_glass_keeps(float cover, vec2 pixel) {
-	return cover > fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+// Glass one looks through, without a pass of its own (2026-12-06 "다듬어줘":
+// a clean opening, no pattern of dots): of a pane only two thin slanted
+// streaks of light are drawn, the rest is let through. `pane`: the point on
+// the pane in metres (x along it, y along its height). Returns 1 on a streak,
+// 0 where one looks through.
+const float VISION_STREAK_REPEAT_M = 1.4;
+const float VISION_STREAK_SLANT = 0.7;
+const float VISION_STREAK_WIDE_M = 0.022;
+const float VISION_STREAK_THIN_M = 0.008;
+const float VISION_STREAK_GAP_M = 0.075;
+float vision_glass_streak(vec2 pane) {
+	float across = fract((pane.x + pane.y * VISION_STREAK_SLANT) / VISION_STREAK_REPEAT_M) * VISION_STREAK_REPEAT_M;
+	return max(step(across, VISION_STREAK_WIDE_M), step(abs(across - VISION_STREAK_GAP_M), VISION_STREAK_THIN_M * 0.5));
 }
+// What a streak looks like: pale, with the sky in it.
+const vec3 VISION_STREAK_COLOR = vec3(0.62, 0.66, 0.68);
+// The top a cut wall is left with (seen inside the cut wall): dark.
+const vec3 VISION_CAP_COLOR = vec3(0.045, 0.043, 0.04);

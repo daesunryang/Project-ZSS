@@ -18,6 +18,22 @@
 // building; UV2.x is the number of that building in its cell. The instance
 // names the buildings that are taken away (the player stands in one) and the
 // buildings that are cut open around the line from the camera to the player.
+//
+// What the local player sees (vision.gdshaderinc, docs/11 §2.22):
+// RP_CUT   the cutaway takes away what is higher than the cut (walls, doors,
+//          cladding, the details of the buildings: never furniture).
+// RP_WALL  a wall piece of the building grid (StructureVisuals), two-sided:
+//          INSTANCE_CUSTOM.r 1 opens a window in it (a frame, a bar and a
+//          pane one looks through), and where the cutaway takes its top the
+//          inside of the piece is drawn as its dark top.
+// RP_GLASS the glass of a ground floor (shop fronts) is glass one looks
+//          through: a clean opening with two streaks of light.
+// RP_CAP   two-sided (cull_disabled): where the cutaway takes the top of a
+//          piece its inside is drawn as its dark top; the back of a pane of
+//          glass is let through. Only for the details of the cells the
+//          building the local player stands in touches
+//          (BusanTerrainVisuals.set_cut_area): it costs every pixel a pass.
+//          (Doors and cladding, RP_CUT alone, are thin and one-sided.)
 
 const int MAX_LAYERS = 56;
 const float FLAG_METRIC = 0.5;
@@ -30,23 +46,20 @@ const float DETAIL_NEAR_M = 3.5;
 const float DETAIL_SCALE = 4.7;
 // The room behind a pane of glass is this deep (metres).
 const float GLASS_ROOM_M = 0.55;
-// Glass one looks through (the panes of a ground floor): the share of its
-// pixels that is drawn at all, more where it is dirty and where one looks along it.
-const float GLASS_COVER = 0.10;
-const float GLASS_COVER_DIRT = 1.6;
-const float GLASS_COVER_FLAT = 0.6;
-// A wall piece with a window (RP_OPENING, StructureVisuals): the opening in
+// A wall piece with a window (RP_WALL, StructureVisuals): the opening in
 // the piece, in its own metres (x from its middle, y from its foot), the
-// width of the frame around the pane and of the bar in its middle, and their
-// colours. The pane is glass one looks through.
+// width of the frame around the pane and of the bar in its middle, and the
+// colour of the frame (also of the sides of the opening, seen through it).
+// The pane is glass one looks through (vision_glass_streak).
 const float OPENING_HALF_WIDTH_M = 0.36;
 const float OPENING_SILL_M = 0.88;
 const float OPENING_HEAD_M = 1.93;
 const float OPENING_FRAME_M = 0.05;
 const float OPENING_BAR_M = 0.016;
 const vec3 OPENING_FRAME_COLOR = vec3(0.62, 0.61, 0.57);
-const vec3 OPENING_PANE_COLOR = vec3(0.20, 0.25, 0.27);
-const float OPENING_PANE_ROUGHNESS = 0.12;
+// The sides of the opening are seen this far around it (in the piece's metres), through it.
+const float OPENING_REVEAL_M = 0.25;
+const float STREAK_ROUGHNESS = 0.12;
 
 uniform sampler2DArray layers_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 // x: metres per repeat, y: 0 mesh UV / 1 box, z: roughness, w: metallic
@@ -72,9 +85,10 @@ varying float part_is_cut;
 
 varying flat int layer;
 varying float ground;
-#ifdef RP_OPENING
-// The vertex in the metres of its own piece.
+#ifdef RP_WALL
+// The vertex in the metres of its own piece, and 1 when the piece has a window.
 varying vec2 opening;
+varying flat float has_window;
 #endif
 varying vec3 pane;
 varying flat vec2 origin;
@@ -91,25 +105,17 @@ float value_noise(vec2 p) {
 }
 
 void vertex() {
-#ifdef RP_OPENING
+#ifdef RP_WALL
 	opening = VERTEX.xy;
+	has_window = INSTANCE_CUSTOM.r;
 #endif
 	layer = clamp(int(COLOR.a * 255.0 + 0.5), 0, MAX_LAYERS - 1);
 	COLOR.a = 1.0;
 	ground = 0.0;
 	pane_eye = vec3(0.0, 0.0, 1.0);
 	origin = floor(MODEL_MATRIX[3].xz);
+	pane = vec3(0.0);
 	vec4 surface = layer_surface[layer];
-#ifndef RP_DISCARDS
-	// The plain surface discards nothing (vision.gdshaderinc): while the
-	// player is inside a building, what stands between the camera and the
-	// player is lowered to the cut.
-	if (vision_cut.x < VISION_NO_CUT) {
-		vec3 world_at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-		// (Pieces stand upright: a metre up is a metre of the piece times its height scale.)
-		VERTEX.y -= (world_at.y - vision_lowered(world_at)) / max(length(MODEL_MATRIX[1].xyz), 0.0001);
-	}
-#endif
 #ifdef RP_PARTS
 	part_is_cut = 0.0;
 	if (abs(UV2.y - FLAG_PART) < 0.01) {
@@ -169,15 +175,53 @@ void fragment() {
 	}
 #endif
 	// (Worked out here and not in vertex(): the depth and shadow passes of the plain surface do not need it.)
-	vec3 vision_at = vision_point((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	float ceiling;
-	bool cut;
-	float lit = vision_light(vision_at, ceiling, cut);
-#ifdef RP_DISCARDS
-	if (cut) {
+	vec3 world_at = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+#ifdef RP_CUT
+	// The cutaway (vision.gdshaderinc): before anything is read, so that the
+	// depth pass only does this. Not in the shadow pass: the light stays.
+	if (!IN_SHADOW_PASS && vision_cuts(world_at)) {
 		discard;
 	}
 #endif
+#ifdef RP_WALL
+	float in_opening = min(OPENING_HALF_WIDTH_M - abs(opening.x), min(opening.y - OPENING_SILL_M, OPENING_HEAD_M - opening.y));
+	bool window_here = has_window > 0.5 && !IN_SHADOW_PASS;
+#endif
+#if defined(RP_WALL) || defined(RP_CAP)
+	if (!FRONT_FACING) {
+		// The inside of the piece (two-sided): only where it is seen, through
+		// the top the cutaway took away (the dark top of the piece) and, of a
+		// wall, through a window (its sides). Elsewhere as one-sided as before.
+		bool cap = !IN_SHADOW_PASS && vision_in_cutaway(world_at);
+#ifdef RP_WALL
+		bool pane_hole = in_opening > OPENING_FRAME_M && abs(opening.x) > OPENING_BAR_M;
+		bool reveal = window_here && in_opening > -OPENING_REVEAL_M && !pane_hole;
+#else
+		bool reveal = false;
+		// (A pane of glass is one face: from behind it is looked through.)
+		cap = cap && !(layer_tint[layer].a > 1.5 && layer_tint[layer].a < 2.5);
+#endif
+		if (!cap && !reveal) {
+			discard;
+		}
+		NORMAL = (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+		ALBEDO = cap ? VISION_CAP_COLOR : OPENING_FRAME_COLOR * 0.55;
+		ROUGHNESS = 1.0;
+		METALLIC = 0.0;
+	} else {
+#endif
+	float streak = 0.0;
+#ifdef RP_WALL
+	if (window_here && in_opening > OPENING_FRAME_M && abs(opening.x) > OPENING_BAR_M) {
+		// The pane: a clean opening with two streaks of light.
+		streak = vision_glass_streak(opening);
+		if (streak < 0.5) {
+			discard;
+		}
+	}
+#endif
+	vec3 vision_at = vision_point(world_at, (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	float lit = vision_light(vision_at);
 	vec4 surface = layer_surface[layer];
 	vec4 tint = layer_tint[layer];
 	vec4 texel = texture(layers_tex, vec3(UV, float(layer)));
@@ -220,19 +264,22 @@ void fragment() {
 		float lift = -eye.y + 0.35 * eye.z;
 		float skyline = 0.12 + 0.2 * value_noise(vec2(pane.x * 0.9 + eye.x * 3.0, cell.y) + origin);
 		float sky = smoothstep(skyline - 0.06, skyline + 0.10, lift);
-#ifdef RP_DISCARDS
-		if (vision_at.y < ceiling && ceiling < VISION_OPEN_CEILING) {
-			// A pane of a ground floor (vision.gdshaderinc): one looks through it.
-			// Only its dirt and what it mirrors are drawn, the more the flatter one looks at it.
-			if (!vision_glass_keeps(GLASS_COVER + GLASS_COVER_DIRT * grime + GLASS_COVER_FLAT * fresnel, FRAGCOORD.xy)) {
-				discard;
-			}
-			inside = glass_room;
-		}
-#endif
 		albedo = mix(inside, vec3(0.30, 0.29, 0.26), grime) * tint.rgb;
 		EMISSION = glass_sky * (0.07 + 0.25 * sky + 0.5 * fresnel) * (1.0 - grime) * mix(0.55, 1.0, sky) * lit;
 		rough = mix(surface.z, 0.6, grime);
+#ifdef RP_GLASS
+		float ceiling = vision_ceiling(vision_at);
+		if (!IN_SHADOW_PASS && vision_at.y < ceiling && ceiling < VISION_OPEN_CEILING) {
+			// A pane of a ground floor (vision.gdshaderinc): one looks through
+			// it. Two streaks of light are all that is drawn of it.
+			if (vision_glass_streak(surface.y > 0.5 ? pane.xy : vec2(world_at.x + world_at.z, -world_at.y)) < 0.5) {
+				discard;
+			}
+			albedo = VISION_STREAK_COLOR;
+			EMISSION = glass_sky * 0.35 * lit;
+			rough = STREAK_ROUGHNESS;
+		}
+#endif
 	} else if (detail_strength > 0.0 && surface.y > 0.5 && tint.a < 2.5) {
 		// (Only layers laid out in metres: on a door or a leaf card, which
 		// have their own UV, the fine read would show small copies of it.)
@@ -247,20 +294,18 @@ void fragment() {
 	ALBEDO = albedo * COLOR.rgb * lit;
 	ROUGHNESS = rough;
 	METALLIC = surface.w;
-#ifdef RP_OPENING
-	float in_opening = min(OPENING_HALF_WIDTH_M - abs(opening.x), min(opening.y - OPENING_SILL_M, OPENING_HEAD_M - opening.y));
-	if (in_opening > OPENING_FRAME_M && abs(opening.x) > OPENING_BAR_M) {
-		// The pane: its dirt is drawn, the rest one looks through.
-		float pane_dirt = 0.35 * value_noise(opening * vec2(7.0, 4.0) + origin);
-		if (!vision_glass_keeps(GLASS_COVER + GLASS_COVER_DIRT * pane_dirt, FRAGCOORD.xy)) {
-			discard;
-		}
-		ALBEDO = mix(OPENING_PANE_COLOR, vec3(0.30, 0.29, 0.26), pane_dirt) * lit;
-		ROUGHNESS = OPENING_PANE_ROUGHNESS;
+#ifdef RP_WALL
+	if (streak > 0.5) {
+		ALBEDO = VISION_STREAK_COLOR * lit;
+		EMISSION = glass_sky * 0.35 * lit;
+		ROUGHNESS = STREAK_ROUGHNESS;
 		METALLIC = 0.0;
-	} else if (in_opening > 0.0) {
+	} else if (window_here && in_opening > 0.0) {
 		ALBEDO = OPENING_FRAME_COLOR * lit;
 		METALLIC = 0.0;
+	}
+#endif
+#if defined(RP_WALL) || defined(RP_CAP)
 	}
 #endif
 #ifdef RP_CUTOUT

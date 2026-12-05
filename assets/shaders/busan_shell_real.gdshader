@@ -68,6 +68,11 @@ void vertex() {
 }
 
 void fragment() {
+	// The cutaway (vision.gdshaderinc), first: the depth pass only does this.
+	// Not in the shadow pass: the storeys above still shade the room.
+	if (!IN_SHADOW_PASS && vision_cuts((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz)) {
+		discard;
+	}
 	float flags = floor(extent.w + 0.5);
 	if (cutout_radius > 0.0 && mod(flags, 2.0) > 0.5) {
 		vec3 focus_view = (VIEW_MATRIX * vec4(focus_position, 1.0)).xyz;
@@ -176,12 +181,7 @@ void fragment() {
 		}
 	}
 	// What the local player sees (vision.gdshaderinc).
-	float ceiling;
-	bool cut;
-	float lit = vision_light(vision_at, ceiling, cut);
-	if (cut) {
-		discard;
-	}
+	float lit = vision_light(vision_at);
 	ALBEDO = color * lit;
 	EMISSION = glow * lit;
 	ROUGHNESS = rough;

@@ -543,9 +543,13 @@ func _bind_network() -> void:
 		var structure_catalog: StructureCatalog = StructureCatalog.load_directory()
 		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, structure_catalog, _item_catalog, structure_module, _state)
 		_vision.bind(structure_module.client_state, structure_catalog, _ground_terrain, building.grid_module_m, MapContentDefinition.load_or_null())
-		# A wall with a window in its cladding is drawn with one; none behind the glass of a shop front.
-		_build_presentation.visuals().wall_look = _vision.wall_look
-		_vision.looks_changed = _build_presentation.visuals().mark_stale
+		if _vision.field() != null:
+			# A wall with a window in its cladding is drawn with one; none behind
+			# the glass of a shop front; walls and doors are cut by the cutaway.
+			# (Switched off: the walls are drawn as before it.)
+			_build_presentation.visuals().wall_look = _vision.wall_look
+			_vision.looks_changed = _build_presentation.visuals().mark_stale
+			_vision.cut_area_changed = _on_cut_area_changed
 		_terrain_visuals.enable_building_decor(_map, structure_module.client_state, building.grid_module_m)
 		if _container_markers != null:
 			_container_markers.sight_blocked = _build_presentation.wall_between
@@ -1208,6 +1212,15 @@ func _refresh_event_log() -> void:
 
 ## Once a frame: what the local player sees (docs/11 §2.22). The pictures the
 ## shaders read follow the player; whoever stands out of view is not drawn.
+## Only the building the local player stands in is drawn with the materials
+## the cutaway cuts (docs/11 §2.22, VisionPresenter.cut_area_changed).
+func _on_cut_area_changed(area: Rect2) -> void:
+	if _build_presentation != null:
+		_build_presentation.visuals().set_cut_area(area)
+	if _terrain_visuals != null:
+		_terrain_visuals.set_cut_area(area)
+
+
 func _update_vision(in_world: bool) -> void:
 	if _vision == null:
 		return

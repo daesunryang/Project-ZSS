@@ -57,6 +57,12 @@ class Cell:
 	var exterior: int = 0
 	var floors: int = 0
 	var props: int = 0
+	## Batches of the cladding: drawn with RealPilotEnv.cut_material() while
+	## the cut area touches one of their pieces (set_cut_area); cut_boxes:
+	## where their pieces lie (boxes_of), one array a batch.
+	var cut_batches: Array[MultiMeshInstance3D] = []
+	var cut_boxes: Array[PackedVector4Array] = []
+	var in_cut: bool = false
 
 
 var _root: Node3D
@@ -71,8 +77,17 @@ var _roof_asset_count: int = BuildingDecorLayout.ROOF_ASSETS.size()
 var _bounds: Dictionary[String, AABB] = {}
 var _yard_bounds: Dictionary[String, AABB] = {}
 var _meshes: Dictionary[String, Mesh] = {}
-## The vision (docs/11 §2.22) is on: the windows of the cladding are drawn without their glass.
-var _clear_window_glass: bool = VisionSettings.load_or_default().enabled
+## What the local player sees (docs/11 §2.22) is on: in the photo-textured
+## set the windows of the cladding are drawn without their glass, the
+## cladding of the building the player stands in is cut by the cutaway
+## (set_cut_area) and none stands behind the glass of a shop front. Off: as
+## before it.
+var _vision_on: bool = VisionSettings.load_or_default().enabled
+## The building the local player stands in and the ring of its outer walls
+## (world x, z), empty outside a building: set_cut_area().
+var _cut_area: Rect2 = Rect2()
+## The assets of the cladding and exterior fixtures (exterior_for) seen so far.
+var _exterior_assets: Dictionary[String, bool] = {}
 var _model_loader: Callable
 var _asset_cursor: int = 0
 var _cells: Dictionary[Vector2i, Cell] = {}
@@ -202,7 +217,7 @@ func pending_count() -> int:
 func counts() -> Dictionary[String, int]:
 	var totals: Dictionary[String, int] = {"cells": _cells.size(), "roofs": 0, "roof_parts": 0,
 		"roof_batches": 0, "exterior": 0, "floors": 0, "props": 0, "batches": 0,
-		"yards": 0, "yard_batches": 0, "max_yards_per_cell": 0}
+		"yards": 0, "yard_batches": 0, "max_yards_per_cell": 0, "cut_batches": 0}
 	for cell: Cell in _cells.values():
 		totals["roofs"] += cell.roofs
 		totals["roof_parts"] += cell.roof_parts
@@ -214,6 +229,8 @@ func counts() -> Dictionary[String, int]:
 		totals["yards"] += cell.yard_pieces
 		totals["yard_batches"] += cell.yard_batches
 		totals["max_yards_per_cell"] = maxi(totals["max_yards_per_cell"], cell.yard_pieces)
+		for batch: MultiMeshInstance3D in cell.cut_batches:
+			totals["cut_batches"] += 1 if batch.material_override != null else 0
 	return totals
 
 
@@ -410,13 +427,18 @@ func _detail_step(generator: ProceduralMapGenerator) -> bool:
 			colors.append(prop.tint)
 			tinted = tinted or prop.tint != Color.WHITE
 		var mesh: Mesh = _meshes[asset]
-		if _clear_window_glass and StyleAModels.environment_is_pilot() and BuildingDecorLayout.is_window_asset(asset):
-			# The wall piece behind it draws the pane as glass one looks through (StructureVisuals).
-			mesh = RealPilotEnv.without_glass(mesh)
+		if _vision_on and StyleAModels.environment_is_pilot():
+			if BuildingDecorLayout.is_window_asset(asset):
+				# The wall piece behind it draws the pane as glass one looks through (StructureVisuals).
+				mesh = RealPilotEnv.without_glass(mesh)
+			if _exterior_assets.has(asset) and RealPilotEnv.override_for(mesh, RealPilotEnv.cut_material()) != null:
+				visual.cut_batches.append(batch)
+				visual.cut_boxes.append(boxes_of(mesh, poses))
 		batch.multimesh = StyleAModels.make_batch(mesh, poses, colors if tinted else PackedColorArray())
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		visual.detail_root.add_child(batch)
 	visual.poses.clear()
+	_apply_cut(cell, visual)
 	for lot: Lot in visual.lots:
 		lot.floor_drawn = lot.floor_pending
 	return visual.floors > 0
@@ -433,9 +455,10 @@ func _collect_details(lot: Lot, visual: Cell, generator: ProceduralMapGenerator)
 		doors = lot.procedural.extra_doors
 		var korean: bool = lot.look != null and not lot.look.facade_profile.is_empty()
 		# (No cladding behind the glass of a shop front, BusanKitCell.)
-		var open_edges: Array[Vector3i] = BusanKitCell.glass_front_edges(generator as BusanMapGenerator, visual.plan.cell, lot.procedural) if korean and visual.plan != null else ([] as Array[Vector3i])
+		var open_edges: Array[Vector3i] = BusanKitCell.glass_front_edges(generator as BusanMapGenerator, visual.plan.cell, lot.procedural) if korean and visual.plan != null and _vision_on else ([] as Array[Vector3i])
 		for prop: BuildingDecorLayout.Prop in BuildingDecorLayout.exterior_for(lot.definition, lot.look.facade_profile if korean else profile, module_m, doors, _bounds, lot.look.variant if korean else BuildingDecorLayout.VARIANT_BY_ID, open_edges):
 			_add_pose(visual, prop)
+			_exterior_assets[prop.asset] = true
 			visual.exterior += 1
 		var floor_asset: String = BuildingDecorLayout.floor_asset_for(profile)
 		if not _meshes.has(floor_asset):
@@ -481,10 +504,11 @@ func _update_focus_lots() -> void:
 			for lot: Lot in _cells[cell].lots:
 				if lot.procedural == null:
 					_focus_lots.append(lot)
-	if GroundHeight.is_flat():
+	if GroundHeight.is_flat() or not _vision_on:
 		return
 	# So can a building of the Busan map: the player may stand in the part
-	# that lies in the next cell, and its roof is taken away all the same.
+	# that lies in the next cell, and its roof is taken away all the same
+	# (with what the local player sees, docs/11 §2.22).
 	for z: int in range(-1, 2):
 		for x: int in range(-1, 2):
 			var cell: Vector2i = _center + Vector2i(x, z)
@@ -530,10 +554,62 @@ func _child_root(label: String) -> Node3D:
 	return node
 
 
+## While the local player stands inside a building (VisionPresenter
+## cut_area_changed): the building and the ring of its outer walls in world
+## metres (x, z); empty outside a building. The batches of cladding with a
+## piece in it are drawn with RealPilotEnv.cut_material(), which the cutaway
+## cuts; the others as before (it costs every pixel a pass of the depth
+## prepass: 2026-12-06, a batch of the cells it touches had it at first).
+func set_cut_area(area: Rect2) -> void:
+	if area == _cut_area:
+		return
+	_cut_area = area
+	for cell: Vector2i in _cells:
+		_apply_cut(cell, _cells[cell])
+
+
+## Whether the cut area (set_cut_area) touches a cell of the map.
+static func cell_touches(cell: Vector2i, cell_size_m: float, area: Rect2) -> bool:
+	return area.has_area() and Rect2(Vector2(cell) * cell_size_m, Vector2.ONE * cell_size_m).intersects(area)
+
+
+## Where the pieces of a batch lie: the box of `mesh` at each pose, on the
+## ground (low x, low z, high x, high z).
+static func boxes_of(mesh: Mesh, poses: Array[Transform3D]) -> PackedVector4Array:
+	var boxes: PackedVector4Array = PackedVector4Array()
+	var local: AABB = mesh.get_aabb()
+	for pose: Transform3D in poses:
+		var box: AABB = pose * local
+		boxes.append(Vector4(box.position.x, box.position.z, box.end.x, box.end.z))
+	return boxes
+
+
+## Whether one of the boxes (boxes_of) reaches into the area.
+static func boxes_touch(boxes: PackedVector4Array, area: Rect2) -> bool:
+	if not area.has_area():
+		return false
+	for box: Vector4 in boxes:
+		if box.x < area.end.x and box.z > area.position.x and box.y < area.end.y and box.w > area.position.y:
+			return true
+	return false
+
+
+func _apply_cut(cell: Vector2i, visual: Cell) -> void:
+	visual.in_cut = cell_touches(cell, _map.cell_size_m, _cut_area)
+	for index: int in range(visual.cut_batches.size()):
+		var cut: bool = visual.in_cut and boxes_touch(visual.cut_boxes[index], _cut_area)
+		var material: ShaderMaterial = RealPilotEnv.cut_material() if cut else null
+		if visual.cut_batches[index].material_override != material:
+			visual.cut_batches[index].material_override = material
+
+
 func _free_details(cell: Cell) -> void:
 	if cell.detail_root != null:
 		cell.detail_root.free()
 		cell.detail_root = null
+	cell.cut_batches.clear()
+	cell.cut_boxes.clear()
+	cell.in_cut = false
 	cell.detail_cursor = 0
 	cell.poses.clear()
 	cell.exterior = 0

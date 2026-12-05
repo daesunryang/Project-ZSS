@@ -15,8 +15,9 @@ const PARAM_EYE: StringName = &"vision_eye"
 const PARAM_VIEW: StringName = &"vision_view"
 const PARAM_CUT: StringName = &"vision_cut"
 const PARAM_OWN: StringName = &"vision_own"
-## Height that cuts nothing.
+## Height that cuts nothing (vision.gdshaderinc: VISION_NO_CUT and more).
 const NO_CUT_Y: float = 1.0e9
+const NO_CUT: Vector4 = Vector4(NO_CUT_Y, 0.0, 0.0, 0.0)
 ## Buildings are made known this many cells around the local player's cell.
 const KNOWN_RADIUS_CELLS: int = 1
 ## Above the eave of a building without storeys of its own: the roof.
@@ -38,6 +39,11 @@ var _map_texture: ImageTexture = null
 var _camera_length: float = -1.0
 ## Called when what wall_look answers may have changed for walls drawn already (another map).
 var looks_changed: Callable = Callable()
+## Called with the cut area (cut_area_of) when the local player goes into a
+## building, and with an empty one when it comes out: only that building is
+## drawn with the materials the cutaway cuts (StructureVisuals.set_cut_area).
+var cut_area_changed: Callable = Callable()
+var _cut_area: Rect2 = Rect2()
 var _on: bool = false
 ## Development tools switch everything off for a while to compare (tools/capture_walk.gd).
 var paused: bool = false
@@ -95,6 +101,8 @@ func shutdown() -> void:
 	_terrain = null
 	_field = null
 	_on = false
+	# (The view goes away with it: nothing more to draw differently.)
+	cut_area_changed = Callable()
 	_publish_off()
 
 
@@ -144,16 +152,57 @@ func update(eye: Vector3, eye_drawn: Vector3, yaw: float, camera: Vector3, activ
 	var map_origin: Vector2i = _field.map_origin_tile()
 	RenderingServer.global_shader_parameter_set(PARAM_MAP, Vector4(float(map_origin.x) * module, float(map_origin.y) * module,
 		1.0 / (float(_field.map_side()) * module), 1.0))
-	var cut: Vector4 = Vector4(NO_CUT_Y, 0.0, 0.0, 0.0)
+	var cut: Vector4 = NO_CUT
+	var area: Rect2 = Rect2()
 	if _field.is_inside():
-		var toward: Vector2 = Vector2(camera.x - eye_drawn.x, camera.z - eye_drawn.z)
-		if toward.length_squared() > 0.0:
-			toward = toward.normalized()
-			cut = Vector4(_field.building_floor_y(_field.own_building()) + _settings.cut_height_m, toward.x, toward.y, _settings.cut_start_m)
-			# The building and the ring of tiles of its outer walls.
-			var own: Rect2i = _field.building_rect(_field.own_building()).grow(VisionField.RING_TILES)
-			RenderingServer.global_shader_parameter_set(PARAM_OWN, Vector4(float(own.position.x), float(own.position.y), float(own.end.x), float(own.end.y)) * module)
+		area = cut_area_of(_field.building_rect(_field.own_building()), module)
+		cut = cut_of(_field.building_floor_y(_field.own_building()), eye_drawn, camera, _settings)
+		if cut != NO_CUT:
+			RenderingServer.global_shader_parameter_set(PARAM_OWN, own_of(_field.building_rect(_field.own_building()), module))
 	RenderingServer.global_shader_parameter_set(PARAM_CUT, cut)
+	_set_cut_area(area)
+
+
+## The cutaway while the player stands inside a building whose ground floor
+## lies at `floor_y` (vision_cut, vision.gdshaderinc): what is higher than
+## the floor and settings.cut_height_m, on the camera's side of the player
+## (along the ground, from settings.cut_start_m on), is cut away. NO_CUT when
+## the camera stands straight above the player.
+static func cut_of(floor_y: float, eye_drawn: Vector3, camera: Vector3, settings: VisionSettings) -> Vector4:
+	var toward: Vector2 = Vector2(camera.x - eye_drawn.x, camera.z - eye_drawn.z)
+	if toward.length_squared() <= 0.0:
+		return NO_CUT
+	toward = toward.normalized()
+	return Vector4(floor_y + settings.cut_height_m, toward.x, toward.y, settings.cut_start_m)
+
+
+## vision_own (vision.gdshaderinc): the building's tiles and the ring of
+## tiles of its outer walls, in world metres (low x, low z, high x, high z).
+static func own_of(building_rect: Rect2i, module_m: float) -> Vector4:
+	var own: Rect2i = building_rect.grow(VisionField.RING_TILES)
+	return Vector4(float(own.position.x), float(own.position.y), float(own.end.x), float(own.end.y)) * module_m
+
+
+## own_of as a rectangle (world x, z): what cut_area_changed is called with.
+static func cut_area_of(building_rect: Rect2i, module_m: float) -> Rect2:
+	var own: Vector4 = own_of(building_rect, module_m)
+	return Rect2(own.x, own.y, own.z - own.x, own.w - own.y)
+
+
+func _set_cut_area(area: Rect2) -> void:
+	if area == _cut_area:
+		return
+	_cut_area = area
+	if cut_area_changed.is_valid():
+		cut_area_changed.call(area)
+
+
+## The same rule as vision_cuts in vision.gdshaderinc: whether the cutaway
+## `cut` (cut_of) around the player at `eye` (world x, z) takes away a
+## point of a surface that can be cut (walls, doors, cladding: never furniture).
+static func cuts(point: Vector3, cut: Vector4, own: Vector4, eye: Vector2) -> bool:
+	return cut.x < NO_CUT_Y and point.y > cut.x and point.x > own.x and point.z > own.y and point.x < own.z and point.z < own.w \
+		and (Vector2(point.x, point.z) - eye).dot(Vector2(cut.y, cut.z)) > cut.w
 
 
 ## True once after what is in view may have changed (another tile, a door, a turn of the camera).
@@ -193,7 +242,8 @@ func _camera_blocked(tile: Vector2i, y: float) -> bool:
 
 func _publish_off() -> void:
 	RenderingServer.global_shader_parameter_set(PARAM_MAP, Vector4(0.0, 0.0, 1.0, 0.0))
-	RenderingServer.global_shader_parameter_set(PARAM_CUT, Vector4(NO_CUT_Y, 0.0, 0.0, 0.0))
+	RenderingServer.global_shader_parameter_set(PARAM_CUT, NO_CUT)
+	_set_cut_area(Rect2())
 
 
 func _publish_sight() -> void:
@@ -209,6 +259,9 @@ func _publish_sight() -> void:
 func _publish_map() -> void:
 	var side: int = _field.map_side()
 	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGBAF, _field.map_floats().to_byte_array())
+	# Half floats on the graphics card (2026-12-06): every surface reads it,
+	# at half the bytes; a ceiling height is kept to 1/4000 of it.
+	image.convert(Image.FORMAT_RGBAH)
 	if _map_texture == null or _map_texture.get_width() != side:
 		_map_texture = ImageTexture.create_from_image(image)
 		RenderingServer.global_shader_parameter_set(PARAM_MAP_TEXTURE, _map_texture.get_rid())

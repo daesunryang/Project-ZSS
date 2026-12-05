@@ -11,6 +11,7 @@ const RUNS: Vector2i = Vector2i(3, 2)
 const KEYS_TRIED: int = 200
 const PILOT: String = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT
 const STYLE_A: String = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A
+const DOOR_DEFINITION_ID: String = "dev_door"
 
 
 func after_each() -> void:
@@ -133,34 +134,52 @@ func test_storeys_only_the_ground_floor_is_darkened_from_outside() -> void:
 	assert_true(is_equal_approx(field.building_top_y(number), floor_y + 9.0), "the camera is kept out up to the top of the storeys above")
 
 
-func test_a_wall_with_a_window_is_the_same_piece_with_the_material_that_opens_it() -> void:
+func _wall_batch(root: Node3D, kind: String = "solid") -> MultiMeshInstance3D:
+	return root.get_node_or_null(StructureVisuals.BATCH_PREFIX + StructureVisuals.WALL_DEFINITION_ID + "_" + kind) as MultiMeshInstance3D
+
+
+## The building the player stands in, around the walls of these tests (world metres).
+const CUT_AREA: Rect2 = Rect2(-1.0, -1.0, 6.0, 4.0)
+## Another building, in another region of the batches (StructureVisuals.BATCH_TILES).
+const FAR_CUT_AREA: Rect2 = Rect2(100.0, 100.0, 6.0, 4.0)
+
+
+func test_a_wall_with_a_window_is_the_same_piece_with_the_window_opened_in_it() -> void:
 	StyleAModels.use_environment_model_set(PILOT)
 	var root: Node3D = Node3D.new()
 	var visuals: StructureVisuals = _visuals(root, VisionField.GLAZED_WINDOW)
 	assert_eq(visuals.batch_instance_count(), 1, "still one logical wall")
-	assert_eq(root.get_child_count(), 1)
+	assert_eq(root.get_child_count(), 2, "the wall, and its shadow")
 	assert_true(visuals.has_visual(STRUCTURE_ID))
-	var batch: MultiMeshInstance3D = root.get_node_or_null(StructureVisuals.BATCH_PREFIX + StructureVisuals.WINDOW_BATCH_NAME) as MultiMeshInstance3D
-	assert_not_null(batch, "the batch of walls with a window")
+	assert_true(visuals.has_window(STRUCTURE_ID))
+	var batch: MultiMeshInstance3D = _wall_batch(root, StructureVisuals.WINDOW_KIND)
+	assert_not_null(batch, "the batch of the walls with a window")
 	if batch != null:
 		assert_eq(batch.multimesh.mesh, StyleAModels.mesh_for(StructureVisuals.WALL_DEFINITION_ID), "the same wall piece")
 		assert_eq(batch.multimesh.instance_count, 1)
-		assert_eq(batch.material_override, RealPilotEnv.opening_material())
-		assert_eq((batch.material_override as ShaderMaterial).shader, RealPilotEnv.SHADER_OPENING)
+		assert_eq(batch.material_override, RealPilotEnv.wall_material(), "opened outside a building too")
+		assert_eq((batch.material_override as ShaderMaterial).shader, RealPilotEnv.SHADER_WALL)
+		# INSTANCE_CUSTOM.r 1 (WINDOW_CUSTOM): the window is opened. (The
+		# headless rendering server keeps no instance data to read back.)
+		assert_true(batch.multimesh.use_custom_data)
+		visuals.set_cut_area(CUT_AREA)
+		assert_eq(batch.material_override, RealPilotEnv.wall_material(), "and inside it")
 	root.free()
 
 
-func test_walls_with_a_window_share_the_batch_of_their_regions() -> void:
+## 2026-12-06: the material that opens a window and draws both faces costs
+## every pixel of it, so only the walls with a window are drawn with it out
+## of the cut area: they have a batch of their own in each region.
+func test_walls_with_a_window_have_a_batch_of_their_own() -> void:
 	StyleAModels.use_environment_model_set(PILOT)
 	var root: Node3D = Node3D.new()
 	var catalog: StructureCatalog = StructureCatalog.load_directory()
 	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
 	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
-	visuals.wall_look = func(_slot: Vector3i) -> int: return VisionField.GLAZED_WINDOW
+	var window_slot: Vector3i = StructureGrid.slot_of(StructureDefinition.Placement.EDGE, Vector2i(2, 1), 0)
+	visuals.wall_look = func(slot: Vector3i) -> int: return VisionField.GLAZED_WINDOW if slot == window_slot else VisionField.GLAZED_NONE
+	var tiles: Array[Vector2i] = [Vector2i(1, 1), Vector2i(2, 1), Vector2i(3, 1)]
 	var rows: Array = []
-	var far: int = StructureVisuals.BATCH_TILES * StructureVisuals.WINDOW_BATCH_REGIONS
-	# Two walls of the first batch and one of the next.
-	var tiles: Array[Vector2i] = [Vector2i(1, 1), Vector2i(far - 1, 1), Vector2i(far + 1, 1)]
 	for index: int in range(tiles.size()):
 		var row: Array = _wall_row(tiles[index], 0)
 		row[0] = "structure_%06d" % (index + 1)
@@ -168,32 +187,164 @@ func test_walls_with_a_window_share_the_batch_of_their_regions() -> void:
 	assert_eq(mirror.apply_rows(rows), tiles.size())
 	visuals.flush()
 	assert_eq(visuals.batch_instance_count(), tiles.size())
-	assert_eq(root.get_child_count(), 2, "two batches for the three walls")
-	var first: MultiMeshInstance3D = root.get_node_or_null(StructureVisuals.BATCH_PREFIX + StructureVisuals.WINDOW_BATCH_NAME) as MultiMeshInstance3D
-	assert_not_null(first)
-	if first != null:
-		assert_eq(first.multimesh.instance_count, 2)
-	# One of them goes: its batch is made again, the other stays.
+	assert_eq(root.get_child_count(), 3, "the walls, the wall with a window, and their shadows")
+	var plain: MultiMeshInstance3D = _wall_batch(root)
+	var window: MultiMeshInstance3D = _wall_batch(root, StructureVisuals.WINDOW_KIND)
+	assert_not_null(plain)
+	assert_not_null(window)
+	if plain != null and window != null:
+		assert_eq([plain.multimesh.instance_count, window.multimesh.instance_count], [2, 1])
+		assert_true(plain.multimesh.use_custom_data and window.multimesh.use_custom_data, "NO_WINDOW_CUSTOM and WINDOW_CUSTOM")
+		assert_null(plain.material_override, "out of the cut area: as before")
+		assert_eq(window.material_override, RealPilotEnv.wall_material())
+	assert_false(visuals.has_window("structure_000001"))
+	assert_true(visuals.has_window("structure_000002"))
+	# The wall with the window goes: its batch goes with it.
 	assert_eq(mirror.apply_removed(["structure_000002"]), 1)
 	visuals.flush()
 	assert_eq(visuals.batch_instance_count(), 2)
-	first = root.get_node_or_null(StructureVisuals.BATCH_PREFIX + StructureVisuals.WINDOW_BATCH_NAME) as MultiMeshInstance3D
-	assert_not_null(first)
-	if first != null:
-		assert_eq(first.multimesh.instance_count, 1)
+	assert_eq(root.get_child_count(), 2)
+	assert_null(_wall_batch(root, StructureVisuals.WINDOW_KIND))
+	assert_false(visuals.has_window("structure_000002"))
 	root.free()
 
 
-func test_a_plain_wall_stays_plain() -> void:
+## The walls cast their shadows from one batch with the material of the
+## piece, as before (2026-12-06): the shadow passes cost no more, and the
+## batch of the walls with a window adds no draw call to them.
+func test_the_walls_cast_their_shadows_from_one_plain_batch() -> void:
+	StyleAModels.use_environment_model_set(PILOT)
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = StructureCatalog.load_directory()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	var window_slot: Vector3i = StructureGrid.slot_of(StructureDefinition.Placement.EDGE, Vector2i(2, 1), 0)
+	visuals.wall_look = func(slot: Vector3i) -> int: return VisionField.GLAZED_WINDOW if slot == window_slot else VisionField.GLAZED_NONE
+	var rows: Array = []
+	for index: int in range(3):
+		var row: Array = _wall_row(Vector2i(1 + index, 1), 0)
+		row[0] = "structure_%06d" % (index + 1)
+		rows.append(row)
+	assert_eq(mirror.apply_rows(rows), 3)
+	visuals.flush()
+	var shadow: MultiMeshInstance3D = _wall_batch(root, StructureVisuals.SHADOW_KIND)
+	assert_not_null(shadow)
+	if shadow != null:
+		assert_eq(shadow.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+		assert_eq(shadow.multimesh.instance_count, 3, "every wall")
+		assert_eq(shadow.multimesh.mesh, StyleAModels.mesh_for(StructureVisuals.WALL_DEFINITION_ID))
+		assert_null(shadow.material_override, "the material of the piece")
+		assert_false(shadow.multimesh.use_custom_data)
+		visuals.set_cut_area(CUT_AREA)
+		assert_null(shadow.material_override, "inside a building too")
+	for kind: String in ["solid", StructureVisuals.WINDOW_KIND]:
+		var batch: MultiMeshInstance3D = _wall_batch(root, kind)
+		assert_not_null(batch, kind)
+		if batch != null:
+			assert_eq(batch.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, kind)
+	assert_eq(visuals.batch_instance_count(), 3, "the shadows are not counted")
+	root.free()
+
+
+## Only the building the local player stands in is cut (2026-12-06): the
+## walls of the regions the cut area touches get the material the cutaway
+## cuts, the others keep the material of the piece; only materials change.
+func test_a_plain_wall_is_cut_only_in_the_cut_area() -> void:
 	StyleAModels.use_environment_model_set(PILOT)
 	var root: Node3D = Node3D.new()
 	var visuals: StructureVisuals = _visuals(root, VisionField.GLAZED_NONE)
 	assert_eq(visuals.batch_instance_count(), 1)
-	var batch: MultiMeshInstance3D = root.get_node_or_null(StructureVisuals.BATCH_PREFIX + StructureVisuals.WALL_DEFINITION_ID + "_solid") as MultiMeshInstance3D
+	var batch: MultiMeshInstance3D = _wall_batch(root)
 	assert_not_null(batch)
 	if batch != null:
 		assert_eq(batch.multimesh.mesh, StyleAModels.mesh_for(StructureVisuals.WALL_DEFINITION_ID))
-		assert_null(batch.material_override, "the material of the piece itself")
+		assert_false(visuals.has_window(STRUCTURE_ID), "NO_WINDOW_CUSTOM")
+		assert_null(batch.material_override, "outside a building nothing is cut")
+		var full: int = visuals.full_rebuild_total
+		var regions: int = visuals.region_rebuild_total
+		visuals.set_cut_area(CUT_AREA)
+		assert_true(visuals.in_cut_area(Vector2i.ZERO))
+		assert_eq(batch.material_override, RealPilotEnv.wall_material(), "cut by the cutaway, its top drawn")
+		visuals.set_cut_area(FAR_CUT_AREA)
+		assert_false(visuals.in_cut_area(Vector2i.ZERO))
+		assert_null(batch.material_override, "another building's region")
+		visuals.set_cut_area(Rect2())
+		assert_null(batch.material_override, "out again")
+		visuals.flush()
+		assert_eq([visuals.full_rebuild_total, visuals.region_rebuild_total], [full, regions], "nothing was rebuilt")
+	root.free()
+
+
+func test_a_region_built_inside_the_cut_area_is_cut() -> void:
+	StyleAModels.use_environment_model_set(PILOT)
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = StructureCatalog.load_directory()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	visuals.wall_look = func(_slot: Vector3i) -> int: return VisionField.GLAZED_NONE
+	visuals.set_cut_area(CUT_AREA)
+	assert_eq(mirror.apply_rows([_wall_row(Vector2i.ZERO, 0)]), 1)
+	visuals.flush()
+	var batch: MultiMeshInstance3D = _wall_batch(root)
+	assert_not_null(batch)
+	if batch != null:
+		assert_eq(batch.material_override, RealPilotEnv.wall_material())
+		visuals.set_cut_area(Rect2())
+		assert_null(batch.material_override)
+	root.free()
+
+
+func test_with_the_vision_off_walls_and_doors_are_drawn_as_before() -> void:
+	StyleAModels.use_environment_model_set(PILOT)
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = StructureCatalog.load_directory()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	var door: Array = _wall_row(Vector2i(2, 0), 0)
+	door[0] = "structure_000002"
+	door[1] = DOOR_DEFINITION_ID
+	door[10] = catalog.get_definition(DOOR_DEFINITION_ID).build_costs.duplicate()
+	assert_eq(mirror.apply_rows([_wall_row(Vector2i.ZERO, 0), door]), 2)
+	visuals.flush()
+	visuals.set_cut_area(CUT_AREA)
+	assert_true(root.get_child_count() >= 2, "walls, doors and leaves")
+	for child: Node in root.get_children():
+		var batch: MultiMeshInstance3D = child as MultiMeshInstance3D
+		assert_not_null(batch)
+		if batch != null:
+			assert_null(batch.material_override, "the material of the piece itself: " + batch.name)
+			assert_false(batch.multimesh.use_custom_data, "no window data: " + batch.name)
+			assert_eq(batch.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_ON, "its own shadow: " + batch.name)
+	assert_null(_wall_batch(root, StructureVisuals.SHADOW_KIND), "no batch of shadows")
+	root.free()
+
+
+func test_doors_and_their_leaves_are_cut_in_the_cut_area() -> void:
+	StyleAModels.use_environment_model_set(PILOT)
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = StructureCatalog.load_directory()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	visuals.wall_look = func(_slot: Vector3i) -> int: return VisionField.GLAZED_NONE
+	var door: Array = _wall_row(Vector2i(2, 0), 0)
+	door[1] = DOOR_DEFINITION_ID
+	door[10] = catalog.get_definition(DOOR_DEFINITION_ID).build_costs.duplicate()
+	assert_eq(mirror.apply_rows([door]), 1)
+	visuals.flush()
+	var named: Dictionary[String, MultiMeshInstance3D] = {}
+	for child: Node in root.get_children():
+		if child is MultiMeshInstance3D:
+			named[str(child.name)] = child as MultiMeshInstance3D
+	var body: String = StructureVisuals.BATCH_PREFIX + DOOR_DEFINITION_ID + "_solid"
+	assert_true(named.has(body) and named.has(body + "_leaf"), "the door and its leaf: %s" % str(named.keys()))
+	for key: String in named:
+		assert_null(named[key].material_override, "outside a building: " + key)
+	visuals.set_cut_area(CUT_AREA)
+	for key: String in named:
+		assert_eq(named[key].material_override, RealPilotEnv.cut_material(), key)
+	visuals.set_cut_area(Rect2())
+	for key: String in named:
+		assert_null(named[key].material_override, "out again: " + key)
 	root.free()
 
 
@@ -203,10 +354,11 @@ func test_the_style_a_set_draws_every_wall_as_before() -> void:
 		var root: Node3D = Node3D.new()
 		var visuals: StructureVisuals = _visuals(root, look)
 		assert_eq(visuals.batch_instance_count(), 1)
-		var batch: MultiMeshInstance3D = root.get_node_or_null(StructureVisuals.BATCH_PREFIX + StructureVisuals.WALL_DEFINITION_ID + "_solid") as MultiMeshInstance3D
+		var batch: MultiMeshInstance3D = _wall_batch(root)
 		assert_not_null(batch)
 		if batch != null:
 			assert_eq(batch.multimesh.instance_count, 1)
+			assert_null(batch.material_override, "no cutaway, no window")
 		root.free()
 
 
