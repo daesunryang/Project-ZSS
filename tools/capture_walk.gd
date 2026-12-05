@@ -42,6 +42,9 @@ extends SceneTree
 ##   scan                     print what the Busan map drew for every cell
 ##   buildings:metres         print the buildings of the Busan map within this distance
 ##                            (type, storeys, footprint, door, how far people get in)
+##   surface:x,z,half         print the surfaces of the Busan map around a world tile, a letter a
+##                            tile (. ground, M major road, m minor road, a alley, f footpath,
+##                            s steps, S sand, p paved, # levelled ground of a building, ^ forest, , green)
 ##   capture:a.png            save the viewport beside ZSS_CAPTURE_PATH
 ##   quit                     end the client now (otherwise it runs until --run-seconds)
 ##
@@ -269,6 +272,9 @@ func _process(_delta: float) -> bool:
 				_scan()
 			"buildings":
 				_buildings(float(value))
+			"surface":
+				var numbers: PackedFloat64Array = value.split_floats(",")
+				_surface(Vector2i(int(numbers[0]), int(numbers[1])), int(numbers[2]) if numbers.size() > 2 else 30)
 			"capture":
 				_capture(value)
 			"quit":
@@ -482,6 +488,34 @@ func _buildings(reach_m: float) -> void:
 					continue
 				var access: BusanBuildingAccess = generator.access_of(building)
 				print("[walk] building %s %s storeys %d at %s size %s door side %d ground %.1f m%s%s" % [building.building_id(), building.definition.building_type, generator.levels_of(building), footprint.position, footprint.size, building.definition.door_side, generator.tile_height_m(building.definition.origin_tile), " ENTRANCE BLOCKED" if access.entrance_blocked else "", " stair pile at %s" % str(access.stair_tile) if access.has_stair_pile() else ""])
+
+
+## Prints the surfaces of the Busan map around a world tile, north (low z) first.
+func _surface(middle: Vector2i, half: int) -> void:
+	var view: Node = _view()
+	var terrain: Variant = view.get("_terrain_visuals") if view != null else null
+	var client: ClientTerrain = terrain.get("_terrain") if terrain != null else null
+	var generator: BusanMapGenerator = client.generator() as BusanMapGenerator if client != null else null
+	if generator == null:
+		print("[walk] surface: no Busan map")
+		return
+	var letters: String = ".MmafsSp"
+	var size: int = roundi(generator.cell_size_m())
+	print("[walk] surface x %d .. %d" % [middle.x - half, middle.x + half])
+	for z: int in range(middle.y - half, middle.y + half + 1):
+		var line: String = ""
+		for x: int in range(middle.x - half, middle.x + half + 1):
+			var tile: Vector2i = Vector2i(x, z)
+			var cell: Vector2i = Vector2i(floori(float(x) / float(size)), floori(float(z) / float(size)))
+			var land: BusanCellTerrain = generator.terrain_of(cell) as BusanCellTerrain
+			var surface: int = generator.surface_at(tile)
+			var local: Vector2i = tile - cell * size
+			var letter: String = letters[clampi(surface, 0, letters.length() - 1)]
+			if surface == BusanMapPack.SURFACE_GROUND and land != null and not land.surface.is_empty():
+				var flags: int = land.flags[local.x + local.y * size]
+				letter = "#" if land.is_pad_at(local) else ("^" if flags & BusanCellTerrain.FLAG_FOREST != 0 else ("," if flags & BusanCellTerrain.FLAG_GREEN != 0 else "."))
+			line += letter
+		print("[walk] surface %4d %s" % [z, line])
 
 
 ## Prints where the blocked doors and the furniture piles the client knows

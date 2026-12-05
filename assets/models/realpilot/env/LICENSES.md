@@ -201,3 +201,11 @@
 - `art/samples/realpilot/furniture/layer_candidates_r3.png`: 같은 GLB 의 `WallPaint01`·`WallPaint02`·`Floor` 색 그림을 512px 로 줄여 나란히 놓은 것(1536x512). `WallPaint02`(녹색 벗겨진 칠)와 `Floor`(더러운 마룻바닥)는 층으로 넣지 않았다.
 - 쓰지 않은 것: 같은 작품들의 신발장·벽선반·TV장(Aged 4-Piece), 스탠드(Office furniture), 방 모델과 나머지 텍스처(Abandoned Room Interior). 맞는 기존 조각이 없어서다.
 - 확인하지 못한 것: Fab 페이지의 라이선스 표시는 조정자가 2026-12-05 에 다시 본 것(35.7)을 따랐고 이 작업에서 페이지를 직접 열지 않았다. 제작자가 따로 정한 표기 문구가 있는지는 확인하지 못했다.
+
+## 건물 2차 (2026-12-05, 브랜치 `art-real-busan`): 가게 앞과 길 바닥
+
+새로 받은 파일은 없다. 지도·로드뷰를 열거나 받거나 본뜨지 않았다. 실제 상호·로고는 없다(간판 글자는 게임이 지어낸 이름을 `Label3D` 로 쓰는 예전 방식 그대로이고, 텍스처로 구운 글자는 없다).
+
+- 직접 만든 조각 8개(`tools/blender/realpilot_env_busan.py`, Blender 5.3 `-b --factory-startup`, 도형만 있고 GLB 안에 텍스처 없음) → `busan/shop_bay.glb`(18 삼각형), `shop_bay_shut.glb`(20), `shop_bay_half.glb`(26), `shop_door_frame.glb`(38), `awning.glb`(8), `awning_end.glb`(14), `a_frame_sign.glb`(20), `crate_stack.glb`(50). 쓰는 층은 이미 있던 `plastic`(텍스처 없는 단색)·`glass`·`shutter`·`fabric`·`cardboard` 뿐이고, 스크립트가 놓는 간판 띠·발판은 `enamel_aged`·`concrete` 층의 상자다(층의 텍스처와 출처는 위 절들에 있다).
+- 간판 띠는 `enamel_aged` 층(가구 3차 표의 CC BY 4.0 텍스처)을 건물 조각에도 쓴다. 표기 의무는 위 표 그대로다.
+- 길 바닥의 차선·횡단보도·정지선·주차선·맨홀·빗물받이는 그림 파일이 아니라 `assets/shaders/busan_ground_real.gdshader` 가 계산해 그린다. 보도는 이미 있던 `sidewalk` 층, 마당은 `dirty_conc`·`gravel`, 공터는 `gravel`·`dirt` 층이다. 새 층은 없다(불투명 53 + 오려내기 3 = 56 그대로).

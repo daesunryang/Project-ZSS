@@ -206,7 +206,12 @@ static func texture_side(terrain: BusanCellTerrain, settings: BusanPresentationS
 ## `palette`: the colour of every kind of ground (by GroundKind) in place of
 ## the colours of the settings (the photo-textured set: the mean colour of
 ## the photo of that kind).
-static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresentationSettings, with_kind: bool = false, palette: PackedColorArray = PackedColorArray()) -> PackedByteArray:
+## `detail` (the photo-textured set, with `with_kind` and two pixels a
+## tile or more): the kind of every tile is that of the detail, and the
+## alpha of the next pixel of a tile along x and along z are its two marks
+## (BusanGroundDetail.Detail.first, .second): the shader reads the kind at
+## the first pixel of a tile only.
+static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresentationSettings, with_kind: bool = false, palette: PackedColorArray = PackedColorArray(), detail: BusanGroundDetail.Detail = null) -> PackedByteArray:
 	var size: int = terrain.tiles_per_cell
 	var per_tile: int = settings.backdrop_pixels_per_tile if terrain.backdrop else settings.ground_pixels_per_tile
 	var side: int = size * per_tile
@@ -219,9 +224,11 @@ static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresent
 	var first_x: int = terrain.cell.x * side
 	var first_z: int = terrain.cell.y * side
 	var spread: float = settings.color_variation * 2.0 / float(HASH_LEVELS - 1)
+	var marked: bool = detail != null and with_kind and per_tile >= 2 and detail.kinds.size() == size * size
 	for tile_z: int in range(size):
 		for tile_x: int in range(size):
-			var kind: int = tile_kind(terrain, tile_x + tile_z * size)
+			var tile: int = tile_x + tile_z * size
+			var kind: int = detail.kinds[tile] if marked else tile_kind(terrain, tile)
 			var color: Color = (palette[kind] if kind < palette.size() else kind_color(kind, settings)) * tint
 			for sub_z: int in range(per_tile):
 				var z: int = tile_z * per_tile + sub_z
@@ -231,6 +238,11 @@ static func ground_image_bytes(terrain: BusanCellTerrain, settings: BusanPresent
 					var at: int = (x + z * side) * pixel_bytes
 					if with_kind:
 						bytes[at + 3] = kind * KIND_ALPHA_STEP
+						if marked:
+							if sub_x == 1 and sub_z == 0:
+								bytes[at + 3] = detail.first[tile]
+							elif sub_x == 0 and sub_z == 1:
+								bytes[at + 3] = detail.second[tile]
 					bytes[at] = clampi(roundi(color.r * factor * COLOR_MAX), 0, 255)
 					bytes[at + 1] = clampi(roundi(color.g * factor * COLOR_MAX), 0, 255)
 					bytes[at + 2] = clampi(roundi(color.b * factor * COLOR_MAX), 0, 255)
@@ -542,6 +554,46 @@ static func add_shop_windows(frames: Array[Transform3D], panes: Array[Transform3
 			panes.append(Transform3D(turn.scaled_local(Vector3(pane_width, height - settings.shop_window_frame_m * 2.0, pane_depth)), Vector3(at.x, middle_y, at.y)))
 		windows += 1
 	return windows
+
+
+## The stretch of wall the front of a shop covers (photo-textured set,
+## BusanKitCell.ShopFront): whole tiles beside its outer door on the wall the
+## door is in, as far as the wall goes on straight and no other building
+## stands before it (as add_shop_windows counts them), at most `max_tiles`
+## a side. x: the tiles toward BusanKit.wall_pose's own -x of that wall,
+## y: toward its +x. `is_open`: as for add_shop_windows.
+static func shop_front_runs(definition: MapBuildingDefinition, max_tiles: int, is_open: Callable = Callable()) -> Vector2i:
+	var side: int = posmod(definition.door_side, StructureGrid.ROTATION_COUNT)
+	var out: Vector2i = StructureGrid.SIDE_DIRECTIONS[side]
+	var along: Vector2i = Vector2i(-out.y, out.x)
+	var door: Dictionary = MapBuildingPlan.door_piece(definition)
+	var door_tile: Vector2i = door.get(MapBuildingPlan.KEY_TILE, definition.origin_tile)
+	var runs: Vector2i = Vector2i.ZERO
+	for direction: int in [-1, 1]:
+		var run: int = 0
+		while run < max_tiles:
+			var tile: Vector2i = door_tile + along * direction * (run + 1)
+			var local: Vector2i = tile - definition.origin_tile
+			if not definition.has_tile(local) or definition.has_tile(local + out):
+				break
+			if is_open.is_valid() and not bool(is_open.call(tile + out)):
+				break
+			run += 1
+		# (The wall's own x runs against `along`.)
+		if direction > 0:
+			runs.x = run
+		else:
+			runs.y = run
+	return runs
+
+
+## The middle of the foot of a building's outer door, on the edge its wall
+## stands on (world metres, x and z).
+static func door_foot(definition: MapBuildingDefinition, module_m: float) -> Vector2:
+	var side: int = posmod(definition.door_side, StructureGrid.ROTATION_COUNT)
+	var door: Dictionary = MapBuildingPlan.door_piece(definition)
+	var door_tile: Vector2i = door.get(MapBuildingPlan.KEY_TILE, definition.origin_tile)
+	return (Vector2(door_tile) + Vector2(0.5, 0.5) + SIDE_NORMALS[side] * 0.5) * module_m
 
 
 # ------------------------------------------------------------ far ground

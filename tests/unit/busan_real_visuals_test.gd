@@ -14,6 +14,9 @@ extends TestCase
 ##     the ground;
 ##   - the kit pieces load, are small, and the sizes of the windows are the
 ##     same in the script and in the shell shader;
+##   - roads are painted only where they run straight (lines, a crossing
+##     and a stop line before a junction), bare ground beside a road is its
+##     pavement, beside a building a yard, and a Style A texture is as it was;
 ##   - Style A still draws its own nodes.
 
 const SEED: int = 20261130
@@ -27,7 +30,8 @@ const STYLE_A: String = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A
 const MAX_KIT_PIECE_TRIANGLES: int = 220
 const KIT_PIECES: PackedStringArray = ["win_home", "win_home_bars", "win_apartment", "win_shop", "ac_unit", "drain_pipe",
 	"gas_pipe", "gas_meter", "canopy", "unit_box", "sign_vertical", "shop_glass", "shutter_closed", "shutter_half",
-	"water_tank", "water_tank_panel", "stair_room"]
+	"water_tank", "water_tank_panel", "stair_room", "shop_bay", "shop_bay_shut", "shop_bay_half", "shop_door_frame", "awning", "awning_end",
+	"a_frame_sign", "crate_stack"]
 const BUILDINGS: String = "buildings/"
 const BUILDING_TYPES: PackedStringArray = ["house", "villa", "apartment", "store", "pharmacy", "church", "warehouse"]
 
@@ -285,3 +289,97 @@ func test_the_kit_pieces_are_small_and_agree_with_the_shell_shader() -> void:
 	var pose: Transform3D = BusanKit.wall_pose(Vector3(5.0, 3.0, 2.0), Vector2(1.0, 0.0))
 	assert_true((pose.basis.z - Vector3(1.0, 0.0, 0.0)).length() < 0.001, "its front looks out of the wall")
 	assert_true(RealPilotEnv.layer_count() <= RealPilotEnv.MAX_LAYERS)
+
+
+## A world of bare ground with a street 6 tiles wide along z (x 70..75) and
+## one along x (z 80..85) that cross: the surface of a world tile.
+func _crossing_surface(tile: Vector2i) -> int:
+	if (tile.x >= 70 and tile.x <= 75) or (tile.y >= 80 and tile.y <= 85):
+		return BusanCellTerrain.SURFACE_ROAD_MINOR
+	return BusanCellTerrain.SURFACE_GROUND
+
+
+## The tile bytes of a cell of that world.
+func _crossing_tiles(cell: Vector2i) -> PackedByteArray:
+	var tiles: PackedByteArray = []
+	tiles.resize(50 * 50)
+	for z: int in range(50):
+		for x: int in range(50):
+			tiles[x + z * 50] = _crossing_surface(cell * 50 + Vector2i(x, z))
+	return tiles
+
+
+func test_roads_are_painted_where_they_run_straight_and_bare_ground_is_sorted() -> void:
+	var tiles: int = 50
+	var land: BusanCellTerrain = BusanCellTerrain.new()
+	land.cell = Vector2i(1, 1)
+	land.tiles_per_cell = tiles
+	land.surface.resize(tiles * tiles)
+	land.pad.resize(tiles * tiles)
+	for z: int in range(tiles):
+		for x: int in range(tiles):
+			land.surface[x + z * tiles] = _crossing_surface(Vector2i(x + tiles, z + tiles))
+	# A building far from the streets.
+	land.pad[5 + 5 * tiles] = 1
+	var started: int = Time.get_ticks_usec()
+	var detail: BusanGroundDetail.Detail = BusanGroundDetail.of(land, _crossing_tiles)
+	print("[ground detail] a cell: %d us" % (Time.get_ticks_usec() - started))
+	# The street along z, far from the crossing: local x 20..25.
+	for across: int in range(6):
+		var at: int = (20 + across) + 5 * tiles
+		assert_eq(detail.second[at] & BusanGroundDetail.MARK_PAINTED, BusanGroundDetail.MARK_PAINTED, "painted %d" % across)
+		assert_eq(detail.second[at] & (BusanGroundDetail.MARK_ALONG_X | BusanGroundDetail.MARK_CROSSING | BusanGroundDetail.MARK_NO_LINES), 0)
+		assert_eq(detail.first[at] & 15, across)
+		assert_eq((detail.first[at] >> BusanGroundDetail.WIDTH_SHIFT) + 1, 6)
+	# The street along x: its tiles say so.
+	assert_eq(detail.second[5 + 32 * tiles] & (BusanGroundDetail.MARK_PAINTED | BusanGroundDetail.MARK_ALONG_X), BusanGroundDetail.MARK_PAINTED | BusanGroundDetail.MARK_ALONG_X)
+	assert_eq(detail.first[5 + 32 * tiles] & 15, 2)
+	# Where the two cross nothing is painted; before it a crossing, then a stop line.
+	assert_eq(detail.second[22 + 32 * tiles], 0, "the junction")
+	for step: int in range(BusanGroundDetail.CROSSING_TILES):
+		var before: int = 22 + (29 - BusanGroundDetail.CROSSING_FROM - step) * tiles
+		assert_eq(detail.second[before] & BusanGroundDetail.MARK_CROSSING, BusanGroundDetail.MARK_CROSSING, "crossing %d" % step)
+		assert_eq(detail.second[before] & BusanGroundDetail.MARK_JUNCTION_HIGH, BusanGroundDetail.MARK_JUNCTION_HIGH)
+	assert_eq(detail.second[22 + (29 - BusanGroundDetail.STOP_AT) * tiles] & BusanGroundDetail.MARK_STOP, BusanGroundDetail.MARK_STOP)
+	assert_eq(detail.second[22 + (36 + BusanGroundDetail.STOP_AT) * tiles] & (BusanGroundDetail.MARK_STOP | BusanGroundDetail.MARK_JUNCTION_HIGH), BusanGroundDetail.MARK_STOP)
+	assert_true(detail.painted_tiles > 0 and detail.crossing_tiles == 4 * 6 * BusanGroundDetail.CROSSING_TILES, "%d crossing tiles" % detail.crossing_tiles)
+	# Bare ground: a pavement along the street, a yard at the building, earth far from both; a street stays a street.
+	assert_eq(detail.kinds[18 + 5 * tiles], BusanGroundDetail.KIND_PAVEMENT)
+	assert_eq(detail.kinds[6 + 6 * tiles], BusanGroundDetail.KIND_YARD)
+	assert_eq(detail.kinds[5 + 5 * tiles], BusanTerrainGeometry.GroundKind.PAD)
+	assert_eq(detail.kinds[45 + 10 * tiles], BusanTerrainGeometry.GroundKind.GROUND)
+	assert_eq(detail.kinds[22 + 5 * tiles], BusanTerrainGeometry.GroundKind.ROAD_MINOR)
+	assert_true(BusanGroundDetail.KIND_PAVEMENT * BusanTerrainGeometry.KIND_ALPHA_STEP <= 255 and BusanGroundDetail.KIND_PAVEMENT < BusanTerrainVisuals.GROUND_KINDS)
+	assert_eq(BusanTerrainVisuals.GROUND_PHOTOS.size(), BusanGroundDetail.KIND_PAVEMENT + 1)
+	assert_eq(BusanTerrainVisuals.GROUND_OVER.size(), BusanTerrainVisuals.GROUND_PHOTOS.size())
+	assert_eq(BusanTerrainVisuals.GROUND_PHOTO_TINTS.size(), BusanTerrainVisuals.GROUND_PHOTOS.size())
+	for key: String in BusanTerrainVisuals.GROUND_PHOTOS:
+		assert_true(RealPilotEnv.layer_of(key) >= 0, key)
+	# The same every time, and a steep tile stays earth.
+	var again: BusanGroundDetail.Detail = BusanGroundDetail.of(land, _crossing_tiles)
+	assert_eq(again.kinds, detail.kinds)
+	assert_eq(again.first, detail.first)
+	assert_eq(again.second, detail.second)
+	land.corner_height_cm.resize((tiles + 1) * (tiles + 1))
+	land.corner_height_cm[7 + 6 * (tiles + 1)] = BusanGroundDetail.BANK_CM
+	assert_eq(BusanGroundDetail.of(land, _crossing_tiles).kinds[6 + 6 * tiles], BusanTerrainGeometry.GroundKind.GROUND, "a bank")
+	land.corner_height_cm = PackedInt32Array()
+	# In the texture: the kind at the first pixel of a tile, the marks at the next along x and along z.
+	var settings: BusanPresentationSettings = BusanPresentationSettings.new()
+	var side: int = BusanTerrainGeometry.texture_side(land, settings)
+	var per_tile: int = settings.ground_pixels_per_tile
+	var plain: PackedByteArray = BusanTerrainGeometry.ground_image_bytes(land, settings, true)
+	var marked: PackedByteArray = BusanTerrainGeometry.ground_image_bytes(land, settings, true, PackedColorArray(), detail)
+	assert_eq(marked.size(), plain.size())
+	var road: int = 22 + 5 * tiles
+	var pixel: int = (22 * per_tile + 5 * per_tile * side) * 4
+	assert_eq(marked[pixel + 3], BusanTerrainGeometry.GroundKind.ROAD_MINOR * BusanTerrainGeometry.KIND_ALPHA_STEP)
+	assert_eq(marked[pixel + 4 + 3], detail.first[road])
+	assert_eq(marked[pixel + side * 4 + 3], detail.second[road])
+	assert_eq(marked[(18 * per_tile + 5 * per_tile * side) * 4 + 3], BusanGroundDetail.KIND_PAVEMENT * BusanTerrainGeometry.KIND_ALPHA_STEP)
+	# Style A (no detail): every pixel of a tile says its kind, as before.
+	assert_eq(plain[pixel + 4 + 3], BusanTerrainGeometry.GroundKind.ROAD_MINOR * BusanTerrainGeometry.KIND_ALPHA_STEP)
+	assert_eq(plain[(18 * per_tile + 5 * per_tile * side) * 4 + 3], BusanTerrainGeometry.GroundKind.GROUND * BusanTerrainGeometry.KIND_ALPHA_STEP)
+	var shader: String = BusanTerrainVisuals.GROUND_SHADER_REAL.code
+	assert_true(shader.contains("const int KINDS = %d;" % BusanTerrainVisuals.GROUND_KINDS))
+	assert_true(shader.contains("const int KIND_ROAD_MAJOR = %d;" % BusanTerrainGeometry.GroundKind.ROAD_MAJOR) and shader.contains("const int KIND_ROAD_MINOR = %d;" % BusanTerrainGeometry.GroundKind.ROAD_MINOR))

@@ -67,6 +67,7 @@ const PARAM_FRAME_WIDTH: StringName = &"frame_m"
 const PARAM_GROUND: StringName = &"ground"
 const PARAM_TILES: StringName = &"tiles"
 const PARAM_PIXELS_PER_TILE: StringName = &"pixels_per_tile"
+const PARAM_TILE_M: StringName = &"tile_m"
 ## How many different widths the boxes of buildings have (shell_nudge_m).
 const SHELL_NUDGE_STEPS: int = 5
 ## The photo-textured set (StyleAModels.environment_is_pilot, branch
@@ -93,11 +94,11 @@ const FLAG_STYLE: float = 2.0
 const FLAG_KIT_STOREYS: float = 8.0
 const GROUND_KINDS: int = 16
 ## The photo of every kind of ground (BusanTerrainGeometry.GroundKind) and what it is multiplied by.
-const GROUND_PHOTOS: Array[String] = ["dirt", "dirt", "asphalt", "asphalt_road", "asphalt_fine", "paver", "concrete", "dirt", "concrete", "dirty_conc", "forest_floor", "grass", "dirt"]
+const GROUND_PHOTOS: Array[String] = ["dirt", "dirt", "asphalt", "asphalt_road", "asphalt_fine", "paver", "concrete", "dirt", "concrete", "dirty_conc", "forest_floor", "grass", "dirt", "dirty_conc", "gravel", "sidewalk"]
 ## The photo that grows in patches over a kind of ground ("": none).
-const GROUND_OVER: Array[String] = ["grass", "", "", "", "", "", "", "", "", "", "", "", "grass"]
+const GROUND_OVER: Array[String] = ["grass", "", "", "", "", "", "", "", "", "", "", "", "grass", "gravel", "dirt", ""]
 const PARAM_KIND_OTHER: StringName = &"kind_other"
-const GROUND_PHOTO_TINTS: Array[Color] = [Color(0.95, 0.95, 0.85), Color(0.5, 0.55, 0.55), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.12, 1.12, 1.12), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.55, 1.42, 1.15), Color(0.92, 0.92, 0.92), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(0.95, 0.95, 0.85)]
+const GROUND_PHOTO_TINTS: Array[Color] = [Color(0.95, 0.95, 0.85), Color(0.5, 0.55, 0.55), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.12, 1.12, 1.12), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.55, 1.42, 1.15), Color(0.92, 0.92, 0.92), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(0.95, 0.95, 0.85), Color(0.9, 0.9, 0.88), Color(0.95, 0.95, 0.95), Color(1.28, 1.28, 1.25)]
 ## What the ground beyond the drawn cells is the mean of (kinds of ground).
 const FAR_KINDS: PackedInt32Array = [BusanTerrainGeometry.GroundKind.GROUND, BusanTerrainGeometry.GroundKind.GROUND, BusanTerrainGeometry.GroundKind.ROAD_MINOR, BusanTerrainGeometry.GroundKind.PAD]
 const SHELL_SHADER: String = """shader_type spatial;
@@ -652,6 +653,9 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 		var text: String = generator.sign_of(building)
 		if not text.is_empty():
 			var place: BusanTerrainGeometry.SignPlace = BusanTerrainGeometry.sign_place(definition, text, pad_m, module_m, tuning)
+			if building_look != null and building_look.style == BusanBuildingLook.Style.SHOP:
+				# Its board stands on the band of the shop front (BusanKitCell).
+				place.anchor += Vector3(place.normal.x, 0.0, place.normal.y) * BusanKitCell.FRONT_SIGN_OUT_M
 			look.signs.append(place)
 			var board: Transform3D = BusanTerrainGeometry.sign_board(place, tuning)
 			board.origin -= origin
@@ -665,6 +669,7 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 				kit_record.has_sign = true
 				kit_record.sign_board = board
 				kit_record.sign_color = place.board_color
+				kit_record.sign_bright = place.board_color.get_luminance() > tuning.sign_bright_board_luminance
 			var shop_front: bool = kit_record.look.style == BusanBuildingLook.Style.SHOP if kit_record != null else not BuildingDecorLayout.FACADES.has(BuildingDecorLayout.profile_of(definition, building.archetype_id))
 			if shop_front:
 				var frames: Array[Transform3D] = []
@@ -675,14 +680,26 @@ func _add_buildings(look: CellLook, generator: BusanMapGenerator, terrain: Busan
 					return local.x < 0 or local.y < 0 or local.x >= size or local.y >= size or not terrain.is_pad_at(local))
 				for frame: Transform3D in frames:
 					boxes.append(Transform3D(frame.basis, frame.origin - origin))
-					if kit_record != null:
-						kit_record.shop_frames.append(Transform3D(frame.basis, frame.origin - origin))
 					tints.append(tuning.shop_window_frame_color)
 				for pane: Transform3D in panes:
 					boxes.append(Transform3D(pane.basis, pane.origin - origin))
-					if kit_record != null:
-						kit_record.shop_panes.append(Transform3D(pane.basis, pane.origin - origin))
 					tints.append(tuning.shop_window_glass_color)
+				if kit_record != null:
+					# Photo-textured set: a shop front in place of the two windows.
+					var runs: Vector2i = BusanTerrainGeometry.shop_front_runs(definition, BusanKitCell.FRONT_MAX_TILES, func(tile: Vector2i) -> bool:
+						var local: Vector2i = tile - first_tile
+						return local.x < 0 or local.y < 0 or local.x >= size or local.y >= size or not terrain.is_pad_at(local))
+					var foot: Vector2 = BusanTerrainGeometry.door_foot(definition, module_m)
+					var front: BusanKitCell.ShopFront = BusanKitCell.ShopFront.new()
+					front.door = Vector3(foot.x, pad_m, foot.y) - origin
+					front.normal = place.normal
+					front.run_low = runs.x
+					front.run_high = runs.y
+					front.module_m = module_m
+					front.ground_at = func(at: Vector2) -> float:
+						var tiles: Vector2 = at / module_m
+						return terrain.height_m_at(tiles) if tiles.x >= 0.0 and tiles.y >= 0.0 and tiles.x <= float(size) and tiles.y <= float(size) else pad_m
+					kit_record.front = front
 				look.shop_window_boxes += frames.size() + panes.size()
 	look.shell_boxes = look.shells.size()
 	if look.shells.is_empty():
@@ -740,13 +757,30 @@ func _show(slot: ShellSlot) -> void:
 	slot.batch.set_instance_custom_data(slot.index, data)
 
 
+## What the ground of a cell shows in the photo-textured set besides its
+## kinds of ground (BusanGroundDetail): none for a coarse cell far away.
+func _ground_detail(terrain: BusanCellTerrain) -> BusanGroundDetail.Detail:
+	if terrain.backdrop or _generator == null:
+		return null
+	return BusanGroundDetail.of(terrain, _tiles_of)
+
+
+## The tile bytes of a cell of the map (empty: no pack has it).
+func _tiles_of(cell: Vector2i) -> PackedByteArray:
+	var regions: BusanRegionSet = _generator.regions() if _generator != null else null
+	if regions == null:
+		return PackedByteArray()
+	var source: int = regions.source_of_cell(cell)
+	return regions.packs[source].tiles_of(cell) if source >= 0 else PackedByteArray()
+
+
 ## The material of the ground of a cell: GROUND_SHADER with the cell's own
 ## colour texture (its kinds of ground in the alpha).
 func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettings) -> ShaderMaterial:
 	var side: int = BusanTerrainGeometry.texture_side(terrain, tuning)
 	if _pilot:
 		_prepare_ground_real()
-	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, BusanTerrainGeometry.ground_image_bytes(terrain, tuning, true, _palette if _pilot else PackedColorArray()))
+	var image: Image = Image.create_from_data(side, side, false, Image.FORMAT_RGBA8, BusanTerrainGeometry.ground_image_bytes(terrain, tuning, true, _palette if _pilot else PackedColorArray(), _ground_detail(terrain) if _pilot else null))
 	image.generate_mipmaps()
 	if _pilot:
 		var real: ShaderMaterial = _ground_real.duplicate() as ShaderMaterial
@@ -754,6 +788,8 @@ func _ground_material(terrain: BusanCellTerrain, tuning: BusanPresentationSettin
 		real.set_shader_parameter(PARAM_TILES, float(terrain.tiles_per_cell))
 		@warning_ignore("integer_division")
 		real.set_shader_parameter(PARAM_PIXELS_PER_TILE, side / terrain.tiles_per_cell)
+		if _generator != null:
+			real.set_shader_parameter(PARAM_TILE_M, _generator.cell_size_m() / float(terrain.tiles_per_cell))
 		return real
 	if _ground_shader == null:
 		_ground_shader = Shader.new()
@@ -1040,6 +1076,10 @@ func _update_signs(root: Node3D, focus: Vector3) -> void:
 		var bright: bool = place.board_color.get_luminance() > tuning.sign_bright_board_luminance
 		label.modulate = tuning.sign_text_outline_color if bright else tuning.sign_text_color
 		label.outline_modulate = tuning.sign_text_color if bright else tuning.sign_text_outline_color
+		if _pilot:
+			# A pale board with words in the board's colour (BusanKitCell._add_sign).
+			label.modulate = BusanKitCell.sign_ink_color(place.board_color, bright, tuning.sign_text_outline_color)
+			label.outline_modulate = BusanKitCell.sign_face_color(place.board_color, bright)
 		label.transform = BusanTerrainGeometry.sign_text_transform(place, tuning, SIGN_TEXT_CLEARANCE_M)
 		label.visible = true
 

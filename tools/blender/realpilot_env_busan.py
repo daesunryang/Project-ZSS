@@ -268,30 +268,183 @@ def utility_pole():
     return common.export(obj, FOLDER + "utility_pole", 200, check=False)
 
 
+# ---------------------------------------------------------------- shop fronts (round 2)
+# A shop front stands SHOP_DEPTH_M in front of the wall of the first storey (it hides the
+# cladding of a house there, whose window sills reach 0.284 m from the middle of the wall)
+# and is SHOP_HEAD_M high. The game puts one bay a metre of wall.
+SHOP_DEPTH_M = 0.24
+SHOP_HEAD_M = 2.30
+SHOP_KICK_M = 0.28
+SHOP_RAIL_M = 0.06
+SHOP_HEAD_RAIL_M = 0.07
+SHOP_JAMB_M = 0.03
+SHUTTER_BOX_M = 0.22
+KICK_PANEL = (0.20, 0.21, 0.23)
+FRAME_SIDE = (0.36, 0.37, 0.37)
+CANVAS_SIDE = (0.8, 0.8, 0.8)
+
+
+def shop_bay(name, lowered):
+    """One metre of shop front: a kick panel, an aluminium frame and a pane of glass.
+
+    lowered: how much of the roller shutter is down (0 none, 1 all of it).
+    """
+    parts = Parts()
+    h, d, top, j = 0.5, SHOP_DEPTH_M, SHOP_HEAD_M, SHOP_JAMB_M
+    y = -d
+    # What is seen of the box of the bay from above and at the end of a row.
+    rect(parts, (-h, y, top), (1, 0, 0), (0, d, 0), "plastic", FRAME_SIDE)
+    rect(parts, (h, y, 0), (0, d, 0), (0, 0, top), "plastic", FRAME_SIDE)
+    rect(parts, (-h, 0, 0), (0, -d, 0), (0, 0, top), "plastic", FRAME_SIDE)
+    glass_low = SHOP_KICK_M + SHOP_RAIL_M
+    glass_high = top - SHOP_HEAD_RAIL_M
+    if lowered <= 0.0:
+        front(parts, -h, h, 0, SHOP_KICK_M, y, "plastic", KICK_PANEL)
+        front(parts, -h, h, SHOP_KICK_M, glass_low, y, "plastic", ALUMINIUM)
+        front(parts, -h, h, glass_high, top, y, "plastic", ALUMINIUM)
+        front(parts, -h, -h + j, glass_low, glass_high, y, "plastic", ALUMINIUM)
+        front(parts, h - j, h, glass_low, glass_high, y, "plastic", ALUMINIUM)
+        front(parts, -h + j, h - j, glass_low, glass_high, y + 0.03, "glass")
+    else:
+        box_low = top - SHUTTER_BOX_M
+        low = 0.0 if lowered >= 1.0 else box_low - lowered * (box_low - glass_low)
+        # The housing of the roll, the two guides, the curtain and its bottom bar.
+        front(parts, -h, h, box_low, top, y - 0.05, "plastic", (0.5, 0.51, 0.52))
+        rect(parts, (-h, y - 0.05, box_low), (0, 0.05, 0), (1, 0, 0), "plastic", FRAME_SIDE)
+        rect(parts, (-h, y - 0.05, top), (1, 0, 0), (0, 0.05, 0), "plastic", FRAME_SIDE)
+        front(parts, -h, -h + j, 0, box_low, y, "plastic", STEEL)
+        front(parts, h - j, h, 0, box_low, y, "plastic", STEEL)
+        front(parts, -h + j, h - j, low + 0.04, box_low, y + 0.02, "shutter", (0.95, 0.95, 0.95))
+        front(parts, -h + j, h - j, low, low + 0.04, y + 0.005, "plastic", STEEL)
+        if low > 0.0:
+            front(parts, -h + j, h - j, 0, SHOP_KICK_M, y + 0.03, "plastic", KICK_PANEL)
+            front(parts, -h + j, h - j, SHOP_KICK_M, glass_low, y + 0.03, "plastic", ALUMINIUM)
+            front(parts, -h + j, h - j, glass_low, low, y + 0.05, "glass")
+    obj = common.make_object(name, parts)
+    return common.export(obj, FOLDER + name, 30, check=False)
+
+
+def shop_door_frame():
+    """The frame around the door of a shop, in the line of the bays (the door lies behind it)."""
+    parts = Parts()
+    d, top = SHOP_DEPTH_M, SHOP_HEAD_M
+    for x in (-0.47, 0.47):
+        parts.box((x, -d / 2, top / 2), (0.06, d, top), "plastic", ALUMINIUM)
+    parts.box((0, -d / 2, top - 0.09), (0.88, d, 0.18), "plastic", ALUMINIUM)
+    front(parts, -0.36, 0.36, top - 0.15, top - 0.03, -d - 0.004, "plastic", (0.12, 0.13, 0.14))
+    obj = common.make_object("shop_door_frame", parts)
+    return common.export(obj, FOLDER + "shop_door_frame", 40, check=False)
+
+
+AWNING_RISE_M = 0.34
+AWNING_OUT_M = 1.0
+AWNING_DROP_M = 0.22
+
+
+def awning():
+    """One metre of a canvas awning (white: the game gives it its colour). Its origin is on
+    the wall at the height of its front edge; the canvas is seen from above and from below."""
+    parts = Parts()
+    h, top, out, drop = 0.5, AWNING_RISE_M, AWNING_OUT_M, AWNING_DROP_M
+    a, b, c, d = (-h, 0, top), (h, 0, top), (h, -out, 0), (-h, -out, 0)
+    e, f = (h, -out, -drop), (-h, -out, -drop)
+    parts.add([a, b, c, d], [(0, 3, 2, 1)], "fabric", common.WHITE)
+    parts.add([a, b, c, d], [(0, 1, 2, 3)], "fabric", (0.55, 0.55, 0.55))
+    parts.add([d, c, e, f], [(0, 3, 2, 1)], "fabric", (0.9, 0.9, 0.9))
+    parts.add([d, c, e, f], [(0, 1, 2, 3)], "fabric", (0.5, 0.5, 0.5))
+    obj = common.make_object("awning", parts, merge=0.0)
+    return common.export(obj, FOLDER + "awning", 12, check=False)
+
+
+def awning_end():
+    """The end of an awning: the triangle of canvas at its side and the steel arm under it."""
+    parts = Parts()
+    top, out = AWNING_RISE_M, AWNING_OUT_M
+    side = [(0, 0, top), (0, -out, 0), (0, 0, 0)]
+    parts.add(side, [(0, 1, 2)], "fabric", CANVAS_SIDE)
+    parts.add(side, [(0, 2, 1)], "fabric", CANVAS_SIDE)
+    parts.box((0, -out / 2, -0.015), (0.03, out, 0.03), "plastic", STEEL)
+    obj = common.make_object("awning_end", parts, merge=0.0)
+    return common.export(obj, FOLDER + "awning_end", 20, check=False)
+
+
+def a_frame_sign():
+    """A standing sign on the pavement: two boards that lean on each other (white: the game
+    gives it its colour), with pale blocks where the words are."""
+    parts = Parts()
+    w, tall, spread = 0.56, 0.98, 0.22
+    for side in (-1, 1):
+        foot, head = (0, side * spread, 0), (0, side * 0.012, tall)
+        a = (-w / 2, foot[1], 0)
+        b = (w / 2, foot[1], 0)
+        c = (w / 2, head[1], tall)
+        d = (-w / 2, head[1], tall)
+        outer = (0, 1, 2, 3) if side < 0 else (0, 3, 2, 1)
+        inner = (0, 3, 2, 1) if side < 0 else (0, 1, 2, 3)
+        parts.add([a, b, c, d], [outer], "plastic", common.WHITE)
+        parts.add([a, b, c, d], [inner], "plastic", (0.25, 0.25, 0.25))
+        # Blocks of words a little off the board.
+        for z0, z1, inset, shade in ((0.62, 0.86, 0.06, (3.0, 3.0, 2.8)), (0.36, 0.54, 0.09, (2.4, 2.4, 2.2)), (0.16, 0.28, 0.12, (2.0, 2.0, 1.9))):
+            y0 = foot[1] + (head[1] - foot[1]) * z0 / tall + side * 0.006
+            y1 = foot[1] + (head[1] - foot[1]) * z1 / tall + side * 0.006
+            block = [(-w / 2 + inset, y0, z0), (w / 2 - inset, y0, z0), (w / 2 - inset, y1, z1), (-w / 2 + inset, y1, z1)]
+            parts.add(block, [outer], "plastic", shade)
+    obj = common.make_object("a_frame_sign", parts, merge=0.0)
+    return common.export(obj, FOLDER + "a_frame_sign", 30, check=False)
+
+
+def crate_stack():
+    """Goods left outside a shop: cardboard boxes and plastic crates against the wall."""
+    parts = Parts()
+    parts.box((-0.3, -0.27, 0.19), (0.52, 0.42, 0.38), "cardboard")
+    parts.box((-0.27, -0.26, 0.52), (0.44, 0.36, 0.28), "cardboard", (0.9, 0.88, 0.85))
+    parts.box((0.32, -0.24, 0.15), (0.52, 0.36, 0.30), "plastic", (0.62, 0.42, 0.05))
+    parts.box((0.32, -0.24, 0.46), (0.52, 0.36, 0.30), "plastic", (0.08, 0.2, 0.42))
+    # The open top of the upper crate: a dark inside.
+    rect(parts, (0.09, -0.39, 0.612), (0.46, 0, 0), (0, 0.3, 0), "plastic", (0.03, 0.03, 0.03))
+    obj = common.make_object("crate_stack", parts)
+    return common.export(obj, FOLDER + "crate_stack", 52, check=False)
+
+
 def main():
+    """ZSS_BUSAN_PIECES=a,b makes only those pieces (the files of the others stay as they are)."""
+    import os
     common.reset_scene()
-    lines = [
-        window("win_home", 1.5, 1.2, WHITE_FRAME, 1),
-        window("win_home_bars", 1.5, 1.2, WHITE_FRAME, 1, bars=7),
-        window("win_apartment", 2.1, 1.5, ALUMINIUM, 2, rail=True),
-        window("win_shop", 2.0, 1.6, BRONZE, 1, sill=False),
-        ac_unit(),
-        pipe("drain_pipe", 0.05, PVC, (0.5,)),
-        pipe("gas_pipe", 0.02, YELLOW, (0.5,)),
-        gas_meter(),
-        canopy(),
-        unit_box("unit_box", 0.62),
-        sign_vertical(),
-        shop_glass(),
-        shutter("shutter_closed", 1.0),
-        shutter("shutter_half", 0.45),
-        water_tank(),
-        water_tank_panel(),
-        stair_room(),
-        utility_pole(),
-    ]
-    for line in lines:
-        print("RESULT " + line)
+    makers = {
+        "win_home": lambda: window("win_home", 1.5, 1.2, WHITE_FRAME, 1),
+        "win_home_bars": lambda: window("win_home_bars", 1.5, 1.2, WHITE_FRAME, 1, bars=7),
+        "win_apartment": lambda: window("win_apartment", 2.1, 1.5, ALUMINIUM, 2, rail=True),
+        "win_shop": lambda: window("win_shop", 2.0, 1.6, BRONZE, 1, sill=False),
+        "ac_unit": ac_unit,
+        "drain_pipe": lambda: pipe("drain_pipe", 0.05, PVC, (0.5,)),
+        "gas_pipe": lambda: pipe("gas_pipe", 0.02, YELLOW, (0.5,)),
+        "gas_meter": gas_meter,
+        "canopy": canopy,
+        "unit_box": lambda: unit_box("unit_box", 0.62),
+        "sign_vertical": sign_vertical,
+        "shop_glass": shop_glass,
+        "shutter_closed": lambda: shutter("shutter_closed", 1.0),
+        "shutter_half": lambda: shutter("shutter_half", 0.45),
+        "water_tank": water_tank,
+        "water_tank_panel": water_tank_panel,
+        "stair_room": stair_room,
+        "utility_pole": utility_pole,
+        "shop_bay": lambda: shop_bay("shop_bay", 0.0),
+        "shop_bay_shut": lambda: shop_bay("shop_bay_shut", 1.0),
+        "shop_bay_half": lambda: shop_bay("shop_bay_half", 0.5),
+        "shop_door_frame": shop_door_frame,
+        "awning": awning,
+        "awning_end": awning_end,
+        "a_frame_sign": a_frame_sign,
+        "crate_stack": crate_stack,
+    }
+    wanted = [name for name in os.environ.get("ZSS_BUSAN_PIECES", "").split(",") if name]
+    for name in wanted:
+        if name not in makers:
+            raise ValueError("unknown piece: " + name)
+    for name, make in makers.items():
+        if not wanted or name in wanted:
+            print("RESULT " + make())
 
 
 main()

@@ -42,8 +42,77 @@ const GAS_INSET_M: float = 0.85
 const GAS_METER_HEIGHT_M: float = 0.7
 const VERTICAL_SIGN_BASE_M: float = 3.1
 const VERTICAL_SIGN_INSET_M: float = 0.5
+## Shop fronts (round 2, notes/art-real-busan.md "건물 2차"). A front stands
+## before the cladding of the first storey on the wall the door is in: a
+## row of bays (glass in an aluminium frame, or a roller shutter), a frame
+## around the door, a band above them that carries the sign, on some shops
+## an awning. The sizes of the bays are those of
+## tools/blender/realpilot_env_busan.py (SHOP_HEAD_M, SHOP_DEPTH_M).
+const FRONT_MAX_TILES: int = 6
+## The outside of the first storey lies this far before the edge its wall stands on.
+const FRONT_WALL_OUT_M: float = 0.085
+const FRONT_HEAD_M: float = 2.30
+const FRONT_DEPTH_M: float = 0.24
+## Under the bays, for where the street lies lower than the building's ground.
+const FRONT_FOOTING_M: float = 0.6
+const FRONT_FOOTING_TINT: Color = Color(0.62, 0.62, 0.6)
+const FRONT_SHUT_SHARE: float = 0.2
+const FRONT_SOME_SHUT_SHARE: float = 0.22
+const FASCIA_TOP_M: float = 3.28
+## The face of the band above the bays, before the edge the wall stands on.
+const FASCIA_OUT_M: float = 0.31
+## The sign of a shop with a front hangs this much farther out than
+## sign_wall_offset_m says, so that its board stands on the band.
+const FRONT_SIGN_OUT_M: float = 0.16
+const LAYER_FASCIA: String = "enamel_aged"
+const FASCIA_MARGIN_M: float = 0.06
+const FASCIA_TINTS: Array[Color] = [Color(0.5, 0.5, 0.47), Color(0.33, 0.34, 0.35), Color(0.56, 0.52, 0.42), Color(0.24, 0.27, 0.3), Color(0.44, 0.47, 0.46)]
+const SIGN_FRAME_M: float = 0.04
+const SIGN_FRAME_OUT_M: float = 0.024
+## Photo-textured set: the face of a sign board is its colour made this pale
+## (the words on it have the colour itself), unless the colour is pale already.
+const SIGN_FACE_PALE: Color = Color(0.93, 0.92, 0.87)
+const SIGN_FACE_SHARE: float = 0.8
+const SIGN_INK_DARKEN: float = 0.3
+const AWNING_SHARE: float = 0.55
+const AWNING_STRIPED_SHARE: float = 0.4
+## The front edge of an awning above the building's ground (its top lies under the sign).
+const AWNING_EDGE_M: float = 2.28
+const AWNING_PLAIN_M: float = 1.0
+const AWNING_STRIPE_M: float = 0.5
+const AWNING_TINTS: Array[Color] = [Color(0.06, 0.2, 0.11), Color(0.05, 0.09, 0.24), Color(0.3, 0.05, 0.06), Color(0.5, 0.22, 0.04), Color(0.55, 0.42, 0.08), Color(0.2, 0.2, 0.21)]
+const AWNING_STRIPE_TINT: Color = Color(0.62, 0.61, 0.57)
+const STAND_SIGN_SHARE: float = 0.4
+const STAND_SIGN_OUT_M: float = 1.15
+const STAND_SIGN_ALONG_M: float = 1.6
+const STAND_SIGN_TURN: float = 0.5
+const CRATES_SHARE: float = 0.45
+## A thing that stands before a shop is left out where the ground there is
+## this much higher or lower than the building's ground.
+const PROP_MAX_STEP_M: float = 0.2
 const FACE_NORMALS: Array[Vector2] = [Vector2(0.0, 1.0), Vector2(1.0, 0.0), Vector2(0.0, -1.0), Vector2(-1.0, 0.0)]
 const HASH_LEVELS: int = 4096
+
+
+## The front of a shop (cell metres).
+class ShopFront:
+	extends RefCounted
+	## The middle of the foot of the door, on the edge its wall stands on, at
+	## the height of the building's ground.
+	var door: Vector3 = Vector3.ZERO
+	## The way the wall looks.
+	var normal: Vector2 = Vector2(0.0, 1.0)
+	## Whole tiles of wall beside the door: toward the wall's own -x and +x
+	## (BusanKit.wall_pose, BusanTerrainGeometry.shop_front_runs).
+	var run_low: int = 0
+	var run_high: int = 0
+	var module_m: float = 1.0
+	## (x, z in cell metres) -> the height of the ground there. Not valid:
+	## the building's ground everywhere.
+	var ground_at: Callable = Callable()
+
+	func ground_m(at: Vector3) -> float:
+		return float(ground_at.call(Vector2(at.x, at.z))) if ground_at.is_valid() else door.y
 
 
 ## One box of a building of the cell (cell metres).
@@ -68,8 +137,12 @@ class Building:
 	var has_sign: bool = false
 	var sign_board: Transform3D = Transform3D.IDENTITY
 	var sign_color: Color = Color.WHITE
+	## True for a board that is pale already (BusanPresentationSettings.sign_bright_board_luminance).
+	var sign_bright: bool = false
 	var shop_frames: Array[Transform3D] = []
 	var shop_panes: Array[Transform3D] = []
+	## The front of a shop (then it has no shop_frames and shop_panes), or null.
+	var front: ShopFront = null
 
 
 ## A number 0 .. 1 that depends on the building and `salt` only.
@@ -95,7 +168,9 @@ static func add_ground_works(builder: BusanKit.Builder, terrain: BusanCellTerrai
 static func add_building(builder: BusanKit.Builder, building: Building) -> void:
 	var plain: float = RealPilotEnv.layer_alpha(LAYER_PLAIN)
 	if building.has_sign:
-		builder.add(BusanKit.piece("unit_box"), building.sign_board, building.part, building.sign_color.srgb_to_linear())
+		_add_sign(builder, building)
+	if building.front != null:
+		_add_shop_front(builder, building)
 	for frame: Transform3D in building.shop_frames:
 		builder.add_box(frame, plain, SHOP_BACK_TINT, building.part)
 	for index: int in range(building.shop_panes.size()):
@@ -106,6 +181,118 @@ static func add_building(builder: BusanKit.Builder, building: Building) -> void:
 	if building.size.y <= 0.0 or building.look == null:
 		return
 	_add_roof(builder, building)
+
+
+## The colour of the face of a sign board in the photo-textured set (sRGB):
+## a pale board with words in the board's own colour, as a shop sign of
+## printed sheet is. A board that is pale already keeps its colour.
+static func sign_face_color(board_color: Color, bright: bool) -> Color:
+	if bright:
+		return board_color
+	return board_color.lerp(SIGN_FACE_PALE, SIGN_FACE_SHARE)
+
+
+## The colour of the words on such a board (sRGB); `dark`: the colour of
+## words on a board that is pale already (`bright`).
+static func sign_ink_color(board_color: Color, bright: bool, dark: Color) -> Color:
+	if bright:
+		return dark
+	return board_color.darkened(SIGN_INK_DARKEN)
+
+
+## A sign board: a box with a pale face in a frame of the sign's colour.
+static func _add_sign(builder: BusanKit.Builder, building: Building) -> void:
+	var board: Transform3D = building.sign_board
+	var bright: bool = building.sign_bright
+	builder.add(BusanKit.piece("unit_box"), board, building.part, sign_face_color(building.sign_color, bright).srgb_to_linear())
+	var size: Vector3 = board.basis.get_scale()
+	var turn: Basis = Basis(board.basis.x.normalized(), Vector3.UP, board.basis.z.normalized())
+	var plain: float = RealPilotEnv.layer_alpha(LAYER_PLAIN)
+	var tint: Color = sign_ink_color(building.sign_color, bright, building.sign_color.darkened(0.55)).srgb_to_linear()
+	var lift: Vector3 = turn.z * (SIGN_FRAME_OUT_M * 0.5)
+	for side: float in [-1.0, 1.0]:
+		builder.add_box(Transform3D(turn.scaled_local(Vector3(size.x + SIGN_FRAME_M * 2.0, SIGN_FRAME_M, size.z + SIGN_FRAME_OUT_M)), board.origin + Vector3.UP * (side * (size.y + SIGN_FRAME_M) * 0.5) + lift), plain, tint, building.part)
+		builder.add_box(Transform3D(turn.scaled_local(Vector3(SIGN_FRAME_M, size.y, size.z + SIGN_FRAME_OUT_M)), board.origin + turn.x * (side * (size.x + SIGN_FRAME_M) * 0.5) + lift), plain, tint, building.part)
+
+
+## The front of a shop: its bays, the frame of its door, the band that
+## carries its sign, and on some shops an awning.
+static func _add_shop_front(builder: BusanKit.Builder, building: Building) -> void:
+	var front: ShopFront = building.front
+	var plain: float = RealPilotEnv.layer_alpha(LAYER_PLAIN)
+	var normal: Vector2 = front.normal
+	var out: Vector3 = Vector3(normal.x, 0.0, normal.y)
+	var along: Vector3 = Vector3(normal.y, 0.0, -normal.x)
+	var module: float = front.module_m
+	var foot: Vector3 = front.door + out * FRONT_WALL_OUT_M
+	var bay_scale: Vector3 = Vector3(module, 1.0, 1.0)
+	# How the shop was left: open, all its shutters down, or some of them.
+	var left: float = chance(building, 400)
+	var shut: bool = left < FRONT_SHUT_SHARE
+	var some: bool = not shut and left < FRONT_SHUT_SHARE + FRONT_SOME_SHUT_SHARE
+	for side: int in [-1, 1]:
+		var run: int = front.run_low if side < 0 else front.run_high
+		for index: int in range(run):
+			var at: Vector3 = foot + along * (float(side * (index + 1)) * module)
+			var name: String = "shop_bay_shut" if shut else "shop_bay"
+			if some:
+				var pick: float = chance(building, 410 + side * 7 + index)
+				name = "shop_bay_half" if pick < 0.4 else ("shop_bay_shut" if pick < 0.7 else "shop_bay")
+			builder.add(BusanKit.piece(name), BusanKit.wall_pose(at, normal, bay_scale), building.part)
+	builder.add(BusanKit.piece("shop_door_frame"), BusanKit.wall_pose(foot, normal, bay_scale), building.part)
+	var low: float = -(float(front.run_low) + 0.5) * module
+	var high: float = (float(front.run_high) + 0.5) * module
+	var footing_at: Vector3 = foot + along * ((low + high) * 0.5) + out * (FRONT_DEPTH_M * 0.5) - Vector3.UP * (FRONT_FOOTING_M * 0.5 + 0.01)
+	builder.add_box(BusanKit.wall_pose(footing_at, normal, Vector3(high - low, FRONT_FOOTING_M, FRONT_DEPTH_M)), RealPilotEnv.layer_alpha(LAYER_STEPS), FRONT_FOOTING_TINT, building.part)
+	# The band above the bays, as wide as the bays and the sign together.
+	var band_low: float = low - FASCIA_MARGIN_M
+	var band_high: float = high + FASCIA_MARGIN_M
+	if building.has_sign:
+		var sign_at: float = (building.sign_board.origin - front.door).dot(along)
+		var sign_half: float = building.sign_board.basis.x.length() * 0.5 + SIGN_FRAME_M + FASCIA_MARGIN_M
+		band_low = minf(band_low, sign_at - sign_half)
+		band_high = maxf(band_high, sign_at + sign_half)
+	var band_height: float = FASCIA_TOP_M - FRONT_HEAD_M
+	var band_at: Vector3 = front.door + along * ((band_low + band_high) * 0.5) + out * (FASCIA_OUT_M * 0.5) + Vector3.UP * (FRONT_HEAD_M + band_height * 0.5)
+	var band_tint: Color = FASCIA_TINTS[int(chance(building, 401) * float(FASCIA_TINTS.size())) % FASCIA_TINTS.size()]
+	builder.add_box(BusanKit.wall_pose(band_at, normal, Vector3(band_high - band_low, band_height, FASCIA_OUT_M)), RealPilotEnv.layer_alpha(LAYER_FASCIA), band_tint, building.part)
+	if chance(building, 402) >= AWNING_SHARE:
+		return
+	var tint: Color = AWNING_TINTS[int(chance(building, 403) * float(AWNING_TINTS.size())) % AWNING_TINTS.size()]
+	var striped: bool = chance(building, 404) < AWNING_STRIPED_SHARE
+	var count: int = maxi(roundi((high - low) / (AWNING_STRIPE_M if striped else AWNING_PLAIN_M)), 1)
+	var width: float = (high - low) / float(count)
+	var edge: Vector3 = front.door + out * FASCIA_OUT_M + Vector3.UP * AWNING_EDGE_M
+	for index: int in range(count):
+		var at: Vector3 = edge + along * (low + (float(index) + 0.5) * width)
+		builder.add(BusanKit.piece("awning"), BusanKit.wall_pose(at, normal, Vector3(width, 1.0, 1.0)), building.part, AWNING_STRIPE_TINT if striped and index % 2 == 1 else tint)
+	for end: float in [low, high]:
+		builder.add(BusanKit.piece("awning_end"), BusanKit.wall_pose(edge + along * end, normal), building.part, tint)
+
+
+## What stands before a shop near the player: a standing sign on some, goods
+## left outside on some. Nothing where the ground there is not the shop's own.
+static func _add_shop_things(builder: BusanKit.Builder, building: Building) -> void:
+	var front: ShopFront = building.front
+	var normal: Vector2 = front.normal
+	var out: Vector3 = Vector3(normal.x, 0.0, normal.y)
+	var along: Vector3 = Vector3(normal.y, 0.0, -normal.x)
+	var side: float = 1.0 if chance(building, 420) < 0.5 else -1.0
+	var run: int = front.run_high if side > 0.0 else front.run_low
+	if run >= 1 and chance(building, 421) < STAND_SIGN_SHARE:
+		var at: Vector3 = front.door + along * (side * minf(STAND_SIGN_ALONG_M, (float(run) + 0.3) * front.module_m)) + out * STAND_SIGN_OUT_M
+		at.y = front.ground_m(at)
+		if absf(at.y - front.door.y) <= PROP_MAX_STEP_M:
+			# Its boards look along the street, a little askew.
+			var turn: float = atan2(along.x, along.z) + (chance(building, 422) - 0.5) * STAND_SIGN_TURN
+			builder.add(BusanKit.piece("a_frame_sign"), Transform3D(Basis(Vector3.UP, turn), at), building.part, Color.from_hsv(chance(building, 423), 0.6, 0.5).srgb_to_linear())
+	var other: int = front.run_low if side > 0.0 else front.run_high
+	if other >= 2 and chance(building, 424) < CRATES_SHARE:
+		var at: Vector3 = front.door - along * (side * (float(other) - 0.2) * front.module_m) + out * (FRONT_WALL_OUT_M + FRONT_DEPTH_M)
+		var ground: float = front.ground_m(at + out * 0.3)
+		if absf(ground - front.door.y) <= PROP_MAX_STEP_M:
+			at.y = minf(ground, front.door.y)
+			builder.add(BusanKit.piece("crate_stack"), BusanKit.wall_pose(at, normal), building.part)
 
 
 static func _add_roof(builder: BusanKit.Builder, building: Building) -> void:
@@ -162,6 +349,8 @@ static func _roof_corner(building: Building, corner: int, half: Vector2) -> Vect
 ## What a building near the player has besides: real windows in its lowest
 ## `storeys` storeys above the first, outdoor units, canopies and pipes.
 static func add_building_detail(builder: BusanKit.Builder, building: Building, storeys: int, storey_m: float) -> void:
+	if building.front != null:
+		_add_shop_things(builder, building)
 	if building.look == null:
 		return
 	var style: int = building.look.style
