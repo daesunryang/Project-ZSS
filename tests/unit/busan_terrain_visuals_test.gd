@@ -796,6 +796,19 @@ func test_the_shell_over_the_player_is_taken_away_and_near_signs_have_text() -> 
 		if (label as Label3D).visible:
 			assert_true(Vector2((label as Label3D).position.x - shop.anchor.x, (label as Label3D).position.z - shop.anchor.z).length() <= settings.sign_text_distance_m + 1.0)
 			assert_eq((label as Label3D).alpha_cut, Label3D.ALPHA_CUT_DISCARD, "no transparent text")
+	# Inside the shop (docs/11 §2.22) its own sign has no text: from the
+	# camera outside the cut wall the words would hang between the camera
+	# and the player and cover the room (seen 2026-12-10). Out again, back.
+	var owner: ProceduralBuilding = _find_building(generator, func(building: ProceduralBuilding) -> bool: return building.building_id() == shop.building_id)
+	assert_not_null(owner)
+	if owner == null:
+		return
+	busan.set_cut_area(VisionPresenter.cut_area_of(owner.footprint(), MODULE_M))
+	visuals.update(Vector3(shop.anchor.x, 0.0, shop.anchor.z), true)
+	assert_false(busan.sign_texts().has(shop.text), "inside the shop its own sign has no text")
+	busan.set_cut_area(Rect2())
+	visuals.update(Vector3(shop.anchor.x, 0.0, shop.anchor.z), true)
+	assert_true(busan.sign_texts().has(shop.text), "out of the shop the text is back")
 	visuals.clear()
 	assert_eq(busan.sign_text_count(), 0)
 	assert_eq(busan.cell_count(), 0)

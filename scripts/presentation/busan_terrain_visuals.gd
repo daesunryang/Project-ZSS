@@ -529,6 +529,7 @@ func set_cut_area(area: Rect2) -> void:
 	if area == _cut_area:
 		return
 	_cut_area = area
+	_signs_stale = true
 	for cell: Vector2i in _cells:
 		_apply_cut(cell, _cells[cell])
 
@@ -1070,7 +1071,10 @@ func _update_hidden(focus: Vector3) -> void:
 	_hidden = inside
 
 
-## Gives the nearest signs within reach their text.
+## Gives the nearest signs within reach their text, except the signs of the
+## building the player stands in (the cut area holds its outer walls, the
+## signs hang on them): from the camera outside the cut wall that text would
+## cover the room (docs/11 §2.22).
 func _update_signs(root: Node3D, focus: Vector3) -> void:
 	var tuning: BusanPresentationSettings = settings()
 	if tuning.sign_pool_size <= 0:
@@ -1084,7 +1088,7 @@ func _update_signs(root: Node3D, focus: Vector3) -> void:
 	for cell: Vector2i in _cells:
 		for place: BusanTerrainGeometry.SignPlace in _cells[cell].signs:
 			var distance: float = Vector2(place.anchor.x - focus.x, place.anchor.z - focus.z).length_squared()
-			if distance <= reach:
+			if distance <= reach and not _cut_area.has_point(Vector2(place.anchor.x, place.anchor.z)):
 				near.append({"distance": distance, "id": place.building_id, "place": place})
 	near.sort_custom(_nearer)
 	if near.is_empty() and _sign_labels.is_empty():
