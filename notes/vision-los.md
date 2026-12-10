@@ -6,7 +6,7 @@
 
 - "건물 들어가기 전에는 창문을 통한거 아니면 건물 안을 볼 수 없고 건물 안에 들어갔을 때는  좀보이드처럼 시야를 구현해야 해"
 
-결정은 docs/00 ADR-032, 화면 규칙은 docs/11 §2.22, 임시 값과 [사용자 확인 필요] 목록은 docs/15 §36. 브랜치 `vision-los`(main에 넣지 않음, 푸시하지 않음).
+결정은 docs/00 ADR-032, 화면 규칙은 docs/11 §2.22, 임시 값과 [사용자 확인 필요] 목록은 docs/15 §36. 브랜치 `vision-los`(2026-12-10 main에 넣음, 아래 "main에 넣음").
 
 ### 한 일
 
@@ -110,3 +110,21 @@
 - 시야 다시 계산은 0.6ms 근처(목표 0.6ms의 경계, 다른 프로세스가 돌던 중에 잼).
 - 측정은 한 PC(RTX 2060), 창 1280×720에서만. 1080p와 폰(모바일 렌더러: 반정밀도 지도 그림의 선형 필터, 양면·픽셀 버리기 재질의 모습과 속도)은 확인하지 못했다.
 - 그림체 A 세트, 절차 생성 맵, 시작 마을, 두 클라이언트 동시 접속의 실제 화면은 확인하지 못했다(자동 테스트만).
+
+## main에 넣음 (2026-12-10)
+
+사용자 원문:
+
+- "그림 봤어 시야 작업도 병합해"
+- 설정 화면(settings-menu)은 "지금 그대로 병합"(글꼴은 설치된 Noto Sans KR 그대로, 글꼴 파일 싣기는 나중).
+
+- `settings-menu`를 이 브랜치에 합친 뒤(`9deea4a`) main을 그 커밋으로 fast-forward했다. 그래서 main에는 `art-real-busan` 4커밋(가게 앞·도로, 가구 3차, Fab CC-BY 문서)과 설정 화면이 함께 들어갔다.
+- 충돌: `client_view.gd`(시야 표시기와 사용자 설정의 전투 느낌 사본을 둘 다, `_physics_process`는 카메라 delta를 유지하고 설정 화면이 열린 동안 디버그 키를 막음), `tests/test_changes.cfg`·`docs/15`(둘 다 남김). 시야 결정은 설정 화면이 ADR-031을 먼저 가져가서 ADR-032로 바꿨다.
+- 검사(D: 디스크, 다른 세션의 headless Godot 3~8개가 같은 PC에서 계속 돌던 중):
+  - `settings-menu` 단독 `tools/check.sh` 1번: 테스트 1843개 통과·실패 0, "resources still in use" 없음. 스모크의 `mp_client_b`만 실패해 종료 코드 1. 그 클라이언트는 화면 준비에 5초가 걸려 3초 실행 한도 안에 접속하지 못했다(같은 때 `mp_client_a`는 접속).
+  - 병합본 스모크만 3번: 3번 모두 통과(39~50초).
+  - 병합본 `tools/check.sh` 1번: 종료 코드 0, 테스트 1895개 통과·실패 0, "resources still in use" 없음, "all checks passed"(2388초).
+  - 다른 세션이 Godot을 쉬지 않고 돌려 빈 PC에서 두 번 돌리는 관례는 지키지 못했다.
+- 검사 잠금 위치를 C:에서 D:로 옮겼다(사용자 지시 "현재 C드라이브에서 작업중인거 있으면 D드라이브로 옮겨서 작업해 C드라이브에 있는건 지워주고"): 잠금 `D:/LAST-HAVEN/Project-ZSS-checklock`, 검사 스크립트와 로그 `D:/LAST-HAVEN/zss-checks/`, 검사 중 Godot의 `user://`는 `APPDATA=D:\LAST-HAVEN\godot-appdata`로 D:에. 예전 잠금(`C:/Users/…/Desktop/클로드/Project-ZSS-checklock`)은 지웠다.
+- main 작업 폴더의 커밋하지 않은 `project.godot` 변경(godot_ai 에디터 플러그인 켜기)은 병합 커밋에 넣지 않고 병합 뒤 그대로 다시 붙였다(원래 내용은 `D:/LAST-HAVEN/zss-checks/project.godot.local-backup`).
+- 여전히 남은 것: 가게 안 GPU +7.6%(목표 +5% 이하), 위 "못 했거나 확인하지 못한 것", 설정 화면 메모의 확인하지 못한 것. 합친 뒤의 실제 창 화면은 찍지 않았다(자동 검사만).
