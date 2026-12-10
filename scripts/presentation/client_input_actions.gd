@@ -135,6 +135,30 @@ static func talk_choice_action(number: int) -> StringName:
 	return StringName(TALK_CHOICE_PREFIX + str(number))
 
 
+## Gives `action` the single key `key` (the settings screen's key change,
+## docs/11 §22.2). An action that does not exist yet is added.
+static func rebind_key(action: StringName, key: Key, deadzone: float) -> void:
+	if not InputMap.has_action(action):
+		_add_key_action(action, key, deadzone)
+		return
+	InputMap.action_erase_events(action)
+	var event: InputEventKey = InputEventKey.new()
+	event.physical_keycode = key
+	InputMap.action_add_event(action, event)
+
+
+## The physical key of the first key event of `action`, or `fallback` when
+## the action does not exist or has no key.
+static func bound_key(action: StringName, fallback: Key = KEY_NONE) -> Key:
+	if not InputMap.has_action(action):
+		return fallback
+	for event: InputEvent in InputMap.action_get_events(action):
+		var key_event: InputEventKey = event as InputEventKey
+		if key_event != null and key_event.physical_keycode != KEY_NONE:
+			return key_event.physical_keycode
+	return fallback
+
+
 ## The keys that choose the answers 1..TALK_CHOICE_COUNT, in that order.
 static func talk_choice_keys() -> Array[Key]:
 	var keys: Array[Key] = []

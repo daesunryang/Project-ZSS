@@ -34,6 +34,8 @@ extends Node3D
 ## Children of a player's visual.
 const PLAYER_BODY_NODE: String = "Body"
 const PLAYER_TAG_NODE: String = "NameTag"
+## CanvasLayer of the settings screen: above the HUD (layer 1).
+const SETTINGS_LAYER: int = 10
 
 var _settings: CameraSettings = null
 var _presentation: ClientPresentationSettings = null
@@ -177,6 +179,12 @@ var _talk_candidate: String = NpcTalkIntentPolicy.NO_NPC
 var _dialogue_closed_until_sec: float = 0.0
 ## What the dialogue panel was last built from.
 var _dialogue_hud_key: String = ""
+## The player's own settings and the settings screen (docs/11 §22). The
+## logic lives in UserSettingsController and SettingsMenu; this view only
+## gives them its camera, sun, environment and window and asks them whether
+## game input is on.
+var _user_settings: UserSettingsController = null
+var _settings_menu: SettingsMenu = null
 
 
 func _ready() -> void:
@@ -194,6 +202,11 @@ func _ready() -> void:
 	if not errors.is_empty():
 		GameLogger.error("presentation", "invalid client presentation settings; using built-in defaults", {"errors": "; ".join(errors), "operation": "client_view_ready"})
 		_presentation = ClientPresentationSettings.new()
+	# The player's settings change this view's own copies (sensitivity,
+	# camera distance, keys); the shared loaded resources stay as shipped.
+	_user_settings = UserSettingsController.for_client(_settings, _presentation, CombatFeelSettings.load_or_default())
+	_settings = _user_settings.camera_settings()
+	_presentation = _user_settings.presentation_settings()
 	_apply_hud_style()
 	_yaw = 0.0
 	_pitch = _settings.initial_pitch_rad
@@ -220,7 +233,7 @@ func _ready() -> void:
 	_vision = VisionPresenter.new()
 	_npc_visuals.shows = _vision.shows
 	_world_item_markers.shows = _vision.shows
-	_combat_feel = CombatFeel.new(CombatFeelSettings.load_or_default(), _camera, _combat_actor, _combat_position)
+	_combat_feel = CombatFeel.new(_user_settings.combat_feel_settings(), _camera, _combat_actor, _combat_position)
 	add_child(_combat_feel)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
 	_talk_policy = AttackIntentPolicy.new(_presentation.npc_talk_min_interval_sec)
@@ -233,6 +246,7 @@ func _ready() -> void:
 	_prepare_player_resources()
 	_prepare_zombie_resources()
 	_creation_screen.create_requested.connect(_on_create_requested)
+	_setup_settings_menu()
 	_apply_mouse_mode()
 	_update_camera()
 	_bind_network.call_deferred()
@@ -292,7 +306,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var orbit: Vector2 = CameraOrbitMath.apply_mouse_delta(
 			_yaw,
 			_pitch,
-			motion.relative,
+			_user_settings.mouse_look_delta(motion.relative),
 			_settings.mouse_sensitivity_rad_per_pixel,
 			_settings.min_pitch_rad,
 			_settings.max_pitch_rad
@@ -335,7 +349,7 @@ func _process(_delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	_update_camera(delta)
-	if Input.is_action_just_pressed(ClientInputActions.NPC_DEBUG_OVERLAY) and _npc_debug_presentation != null:
+	if Input.is_action_just_pressed(ClientInputActions.NPC_DEBUG_OVERLAY) and _npc_debug_presentation != null and not _settings_menu_blocks_input():
 		_npc_debug_presentation.toggle()
 		_npc_debug_panel.visible = _npc_debug_presentation.is_open()
 	if _npc_debug_presentation != null:
@@ -346,8 +360,12 @@ func _physics_process(delta: float) -> void:
 	_update_container_candidate()
 	_update_talk_candidate()
 	_update_map_hud()
-	# No game input while the character creation screen is open (P2-T9).
+	# No game input while the character creation screen (P2-T9) or the
+	# settings screen (docs/11 §22) is open; the settings screen stops a
+	# moving character.
 	if not is_game_input_enabled():
+		if _settings_menu_blocks_input():
+			_send_stop_intent()
 		return
 	if Input.is_action_just_pressed(ClientInputActions.CAMERA_HEIGHT_UP):
 		_target_height_offset_m = CameraOrbitMath.target_height_offset(_target_height_offset_m, 1, _settings.target_height_step_m, _settings.min_target_height_offset_m, _settings.max_target_height_offset_m)
@@ -1834,10 +1852,10 @@ func _local_posture() -> PlayerPosture.Kind:
 
 # ------------------------------------------------------------ character creation (P2-T9)
 
-## False while the character creation screen is open: no move, attack, use,
-## rest or pickup input is sent then.
+## False while the character creation screen or the settings screen is open:
+## no move, attack, use, rest or pickup input is sent then.
 func is_game_input_enabled() -> bool:
-	return _creation_screen == null or not _creation_screen.is_open()
+	return (_creation_screen == null or not _creation_screen.is_open()) and not _settings_menu_blocks_input()
 
 
 func _on_character_state_changed() -> void:
@@ -1878,13 +1896,71 @@ func _on_create_result(_request_id: int, ok: bool, reason: String) -> void:
 		_creation_screen.show_server_reason(reason)
 
 
-## The mouse is free while the creation screen is open and captured for the
-## camera otherwise (never touched on a headless display).
+## The mouse is free while the creation screen or the settings screen is
+## open and captured for the camera otherwise (never touched on a headless
+## display).
 func _apply_mouse_mode() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _creation_screen != null and _creation_screen.is_open() else Input.MOUSE_MODE_CAPTURED
+	var screen_open: bool = (_creation_screen != null and _creation_screen.is_open()) or (_settings_menu != null and _settings_menu.is_open())
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if screen_open else Input.MOUSE_MODE_CAPTURED
 
 
 func _now_sec() -> float:
 	return float(Time.get_ticks_msec()) / 1000.0
+
+
+# ------------------------------------------------------------ settings screen (docs/11 §22)
+
+## The settings screen, or null before _ready (tools and tests).
+func settings_menu() -> SettingsMenu:
+	return _settings_menu
+
+
+## The player's settings of this view (tools and tests).
+func user_settings() -> UserSettingsController:
+	return _user_settings
+
+
+## Gives the settings the camera, sun, environment and window, and puts the
+## screen on its own layer above the HUD.
+func _setup_settings_menu() -> void:
+	_user_settings.attach(_camera, %Sun, %WorldEnvironment, get_window())
+	_user_settings.camera_distance_changed.connect(_on_default_camera_distance_changed)
+	_settings_menu = SettingsMenu.instantiate()
+	if _settings_menu == null:
+		return
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.name = "SettingsLayer"
+	layer.layer = SETTINGS_LAYER
+	add_child(layer)
+	layer.add_child(_settings_menu)
+	_settings_menu.setup(_user_settings, _settings_menu_key_taken)
+	_settings_menu.opened.connect(_apply_mouse_mode)
+	_settings_menu.closed.connect(_apply_mouse_mode)
+
+
+## True while another panel uses the settings key (the creation screen is
+## open, or a conversation is open and its end key is the settings key).
+func _settings_menu_key_taken() -> bool:
+	var talking: bool = _dialogue_state != null and _dialogue_state.open
+	return SettingsMenu.other_panel_takes_key(_creation_screen != null and _creation_screen.is_open(), talking, _presentation.npc_talk_end_key, _user_settings.menu.menu_key)
+
+
+func _settings_menu_blocks_input() -> bool:
+	return _settings_menu != null and _settings_menu.blocks_game_input()
+
+
+## One stop intent when the character was moving (the server would stop it
+## after its no-input timeout anyway).
+func _send_stop_intent() -> void:
+	if _network == null or _state == null or _state.local_player_id.is_empty():
+		return
+	if _intent_sender.should_send(Vector2.ZERO, _yaw, _now_sec(), false):
+		_network.send_move_intent(Vector2.ZERO, _yaw, false)
+
+
+## The default distance changed on the settings screen: the zoom starts there.
+func _on_default_camera_distance_changed(distance_m: float) -> void:
+	_camera_distance_m = distance_m
+	_update_camera()

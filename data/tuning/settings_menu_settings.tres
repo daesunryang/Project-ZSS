@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="SettingsMenuSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/settings_menu_settings.gd" id="1_menu"]
+
+[resource]
+script = ExtResource("1_menu")
+settings_path = "user://settings.cfg"
+menu_key = 4194305
+sensitivity_min_scale = 0.2
+sensitivity_max_scale = 1.8
+sensitivity_step_scale = 0.05
+fov_default_deg = 75.0
+fov_min_deg = 55.0
+fov_max_deg = 90.0
+fov_step_deg = 1.0
+camera_distance_step_m = 0.5
+camera_shake_default = true
+window_sizes = Array[Vector2i]([Vector2i(1280, 720), Vector2i(1366, 768), Vector2i(1600, 900), Vector2i(1920, 1080), Vector2i(2560, 1440), Vector2i(3840, 2160)])
+window_size_default = Vector2i(1280, 720)
+window_size_min = Vector2i(640, 360)
+window_size_max = Vector2i(7680, 4320)
+vsync_default = true
+frame_limits = PackedInt32Array(0, 30, 60, 90, 120, 144, 165, 240)
+frame_limit_default = 0
+render_scale_min = 0.5
+render_scale_max = 1.0
+render_scale_step = 0.05
+render_scale_default = 1.0
+shadow_low_atlas_size = 2048
+shadow_low_filter_quality = 1
+shadow_high_atlas_size = 4096
+shadow_high_filter_quality = 2
+sfx_bus_name = &"SFX"
+music_bus_name = &"Music"
+volume_step = 0.05
+ui_scale_min = 0.8
+ui_scale_max = 1.5
+ui_scale_step = 0.1
+ui_min_canvas_size = Vector2(1120, 630)
+font_names = PackedStringArray("Noto Sans KR")
+font_weight = 400
+heading_font_weight = 700
+title_font_size = 26
+heading_font_size = 18
+body_font_size = 16
+note_font_size = 14

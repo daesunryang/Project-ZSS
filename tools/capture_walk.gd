@@ -52,7 +52,18 @@ extends SceneTree
 ##                            walls and doors inside it
 ##   vision                   print what the local player's vision is doing (docs/11 §2.22)
 ##   capture:a.png            save the viewport beside ZSS_CAPTURE_PATH
+##   key:Escape               press a key through the engine's input (Input.parse_input_event,
+##                            engine key name) and release it on the next frame
+##   settings:2 | settings:close  show this tab of the settings screen (0 조작, 1 카메라,
+##                            2 화면, 3 소리, 4 글자·UI), opening it; or close it
+##   settingsscroll:600       scroll the shown settings tab to this many pixels from its top
+##   rebind:drop_key          start changing that key on the settings screen (the next key:
+##                            step is the new key)
+##   uiscale:1.3              set and apply the settings screen's UI scale
 ##   quit                     end the client now (otherwise it runs until --run-seconds)
+##
+## The settings screen uses the player's settings file; set ZSS_SETTINGS_FILE=none
+## (or another user:// file) so captures never change it.
 ##
 ## Example (window, no --headless):
 ##   ZSS_CAPTURE_PATH=C:/tmp/x.png \
@@ -84,6 +95,7 @@ var _index: int = 0
 var _wait: int = 0
 var _held: StringName = &""
 var _release: StringName = &""
+var _release_key: Key = KEY_NONE
 var _done: bool = false
 var _eye: Camera3D = null
 var _until_msec: int = 0
@@ -152,6 +164,10 @@ func _process(_delta: float) -> bool:
 	if not _release.is_empty():
 		Input.action_release(_release)
 		_release = &""
+		return false
+	if _release_key != KEY_NONE:
+		_send_key(_release_key, false)
+		_release_key = KEY_NONE
 		return false
 	if _until_msec > 0:
 		if Time.get_ticks_msec() < _until_msec:
@@ -302,6 +318,29 @@ func _process(_delta: float) -> bool:
 					paused_presenter.paused = value == "1"
 			"capture":
 				_capture(value)
+			"key":
+				var key: Key = OS.find_keycode_from_string(value) as Key
+				if key == KEY_NONE:
+					push_error("[walk] unknown key: %s" % value)
+				else:
+					_send_key(key, true)
+					_release_key = key
+					return false
+			"settings":
+				_settings_step(value)
+			"settingsscroll":
+				_settings_scroll(int(value))
+			"rebind":
+				var menu: SettingsMenu = _settings_menu()
+				if menu != null:
+					menu.begin_key_capture(value)
+			"uiscale":
+				var view: Node = _view()
+				var user_settings: UserSettingsController = view.call("user_settings") if view != null else null
+				if user_settings != null:
+					user_settings.current.ui_scale = float(value)
+					user_settings.commit(UserSettings.Section.UI)
+					print("[walk] ui scale %.2f (applied %.2f)" % [user_settings.current.ui_scale, user_settings.effective_ui_scale()])
 			"quit":
 				_done = true
 				quit(0)
@@ -662,6 +701,44 @@ func _dressed() -> void:
 	print("[walk] dressed: %d known of %d structures, %d drawn with models" % [found.size(), mirror.structure_count(), visuals.dressed_count()])
 	for index: int in range(mini(found.size(), 12)):
 		print("[walk] dressed %s at %s, %.1f m" % [found[index]["kind"], found[index]["at"], found[index]["distance"]])
+
+
+## A key event through the engine's input, as a keyboard would send it.
+func _send_key(key: Key, pressed: bool) -> void:
+	var event: InputEventKey = InputEventKey.new()
+	event.keycode = key
+	event.physical_keycode = key
+	event.pressed = pressed
+	Input.parse_input_event(event)
+
+
+func _settings_menu() -> SettingsMenu:
+	var view: Node = _view()
+	var menu: SettingsMenu = view.call("settings_menu") if view != null else null
+	if menu == null:
+		push_error("[walk] the view has no settings screen yet")
+	return menu
+
+
+func _settings_step(value: String) -> void:
+	var menu: SettingsMenu = _settings_menu()
+	if menu == null:
+		return
+	if value == "close":
+		menu.close()
+		return
+	if not menu.is_open():
+		menu.open()
+	menu.show_section(int(value))
+	print("[walk] settings tab %d" % menu.current_section())
+
+
+func _settings_scroll(pixels: int) -> void:
+	var menu: SettingsMenu = _settings_menu()
+	var tabs: TabContainer = menu.find_child(SettingsMenu.NODE_TABS, true, false) as TabContainer if menu != null else null
+	var scroll: ScrollContainer = tabs.get_current_tab_control() as ScrollContainer if tabs != null else null
+	if scroll != null:
+		scroll.scroll_vertical = pixels
 
 
 func _capture(file_name: String) -> void:

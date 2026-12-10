@@ -32,6 +32,8 @@ var _ghost_key: String = ""
 ## ask for (null = full costs).
 var _skill_state: ClientSkillState = null
 var _skill_settings: SkillSettings = null
+## Shown when the camera height or pickup action has no key in the input map.
+var _camera_key_defaults: CameraSettings = CameraSettings.new()
 
 
 func _init(root: Node3D, hud: Label, settings: ClientPresentationSettings, building: BuildingSettings, catalog: StructureCatalog, items: ItemCatalog, module: StructureNetModule, world: ClientWorldState) -> void:
@@ -226,24 +228,36 @@ func _refresh_hud() -> void:
 	var cost: String = StructurePresentationFormatter.material_text(shown_costs(definition), {}, _items)
 	var entry: Dictionary = _mirror.get_structure(_target_id) if not _target_id.is_empty() else {}
 	var shown_rotation: int = int(_candidate.get("rotation", _rotation_steps)) if _build_mode else _rotation_steps
+	# The keys shown are the ones bound now (the settings screen can change
+	# them, docs/11 §22.2); the camera and pickup keys live in CameraSettings,
+	# so they are read from the input map.
+	var height_up: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_UP, _camera_key_defaults.camera_height_up_key))
+	var height_down: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_DOWN, _camera_key_defaults.camera_height_down_key))
+	var pickup: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.PICKUP, _camera_key_defaults.pickup_key))
+	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key)]))
 	var lines: PackedStringArray = PackedStringArray([
-		"카메라: 휠 줌 | 높이 [PageUp/PageDown]",
-		"건축 모드 [L]: %s | %s [1/2/3/4] | 회전 %d [.]" % [mode, piece, shown_rotation],
+		"카메라: 휠 줌 | 높이 [%s/%s]" % [height_up, height_down],
+		"건축 모드 [%s]: %s | %s [%s] | 회전 %d [%s]" % [_key(_settings.build_mode_key), mode, piece, pieces, shown_rotation, _key(_settings.build_rotate_key)],
 		"비용: %s" % cost,
 		StructurePresentationFormatter.structure_summary(entry, _mirror.workers_of(_target_id).size(), _items),
 	])
+	var work_keys: Array = [_key(_settings.build_work_key), _key(_settings.build_deliver_key), _key(_settings.build_remove_key)]
 	if not _world.local_player_id.is_empty() and not _mirror.work_of(_world.local_player_id).is_empty():
-		lines.append("작업 중 [,] | 자재 넣기 [M] | 취소/철거 [Delete]")
+		lines.append("작업 중 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)
 	else:
-		lines.append("작업 시작 [,] | 자재 넣기 [M] | 취소/철거 [Delete]")
-	# E is shared with the item pickup; an aimed door in reach wins (P3-189),
-	# so say so while it does (P3-201).
+		lines.append("작업 시작 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)
+	# The pickup key is shared with the item pickup; an aimed door in reach
+	# wins (P3-189), so say so while it does (P3-201).
 	if _target_is_usable_door():
-		lines.append("%s [E] (줍기보다 먼저)" % ("문 닫기" if bool(entry.get(ClientStructureState.KEY_DOOR_OPEN, false)) else "문 열기"))
+		lines.append("%s [%s] (줍기보다 먼저)" % ["문 닫기" if bool(entry.get(ClientStructureState.KEY_DOOR_OPEN, false)) else "문 열기", pickup])
 	if not _result_text.is_empty():
 		lines.append(_result_text)
 	_hud.text = "\n".join(lines)
 	_hud.visible = true
+
+
+static func _key(key: Key) -> String:
+	return KeyBindingCatalog.key_label(key)
 
 
 func _on_structure_result(_request_id: int, ok: bool, reason: String, _structure_id: String) -> void:
