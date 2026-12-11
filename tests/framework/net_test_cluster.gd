@@ -107,6 +107,11 @@ func wait_ticks_until(condition: Callable, max_ticks: int) -> bool:
 	return bool(condition.call())
 
 
+## Server ticks in `msec` of simulated time: for wait limits written in milliseconds.
+static func ticks_in_msec(msec: int) -> int:
+	return ceili(msec * Engine.physics_ticks_per_second / 1000.0)
+
+
 ## Waits exactly `count` server (physics) ticks: a window of simulated time.
 func wait_ticks(count: int) -> void:
 	for tick: int in range(count):

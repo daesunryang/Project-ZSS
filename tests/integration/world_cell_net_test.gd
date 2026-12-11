@@ -83,8 +83,8 @@ func _start() -> bool:
 
 
 func _eventually(condition: Callable, timeout_sec: float = WAIT_SEC) -> bool:
-	var deadline: int = Time.get_ticks_msec() + int(timeout_sec * 1000.0)
-	while Time.get_ticks_msec() < deadline:
+	var last_tick: int = Engine.get_physics_frames() + NetTestCluster.ticks_in_msec(int(timeout_sec * 1000.0))
+	while Engine.get_physics_frames() < last_tick:
 		if condition.call():
 			return true
 		await tree.process_frame

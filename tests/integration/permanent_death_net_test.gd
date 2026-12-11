@@ -150,8 +150,8 @@ func _survival_events_of(service: NetworkService) -> Array[Dictionary]:
 
 
 func _wait(condition: Callable, timeout_msec: int = WAIT_MSEC) -> bool:
-	var deadline: int = Time.get_ticks_msec() + timeout_msec
-	while Time.get_ticks_msec() < deadline:
+	var last_tick: int = Engine.get_physics_frames() + NetTestCluster.ticks_in_msec(timeout_msec)
+	while Engine.get_physics_frames() < last_tick:
 		if condition.call():
 			return true
 		await tree.process_frame
