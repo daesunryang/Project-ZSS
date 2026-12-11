@@ -8,7 +8,6 @@ extends TestCase
 ## What a real window shows cannot be checked here.
 
 const WORLD: String = "land_view_test_world"
-const WAIT_MSEC: int = 8000
 const NEVER: float = 1.0e9
 
 var _cluster: NetTestCluster = null
@@ -33,13 +32,10 @@ func after_each() -> void:
 	GameLogger.set_capture(false)
 
 
-func _wait(condition: Callable, timeout_msec: int = WAIT_MSEC) -> bool:
-	var deadline: int = Time.get_ticks_msec() + timeout_msec
-	while Time.get_ticks_msec() < deadline:
-		if condition.call():
-			return true
-		await tree.process_frame
-	return bool(condition.call())
+## The limit is frames, not wall time (docs/12 §1.1): the view builds a fixed
+## number of cells per frame, so a busy machine must not fail the test.
+func _wait(condition: Callable) -> bool:
+	return await _cluster.wait_until(condition)
 
 
 ## The shipped map (4 km, 50 m cells), with or without the generated part.
