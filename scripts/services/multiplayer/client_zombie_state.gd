@@ -7,7 +7,7 @@ extends RefCounted
 ## Read surface:
 ##   zombies / zombie_ids() / has_zombie(id) / get_zombie(id) / zombie_count()
 ##     zombie_id -> {position: Vector3, yaw: float, state: String
-##     (ZombieState.STATE_NAMES), health_fraction: float 0..1}, spawn order
+##     (ZombieState.STATE_NAMES), health_fraction: float 0..1, type: String}, spawn order
 ##   signals changed, zombie_added(id), zombie_removed(id),
 ##     event_received(event)
 ##   recent_events(), events_after(sequence): newest events, oldest first;
@@ -60,7 +60,7 @@ const STATE_IDLE: String = "idle"
 const STATE_DEAD: String = "dead"
 const NO_TICK: int = -1
 
-## zombie_id -> {"position", "yaw", "state", "health_fraction"} (spawn order).
+## zombie_id -> {"position", "yaw", "state", "health_fraction", "type"} (spawn order).
 var zombies: Dictionary[String, Dictionary] = {}
 ## Server tick of the newest applied snapshot (join snapshot included).
 var last_snapshot_tick: int = NO_TICK
@@ -268,6 +268,7 @@ func _apply_event(event: Dictionary, tick: int) -> bool:
 				"yaw": float(event["yaw"]),
 				"state": STATE_IDLE,
 				"health_fraction": 1.0,
+				"type": str(event["type"]),
 			}
 			_event_ticks[zombie_id] = tick
 			if is_new:
@@ -290,6 +291,7 @@ func _apply_event(event: Dictionary, tick: int) -> bool:
 				"yaw": float(event["yaw"]),
 				"state": str(event["state"]),
 				"health_fraction": float(event["health_fraction"]),
+				"type": str(event["type"]),
 			}
 			_event_ticks[zombie_id] = tick
 			if not is_known:

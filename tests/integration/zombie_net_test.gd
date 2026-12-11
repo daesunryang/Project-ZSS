@@ -276,7 +276,7 @@ func test_late_joiner_receives_all_zombies_in_the_join_snapshot() -> void:
 	var b_events: Array[Dictionary] = _collect(b)
 	assert_eq(_mirror(b).zombie_ids(), PackedStringArray([healthy, wounded, corpse]), "full list, in spawn order, straight from the join snapshot")
 	assert_eq(_mirror(b).zombie_ids(), _zombies().zombie_ids())
-	assert_eq(_mirror(b).get_zombie(healthy), {"position": Vector3(60, 0, 0), "yaw": 1.0, "state": "idle", "health_fraction": 1.0})
+	assert_eq(_mirror(b).get_zombie(healthy), {"position": Vector3(60, 0, 0), "yaw": 1.0, "state": "idle", "health_fraction": 1.0, "type": "normal"})
 	assert_eq(_mirror(b).get_zombie(corpse)["state"], "dead")
 	assert_eq(_mirror(b).get_zombie(corpse)["health_fraction"], 0.0)
 	# P3-2: every client has its own event stream, numbered from its join.
@@ -412,7 +412,7 @@ func test_zombie_damage_death_and_removal_reach_both_clients() -> void:
 				types.append(str(event["event_type"]))
 		assert_eq(types, PackedStringArray([ZombieService.EVENT_SPAWNED, ZombieService.EVENT_DAMAGED, ZombieService.EVENT_DAMAGED, ZombieService.EVENT_DIED, ZombieService.EVENT_REMOVED]), "same lifecycle, same order")
 	# A snapshot that was built before the removal must not bring it back.
-	_mirror(a).apply_snapshot(_mirror(a).last_snapshot_tick + 1, [[zombie_id, Vector3(70, 0, 70), 0.0, 0, 1.0]])
+	_mirror(a).apply_snapshot(_mirror(a).last_snapshot_tick + 1, [[zombie_id, Vector3(70, 0, 70), 0.0, 0, 1.0, "normal"]])
 	assert_false(_mirror(a).has_zombie(zombie_id))
 
 
@@ -431,7 +431,7 @@ func test_stale_forged_and_malformed_payloads_are_ignored() -> void:
 	assert_true(synced, "mirror in sync")
 	var mirror: ClientZombieState = _mirror(a)
 	var before: Dictionary = mirror.get_zombie(zombie_id).duplicate(true)
-	var forged_row: Array = [zombie_id, Vector3(9, 0, 9), 0.0, ZombieState.State.CHASE, 0.5]
+	var forged_row: Array = [zombie_id, Vector3(9, 0, 9), 0.0, ZombieState.State.CHASE, 0.5, "normal"]
 	var removal: Dictionary = {"event_type": ZombieService.EVENT_REMOVED, "zombie_id": zombie_id, "world_time": 1.0}
 
 	# Forged: handlers invoked by anything but an RPC from the server (here a
@@ -455,9 +455,9 @@ func test_stale_forged_and_malformed_payloads_are_ignored() -> void:
 	server_module._rpc_zombie_snapshot.rpc_id(peer, 0, [forged_row])  # stale tick
 	server_module._rpc_zombie_snapshot.rpc_id(peer, "tick", [forged_row])
 	server_module._rpc_zombie_snapshot.rpc_id(peer, future, "rows")
-	server_module._rpc_zombie_snapshot.rpc_id(peer, future, [[zombie_id, Vector3(NAN, 0, 0), 0.0, 0, 1.0]])
-	server_module._rpc_zombie_snapshot.rpc_id(peer, future, [[zombie_id, Vector3(9, 0, 9), 0.0, 99, 1.0]])
-	server_module._rpc_zombie_snapshot.rpc_id(peer, future, [[zombie_id, "position", 0.0, 0, 1.0]])
+	server_module._rpc_zombie_snapshot.rpc_id(peer, future, [[zombie_id, Vector3(NAN, 0, 0), 0.0, 0, 1.0, "normal"]])
+	server_module._rpc_zombie_snapshot.rpc_id(peer, future, [[zombie_id, Vector3(9, 0, 9), 0.0, 99, 1.0, "normal"]])
+	server_module._rpc_zombie_snapshot.rpc_id(peer, future, [[zombie_id, "position", 0.0, 0, 1.0, "normal"]])
 	server_module._rpc_zombie_events.rpc_id(peer, future, "first", [removal])
 	server_module._rpc_zombie_events.rpc_id(peer, future, 0, [removal])
 	server_module._rpc_zombie_events.rpc_id(peer, future, mirror.last_event_sequence + 1, "events")

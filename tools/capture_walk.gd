@@ -46,7 +46,7 @@ extends SceneTree
 ##                            tile (. ground, M major road, m minor road, a alley, f footpath,
 ##                            s steps, S sand, p paved, # levelled ground of a building, ^ forest, , green)
 ##   door:1|0                 ask the server to open (1) or close (0) the nearest door within 4 m
-##   zombie:x,z               show a standing zombie at a world point on this client only (the
+##   zombie:x,z[,kind]        show a standing zombie (kind: normal, runner; F-2) at a world point on this client only (the
 ##                            server knows nothing of it): for pictures of who is drawn and who is not
 ##   layout:metres            print, for every building within this distance, its outer doors and the
 ##                            walls and doors inside it
@@ -120,6 +120,7 @@ var _gpu_draws: PackedInt64Array = []
 var _gpu_primitives: PackedInt64Array = []
 ## zombie step: where the zombies of this client only stand.
 var _fake_zombies: Array[Vector3] = []
+var _fake_kinds: PackedStringArray = []
 
 
 func _initialize() -> void:
@@ -307,6 +308,8 @@ func _process(_delta: float) -> bool:
 			"zombie":
 				var numbers: PackedFloat64Array = value.split_floats(",")
 				_fake_zombies.append(Vector3(numbers[0], 0.0, numbers[1]))
+				var parts: PackedStringArray = value.split(",")
+				_fake_kinds.append(parts[2] if parts.size() > 2 else ZombieTypeDefinition.NORMAL_ID)
 			"layout":
 				_layout(float(value))
 			"vision":
@@ -364,7 +367,7 @@ func _show_fake_zombies() -> void:
 	for index: int in range(_fake_zombies.size()):
 		var zombie_id: String = FAKE_ZOMBIE_PREFIX + str(index)
 		if not mirror.zombies.has(zombie_id):
-			mirror.zombies[zombie_id] = {"position": _fake_zombies[index], "yaw": 0.0, "state": ClientZombieState.STATE_IDLE}
+			mirror.zombies[zombie_id] = {"position": _fake_zombies[index], "yaw": 0.0, "state": ClientZombieState.STATE_IDLE, "type": _fake_kinds[index]}
 			added = true
 	if added:
 		view.call("_sync_zombie_visuals")

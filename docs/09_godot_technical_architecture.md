@@ -428,7 +428,7 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 | S→C | `_rpc_zombie_snapshot(tick: int, rows: Array)` | 2 unreliable_ordered | 모든 좀비의 행을 `snapshot_rate_hz`(기본 10Hz)마다 전송. `snapshot_rows_per_message`(기본 12)행씩 나눠 같은 tick으로 보낸다. 좀비가 없으면 보내지 않는다 |
 | S→C | `_rpc_zombie_events(tick: int, first_sequence: int, events: Array)` | 0 reliable | 매 서버 틱 `ZombieService.drain_events()`를 비워 발생 순서대로 전송. `events[i]`의 순번은 `first_sequence + i`. `events_per_message`(기본 32)개씩 나눈다 |
 
-- 행: `[zombie_id: String, position: Vector3, yaw: float, state: int, health_fraction: float]`. `state`는 `ZombieState.STATE_NAMES`의 번호(0 idle, 1 investigate, 2 chase, 3 attack, 4 search, 5 dormant, 6 dead), `health_fraction`은 0~1. 순서는 서버 스폰 순서.
+- 행: `[zombie_id: String, position: Vector3, yaw: float, state: int, health_fraction: float, type: String]`. `state`는 `ZombieState.STATE_NAMES`의 번호(0 idle, 1 investigate, 2 chase, 3 attack, 4 search, 5 dormant, 6 dead), `health_fraction`은 0~1(그 종류의 최대 체력에 대한 비율), `type`은 좀비 종류 ID(F-2, docs/02 §6.5. `normal`, `runner`). 순서는 서버 스폰 순서. F-2부터 `zombie_spawned`와 `zombie_entered`에도 `type`이 있다(프로토콜 27).
 - 이벤트: §14.9의 좀비 이벤트 Dictionary 그대로(`event_type`, `zombie_id`, `world_time` + 종류별 필드). 서버는 `ZombieNetProtocol.EVENT_FIELDS`에 적힌 필드만 복사해 보내므로 좀비 서비스에 필드가 늘어도 표에 올리기 전에는 전송되지 않는다. 정수는 실수로 바꿔 보낸다.
 - 정보 공개(docs/15 P2-9, P2-85): `zombie_attacked`의 `infection`(감염 판정 결과)과 `target_health_after`(정확한 체력)는 `target_id` 플레이어에게 보내는 사본에만 들어 있다. 다른 클라이언트는 그 두 필드가 없는 같은 이벤트(대상, `wound_type`, `body_part`, `damage`, `target_died`)를 같은 순번으로 받는다.
 - tick: 이 모듈의 서버 physics 틱 번호. 한 틱 안에서 이벤트를 먼저 보내고 스냅샷을 나중에 만들므로 tick T 스냅샷은 tick T 이하 이벤트를 모두 반영한다.
@@ -3019,7 +3019,7 @@ systems.npc.stages.executor = {schema_version: 1, next_plan_seq}
 
 **테스트**: `tests/unit/npc_executor_test.gd`(설정·지점 데이터, 벽 돌아 걷기와 걸음당 `resolve_movement` 한 번, 문 열고 지나가 닫기와 좀비 기본 검색에는 여전히 막힘, FIFO와 노드 예산, 예약의 독점과 완료·실패·취소·잠듦·제거 때 해제, 같은 틱에 깨어난 둘의 지점 다툼, 실패 사유와 인터럽트, 저장 → 재시작 → 복구가 끊지 않은 실행과 틱 단위로 같은 것(걷는 중·문 앞·문간·검색 중·지점 사용 중·잠든 채·메모리 밖에서 저장), 붐비는 계획 대기열의 저장 복구, 같은 대본 두 번 실행이 같은 것, 잘못된 문서 거부), `tests/unit/npc_executor_search_test.gd`(검색 옵션: 꺼져 있으면 결과가 전과 같고 문 질의를 부르지 않음, 켜면 닫힌 문을 직선으로 통과, 모서리 대각선 금지, 문 상태와 무관).
 
-### 17.8 NPC 기본 행동과 결정·실행 연결(P4-5b, 단계 `behaviours`, 구성 요소 `behaviour`)
+### 17.8 NPC 기본 행동과 결정·실행 연결(P4-5b, 단계 `behaviours`, 구성 요소 `behaviour`)
 
 > F-28(§17.13): 생성 건물에 혼자 사는 NPC는 그 건물에서 계산한 자리만 쓰고 일터가 없어 `work`를 고르지 않는다. 아래의 집·일터·음식 자리 설명은 개발 맵의 집에 사는 NPC(생성 맵이 없는 월드)의 것이다.
 

@@ -32,7 +32,7 @@ func after_each() -> void:
 
 ## A row as ZombieService.snapshot_rows() gives it.
 func _row(zombie_id: Variant, state: Variant = "chase", health: Variant = 0.75) -> Dictionary:
-	return {"id": zombie_id, "position": Vector3(3.0, 0.0, 4.0), "yaw": 1.0, "state": state, "health_fraction": health}
+	return {"id": zombie_id, "position": Vector3(3.0, 0.0, 4.0), "yaw": 1.0, "state": state, "health_fraction": health, "type": "normal"}
 
 
 func _entered(zombie_id: String, state: String = "chase", health: float = 0.75) -> Dictionary:
@@ -45,7 +45,7 @@ func test_an_entered_event_carries_what_a_snapshot_row_carries() -> void:
 	var event: Dictionary = _entered(ID_A)
 	assert_eq(event, {
 		"event_type": "zombie_entered", "zombie_id": ID_A, "world_time": WORLD_TIME,
-		"position": [3.0, 0.0, 4.0], "yaw": 1.0, "state": "chase", "health_fraction": 0.75,
+		"position": [3.0, 0.0, 4.0], "yaw": 1.0, "state": "chase", "health_fraction": 0.75, "type": "normal",
 	})
 	assert_eq(ZombieNetProtocol.event_error(event), "", "the server only sends what a client accepts")
 	assert_eq(ZombieNetProtocol.private_owner(event), "", "nothing in it is private")
@@ -109,7 +109,7 @@ func test_a_zombie_enters_the_mirror_as_what_it_is() -> void:
 	assert_eq(_state.apply_join({"tick": 10, "event_sequence": 0, "rows": []}), "")
 	assert_eq(_state.apply_events(11, 1, [_entered(ID_A, "dead", 0.0), _entered(ID_B, "chase", 0.4)]), "")
 	assert_eq(_state.zombie_ids(), PackedStringArray([ID_A, ID_B]))
-	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(3.0, 0.0, 4.0), "yaw": 1.0, "state": "dead", "health_fraction": 0.0}, "a corpse arrives as a corpse, not as a standing zombie")
+	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(3.0, 0.0, 4.0), "yaw": 1.0, "state": "dead", "health_fraction": 0.0, "type": "normal"}, "a corpse arrives as a corpse, not as a standing zombie")
 	assert_eq(_state.get_zombie(ID_B)["state"], "chase")
 	assert_eq(_state.get_zombie(ID_B)["health_fraction"], 0.4)
 	assert_eq(_added, PackedStringArray([ID_A, ID_B]))
@@ -126,7 +126,7 @@ func test_a_zombie_that_left_is_out_of_the_mirror_and_stays_out() -> void:
 	assert_false(_state.has_zombie(ID_A))
 	assert_eq(_removed, PackedStringArray([ID_A]))
 	# A snapshot that was on its way when the zombie left cannot bring it back.
-	assert_eq(_state.apply_snapshot(13, [[ID_A, Vector3(9, 0, 9), 0.0, 0, 1.0]]), "")
+	assert_eq(_state.apply_snapshot(13, [[ID_A, Vector3(9, 0, 9), 0.0, 0, 1.0, "normal"]]), "")
 	assert_false(_state.has_zombie(ID_A), "snapshots never add a zombie")
 	# Leaving twice, or leaving without ever having been there, changes nothing.
 	assert_eq(_state.apply_events(14, 3, [ZombieNetProtocol.left_event(ID_A, WORLD_TIME), ZombieNetProtocol.left_event(ID_B, WORLD_TIME)]), "")
@@ -140,7 +140,7 @@ func test_a_zombie_that_left_is_out_of_the_mirror_and_stays_out() -> void:
 
 
 func test_entering_twice_updates_the_zombie_without_a_second_copy() -> void:
-	assert_eq(_state.apply_join({"tick": 10, "event_sequence": 0, "rows": [[ID_A, Vector3(1, 0, 1), 0.0, 0, 1.0]]}), "")
+	assert_eq(_state.apply_join({"tick": 10, "event_sequence": 0, "rows": [[ID_A, Vector3(1, 0, 1), 0.0, 0, 1.0, "normal"]]}), "")
 	assert_eq(_state.apply_events(11, 1, [_entered(ID_A, "search", 0.25)]), "")
 	assert_eq(_state.zombie_count(), 1, "no duplicate")
 	assert_eq(_added, PackedStringArray(), "it was there already: nothing was added")
@@ -148,7 +148,7 @@ func test_entering_twice_updates_the_zombie_without_a_second_copy() -> void:
 	assert_eq(_state.get_zombie(ID_A)["position"], Vector3(3.0, 0.0, 4.0))
 	# The entry counts as an event: an older snapshot may move the zombie but
 	# not change its state or health back.
-	assert_eq(_state.apply_snapshot(10, [[ID_A, Vector3(2, 0, 2), 0.0, 0, 1.0]]), "")
+	assert_eq(_state.apply_snapshot(10, [[ID_A, Vector3(2, 0, 2), 0.0, 0, 1.0, "normal"]]), "")
 	assert_eq(_state.get_zombie(ID_A)["state"], "search")
 	assert_eq(_state.get_zombie(ID_A)["health_fraction"], 0.25)
 

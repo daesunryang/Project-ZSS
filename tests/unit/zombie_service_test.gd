@@ -605,7 +605,7 @@ func test_snapshot_rows_and_event_queue() -> void:
 	assert_eq(rows.size(), 8)
 	for index: int in range(rows.size()):
 		var row: Dictionary = rows[index]
-		assert_eq(row.keys(), ["id", "position", "yaw", "state", "health_fraction"])
+		assert_eq(row.keys(), ["id", "position", "yaw", "state", "health_fraction", "type"])
 		assert_eq(row["id"], ids[index], "rows are in spawn order")
 		assert_eq(row["position"], Vector3(index * 2.0, 0, 40))
 		assert_eq(row["yaw"], 0.5)
@@ -950,3 +950,163 @@ func test_soak_hours_of_action_time_stay_within_limits() -> void:
 		if line.contains("[ERROR]") or line.contains("[FATAL]"):
 			fail("error logged during soak: " + line)
 			break
+
+
+# ------------------------------------------------------------ kinds (F-2)
+
+## FD-2 kinds on the test settings: 85 normal, 15 runners at 5.5 m/s chase
+## and 80% health. `only_runners` leaves the normal kind out.
+func _with_kinds(only_runners: bool = false) -> void:
+	var normal: ZombieTypeDefinition = ZombieTypeDefinition.new()
+	normal.spawn_weight = 85.0
+	var runner: ZombieTypeDefinition = ZombieTypeDefinition.new()
+	runner.type_id = ZombieTypeDefinition.RUNNER_ID
+	runner.spawn_weight = 15.0
+	runner.speed_multiplier = 5.5 / 3.2
+	runner.health_multiplier = 0.8
+	var kinds: Array[ZombieTypeDefinition] = [runner]
+	if not only_runners:
+		kinds.push_front(normal)
+	_settings.types = kinds
+
+
+func test_shipped_kinds_follow_the_user_decision() -> void:
+	var loaded: ZombieSettings = ZombieSettings.load_or_default()
+	assert_eq(loaded.validate(), PackedStringArray())
+	var runner: ZombieTypeDefinition = loaded.type_of(ZombieTypeDefinition.RUNNER_ID)
+	assert_eq(runner.type_id, ZombieTypeDefinition.RUNNER_ID)
+	assert_true(absf(loaded.chase_speed_mps * runner.speed_multiplier - 5.5) < 0.0001, "FD-2: runners chase at 5.5 m/s")
+	assert_true(absf(loaded.max_health_of(runner.type_id) - loaded.max_health * 0.8) < 0.0001, "FD-2: runners have 80% health")
+	var total: float = 0.0
+	for definition: ZombieTypeDefinition in loaded.types:
+		total += definition.spawn_weight
+	assert_true(absf(runner.spawn_weight / total - 0.15) < 0.0001, "FD-2: 15% of new zombies are runners")
+	assert_eq(loaded.type_of(ZombieTypeDefinition.NORMAL_ID).speed_multiplier, 1.0)
+
+
+func test_kind_settings_are_validated_and_empty_means_normal() -> void:
+	assert_eq(_settings.pick_type(0.5), ZombieTypeDefinition.NORMAL_ID, "no kinds: every zombie is normal")
+	assert_eq(_settings.max_health_of("anything"), _settings.max_health)
+	var bad: ZombieTypeDefinition = ZombieTypeDefinition.new()
+	bad.type_id = "Bad Id"
+	bad.speed_multiplier = 0.0
+	_settings.types = [bad, bad]
+	var errors: String = "\n".join(_settings.validate())
+	assert_contains(errors, "type_id must match")
+	assert_contains(errors, "speed_multiplier")
+	assert_contains(errors, "duplicate type_id")
+
+
+func test_about_fifteen_percent_of_new_zombies_are_runners_and_kinds_are_deterministic() -> void:
+	_with_kinds()
+	_settings.max_active_zombies = 400
+	var kinds: Array[PackedStringArray] = []
+	for attempt: int in range(2):
+		var world: ServerWorld = _world()
+		var service: ZombieService = _zombies(world)
+		var seen: PackedStringArray = []
+		for index: int in range(400):
+			var zombie_id: String = _spawn(world, Vector3(float(index % 20) * 3.0, 0, 60.0 + floorf(index / 20.0) * 3.0))
+			assert_false(zombie_id.is_empty())
+			seen.append(service.get_zombie(zombie_id).type_id)
+		kinds.append(seen)
+	var runners: int = kinds[0].count(ZombieTypeDefinition.RUNNER_ID)
+	assert_true(runners >= 40 and runners <= 80, "about 15%% of 400 are runners, got %d" % runners)
+	assert_eq(runners + kinds[0].count(ZombieTypeDefinition.NORMAL_ID), 400, "only the two kinds")
+	assert_eq(kinds[0], kinds[1], "the same seed and ids give the same kinds")
+
+
+func test_runner_has_less_health_and_reports_its_own_fraction() -> void:
+	_with_kinds(true)
+	var world: ServerWorld = _world()
+	var service: ZombieService = _zombies(world)
+	var alice: PlayerState = world.join("alice")
+	var zombie_id: String = _spawn(world, Vector3(0, 0, 60))
+	assert_eq(service.get_zombie(zombie_id).health, 80.0)
+	var spawned: Array[Dictionary] = service.drain_events()
+	assert_eq(spawned[0]["type"], ZombieTypeDefinition.RUNNER_ID, "zombie_spawned carries the kind")
+	assert_true(service.apply_damage_to_zombie(zombie_id, 40.0, alice.player_id).ok)
+	var row: Dictionary = service.snapshot_rows()[0]
+	assert_eq(row["type"], ZombieTypeDefinition.RUNNER_ID)
+	assert_eq(row["health_fraction"], 0.5, "fraction of the runner's own 80")
+
+
+## Distance one zombie of the given kinds covers while chasing for `seconds`.
+func _chase_distance(only_runners: bool, seconds: float) -> float:
+	if only_runners:
+		_with_kinds(true)
+	else:
+		_settings.types = []
+	var world: ServerWorld = _world()
+	world.join("alice")
+	var start: Vector3 = Vector3(0, 0, 20)
+	var zombie_id: String = _spawn(world, start, 0.0)
+	_run(world, seconds)
+	assert_eq(_state(world, zombie_id), "chase")
+	return ZombiePerception.flat_distance(start, _zombies(world).get_zombie(zombie_id).position)
+
+
+func test_runner_chases_at_five_and_a_half_metres_per_second() -> void:
+	var normal: float = _chase_distance(false, 2.0)
+	var runner: float = _chase_distance(true, 2.0)
+	assert_true(normal > 1.0, "the normal zombie moved %.2f m" % normal)
+	assert_true(absf(runner / normal - 5.5 / 3.2) < 0.01, "runner / normal distance %.3f should be 5.5 / 3.2" % (runner / normal))
+
+
+## Distance one zombie covers while walking to a noise 40 m away (out of
+## sight) for `seconds`.
+func _investigate_distance(only_runners: bool, seconds: float) -> float:
+	if only_runners:
+		_with_kinds(true)
+	else:
+		_settings.types = []
+	var world: ServerWorld = _world()
+	var alice: PlayerState = world.join("alice")
+	var start: Vector3 = Vector3(0, 0, 40)
+	var zombie_id: String = _spawn(world, start, YAW_PLUS_Z)
+	assert_true(_noise(world).emit(alice.player_id, alice.position, 50.0, _noise_settings.default_profile).ok)
+	_run(world, seconds)
+	assert_eq(_state(world, zombie_id), "investigate")
+	return ZombiePerception.flat_distance(start, _zombies(world).get_zombie(zombie_id).position)
+
+
+func test_runner_is_faster_when_walking_to_a_noise_too() -> void:
+	var normal: float = _investigate_distance(false, 2.0)
+	var runner: float = _investigate_distance(true, 2.0)
+	assert_true(normal > 0.5, "the normal zombie moved %.2f m" % normal)
+	assert_true(absf(runner / normal - 5.5 / 3.2) < 0.01, "runner / normal distance %.3f should be 5.5 / 3.2" % (runner / normal))
+
+
+func test_kind_survives_save_and_older_saves_are_normal() -> void:
+	_with_kinds(true)
+	var world: ServerWorld = _world()
+	var zombie_id: String = _spawn(world, Vector3(0, 0, 60))
+	var document: Dictionary = _zombies(world).to_world_document()
+	var entry: Dictionary = (document["zombies"] as Array)[0]
+	assert_eq(entry["type_id"], ZombieTypeDefinition.RUNNER_ID)
+
+	var restored: ZombieService = _zombies(ServerComposition.create_world(WORLD, _config()))
+	assert_eq(restored.restore_world_document(JSON.parse_string(JSON.stringify(document))), PackedStringArray())
+	assert_eq(restored.get_zombie(zombie_id).type_id, ZombieTypeDefinition.RUNNER_ID)
+	assert_eq(restored.get_zombie(zombie_id).health, 80.0)
+
+	# A save from before F-2 has no kind: the zombie is normal.
+	_with_kinds()
+	var old: Dictionary = document.duplicate(true)
+	((old["zombies"] as Array)[0] as Dictionary).erase("type_id")
+	var from_old: ZombieService = _zombies(ServerComposition.create_world(WORLD, _config()))
+	assert_eq(from_old.restore_world_document(old), PackedStringArray())
+	assert_eq(from_old.get_zombie(zombie_id).type_id, ZombieTypeDefinition.NORMAL_ID)
+
+	# A kind these settings do not know becomes the first kind.
+	var unknown: Dictionary = document.duplicate(true)
+	((unknown["zombies"] as Array)[0] as Dictionary)["type_id"] = "ghost"
+	var from_unknown: ZombieService = _zombies(ServerComposition.create_world(WORLD, _config()))
+	assert_eq(from_unknown.restore_world_document(unknown), PackedStringArray())
+	assert_eq(from_unknown.get_zombie(zombie_id).type_id, ZombieTypeDefinition.NORMAL_ID)
+
+	# A kind that is not a valid id is a corrupt entry.
+	var corrupt: Dictionary = document.duplicate(true)
+	((corrupt["zombies"] as Array)[0] as Dictionary)["type_id"] = 7
+	var from_corrupt: ZombieService = _zombies(ServerComposition.create_world(WORLD, _config()))
+	assert_false(from_corrupt.restore_world_document(corrupt).is_empty())

@@ -312,7 +312,9 @@ func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0) -> Ac
 	zombie.zombie_id = zombie_id
 	zombie.position = world.clamp_to_world(position)
 	zombie.yaw = wrapf(yaw, -PI, PI)
-	zombie.health = _settings.max_health
+	# F-2: own hash, so the per-zombie RNG sequence stays as it was before kinds.
+	zombie.type_id = _settings.pick_type(float(("%d:%s:type" % [_settings.rng_seed, zombie_id]).hash() % 1000000) / 1000000.0)
+	zombie.health = _settings.max_health_of(zombie.type_id)
 	zombie.home_position = zombie.position
 	zombie.focus_position = zombie.position
 	zombie.move_target = zombie.position
@@ -322,7 +324,7 @@ func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0) -> Ac
 	_place(world, zombie)
 	GameLogger.debug("zombie", "zombie spawned", {"entity_id": zombie_id, "x": zombie.position.x, "z": zombie.position.z})
 	return ActionResult.success(_push_event(EVENT_SPAWNED, zombie_id, {
-		"position": _to_array(zombie.position), "yaw": zombie.yaw,
+		"position": _to_array(zombie.position), "yaw": zombie.yaw, "type": zombie.type_id,
 	}))
 
 
@@ -466,7 +468,7 @@ func living_count_near(world: ServerWorld, position: Vector3, radius_m: float) -
 
 ## Replication rows for the network layer, in spawn order:
 ##   {id: String, position: Vector3, yaw: float, state: String,
-##    health_fraction: float (0..1)}
+##    health_fraction: float (0..1, of the kind's max health), type: String}
 ## Corpses are listed with state "dead" until they are removed.
 func snapshot_rows() -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
@@ -477,7 +479,8 @@ func snapshot_rows() -> Array[Dictionary]:
 			"position": zombie.position,
 			"yaw": zombie.yaw,
 			"state": ZombieState.state_name(zombie.state),
-			"health_fraction": clampf(zombie.health / _settings.max_health, 0.0, 1.0),
+			"health_fraction": clampf(zombie.health / _settings.max_health_of(zombie.type_id), 0.0, 1.0),
+			"type": zombie.type_id,
 		})
 	return rows
 
@@ -644,6 +647,21 @@ func to_world_document() -> Dictionary:
 	}
 
 
+## One saved zombie, or null when malformed. F-2: a kind these settings do
+## not know becomes the first kind (logged); health is capped at its kind.
+func _restored_zombie(entry: Variant) -> ZombieState:
+	if typeof(entry) != TYPE_DICTIONARY:
+		return null
+	var zombie: ZombieState = ZombieState.from_dict(entry as Dictionary, _settings.highest_max_health())
+	if zombie == null:
+		return null
+	if not _settings.has_type(zombie.type_id):
+		GameLogger.warning("zombie", "saved zombie kind unknown, using the first kind", {"entity_id": zombie.zombie_id, "type_id": zombie.type_id, "operation": "restore"})
+		zombie.type_id = _settings.type_of(zombie.type_id).type_id
+	zombie.health = minf(zombie.health, _settings.max_health_of(zombie.type_id))
+	return zombie
+
+
 func restore_world_document(document: Dictionary) -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if not ItemInstance.is_integer_value(document.get("schema_version", null)) or int(document["schema_version"]) != SCHEMA_VERSION:
@@ -660,7 +678,7 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 	var restored: Array[ZombieState] = []
 	var seen: Dictionary[String, bool] = {}
 	for entry: Variant in (entries as Array):
-		var zombie: ZombieState = ZombieState.from_dict(entry as Dictionary, _settings.max_health) if typeof(entry) == TYPE_DICTIONARY else null
+		var zombie: ZombieState = _restored_zombie(entry)
 		if zombie == null:
 			errors.append("zombie: invalid zombie entry")
 			continue
@@ -738,7 +756,7 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 	var seen: Dictionary[String, bool] = {}
 	var skipped: PackedStringArray = []
 	for entry: Variant in (entries as Array):
-		var zombie: ZombieState = ZombieState.from_dict(entry as Dictionary, _settings.max_health) if typeof(entry) == TYPE_DICTIONARY else null
+		var zombie: ZombieState = _restored_zombie(entry)
 		if zombie == null:
 			errors.append("zombie: cell %s: invalid zombie entry" % cell_id)
 			continue
@@ -982,7 +1000,7 @@ func _think(context: _Context, zombie: ZombieState) -> void:
 				_set_waypoint(context, zombie, zombie.home_position, _settings.wander_radius_m)
 				var travel_sec: float = 0.0
 				if _settings.wander_speed_mps > 0.0:
-					travel_sec = ZombiePerception.flat_distance(zombie.position, zombie.move_target) / _settings.wander_speed_mps
+					travel_sec = ZombiePerception.flat_distance(zombie.position, zombie.move_target) / (_settings.wander_speed_mps * _settings.speed_multiplier_of(zombie.type_id))
 				zombie.next_wander_at = context.now + travel_sec + _wander_pause(zombie)
 
 
@@ -1278,6 +1296,7 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 			return
 		_:
 			return
+	speed *= _settings.speed_multiplier_of(zombie.type_id)
 	var offset: Vector3 = Vector3(goal.x - zombie.position.x, 0.0, goal.z - zombie.position.z)
 	var distance: float = offset.length()
 	if distance <= maxf(stop_distance, _settings.arrive_radius_m):

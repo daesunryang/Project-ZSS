@@ -991,6 +991,7 @@ func _sync_zombie_visuals() -> void:
 					fallback.append(transform)
 				continue
 			actor.visible = shown
+			actor.set_runner(not dead and str(entry.get("type", "")) == ZombieTypeDefinition.RUNNER_ID)
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
 				_combat_feel.show_fall(actor)

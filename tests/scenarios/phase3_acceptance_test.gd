@@ -161,6 +161,9 @@ func after_each() -> void:
 func _new_config() -> CompositionConfig:
 	var config: CompositionConfig = CompositionConfig.from_defaults()
 	config.zombie = config.zombie.duplicate() as ZombieSettings
+	# F-2: this scenario scripts the timing of a normal zombie; runners are
+	# covered by zombie_service_test.
+	config.zombie.types = []
 	config.zombie.dev_spawn_count = 0
 	config.world_cells = config.world_cells.duplicate() as WorldCellSettings
 	config.world_cells.preload_lookahead_sec = 0.0

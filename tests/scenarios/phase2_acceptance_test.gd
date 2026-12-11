@@ -138,6 +138,9 @@ func after_each() -> void:
 func _new_config() -> CompositionConfig:
 	var config: CompositionConfig = CompositionConfig.from_defaults()
 	config.zombie = config.zombie.duplicate() as ZombieSettings
+	# F-2: this scenario scripts the timing of a normal zombie; runners are
+	# covered by zombie_service_test.
+	config.zombie.types = []
 	config.zombie.dev_spawn_count = 0
 	config.survival = config.survival.duplicate() as SurvivalSettings
 	return config
@@ -902,7 +905,7 @@ func test_two_clients_fight_one_zombie_agree_on_the_result_and_it_survives_a_res
 	var loaded_far_row: Dictionary = {}
 	for row: Dictionary in _zombies(world2).snapshot_rows():
 		if row["id"] == far_id:
-			loaded_far_row = {"position": row["position"], "yaw": row["yaw"], "state": row["state"], "health_fraction": row["health_fraction"]}
+			loaded_far_row = {"position": row["position"], "yaw": row["yaw"], "state": row["state"], "health_fraction": row["health_fraction"], "type": row["type"]}
 	var loaded_alice_wounds: Array[Dictionary] = _wound_dicts(world2, alice_id)
 	var loaded_alice_health: float = vitals2.health
 	var loaded_bob: PlayerVitals = _survival(world2).get_vitals(bob_id)

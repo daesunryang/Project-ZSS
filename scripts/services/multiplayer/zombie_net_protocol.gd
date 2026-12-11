@@ -8,7 +8,7 @@ extends RefCounted
 ## Snapshot row (join fragment and channel 2 snapshots) is a flat array:
 ##   [zombie_id: String, position: Vector3, yaw: float,
 ##    state: int (index into ZombieState.STATE_NAMES),
-##    health_fraction: float (0..1)]
+##    health_fraction: float (0..1), type: String (ZombieTypeDefinition.type_id)]
 ##
 ## Event (channel 0) is a Dictionary with exactly `event_type`, `zombie_id`,
 ## `world_time` and the fields EVENT_FIELDS lists for its type; values are
@@ -58,7 +58,8 @@ const ROW_POSITION: int = 1
 const ROW_YAW: int = 2
 const ROW_STATE: int = 3
 const ROW_HEALTH: int = 4
-const ROW_SIZE: int = 5
+const ROW_TYPE: int = 5
+const ROW_SIZE: int = 6
 
 ## Join fragment keys (snapshot["modules"]["ZombieNet"]).
 const KEY_TICK: String = "tick"
@@ -87,7 +88,7 @@ const COMMON_FIELDS: Dictionary = {
 }
 ## event_type -> {field: Kind}; all listed fields are required.
 const EVENT_FIELDS: Dictionary = {
-	ZombieService.EVENT_SPAWNED: {"position": Kind.POINT, "yaw": Kind.ANGLE},
+	ZombieService.EVENT_SPAWNED: {"position": Kind.POINT, "yaw": Kind.ANGLE, "type": Kind.ID},
 	ZombieService.EVENT_DETECTED: {"sense": Kind.TEXT, "target_id": Kind.TEXT, "position": Kind.POINT},
 	ZombieService.EVENT_STATE_CHANGED: {"from": Kind.STATE, "to": Kind.STATE, "cause": Kind.TEXT, "target_id": Kind.TEXT},
 	ZombieService.EVENT_ATTACKED: {
@@ -97,7 +98,7 @@ const EVENT_FIELDS: Dictionary = {
 	ZombieService.EVENT_DAMAGED: {"source_id": Kind.TEXT, "damage": Kind.NUMBER, "health_after": Kind.NUMBER, "died": Kind.FLAG},
 	ZombieService.EVENT_DIED: {"source_id": Kind.TEXT},
 	ZombieService.EVENT_REMOVED: {},
-	EVENT_ENTERED: {"position": Kind.POINT, "yaw": Kind.ANGLE, "state": Kind.STATE, "health_fraction": Kind.FRACTION},
+	EVENT_ENTERED: {"position": Kind.POINT, "yaw": Kind.ANGLE, "state": Kind.STATE, "health_fraction": Kind.FRACTION, "type": Kind.ID},
 	EVENT_LEFT: {},
 }
 ## event_type -> {field: Kind}; optional, owner-only fields.
@@ -123,6 +124,7 @@ static func encode_row(row: Dictionary) -> Array:
 		row.get("yaw", null),
 		ZombieState.STATE_NAMES.find(str(row.get("state", ""))),
 		row.get("health_fraction", null),
+		row.get("type", ZombieTypeDefinition.NORMAL_ID),
 	]
 	return encoded if row_error(encoded).is_empty() else []
 
@@ -142,6 +144,8 @@ static func row_error(row: Variant) -> String:
 		return REASON_BAD_ROW
 	if not _is_valid(Kind.NUMBER, values[ROW_HEALTH]) or float(values[ROW_HEALTH]) < 0.0 or float(values[ROW_HEALTH]) > 1.0:
 		return REASON_BAD_ROW
+	if not _is_valid(Kind.ID, values[ROW_TYPE]):
+		return REASON_BAD_ROW
 	return ""
 
 
@@ -152,6 +156,7 @@ static func decode_row(row: Array) -> Dictionary:
 		"yaw": float(row[ROW_YAW]),
 		"state": ZombieState.STATE_NAMES[int(row[ROW_STATE])],
 		"health_fraction": float(row[ROW_HEALTH]),
+		"type": str(row[ROW_TYPE]),
 	}
 
 
@@ -219,6 +224,7 @@ static func entered_event(row: Dictionary, world_time: float) -> Dictionary:
 		"yaw": row.get("yaw", null),
 		"state": row.get("state", null),
 		"health_fraction": row.get("health_fraction", null),
+		"type": row.get("type", ZombieTypeDefinition.NORMAL_ID),
 	})
 
 

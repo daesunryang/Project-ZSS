@@ -166,7 +166,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    client works a Busan world out from its own region packs and only
 ##    when every listed pack is the same file. A client of protocol 25
 ##    would refuse the fragment.
-const PROTOCOL_VERSION: int = 26
+## 27: F-2 zombie kinds. The zombie row got a 6th value, the kind
+##    ("normal", "runner"), and zombie_spawned / zombie_entered a "type"
+##    field. A client of protocol 26 would refuse every zombie row.
+const PROTOCOL_VERSION: int = 27
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

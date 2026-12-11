@@ -236,10 +236,10 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	if not a_spawned.is_empty():
 		var keys: Array = a_spawned[0].keys()
 		keys.sort()
-		assert_eq(keys, ["event_type", "position", "sequence", "world_time", "yaw", "zombie_id"])
+		assert_eq(keys, ["event_type", "position", "sequence", "type", "world_time", "yaw", "zombie_id"])
 		for value: Variant in a_spawned[0].values():
 			assert_ne(value, alice_id, "the zombie event names the player")
-	assert_eq(_zombie_mirror(b).get_zombie(zombie_id).keys().size(), 4, "position, yaw, state, health_fraction only")
+	assert_eq(_zombie_mirror(b).get_zombie(zombie_id).keys().size(), 5, "position, yaw, state, health_fraction, type only")
 	# Bob learns that alice died, not why (ADR-009); alice herself knows.
 	var b_saw: Array = _event_types(b_survival_events, alice_id)
 	assert_eq(b_saw.slice(0, 1), [SurvivalService.EVENT_PLAYER_DIED], "bob is told that alice died")

@@ -61,6 +61,15 @@ const FLOOR_GRIP_HEIGHT_M: Dictionary[String, float] = {
 
 static var _weapons: MeleeWeaponCatalog
 
+## F-2 running zombie look (PROVISIONAL, docs/15 §38): reddish skin and
+## clothes, upper body leaning forward.
+const RUNNER_TINT: Color = Color(1.0, 0.66, 0.62)
+const RUNNER_LEAN_RAD: float = 0.21
+
+## Source material -> its runner-tinted copy, shared by all runners.
+static var _runner_materials: Dictionary[Material, Material] = {}
+
+var _runner: bool = false
 var _animation: AnimationPlayer
 var _combat_model: Node3D
 var _combat_origin: Vector3
@@ -183,6 +192,32 @@ func _configure_lod() -> void:
 		far.custom_aabb = LOD_BOUNDS
 		near.visibility_range_end = distance_m
 		far.visibility_range_begin = distance_m
+
+
+## F-2: shows a zombie as a runner (tint and forward lean) or as a normal one.
+func set_runner(on: bool) -> void:
+	if on == _runner:
+		return
+	_runner = on
+	if _combat_model != null:
+		_combat_model.rotation.x = RUNNER_LEAN_RAD if on else 0.0
+	for part: MeshInstance3D in _parts:
+		for surface: int in part.mesh.get_surface_count():
+			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
+			if source != null:
+				part.set_surface_override_material(surface, _runner_material(source) if on else null)
+
+
+func is_runner() -> bool:
+	return _runner
+
+
+static func _runner_material(source: StandardMaterial3D) -> Material:
+	if not _runner_materials.has(source):
+		var tinted: StandardMaterial3D = source.duplicate() as StandardMaterial3D
+		tinted.albedo_color = source.albedo_color * RUNNER_TINT
+		_runner_materials[source] = tinted
+	return _runner_materials[source]
 
 
 ## The snapshot tick advances for position updates. Duplicate mirror signals

@@ -1,6 +1,9 @@
-[gd_resource type="Resource" script_class="ZombieSettings" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="ZombieSettings" load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/domain/zombie/zombie_settings.gd" id="1_zombie"]
+[ext_resource type="Script" path="res://scripts/domain/zombie/zombie_type_definition.gd" id="2_type"]
+[ext_resource type="Resource" path="res://resources/definitions/zombie_types/normal.tres" id="3_normal"]
+[ext_resource type="Resource" path="res://resources/definitions/zombie_types/runner.tres" id="4_runner"]
 
 [resource]
 script = ExtResource("1_zombie")
@@ -14,6 +17,7 @@ dev_spawn_min_radius_m = 40.0
 dev_spawn_max_radius_m = 90.0
 rng_seed = 0
 player_death_zombie_rule = 2
+types = Array[ExtResource("2_type")]([ExtResource("3_normal"), ExtResource("4_runner")])
 max_health = 100.0
 corpse_remove_delay_sec = 30.0
 sight_range_m = 25.0

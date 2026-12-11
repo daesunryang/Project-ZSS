@@ -23,6 +23,8 @@ const ZOMBIE_ID_PATTERN: String = "^zombie_[0-9]+$"
 const NO_TIME: float = -1.0
 
 var zombie_id: String = ""
+## F-2: ZombieTypeDefinition.type_id. Saves without it are normal zombies.
+var type_id: String = ZombieTypeDefinition.NORMAL_ID
 var position: Vector3 = Vector3.ZERO
 ## Facing around Y, radians (ZombiePerception yaw convention).
 var yaw: float = 0.0
@@ -68,6 +70,7 @@ static func state_name(value: State) -> String:
 func to_dict() -> Dictionary:
 	return {
 		"zombie_id": zombie_id,
+		"type_id": type_id,
 		"position": _vector_to_array(position),
 		"yaw": yaw,
 		"state": STATE_NAMES[state],
@@ -100,6 +103,10 @@ static func from_dict(data: Dictionary, max_health: float) -> ZombieState:
 		return null
 	var zombie: ZombieState = ZombieState.new()
 	zombie.zombie_id = str(id)
+	var type_value: Variant = data.get("type_id", ZombieTypeDefinition.NORMAL_ID)
+	if typeof(type_value) != TYPE_STRING or RegEx.create_from_string(ZombieTypeDefinition.ID_PATTERN).search(str(type_value)) == null:
+		return null
+	zombie.type_id = str(type_value)
 	zombie.state = state_index as State
 	for key: String in ["position", "home_position", "focus_position", "move_target"]:
 		var vector: Variant = _array_to_vector(data.get(key, null))

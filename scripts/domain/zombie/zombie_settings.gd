@@ -54,7 +54,13 @@ enum PlayerDeathZombieRule { NEVER = 0, INFECTION_DEATH = 1, INFECTED_AT_DEATH =
 ## zombie counts against max_active_zombies; at the limit it is skipped.
 @export_enum("Never:0", "Death by infection:1", "Any death while infected:2") var player_death_zombie_rule: int = PlayerDeathZombieRule.INFECTED_AT_DEATH
 
+@export_group("Kinds")
+## F-2: kinds of zombie and their spawn weights (docs/02 §6.6). Empty = every
+## zombie is a plain ZombieTypeDefinition.NORMAL_ID with multipliers 1.
+@export var types: Array[ZombieTypeDefinition] = []
+
 @export_group("Health")
+## Health of a normal zombie; a kind multiplies it (max_health_of).
 @export_range(1.0, 100000.0) var max_health: float = 100.0
 ## A dead zombie stays as a corpse this long, then is removed.
 @export_range(0.0, 1000000.0) var corpse_remove_delay_sec: float = 30.0
@@ -170,7 +176,83 @@ func validate() -> PackedStringArray:
 		errors.append("zombie ai_period_sec, ai_bucket_count and max_ai_updates_per_tick must be > 0")
 	if max_pending_events < 1:
 		errors.append("zombie max_pending_events must be >= 1")
+	var type_ids: Dictionary[String, bool] = {}
+	var total_weight: float = 0.0
+	for definition: ZombieTypeDefinition in types:
+		if definition == null:
+			errors.append("zombie types must not contain null")
+			continue
+		errors.append_array(definition.validate())
+		if type_ids.has(definition.type_id):
+			errors.append("zombie types has duplicate type_id " + definition.type_id)
+		type_ids[definition.type_id] = true
+		total_weight += maxf(definition.spawn_weight, 0.0)
+	if not types.is_empty() and total_weight <= 0.0:
+		errors.append("zombie types need a spawn_weight above 0")
 	return errors
+
+
+## F-2: the kind named `type_id`, or the first kind (a plain normal kind when
+## there are none) for an unknown id.
+func type_of(type_id: String) -> ZombieTypeDefinition:
+	for definition: ZombieTypeDefinition in types:
+		if definition != null and definition.type_id == type_id:
+			return definition
+	if not types.is_empty() and types[0] != null:
+		return types[0]
+	return _plain_type()
+
+
+func has_type(type_id: String) -> bool:
+	if types.is_empty():
+		return type_id == ZombieTypeDefinition.NORMAL_ID
+	for definition: ZombieTypeDefinition in types:
+		if definition != null and definition.type_id == type_id:
+			return true
+	return false
+
+
+## F-2: kind for a uniform `roll` in [0, 1), by spawn_weight.
+func pick_type(roll: float) -> String:
+	var total: float = 0.0
+	for definition: ZombieTypeDefinition in types:
+		total += maxf(definition.spawn_weight, 0.0) if definition != null else 0.0
+	if total <= 0.0:
+		return type_of("").type_id
+	var left: float = clampf(roll, 0.0, 1.0) * total
+	for definition: ZombieTypeDefinition in types:
+		if definition == null or definition.spawn_weight <= 0.0:
+			continue
+		left -= definition.spawn_weight
+		if left < 0.0:
+			return definition.type_id
+	return type_of("").type_id
+
+
+func max_health_of(type_id: String) -> float:
+	return max_health * type_of(type_id).health_multiplier
+
+
+func speed_multiplier_of(type_id: String) -> float:
+	return type_of(type_id).speed_multiplier
+
+
+## Largest max_health_of over all kinds (bound for saved health).
+func highest_max_health() -> float:
+	var highest: float = max_health * _plain_type().health_multiplier if types.is_empty() else 0.0
+	for definition: ZombieTypeDefinition in types:
+		if definition != null:
+			highest = maxf(highest, max_health * definition.health_multiplier)
+	return highest
+
+
+static var _plain: ZombieTypeDefinition = null
+
+
+static func _plain_type() -> ZombieTypeDefinition:
+	if _plain == null:
+		_plain = ZombieTypeDefinition.new()
+	return _plain
 
 
 ## F-38: the most zombies spawns may bring into memory on the whole server.

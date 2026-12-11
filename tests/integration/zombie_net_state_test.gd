@@ -41,7 +41,7 @@ func _use(state: ClientZombieState) -> void:
 
 
 func _row(zombie_id: Variant, position: Variant = Vector3(1, 0, 2), yaw: Variant = 0.5, state: String = "idle", health: Variant = 1.0) -> Array:
-	return [zombie_id, position, yaw, ZombieState.STATE_NAMES.find(state), health]
+	return [zombie_id, position, yaw, ZombieState.STATE_NAMES.find(state), health, ZombieTypeDefinition.NORMAL_ID]
 
 
 func _join(rows: Array = [], tick: int = JOIN_TICK, sequence: int = 0) -> String:
@@ -55,7 +55,7 @@ func _event(event_type: String, zombie_id: String, fields: Dictionary = {}) -> D
 
 
 func _spawned(zombie_id: String) -> Dictionary:
-	return _event(ZombieService.EVENT_SPAWNED, zombie_id, {"position": [3.0, 0.0, 4.0], "yaw": 1.0})
+	return _event(ZombieService.EVENT_SPAWNED, zombie_id, {"position": [3.0, 0.0, 4.0], "yaw": 1.0, "type": "normal"})
 
 
 func _state_changed(zombie_id: String, to: String) -> Dictionary:
@@ -100,7 +100,7 @@ func test_join_fragment_replaces_the_mirror() -> void:
 	assert_eq(_state.zombie_ids(), PackedStringArray([ID_A, ID_B]), "spawn order is kept")
 	assert_eq(_state.zombie_count(), 2)
 	assert_true(_state.has_zombie(ID_A))
-	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(1, 0, 2), "yaw": 0.5, "state": "chase", "health_fraction": 0.75})
+	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(1, 0, 2), "yaw": 0.5, "state": "chase", "health_fraction": 0.75, "type": "normal"})
 	assert_eq(_state.get_zombie(ID_B)["state"], "dead")
 	assert_eq(_state.get_zombie("zombie_999999"), {}, "unknown id -> empty")
 	assert_eq(_state.last_snapshot_tick, 42)
@@ -138,7 +138,7 @@ func test_bad_join_fragments_leave_an_empty_mirror() -> void:
 func test_snapshots_update_known_zombies_and_drop_stale_ticks() -> void:
 	assert_eq(_join([_row(ID_A)]), "")
 	assert_eq(_state.apply_snapshot(JOIN_TICK + 5, [_row(ID_A, Vector3(2, 0, 3), 1.5, "chase", 0.5)]), "")
-	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(2, 0, 3), "yaw": 1.5, "state": "chase", "health_fraction": 0.5})
+	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(2, 0, 3), "yaw": 1.5, "state": "chase", "health_fraction": 0.5, "type": "normal"})
 	assert_eq(_state.last_snapshot_tick, JOIN_TICK + 5)
 	assert_eq(_change_count, 2)
 	# Older tick: dropped, mirror untouched, not counted as malformed.
@@ -204,7 +204,9 @@ func test_malformed_snapshots_do_not_touch_the_mirror() -> void:
 		[future, too_many],
 		[future, [_row(ID_A), "row"]],
 		[future, [[ID_A, Vector3.ZERO, 0.0, 0]]],
-		[future, [[ID_A, Vector3.ZERO, 0.0, 0, 1.0, "extra"]]],
+		[future, [[ID_A, Vector3.ZERO, 0.0, 0, 1.0, "normal", "extra"]]],
+		[future, [[ID_A, Vector3.ZERO, 0.0, 0, 1.0, ""]]],
+		[future, [[ID_A, Vector3.ZERO, 0.0, 0, 1.0, 7]]],
 		[future, [_row(42)]],
 		[future, [_row("")]],
 		[future, [_row("z".repeat(ZombieNetProtocol.MAX_ID_LENGTH + 1))]],
@@ -214,9 +216,9 @@ func test_malformed_snapshots_do_not_touch_the_mirror() -> void:
 		[future, [_row(ID_A, Vector3.ZERO, NAN)]],
 		[future, [_row(ID_A, Vector3.ZERO, 100.0)]],
 		[future, [_row(ID_A, Vector3.ZERO, 1)]],
-		[future, [[ID_A, Vector3.ZERO, 0.0, ZombieState.STATE_NAMES.size(), 1.0]]],
-		[future, [[ID_A, Vector3.ZERO, 0.0, -1, 1.0]]],
-		[future, [[ID_A, Vector3.ZERO, 0.0, "idle", 1.0]]],
+		[future, [[ID_A, Vector3.ZERO, 0.0, ZombieState.STATE_NAMES.size(), 1.0, "normal"]]],
+		[future, [[ID_A, Vector3.ZERO, 0.0, -1, 1.0, "normal"]]],
+		[future, [[ID_A, Vector3.ZERO, 0.0, "idle", 1.0, "normal"]]],
 		[future, [_row(ID_A, Vector3.ZERO, 0.0, "idle", 1.5)]],
 		[future, [_row(ID_A, Vector3.ZERO, 0.0, "idle", -0.1)]],
 		[future, [_row(ID_A, Vector3.ZERO, 0.0, "idle", NAN)]],
@@ -244,7 +246,7 @@ func test_events_drive_membership_state_and_signals() -> void:
 	]
 	assert_eq(_state.apply_events(JOIN_TICK + 1, 5, batch), "")
 	assert_eq(_added, PackedStringArray([ID_A]))
-	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(3, 0, 4), "yaw": 1.0, "state": "chase", "health_fraction": 1.0})
+	assert_eq(_state.get_zombie(ID_A), {"position": Vector3(3, 0, 4), "yaw": 1.0, "state": "chase", "health_fraction": 1.0, "type": "normal"})
 	assert_eq(_state.last_event_sequence, 8)
 	assert_eq(_received.size(), 4, "every event is announced in order")
 	for index: int in range(batch.size()):
@@ -394,11 +396,11 @@ func test_recent_events_and_mirror_size_are_bounded() -> void:
 # ------------------------------------------------------------ protocol
 
 func test_rows_round_trip_through_the_wire_format() -> void:
-	var source: Dictionary = {"id": ID_A, "position": Vector3(1.5, 0, -2.5), "yaw": -3.0, "state": "search", "health_fraction": 0.25}
+	var source: Dictionary = {"id": ID_A, "position": Vector3(1.5, 0, -2.5), "yaw": -3.0, "state": "search", "health_fraction": 0.25, "type": "runner"}
 	var row: Array = ZombieNetProtocol.encode_row(source)
-	assert_eq(row, [ID_A, Vector3(1.5, 0, -2.5), -3.0, ZombieState.STATE_NAMES.find("search"), 0.25])
+	assert_eq(row, [ID_A, Vector3(1.5, 0, -2.5), -3.0, ZombieState.STATE_NAMES.find("search"), 0.25, "runner"])
 	assert_eq(ZombieNetProtocol.row_error(row), "")
-	assert_eq(ZombieNetProtocol.decode_row(row), {"position": Vector3(1.5, 0, -2.5), "yaw": -3.0, "state": "search", "health_fraction": 0.25})
+	assert_eq(ZombieNetProtocol.decode_row(row), {"position": Vector3(1.5, 0, -2.5), "yaw": -3.0, "state": "search", "health_fraction": 0.25, "type": "runner"})
 	var unknown_state: Dictionary = source.duplicate()
 	unknown_state["state"] = "flying"
 	assert_eq(ZombieNetProtocol.encode_row(unknown_state), [], "rows that do not fit the format are not sent")

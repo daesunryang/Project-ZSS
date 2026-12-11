@@ -149,7 +149,7 @@ func test_a_player_who_dies_of_infection_leaves_one_zombie_where_it_died() -> vo
 	assert_eq(spawned.size(), 1)
 	assert_eq(spawned[0].get("zombie_id", ""), zombie_id)
 	assert_eq(spawned[0].get("position", []), [DEATH_AT.x, DEATH_AT.y, DEATH_AT.z])
-	assert_eq(spawned[0].keys().size(), 5, "event_type, zombie_id, world_time, position, yaw: %s" % str(spawned[0].keys()))
+	assert_eq(spawned[0].keys().size(), 6, "event_type, zombie_id, world_time, position, yaw, type: %s" % str(spawned[0].keys()))
 	for value: Variant in spawned[0].values():
 		assert_ne(value, alice.player_id, "the zombie event does not say who it was")
 	# The belongings lie at the same spot (P2-T4); the dead player stays dead.

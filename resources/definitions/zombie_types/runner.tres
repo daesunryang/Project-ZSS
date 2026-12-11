@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="ZombieTypeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/zombie/zombie_type_definition.gd" id="1_type"]
+
+[resource]
+script = ExtResource("1_type")
+type_id = "runner"
+spawn_weight = 15.0
+speed_multiplier = 1.71875
+health_multiplier = 0.8
