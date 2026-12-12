@@ -108,3 +108,4 @@
 - 게임 코드: `StyleAModels.cc0_scene_for()`가 추가됐고, `mesh_for`의 순서는 CC0(`assets/models/realpilot/cc0/<asset>.glb`, 자체 텍스처) → 공유 층 실사판 → 그림체 A다. 손에 쥔 총(`firearm_model`)과 근접 무기(`_weapon_model`)도 CC0를 먼저 찾는다. 시험: tests/unit/cc0_models_test.gd.
 - 사용자: "총기 영상 봐서 약실이든 장전이든 총기 고증을 디테일 하게 살려줘 1인칭 시점에서 잘 보이게, 나중에 쵱기 살펴보기 동작을 넣을 예정이니까 거기에서도 총기 점검하는 모션을 넣어야해". 고른 답: 시점 "1인칭/3인칭 전환", 순서 "시험판 2정 먼저 (Recommended)", 애니메이션 "블렌더 키 프레임 해보고 어색하면 혼합".
   - 3인칭 기준(docs/00)이 바뀌므로 ADR이 필요하다. 1인칭 팔 모델, 부품이 나뉜 총 모델(뷰모델), 장전·약실 확인·살펴보기 애니메이션은 별도 작업으로 하고, 권총 1정·소총 1정 시험판부터 한다.
+- 2026-12-12 Godot 4.7.2가 Blender 5.3이 GLB 안에 쓴 기본색 JPEG를 읽지 못했다("Couldn't load image index '2'", 48개 모두). ImageMagick으로 다시 인코딩하면 읽힌다. 그래서 `node tools/glb_reencode_jpeg.mjs <glb>...`를 만들어 cc0 GLB 48개에 적용했고, 그 뒤 가져오기 오류 0이다. CC0 GLB를 새로 만들면 이 도구를 꼭 거친다.
