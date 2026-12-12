@@ -6,6 +6,9 @@ const BATCH_NODE: String = "WorldItemBodies"
 const MARKER_PREFIX: String = "WorldItem_"
 const LABEL_NODE: String = "Label"
 const GROUND_WEAPON_BASIS: Basis = Basis(Vector3.RIGHT, -PI * 0.5)
+## A dropped gun (grip at the origin, muzzle -Z, up +Y) lies on its left side, right side up.
+const GROUND_GUN_BASIS: Basis = Basis(Vector3.BACK, PI * 0.5)
+const GUN_PREFIX: String = "gun_"
 const BLADE_ITEMS: PackedStringArray = ["melee_katana", "melee_machete", "melee_hunting_knife", "melee_kitchen_knife", "melee_sickle"]
 const AXE_ITEMS: PackedStringArray = ["melee_fire_axe", "melee_hatchet", "melee_hammer", "melee_pickaxe", "melee_sledgehammer"]
 
@@ -69,9 +72,10 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 		var body_pose: Transform3D = StyleAModels.body_transform(mesh, Vector3.ZERO)
 		var bounds: AABB = mesh.get_aabb()
 		var height: float = bounds.size.y
-		if asset_name != asset and _is_melee(asset_name):
-			body_pose = _ground_weapon_pose(bounds)
-			height = bounds.size.z
+		if asset_name != asset and (_is_melee(asset_name) or asset_name.begins_with(GUN_PREFIX)):
+			var lying: Basis = GROUND_WEAPON_BASIS if _is_melee(asset_name) else GROUND_GUN_BASIS
+			body_pose = _ground_weapon_pose(bounds, lying)
+			height = (body_pose * bounds).size.y
 		var poses: Array[Transform3D] = []
 		for item_id: String in ids_by_asset[asset]:
 			var position: Vector3 = _entries[item_id][ClientWorldState.KEY_POSITION]
@@ -90,11 +94,11 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 	_update_labels()
 
 
-## Lays a held model flat and centres its bounds on the ground position.
-static func _ground_weapon_pose(bounds: AABB) -> Transform3D:
-	var flat: AABB = Transform3D(GROUND_WEAPON_BASIS, Vector3.ZERO) * bounds
+## Lays a held model flat (`lying`) and centres its bounds on the ground position.
+static func _ground_weapon_pose(bounds: AABB, lying: Basis = GROUND_WEAPON_BASIS) -> Transform3D:
+	var flat: AABB = Transform3D(lying, Vector3.ZERO) * bounds
 	var center: Vector3 = flat.get_center()
-	return Transform3D(GROUND_WEAPON_BASIS, Vector3(-center.x, -flat.position.y, -center.z))
+	return Transform3D(lying, Vector3(-center.x, -flat.position.y, -center.z))
 
 
 func _is_melee(definition_id: String) -> bool:

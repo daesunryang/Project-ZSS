@@ -388,6 +388,23 @@ func test_each_catalog_definition_has_an_imported_single_surface_item_mesh() -> 
 	assert_true(visited > 0, "the catalog is populated")
 
 
+func test_a_dropped_gun_lies_on_its_side_centred_on_the_item_position() -> void:
+	var settings: ClientPresentationSettings = ClientPresentationSettings.new()
+	_root = Node3D.new()
+	tree.root.add_child(_root)
+	var markers := WorldItemMarkers.new(_root, ItemCatalog.load_directory(), settings)
+	markers.sync({"item_1": _world_item("item_1", "gun_kr62_rifle", 1, Vector3.ZERO)}, Vector3.ZERO, func(_position: Vector3) -> float: return 0.0)
+	var guns: MultiMeshInstance3D = _root.get_node(WorldItemMarkers.BATCH_NODE) as MultiMeshInstance3D
+	assert_eq(guns.multimesh.mesh, StyleAModels.mesh_for("items/gun_kr62_rifle"))
+	var model_bounds: AABB = guns.multimesh.mesh.get_aabb()
+	var ground_bounds: AABB = WorldItemMarkers._ground_weapon_pose(model_bounds, WorldItemMarkers.GROUND_GUN_BASIS) * model_bounds
+	assert_true(is_equal_approx(ground_bounds.size.y, model_bounds.size.x), "the gun rests on its side: its width is the height above the ground")
+	assert_true(is_equal_approx(ground_bounds.size.z, model_bounds.size.z), "the barrel stays horizontal")
+	assert_true(absf(ground_bounds.position.y) < EPSILON, "base is at the surface")
+	assert_true(absf(ground_bounds.get_center().x) < EPSILON and absf(ground_bounds.get_center().z) < EPSILON, "centred on the item position")
+	assert_true(is_equal_approx(markers.label_of("item_1").position.y, maxf(ground_bounds.size.y, settings.world_item_marker_size_m) + settings.world_item_label_margin_m), "label clears the lying gun (never below the marker height)")
+
+
 func test_ground_items_lay_weapons_flat_and_fall_back_to_representative_then_box() -> void:
 	var settings: ClientPresentationSettings = ClientPresentationSettings.new()
 	_root = Node3D.new()

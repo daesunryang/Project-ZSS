@@ -197,9 +197,13 @@ func _build_grip() -> void:
 	_camera.fov = 30.0
 	_camera.look_at_from_position(Vector3(1.9, 1.5, 3.4), Vector3(0, 1.05, 0))
 	_slab(Vector3(0, 0.0, 0), Vector3(30, 0.02, 30), Color(0.20, 0.22, 0.24))
-	var weapons: PackedStringArray = ["melee_wooden_bat", "melee_fire_axe"]
+	# ZSS_REALPILOT_WEAPONS: optional comma list of two melee weapon IDs.
+	var weapons: PackedStringArray = OS.get_environment("ZSS_REALPILOT_WEAPONS").split(",", false)
+	if weapons.is_empty():
+		weapons = ["melee_wooden_bat", "melee_fire_axe"]
 	var index: int = 0
 	for model_set: String in ["style_a", "realpilot"]:
+		StyleAModels.use_environment_model_set(model_set)
 		for weapon: String in weapons:
 			var actor: StyleAActor = _actor(model_set, "person", "realpilot_grip_%d" % index, Vector3(-1.65 + float(index) * 1.1, 0, 0), 0.0)
 			_pending.pop_back()
