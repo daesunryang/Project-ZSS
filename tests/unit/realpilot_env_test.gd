@@ -11,6 +11,11 @@ const MAX_PIECE_TRIANGLES: int = 1200
 const MAX_EXTRA_TRIANGLES: int = 120
 ## Furniture and vehicles have their own budgets (art-real-furniture, 2026-12-04).
 const FurnitureTest: GDScript = preload("res://tests/unit/realpilot_furniture_test.gd")
+## Guns and attachments (F-17 round 4): more detail, and real proportions on
+## the user's choice ("A"), so their length may differ from Style A by more.
+const FIREARM_PREFIXES: PackedStringArray = ["items/gun_", "items/att_"]
+const MAX_FIREARM_TRIANGLES: int = 6000
+const FIREARM_BOUNDS_TOLERANCE_FRACTION: float = 0.25
 const TEXTURE_PX: int = 512
 const MAX_TEXTURE_FILES: int = 56
 ## One detached house: cladding, window, corner, door surround, structure wall,
@@ -63,7 +68,8 @@ func test_every_pilot_piece_matches_its_style_a_piece() -> void:
 	StyleAModels.use_environment_model_set(PILOT)
 	var total: int = 0
 	for asset: String in assets:
-		var mesh: Mesh = StyleAModels.mesh_for(asset)
+		# The pilot piece itself: StyleAModels.mesh_for prefers a CC0 piece of the same name.
+		var mesh: Mesh = RealPilotEnv.mesh_for(asset)
 		assert_not_null(mesh, asset)
 		if mesh == null:
 			continue
@@ -76,13 +82,15 @@ func test_every_pilot_piece_matches_its_style_a_piece() -> void:
 		var triangles: int = _triangles(mesh)
 		total += triangles
 		var extra: bool = RealPilotEnv.is_extra_piece(asset)
-		assert_true(triangles <= (MAX_EXTRA_TRIANGLES if extra else FurnitureTest.triangle_budget(asset, MAX_PIECE_TRIANGLES)), "%s triangles %d" % [asset, triangles])
+		var firearm: bool = Array(FIREARM_PREFIXES).any(func(prefix: String) -> bool: return asset.begins_with(prefix))
+		var budget: int = MAX_EXTRA_TRIANGLES if extra else (MAX_FIREARM_TRIANGLES if firearm else FurnitureTest.triangle_budget(asset, MAX_PIECE_TRIANGLES))
+		assert_true(triangles <= budget, "%s triangles %d" % [asset, triangles])
 		if not style_bounds.has(asset):
 			continue
 		var mine: AABB = mesh.get_aabb()
 		var theirs: AABB = style_bounds[asset]
 		for axis: int in range(3):
-			var allowed: float = maxf(BOUNDS_TOLERANCE_M, theirs.size[axis] * BOUNDS_TOLERANCE_FRACTION)
+			var allowed: float = maxf(BOUNDS_TOLERANCE_M, theirs.size[axis] * (FIREARM_BOUNDS_TOLERANCE_FRACTION if firearm else BOUNDS_TOLERANCE_FRACTION))
 			assert_true(absf(mine.position[axis] - theirs.position[axis]) <= allowed,
 				"%s axis %d low %.3f, Style A %.3f" % [asset, axis, mine.position[axis], theirs.position[axis]])
 			assert_true(absf(mine.end[axis] - theirs.end[axis]) <= allowed,
