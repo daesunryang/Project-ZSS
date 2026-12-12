@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_sgs_short"
+display_name = "SG-S 단축 산탄총"
+kind = 6
+ammo_item_id = "ammo_12ga"
+base_damage = 16.0
+pellets = 8
+fire_interval_sec = 0.75
+automatic = false
+range_m = 11.0
+spread_deg = 13.0
+recoil = 0.6
+magazine_size = 5
+reload_sec = 3.6
+max_durability = 450
+noise_loudness = 78.0
+rarity = 1
+slots = PackedStringArray("under", "stock")

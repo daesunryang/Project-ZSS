@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_tl_longshot"
+display_name = "TL 장거리 저격소총"
+kind = 4
+ammo_item_id = "ammo_762"
+base_damage = 175.0
+pellets = 1
+fire_interval_sec = 2.0
+automatic = false
+range_m = 95.0
+spread_deg = 0.35
+recoil = 0.7
+magazine_size = 5
+reload_sec = 4.5
+max_durability = 550
+noise_loudness = 80.0
+rarity = 3
+slots = PackedStringArray("muzzle", "top", "under")

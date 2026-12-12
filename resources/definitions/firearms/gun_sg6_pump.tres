@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_sg6_pump"
+display_name = "SG-6 펌프 산탄총"
+kind = 6
+ammo_item_id = "ammo_12ga"
+base_damage = 15.0
+pellets = 8
+fire_interval_sec = 0.8
+automatic = false
+range_m = 14.0
+spread_deg = 11.0
+recoil = 0.5
+magazine_size = 6
+reload_sec = 3.8
+max_durability = 550
+noise_loudness = 76.0
+rarity = 0
+slots = PackedStringArray("muzzle", "top", "under")

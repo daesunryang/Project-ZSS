@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_r8_longbarrel"
+display_name = "R8 롱배럴 리볼버"
+kind = 1
+ammo_item_id = "ammo_357"
+base_damage = 62.0
+pellets = 1
+fire_interval_sec = 0.7
+automatic = false
+range_m = 45.0
+spread_deg = 1.6
+recoil = 0.35
+magazine_size = 8
+reload_sec = 3.6
+max_durability = 900
+noise_loudness = 68.0
+rarity = 2
+slots = PackedStringArray("muzzle", "top", "under")

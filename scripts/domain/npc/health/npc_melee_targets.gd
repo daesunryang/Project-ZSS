@@ -32,6 +32,14 @@ func apply_melee_damage(target_id: String, amount: float, attacker_id: String, w
 	return health.apply_damage(target_id, DamageInput.create(attacker_id, _body_part, wound_type_of(weapon), amount))
 
 
+## F-17: a pellet tears (laceration); there is no gunshot wound type yet.
+func apply_ranged_damage(target_id: String, amount: float, attacker_id: String) -> ActionResult:
+	var health: NpcHealth = _health()
+	if health == null:
+		return ActionResult.failure(NpcHealth.REASON_UNAVAILABLE)
+	return health.apply_damage(target_id, DamageInput.create(attacker_id, _body_part, Wound.Type.LACERATION, amount))
+
+
 ## The wound a weapon of this kind leaves.
 static func wound_type_of(weapon: MeleeWeaponDefinition) -> Wound.Type:
 	if weapon != null and (weapon.category == MeleeWeaponDefinition.Category.BLADE or weapon.category == MeleeWeaponDefinition.Category.AXE):

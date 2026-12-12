@@ -169,7 +169,12 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 27: F-2 zombie kinds. The zombie row got a 6th value, the kind
 ##    ("normal", "runner"), and zombie_spawned / zombie_entered a "type"
 ##    field. A client of protocol 26 would refuse every zombie row.
-const PROTOCOL_VERSION: int = 27
+## 28: F-17 firearms. New module FirearmNet: two intents (_rpc_request_fire,
+##    _rpc_request_reload), their results to the requester and
+##    _rpc_firearm_events (shots with their pellets, reloads). The join
+##    snapshot has a "FirearmNet" fragment (the newest event sequence). An
+##    inventory item may carry "loaded_rounds".
+const PROTOCOL_VERSION: int = 28
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

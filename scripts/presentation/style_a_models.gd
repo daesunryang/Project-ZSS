@@ -6,6 +6,8 @@ const DIRECTORY: String = "res://assets/models/style_a/"
 const ITEM_DIRECTORY: String = "items/"
 ## Step 2 comparison pilot (one textured person, one textured zombie).
 const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
+## CC0 photo-textured pieces, one GLB each with its own 1K textures (2026-12-12).
+const CC0_DIRECTORY: String = "res://assets/models/realpilot/cc0/"
 ## Ground speed (m/s) at which each pilot travel clip plays without foot sliding,
 ## as measured by tools/blender/realpilot_characters.py --mixamo.
 const PILOT_STRIDE_MPS: Dictionary[String, Dictionary] = {
@@ -108,25 +110,51 @@ static func item_asset_for(definition_id: String) -> String:
 	return asset if mesh_for(asset) != null else ""
 
 
+## The photo-textured CC0 piece of `asset` (it carries its own textures, same
+## key, pivot and sockets rule as Style A). Null unless the environment set is
+## the pilot and the file exists.
+static func cc0_scene_for(asset: String) -> PackedScene:
+	if not environment_is_pilot():
+		return null
+	var key: String = "cc0/" + asset
+	if not _actors.has(key):
+		var path: String = CC0_DIRECTORY + asset + ".glb"
+		_actors[key] = load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
+	return _actors[key]
+
+
+## CC0 piece first, then the shared-layer pilot piece, then Style A.
 static func mesh_for(asset: String) -> Mesh:
 	if _meshes.has(asset):
 		return _meshes[asset]
-	var mesh: Mesh = RealPilotEnv.mesh_for(asset) if environment_is_pilot() else null
-	var scene: PackedScene = _load_scene(asset) if mesh == null else null
-	if scene != null:
-		var root: Node = scene.instantiate()
-		var parts: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)
-		if root is MeshInstance3D:
-			parts.push_front(root)
-		if parts.size() == 1:
-			var candidate: Mesh = (parts[0] as MeshInstance3D).mesh
-			if candidate != null and candidate.get_surface_count() == 1:
-				var material: StandardMaterial3D = candidate.surface_get_material(0) as StandardMaterial3D
-				if material != null:
-					material.vertex_color_use_as_albedo = true
-					mesh = candidate
-		root.free()
+	var mesh: Mesh = _single_mesh(cc0_scene_for(asset), false)
+	if mesh == null and environment_is_pilot():
+		mesh = RealPilotEnv.mesh_for(asset)
+	if mesh == null:
+		mesh = _single_mesh(_load_scene(asset), true)
 	_meshes[asset] = mesh
+	return mesh
+
+
+## The one single-surface mesh of `scene`, or null. Style A colours live in the
+## vertex colours; CC0 pieces keep their textured material as it is.
+static func _single_mesh(scene: PackedScene, vertex_colour_albedo: bool) -> Mesh:
+	if scene == null:
+		return null
+	var mesh: Mesh = null
+	var root: Node = scene.instantiate()
+	var parts: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		parts.push_front(root)
+	if parts.size() == 1:
+		var candidate: Mesh = (parts[0] as MeshInstance3D).mesh
+		if candidate != null and candidate.get_surface_count() == 1:
+			var material: StandardMaterial3D = candidate.surface_get_material(0) as StandardMaterial3D
+			if material != null:
+				if vertex_colour_albedo:
+					material.vertex_color_use_as_albedo = true
+				mesh = candidate
+	root.free()
 	return mesh
 
 

@@ -125,6 +125,7 @@
 | 달리기 | Shift | `CameraSettings.sprint_key` |
 | 줍기 | E | `CameraSettings.pickup_key` |
 | 공격 | 마우스 왼쪽 | `ClientPresentationSettings.attack_mouse_button` |
+| 총 조준(누르고 있는 동안. 조준 중 공격 버튼 = 발사, 눕기 키 = 장전. F-17, docs/09 §14.31) | 마우스 오른쪽 | `ClientPresentationSettings.aim_mouse_button` |
 | 음식 / 물 / 붕대 / 치료제 사용(자기에게) | F / G / B / V | `consume_key`, `drink_key`, `bandage_key`, `cure_key` |
 | 남에게 쓰기(먹여 주기·치료) | Alt + F / G / B / V | `treat_other_modifier_key` |
 | 소지품 선택(앞 / 다음) | Z / X | `select_previous_key`, `select_next_key` |
@@ -159,6 +160,7 @@
 | 카메라 줌(가까이 / 멀리) | 마우스 휠 위 / 아래 | `CameraSettings.min_camera_distance_m`, `max_camera_distance_m`, `zoom_step_m` |
 | 카메라 기준 높이(올리기 / 내리기) | PageUp / PageDown | `CameraSettings.camera_height_up_key`, `camera_height_down_key` |
 | 공격 | 마우스 왼쪽 | `ClientPresentationSettings.attack_mouse_button` |
+| 총 조준(누르고 있는 동안. 조준 중 공격 버튼 = 발사, 눕기 키 = 장전. F-17, docs/09 §14.31) | 마우스 오른쪽 | `ClientPresentationSettings.aim_mouse_button` |
 | 음식 / 물 / 붕대 / 치료제 사용(자기에게) | F / G / B / V | `consume_key`, `drink_key`, `bandage_key`, `cure_key` |
 | 남에게 쓰기(먹여 주기·치료) | Alt + F / G / B / V | `treat_other_modifier_key` |
 | 소지품 선택(앞 / 다음) | Z / X | `select_previous_key`, `select_next_key` |

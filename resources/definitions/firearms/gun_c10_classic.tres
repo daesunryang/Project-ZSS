@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_c10_classic"
+display_name = "C10 클래식 소총"
+kind = 3
+ammo_item_id = "ammo_762"
+base_damage = 95.0
+pellets = 1
+fire_interval_sec = 1.0
+automatic = false
+range_m = 50.0
+spread_deg = 1.3
+recoil = 0.45
+magazine_size = 5
+reload_sec = 4.0
+max_durability = 750
+noise_loudness = 72.0
+rarity = 1
+slots = PackedStringArray("top", "under")

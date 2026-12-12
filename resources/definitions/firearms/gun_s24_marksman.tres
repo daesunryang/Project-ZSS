@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_s24_marksman"
+display_name = "S24 지정사수 소총"
+kind = 4
+ammo_item_id = "ammo_762"
+base_damage = 130.0
+pellets = 1
+fire_interval_sec = 1.2
+automatic = false
+range_m = 80.0
+spread_deg = 0.6
+recoil = 0.5
+magazine_size = 10
+reload_sec = 3.8
+max_durability = 700
+noise_loudness = 76.0
+rarity = 3
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

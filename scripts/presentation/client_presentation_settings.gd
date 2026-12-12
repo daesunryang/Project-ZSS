@@ -80,6 +80,9 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 @export var npc_debug_path_color: Color = Color(1.0, 0.35, 0.1, 1.0)
 
 @export var attack_mouse_button: MouseButton = MOUSE_BUTTON_LEFT
+## F-17: held to aim a gun. While it is held the attack button fires the gun
+## and the rest key reloads it.
+@export var aim_mouse_button: MouseButton = MOUSE_BUTTON_RIGHT
 @export_range(0.01, 1.0) var attack_min_interval_sec: float = 0.15
 @export_range(0.1, 10.0) var attack_result_duration_sec: float = 2.0
 @export_range(1, 20) var hud_event_line_count: int = 5
@@ -325,6 +328,8 @@ func validate() -> PackedStringArray:
 		errors.append("dead_tilt_rad must be within (0, PI]")
 	if attack_mouse_button == MOUSE_BUTTON_NONE:
 		errors.append("attack_mouse_button must not be MOUSE_BUTTON_NONE")
+	if aim_mouse_button == MOUSE_BUTTON_NONE or aim_mouse_button == attack_mouse_button:
+		errors.append("aim_mouse_button must be a button other than attack_mouse_button")
 	if attack_min_interval_sec <= 0.0:
 		errors.append("attack_min_interval_sec must be > 0")
 	if attack_result_duration_sec <= 0.0:

@@ -9,6 +9,7 @@ const LOCATION_INVENTORY: String = "inventory"
 const LOCATION_TYPES: PackedStringArray = ["world", "inventory", "container", "equipment", "work_order"]
 const DEFINITION_ID_PATTERN: String = "^[a-z][a-z0-9_]*$"
 const MAX_UNIT_VALUE: float = 1.0
+const KEY_LOADED_ROUNDS: String = "loaded_rounds"
 
 var item_instance_id: String = ""
 var definition_id: String = ""
@@ -20,10 +21,15 @@ var location_type: String = LOCATION_WORLD
 var location_id: String = ""
 ## Slot inside the inventory/container, "" when not applicable.
 var slot_id: String = ""
+## Rounds in the magazine of a firearm (F-17). 0 for everything else. An
+## optional field: written only when it is not 0, read as 0 when missing, so
+## saves from before F-17 load and the data of other items is unchanged
+## (SCHEMA_VERSION stays 1, docs/15 F17-004).
+var loaded_rounds: int = 0
 
 
 func to_dict() -> Dictionary:
-	return {
+	var data: Dictionary = {
 		"schema_version": SCHEMA_VERSION,
 		"item_instance_id": item_instance_id,
 		"definition_id": definition_id,
@@ -34,6 +40,25 @@ func to_dict() -> Dictionary:
 		"location_id": location_id,
 		"slot_id": null if slot_id.is_empty() else slot_id,
 	}
+	if loaded_rounds != 0:
+		data[KEY_LOADED_ROUNDS] = loaded_rounds
+	return data
+
+
+## Copies what belongs to the units of `source` and not to where they are:
+## the per-item state every new instance made from another one must keep
+## (a part of a stack that is put down, handed over or exchanged). The one
+## place to extend when an item gets more state (F-26: attachments).
+func copy_state_from(source: ItemInstance) -> void:
+	condition = source.condition
+	quality = source.quality
+	loaded_rounds = source.loaded_rounds
+
+
+## True when the units of `other` carry the same per-item state, so they may
+## share a stack with these.
+func has_same_state(other: ItemInstance) -> bool:
+	return is_equal_approx(condition, other.condition) and is_equal_approx(quality, other.quality) and loaded_rounds == other.loaded_rounds
 
 
 ## Builds an instance from saved/network data. Returns null (and logs) when
@@ -55,6 +80,7 @@ static func from_dict(data: Dictionary) -> ItemInstance:
 	item.location_id = str(data["location_id"])
 	var slot: Variant = data.get("slot_id", null)
 	item.slot_id = "" if slot == null else str(slot)
+	item.loaded_rounds = int(data.get(KEY_LOADED_ROUNDS, 0))
 	return item
 
 
@@ -86,6 +112,8 @@ static func validate_dict(data: Dictionary) -> PackedStringArray:
 	var slot: Variant = data.get("slot_id", null)
 	if slot != null and typeof(slot) != TYPE_STRING:
 		errors.append("slot_id must be a string or null")
+	if data.has(KEY_LOADED_ROUNDS) and (not is_integer_value(data[KEY_LOADED_ROUNDS]) or int(data[KEY_LOADED_ROUNDS]) < 0):
+		errors.append("loaded_rounds must be an integer >= 0")
 	return errors
 
 

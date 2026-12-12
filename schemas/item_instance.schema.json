@@ -58,6 +58,10 @@
         "string",
         "null"
       ]
+    },
+    "loaded_rounds": {
+      "type": "integer",
+      "minimum": 0
     }
   }
 }

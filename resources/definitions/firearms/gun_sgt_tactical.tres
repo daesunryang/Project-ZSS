@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_sgt_tactical"
+display_name = "SG-T 전술 산탄총"
+kind = 6
+ammo_item_id = "ammo_12ga"
+base_damage = 15.0
+pellets = 8
+fire_interval_sec = 0.78
+automatic = false
+range_m = 14.0
+spread_deg = 10.0
+recoil = 0.4
+magazine_size = 8
+reload_sec = 4.4
+max_durability = 500
+noise_loudness = 76.0
+rarity = 2
+slots = PackedStringArray("top", "under")

@@ -19,6 +19,8 @@ extends RefCounted
 ##                   and its id is retired for good (P2-T2)
 ##   set_item_condition  a server rule changes the condition of a carried
 ##                   item (F-3: a melee weapon wears down per hit)
+##   set_item_firearm_state  the firearm rules change the loaded rounds and
+##                   the condition of a carried gun (F-17)
 ##   transfer_item   a quantity moves from one inventory into another,
 ##                   merging into the receiver's stacks (P2-T14). Since P3-3
 ##                   it is how a player puts items into a container and takes
@@ -159,6 +161,14 @@ const EVENT_ITEMS_TAKEN: String = "items_taken"
 const EVENT_ITEM_CONDITION_CHANGED: String = "item_condition_changed"
 ## A condition is not a finite number within [0, 1].
 const REASON_BAD_CONDITION: String = "bad_condition"
+## The state a firearm rule keeps on a carried item changed
+## (set_item_firearm_state, F-17: a shot or a reload): {inventory_id,
+##  item_instance_id, definition_id, condition, loaded_rounds}.
+## InventoryNetModule sends the owner the changed item and schedules no save
+## for it, like a condition change (docs/15 F17-005).
+const EVENT_ITEM_STATE_CHANGED: String = "item_state_changed"
+## A number of loaded rounds below 0.
+const REASON_BAD_LOADED_ROUNDS: String = "bad_loaded_rounds"
 ## A request names an item definition the catalog does not have.
 const REASON_UNKNOWN_DEFINITION: String = "unknown_item_definition"
 ## Nothing was asked for (an empty list).
@@ -364,8 +374,7 @@ func drop_item(inventory_id: String, item_instance_id: String, cell_id: String, 
 	lying.item_instance_id = new_id
 	lying.definition_id = item.definition_id
 	lying.quantity = quantity
-	lying.condition = item.condition
-	lying.quality = item.quality
+	lying.copy_state_from(item)
 	_items[new_id] = lying
 	_move_to_world(lying, cell_id, position)
 	GameLogger.info("inventory", "item units dropped", {"entity_id": item_instance_id, "inventory_id": inventory_id, "cell_id": cell_id, "quantity": quantity, "remaining": remaining, "world_item_id": new_id})
@@ -468,6 +477,40 @@ func set_item_condition(inventory_id: String, item_instance_id: String, conditio
 	return _commit(event)
 
 
+## Sets the rounds in the magazine and the condition (0..1) of a carried
+## item as the firearm rules decide them (F-17: a shot takes a round and a
+## use, a reload fills the magazine). Nothing else changes. Setting the
+## values it already has commits nothing and succeeds. Errors:
+## unknown_inventory, unknown_item, item_not_in_inventory, bad_condition,
+## bad_loaded_rounds.
+func set_item_firearm_state(inventory_id: String, item_instance_id: String, loaded_rounds: int, condition: float) -> ActionResult:
+	const OPERATION: String = "set_item_firearm_state"
+	if not _inventories.has(inventory_id):
+		return _reject(REASON_UNKNOWN_INVENTORY, inventory_id, item_instance_id, OPERATION)
+	var item: ItemInstance = _items.get(item_instance_id, null)
+	if item == null:
+		return _reject(REASON_UNKNOWN_ITEM, inventory_id, item_instance_id, OPERATION)
+	if not _is_carried_in(item, inventory_id):
+		return _reject(REASON_NOT_IN_INVENTORY, inventory_id, item_instance_id, OPERATION)
+	if not is_finite(condition) or condition < 0.0 or condition > ItemInstance.MAX_UNIT_VALUE:
+		return _reject(REASON_BAD_CONDITION, inventory_id, item_instance_id, OPERATION)
+	if loaded_rounds < 0:
+		return _reject(REASON_BAD_LOADED_ROUNDS, inventory_id, item_instance_id, OPERATION)
+	var event: Dictionary = {
+		"event_type": EVENT_ITEM_STATE_CHANGED,
+		"inventory_id": inventory_id,
+		"item_instance_id": item_instance_id,
+		"definition_id": item.definition_id,
+		"condition": condition,
+		"loaded_rounds": loaded_rounds,
+	}
+	if item.condition == condition and item.loaded_rounds == loaded_rounds:
+		return ActionResult.success(event)
+	item.condition = condition
+	item.loaded_rounds = loaded_rounds
+	return _commit(event)
+
+
 ## Moves `quantity` (1..stack size) units of an item carried in
 ## `from_inventory_id` into `to_inventory_id` (P2-T14: one player hands an
 ## item over to another). All or nothing, and the units are conserved: what
@@ -534,8 +577,7 @@ func transfer_item(from_inventory_id: String, item_instance_id: String, to_inven
 			arrived.item_instance_id = new_id
 			arrived.definition_id = item.definition_id
 			arrived.quantity = left
-			arrived.condition = item.condition
-			arrived.quality = item.quality
+			arrived.copy_state_from(item)
 			arrived.location_type = ItemInstance.LOCATION_INVENTORY
 			arrived.location_id = to_inventory_id
 			arrived.slot_id = free_slot
@@ -710,8 +752,7 @@ func exchange_items(first_inventory_id: String, first_gives: Array, second_inven
 				item = ItemInstance.new()
 				item.item_instance_id = str(row["new_id"])
 				item.definition_id = source.definition_id
-				item.condition = source.condition
-				item.quality = source.quality
+				item.copy_state_from(source)
 				_items[item.item_instance_id] = item
 			item.quantity = int(row["quantity"])
 			item.location_type = ItemInstance.LOCATION_INVENTORY
@@ -1312,8 +1353,7 @@ func _is_carried_in(item: ItemInstance, inventory_id: String) -> bool:
 func _stacks_with(stack: ItemInstance, incoming: ItemInstance) -> bool:
 	return (
 		stack.definition_id == incoming.definition_id
-		and is_equal_approx(stack.condition, incoming.condition)
-		and is_equal_approx(stack.quality, incoming.quality)
+		and stack.has_same_state(incoming)
 	)
 
 

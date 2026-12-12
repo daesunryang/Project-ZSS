@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_p9_compact"
+display_name = "P9 경량 권총"
+kind = 0
+ammo_item_id = "ammo_9mm"
+base_damage = 30.0
+pellets = 1
+fire_interval_sec = 0.3
+automatic = false
+range_m = 25.0
+spread_deg = 3.5
+recoil = 0.3
+magazine_size = 10
+reload_sec = 1.5
+max_durability = 600
+noise_loudness = 58.0
+rarity = 0
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_t9_tactical"
+display_name = "T9 전술 기관단총"
+kind = 2
+ammo_item_id = "ammo_9mm"
+base_damage = 24.0
+pellets = 1
+fire_interval_sec = 0.09
+automatic = true
+range_m = 26.0
+spread_deg = 5.0
+recoil = 0.07
+magazine_size = 30
+reload_sec = 2.4
+max_durability = 600
+noise_loudness = 60.0
+rarity = 2
+slots = PackedStringArray("muzzle", "top", "under", "magazine", "stock")

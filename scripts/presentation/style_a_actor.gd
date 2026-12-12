@@ -41,6 +41,12 @@ const GRIP_DIRECTION: Vector3 = Vector3(0.0, 0.26, 1.0)
 const GRIP_INSET_M: float = 0.085
 const WEAPON_ATTACHMENT_NAME: String = "RightHandAttachment"
 const WEAPON_MODEL_NAME: String = "HeldWeapon"
+const FIREARM_ATTACHMENT_NAME: String = "RightHandFirearm"
+const FIREARM_MODEL_NAME: String = "HeldFirearm"
+## The stand-in for a gun whose model does not exist yet (F-17): a box that
+## follows the rule of the models, grip at the origin and muzzle along -Z.
+const FIREARM_BOX_SIZE: Vector3 = Vector3(0.05, 0.12, 0.45)
+const FIREARM_BOX_GRIP_FROM_REAR_M: float = 0.1
 const REPRESENTATIVES: Dictionary[String, String] = {
 	"dev_melee_pipe": "item_pipe", "melee_baton": "item_pipe",
 	"melee_stun_baton": "item_pipe", "melee_crowbar": "item_pipe",
@@ -93,6 +99,9 @@ var _weapon_attachment: BoneAttachment3D
 var _weapon_pivot: Node3D
 var _weapon: Node3D
 var _weapon_id: String = ""
+var _firearm_pivot: Node3D
+var _firearm: Node3D
+var _firearm_id: String = ""
 # Travel clips with a measured ground speed are played faster or slower to match
 # the actor's speed. Empty for Style A models, which keeps their timing as it was.
 var _stride_mps: Dictionary[StringName, float] = {}
@@ -394,6 +403,67 @@ func _on_animation_finished(clip: StringName) -> void:
 		_play(_locomotion)
 
 
+## Puts the gun `firearm_id` into the right hand (F-17), muzzle along the
+## way the body faces in its rest pose. The model is items/<firearm_id>.glb
+## (origin = grip, muzzle -Z, up +Y); a box until that exists.
+func show_firearm(firearm_id: String) -> void:
+	if firearm_id == _firearm_id:
+		return
+	hide_firearm()
+	var hand: int = _skeleton.find_bone(RIGHT_HAND_BONE) if _skeleton != null else -1
+	if firearm_id.is_empty() or hand < 0:
+		return
+	if _firearm_pivot == null:
+		var attachment := BoneAttachment3D.new()
+		attachment.name = FIREARM_ATTACHMENT_NAME
+		attachment.bone_name = RIGHT_HAND_BONE
+		_skeleton.add_child(attachment)
+		_firearm_pivot = Node3D.new()
+		# The body faces +Z, a gun's muzzle -Z: half a turn.
+		_firearm_pivot.basis = _skeleton.get_bone_global_rest(hand).basis.inverse() * Basis(Vector3.UP, PI)
+		attachment.add_child(_firearm_pivot)
+	_firearm = firearm_model(firearm_id)
+	_firearm.name = FIREARM_MODEL_NAME
+	_firearm_pivot.add_child(_firearm)
+	_firearm_id = firearm_id
+
+
+func hide_firearm() -> void:
+	if _firearm != null:
+		_firearm.free()
+		_firearm = null
+	_firearm_id = ""
+
+
+## The gun shown in the hand ("" = none).
+func shown_firearm_id() -> String:
+	return _firearm_id
+
+
+static func firearm_model(firearm_id: String) -> Node3D:
+	# CC0 piece (own textures and sockets), then the shared-layer pilot piece.
+	var cc0: PackedScene = StyleAModels.cc0_scene_for("items/" + firearm_id)
+	if cc0 != null:
+		return cc0.instantiate() as Node3D
+	var pilot: Mesh = RealPilotEnv.mesh_for("items/" + firearm_id) if StyleAModels.environment_is_pilot() else null
+	if pilot != null:
+		var held := MeshInstance3D.new()
+		held.mesh = pilot
+		return held
+	var scene: PackedScene = StyleAModels.actor_scene_for("items/" + firearm_id)
+	if scene != null:
+		var instance: Node = scene.instantiate()
+		if instance is Node3D and (instance is MeshInstance3D or not instance.find_children("*", "MeshInstance3D", true, false).is_empty()):
+			return instance as Node3D
+		instance.free()
+	var box := BoxMesh.new()
+	box.size = FIREARM_BOX_SIZE
+	var fallback := MeshInstance3D.new()
+	fallback.mesh = box
+	fallback.position = Vector3(0.0, FIREARM_BOX_SIZE.y * 0.5, FIREARM_BOX_GRIP_FROM_REAR_M - FIREARM_BOX_SIZE.z * 0.5)
+	return fallback
+
+
 func _show_weapon(weapon_id: String) -> void:
 	if weapon_id == _weapon_id:
 		return
@@ -429,7 +499,9 @@ func _show_weapon(weapon_id: String) -> void:
 
 
 static func _weapon_model(definition_id: String) -> Node3D:
-	var scene: PackedScene = StyleAModels.actor_scene_for("items/" + definition_id)
+	var scene: PackedScene = StyleAModels.cc0_scene_for("items/" + definition_id)
+	if scene == null:
+		scene = StyleAModels.actor_scene_for("items/" + definition_id)
 	if scene != null:
 		var instance: Node = scene.instantiate()
 		if instance is Node3D and (instance is MeshInstance3D or not instance.find_children("*", "MeshInstance3D", true, false).is_empty()):

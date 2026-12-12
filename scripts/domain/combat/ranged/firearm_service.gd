@@ -1,0 +1,509 @@
+class_name FirearmService
+extends ServerSystem
+## Server-authoritative firearms (F-17 stage 1, docs/09 §14.31): firing,
+## reloading, wear. System id "firearms"; registered by ServerComposition
+## right after "combat". No networking here: FirearmNetModule calls
+## request_fire() / request_reload() from its RPC handlers and forwards
+## drain_events().
+##
+## Public API:
+##   request_fire(world, player_id, aim_yaw, item_instance_id) -> ActionResult
+##   request_reload(world, player_id, item_instance_id) -> ActionResult
+##   add_target_source(source)            what a shot can hit besides zombies
+##   cooldown_remaining(player_id) / bloom_of(player_id) / is_reloading(player_id)
+##   drain_events() -> Array[Dictionary]  (network read surface)
+##
+## A request carries the shooter, an aim direction and which carried gun.
+## `item_instance_id` "" = the gun in the lowest inventory slot (numeric
+## order). Position, rounds, spread, targets, damage and wear are decided
+## here from server state.
+##
+## Fire: validation order (first failure wins, nothing changes on failure):
+##   combat_unavailable - no world, or survival/zombie system not registered
+##   bad_aim_yaw        - NaN, infinite or |aim_yaw| > max_abs_aim_yaw
+##   unknown_player / not_online / player_dead
+##   player_resting ... - ServerWorld.player_attack_block_reason
+##   no_firearm         - no gun is carried, or the named item is not carried
+##   not_a_firearm      - the named carried item is no gun
+##   firearm_reloading  - the player is reloading (any gun)
+##   fire_on_cooldown   - the previous shot's interval is still running
+##   magazine_empty     - no round is loaded
+## Reload: the same up to firearm_reloading, then
+##   magazine_full      - nothing to load
+##   no_ammo            - no round of the gun's ammunition is carried
+##
+## An accepted shot takes one round and one use off the gun (uses left live
+## in ItemInstance.condition like a melee weapon's, F-3; at 0 the gun breaks
+## and is removed), starts the interval, adds the model's recoil to the
+## shooter's bloom, makes noise and flies `pellets` pellets.
+##
+## One pellet: yaw = aim + uniform(-1/2, +1/2) x spread_deg x (1 + bloom)
+## (saved RNG), a flat (XZ) segment of range_m from the shooter. Candidates
+## are the living zombies and what the target sources list (the NPCs), each
+## a circle of FirearmSettings.target_radius_m. The pellet hits the nearest
+## candidate on its path that ServerWorld.is_line_blocked(shooter, target)
+## does not hide. Players are no candidates (PvP is off): a pellet passes
+## them. An NPC nearer than a zombie is hit (user: "맞힘").
+##   damage = base_damage x uniform(damage_roll_min, damage_roll_max)
+## A pellet that hits nothing ends at its range, or about where the first
+## blocked point of its path is (wall_search_steps halvings).
+##
+## Bloom is per player, falls by bloom_recovery_per_sec (action time) and is
+## capped at max_bloom. A reload ends reload_sec after it was accepted, in
+## step(): rounds leave the carried stacks of the gun's ammunition (lowest
+## slot first) and enter the magazine. It is cancelled when by then the
+## player is gone, dead, lying or otherwise may not attack, or does not carry
+## the gun or any round any more.
+##
+## Events (drain_events and ActionResult.event; JSON-safe):
+##   firearm_shot {event_type, attacker_id, firearm_id, aim_yaw, position:
+##     [x, y, z], pellets: [{end: [x, z], target_id ("" = none), damage,
+##     target_died}], world_time, item_instance_id, rounds_left,
+##     durability_left, firearm_broke}       (the last four: server only)
+##   firearm_reload_started / firearm_reloaded / firearm_reload_cancelled
+##     {event_type, attacker_id, firearm_id, position, world_time,
+##      duration_sec (started, else 0), item_instance_id, loaded_rounds,
+##      reason (cancelled, else "")}         (the last three: server only)
+##
+## Save: world_state.json `systems.firearms` =
+##   {schema_version, rng_seed, rng_state}  (64-bit values as strings).
+## Not saved: intervals, bloom and running reloads (a few real seconds each;
+## after a restart a reload is asked for again, docs/15 F17-008).
+
+const SYSTEM_ID: String = "firearms"
+const SCHEMA_VERSION: int = 1
+
+const EVENT_SHOT: String = "firearm_shot"
+const EVENT_RELOAD_STARTED: String = "firearm_reload_started"
+const EVENT_RELOADED: String = "firearm_reloaded"
+const EVENT_RELOAD_CANCELLED: String = "firearm_reload_cancelled"
+
+const REASON_UNAVAILABLE: String = CombatService.REASON_UNAVAILABLE
+const REASON_BAD_AIM_YAW: String = CombatService.REASON_BAD_AIM_YAW
+const REASON_UNKNOWN_PLAYER: String = SurvivalService.REASON_UNKNOWN_PLAYER
+const REASON_NOT_ONLINE: String = ServerWorld.REASON_NOT_ONLINE
+const REASON_PLAYER_DEAD: String = SurvivalService.REASON_PLAYER_DEAD
+const REASON_NO_FIREARM: String = "no_firearm"
+const REASON_NOT_A_FIREARM: String = "not_a_firearm"
+const REASON_RELOADING: String = "firearm_reloading"
+const REASON_ON_COOLDOWN: String = "fire_on_cooldown"
+const REASON_MAGAZINE_EMPTY: String = "magazine_empty"
+const REASON_MAGAZINE_FULL: String = "magazine_full"
+const REASON_NO_AMMO: String = "no_ammo"
+## A running reload ended because the gun is not carried any more.
+const REASON_FIREARM_GONE: String = "firearm_gone"
+
+const NO_TARGET: String = ""
+const NO_ITEM: String = ""
+const READY: float = 0.0
+const HALF: float = 0.5
+
+## Diagnostics (tests / profiling).
+var dropped_event_count: int = 0
+
+var _settings: FirearmSettings
+var _firearms: FirearmCatalog
+var _clock: WorldClock
+## player_id -> action time at which the player may fire again.
+var _ready_at: Dictionary[String, float] = {}
+## player_id -> [bloom, action time it was that much].
+var _bloom: Dictionary[String, Array] = {}
+## player_id -> {item_id, firearm_id: String, done_at: float (action time)}.
+var _reloads: Dictionary[String, Dictionary] = {}
+var _events: Array[Dictionary] = []
+## Spread and damage rolls. One RNG for all shots; its state is saved.
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _target_sources: Array[MeleeTargetSource] = []
+## Why the last _firearm_item() call found nothing.
+var _item_reason: String = ""
+
+
+func _init(settings: FirearmSettings, firearms: FirearmCatalog, clock: WorldClock) -> void:
+	_settings = settings
+	_firearms = firearms
+	_clock = clock
+	_rng.seed = settings.rng_seed
+
+
+func get_system_id() -> String:
+	return SYSTEM_ID
+
+
+# ------------------------------------------------------------ public API
+
+## Lets pellets hit what `source` lists (F-25: the NPCs). Added once, by
+## ServerComposition, before the world runs.
+func add_target_source(source: MeleeTargetSource) -> Error:
+	if source == null or _target_sources.has(source):
+		return ERR_INVALID_PARAMETER
+	_target_sources.append(source)
+	return OK
+
+
+## One shot by `player_id` aimed at `aim_yaw` (radians, yaw 0 = -Z) with the
+## carried gun `item_instance_id` ("" = the first one). See the header.
+func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_instance_id: String) -> ActionResult:
+	const OPERATION: String = "request_fire"
+	var zombies: ZombieService = (world.get_system(ZombieService.SYSTEM_ID) as ZombieService) if world != null else null
+	if zombies == null or world.get_system(SurvivalService.SYSTEM_ID) == null:
+		return _reject(player_id, item_instance_id, REASON_UNAVAILABLE, OPERATION)
+	if not MeleeHitRules.is_valid_aim_yaw(aim_yaw, _settings.max_abs_aim_yaw):
+		return _reject(player_id, item_instance_id, REASON_BAD_AIM_YAW, OPERATION)
+	var blocked: String = _player_block_reason(world, player_id)
+	if not blocked.is_empty():
+		return _reject(player_id, item_instance_id, blocked, OPERATION)
+	var player: PlayerState = world.get_player(player_id)
+	var item: ItemInstance = _firearm_item(world, player, item_instance_id)
+	if item == null:
+		return _reject(player_id, item_instance_id, _item_reason, OPERATION)
+	if _reloads.has(player_id):
+		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
+	var now: float = _clock.action_time_sec
+	if now < _ready_at.get(player_id, READY):
+		return _reject(player_id, item.item_instance_id, REASON_ON_COOLDOWN, OPERATION)
+	if item.loaded_rounds < 1:
+		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_EMPTY, OPERATION)
+
+	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
+	_ready_at[player_id] = now + firearm.fire_interval_sec
+	var bloom: float = bloom_of(player_id)
+	var spread_deg: float = FirearmHitRules.current_spread_deg(firearm.spread_deg, bloom)
+	_bloom[player_id] = [minf(bloom + firearm.recoil, _settings.max_bloom), now]
+	var yaw: float = wrapf(aim_yaw, -PI, PI)
+	var rounds_left: int = item.loaded_rounds - 1
+	var uses_left: int = maxi(firearm.uses_left(item.condition) - 1, 0)
+	var event: Dictionary = {
+		"event_type": EVENT_SHOT,
+		"attacker_id": player_id,
+		"firearm_id": firearm.firearm_id,
+		"aim_yaw": yaw,
+		"position": [player.position.x, player.position.y, player.position.z],
+		"pellets": _fly_pellets(world, zombies, player, firearm, yaw, spread_deg),
+		"world_time": _clock.world_time_sec,
+		"item_instance_id": item.item_instance_id,
+		"rounds_left": rounds_left,
+		"durability_left": uses_left,
+		"firearm_broke": false,
+	}
+	_spend(world, player, firearm, item, rounds_left, uses_left, event)
+	_make_noise(world, player, firearm)
+	var status: StatusService = world.get_system(StatusService.SYSTEM_ID) as StatusService
+	if status != null:
+		status.record_attack(player_id)
+	_push_event(event)
+	GameLogger.info("firearms", "shot", {"player_id": player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "rounds_left": rounds_left, "durability_left": uses_left, "operation": OPERATION})
+	return ActionResult.success(event)
+
+
+## Starts reloading the carried gun `item_instance_id` ("" = the first one).
+## The rounds move when the reload ends (step()). See the header.
+func request_reload(world: ServerWorld, player_id: String, item_instance_id: String) -> ActionResult:
+	const OPERATION: String = "request_reload"
+	if world == null or world.get_system(ZombieService.SYSTEM_ID) == null or world.get_system(SurvivalService.SYSTEM_ID) == null:
+		return _reject(player_id, item_instance_id, REASON_UNAVAILABLE, OPERATION)
+	var blocked: String = _player_block_reason(world, player_id)
+	if not blocked.is_empty():
+		return _reject(player_id, item_instance_id, blocked, OPERATION)
+	var player: PlayerState = world.get_player(player_id)
+	var item: ItemInstance = _firearm_item(world, player, item_instance_id)
+	if item == null:
+		return _reject(player_id, item_instance_id, _item_reason, OPERATION)
+	if _reloads.has(player_id):
+		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
+	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
+	if item.loaded_rounds >= firearm.magazine_size:
+		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_FULL, OPERATION)
+	if _ammo_stacks(world, player, firearm).is_empty():
+		return _reject(player_id, item.item_instance_id, REASON_NO_AMMO, OPERATION)
+
+	_reloads[player_id] = {"item_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "done_at": _clock.action_time_sec + firearm.reload_sec}
+	var event: Dictionary = _reload_event(EVENT_RELOAD_STARTED, player, firearm.firearm_id, item.item_instance_id, item.loaded_rounds, "")
+	event["duration_sec"] = firearm.reload_sec
+	_push_event(event)
+	GameLogger.info("firearms", "reload started", {"player_id": player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": OPERATION})
+	return ActionResult.success(event)
+
+
+## Real seconds (action time) until `player_id` may fire again (0 = ready).
+func cooldown_remaining(player_id: String) -> float:
+	return maxf(_ready_at.get(player_id, READY) - _clock.action_time_sec, READY)
+
+
+## The player's bloom now (0 = steady).
+func bloom_of(player_id: String) -> float:
+	var row: Array = _bloom.get(player_id, [])
+	if row.is_empty():
+		return 0.0
+	return FirearmHitRules.recovered_bloom(float(row[0]), _clock.action_time_sec - float(row[1]), _settings.bloom_recovery_per_sec)
+
+
+func is_reloading(player_id: String) -> bool:
+	return _reloads.has(player_id)
+
+
+## Returns and clears the events recorded since the previous call (oldest
+## first). At most `max_pending_events` are kept between calls.
+func drain_events() -> Array[Dictionary]:
+	var drained: Array[Dictionary] = _events
+	_events = []
+	return drained
+
+
+# ------------------------------------------------------------ ServerSystem
+
+## Ends or cancels the running reloads (sorted by player id: the order of
+## the events and of the inventory changes does not depend on who asked first).
+func step(world: ServerWorld, _action_delta: float, _world_delta: float) -> void:
+	if _reloads.is_empty():
+		return
+	var player_ids: Array = _reloads.keys()
+	player_ids.sort()
+	for player_id: String in player_ids:
+		_step_reload(world, player_id)
+
+
+func to_world_document() -> Dictionary:
+	return {
+		"schema_version": SCHEMA_VERSION,
+		# 64-bit values are stored as strings: JSON numbers would lose precision.
+		"rng_seed": str(_rng.seed),
+		"rng_state": str(_rng.state),
+	}
+
+
+func restore_world_document(document: Dictionary) -> PackedStringArray:
+	var errors: PackedStringArray = []
+	if not ItemInstance.is_integer_value(document.get("schema_version", null)) or int(document["schema_version"]) != SCHEMA_VERSION:
+		errors.append("firearms: unsupported schema_version")
+		return errors
+	var seed_text: String = str(document.get("rng_seed", ""))
+	var state_text: String = str(document.get("rng_state", ""))
+	if not seed_text.is_valid_int() or not state_text.is_valid_int():
+		errors.append("firearms: invalid rng seed/state")
+		return errors
+	_rng.seed = seed_text.to_int()
+	_rng.state = state_text.to_int()
+	return errors
+
+
+# ------------------------------------------------------------ internals
+
+## "" when the player exists, is connected, alive and may attack.
+func _player_block_reason(world: ServerWorld, player_id: String) -> String:
+	var survival: SurvivalService = world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
+	if world.get_player(player_id) == null:
+		return REASON_UNKNOWN_PLAYER
+	if not world.is_online(player_id):
+		return REASON_NOT_ONLINE
+	if survival == null or not survival.has_player(player_id):
+		return REASON_UNKNOWN_PLAYER
+	if not survival.is_alive(player_id):
+		return REASON_PLAYER_DEAD
+	return world.player_attack_block_reason(player_id)
+
+
+## The carried gun a request means: the named item, or for "" the gun in the
+## lowest slot. Null (and _item_reason) when there is none.
+func _firearm_item(world: ServerWorld, player: PlayerState, item_instance_id: String) -> ItemInstance:
+	_item_reason = REASON_NO_FIREARM
+	if not item_instance_id.is_empty():
+		var named: ItemInstance = world.inventory.get_item(item_instance_id)
+		if named == null or named.location_type != ItemInstance.LOCATION_INVENTORY or named.location_id != player.inventory_id:
+			return null
+		if not _firearms.has(named.definition_id):
+			_item_reason = REASON_NOT_A_FIREARM
+			return null
+		return named
+	var best: ItemInstance = null
+	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
+		if _firearms.has(item.definition_id) and (best == null or InventoryService.slot_index_of(item.slot_id) < InventoryService.slot_index_of(best.slot_id)):
+			best = item
+	return best
+
+
+## The carried stacks of the gun's ammunition, lowest slot first.
+func _ammo_stacks(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition) -> Array[ItemInstance]:
+	var stacks: Array[ItemInstance] = []
+	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
+		if item.definition_id == firearm.ammo_item_id:
+			stacks.append(item)
+	stacks.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool: return InventoryService.slot_index_of(a.slot_id) < InventoryService.slot_index_of(b.slot_id))
+	return stacks
+
+
+## Flies every pellet of one shot and applies its damage. Returns the
+## pellet rows of the event.
+func _fly_pellets(world: ServerWorld, zombies: ZombieService, player: PlayerState, firearm: FirearmDefinition, aim_yaw: float, spread_deg: float) -> Array:
+	var origin: Vector3 = player.position
+	var ids: PackedStringArray = []
+	var positions: PackedVector3Array = []
+	var source_of: Dictionary[String, MeleeTargetSource] = {}
+	var reach: float = firearm.range_m + _settings.target_radius_m
+	for zombie_id: String in zombies.zombie_ids():
+		var zombie: ZombieState = zombies.get_zombie(zombie_id)
+		if zombie != null and zombie.is_alive() and ZombiePerception.flat_distance(origin, zombie.position) <= reach:
+			ids.append(zombie_id)
+			positions.append(zombie.position)
+	for source: MeleeTargetSource in _target_sources:
+		for target_id: String in source.melee_target_ids():
+			var at: Vector3 = source.melee_target_position(target_id)
+			if not source_of.has(target_id) and ZombiePerception.flat_distance(origin, at) <= reach:
+				source_of[target_id] = source
+				ids.append(target_id)
+				positions.append(at)
+	var dead: Dictionary[String, bool] = {}
+	var rows: Array = []
+	for pellet: int in range(firearm.pellets):
+		var yaw: float = FirearmHitRules.pellet_yaw(aim_yaw, spread_deg, _rng.randf_range(-HALF, HALF))
+		var row: Dictionary = {"end": [], "target_id": NO_TARGET, "damage": 0.0, "target_died": false}
+		var end: Vector3 = Vector3.INF
+		for index: int in FirearmHitRules.candidates_on_path(origin, yaw, firearm.range_m, _settings.target_radius_m, ids, positions):
+			var target_id: String = ids[index]
+			if dead.has(target_id) or world.is_line_blocked(origin, positions[index]):
+				continue
+			var amount: float = firearm.base_damage * _rng.randf_range(_settings.damage_roll_min, _settings.damage_roll_max)
+			var applied: ActionResult = source_of[target_id].apply_ranged_damage(target_id, amount, player.player_id) if source_of.has(target_id) else zombies.apply_damage_to_zombie(target_id, amount, player.player_id)
+			if not applied.ok:
+				GameLogger.warning("firearms", "hit rejected by the target", {"player_id": player.player_id, "entity_id": target_id, "reason": applied.reason, "operation": "request_fire"})
+				continue
+			row["target_id"] = target_id
+			row["damage"] = amount
+			row["target_died"] = bool(applied.event.get("died", false))
+			if bool(row["target_died"]):
+				dead[target_id] = true
+			end = FirearmHitRules.point_along(origin, yaw, FirearmHitRules.entry_distance(origin, yaw, firearm.range_m, positions[index], _settings.target_radius_m))
+			break
+		if end == Vector3.INF:
+			end = _miss_end(world, origin, yaw, firearm.range_m)
+		row["end"] = [end.x, end.z]
+		rows.append(row)
+	return rows
+
+
+## Where a pellet that hit nobody ends: at its range, or about where its
+## path is first blocked.
+func _miss_end(world: ServerWorld, origin: Vector3, yaw: float, range_m: float) -> Vector3:
+	if not world.is_line_blocked(origin, FirearmHitRules.point_along(origin, yaw, range_m)):
+		return FirearmHitRules.point_along(origin, yaw, range_m)
+	var free_m: float = 0.0
+	var blocked_m: float = range_m
+	for step_index: int in range(_settings.wall_search_steps):
+		var middle: float = (free_m + blocked_m) * HALF
+		if world.is_line_blocked(origin, FirearmHitRules.point_along(origin, yaw, middle)):
+			blocked_m = middle
+		else:
+			free_m = middle
+	return FirearmHitRules.point_along(origin, yaw, free_m)
+
+
+## Takes the round and the use of an accepted shot off the gun; at 0 uses
+## the gun breaks and leaves the game. A refused inventory change is logged
+## and loses only that change.
+func _spend(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition, item: ItemInstance, rounds_left: int, uses_left: int, event: Dictionary) -> void:
+	var log_data: Dictionary = {"player_id": player.player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": "fire_spend"}
+	if uses_left > 0:
+		var changed: ActionResult = world.inventory.set_item_firearm_state(player.inventory_id, item.item_instance_id, rounds_left, firearm.condition_for_uses(uses_left))
+		if not changed.ok:
+			log_data["reason"] = changed.reason
+			GameLogger.error("firearms", "firearm state change rejected", log_data)
+		return
+	# Stage 2 (F-26): give the attachments back to the inventory here.
+	var broken: ActionResult = world.inventory.remove_item(player.inventory_id, item.item_instance_id, 1)
+	if not broken.ok:
+		log_data["reason"] = broken.reason
+		GameLogger.error("firearms", "broken firearm not removed", log_data)
+		return
+	event["firearm_broke"] = true
+	GameLogger.info("firearms", "firearm broke", log_data)
+
+
+## Every shot is heard (FD-9). A missing noise system only loses the noise.
+func _make_noise(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition) -> void:
+	var noise: NoiseService = world.get_system(NoiseService.SYSTEM_ID) as NoiseService
+	if noise == null or firearm.noise_loudness <= 0.0:
+		return
+	var emitted: ActionResult = noise.emit(player.player_id, player.position, firearm.noise_loudness, _settings.noise_frequency_profile)
+	if not emitted.ok:
+		GameLogger.warning("firearms", "shot noise rejected", {"player_id": player.player_id, "firearm_id": firearm.firearm_id, "reason": emitted.reason, "operation": "request_fire"})
+
+
+## One running reload: cancelled when its conditions are gone, finished when
+## its time has come.
+func _step_reload(world: ServerWorld, player_id: String) -> void:
+	var reload: Dictionary = _reloads[player_id]
+	var item_id: String = str(reload["item_id"])
+	var player: PlayerState = world.get_player(player_id)
+	var reason: String = REASON_UNKNOWN_PLAYER if player == null else _player_block_reason(world, player_id)
+	var item: ItemInstance = _firearm_item(world, player, item_id) if reason.is_empty() else null
+	if reason.is_empty() and item == null:
+		reason = REASON_FIREARM_GONE
+	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id) if item != null else null
+	if reason.is_empty() and _clock.action_time_sec < float(reload["done_at"]):
+		return
+	_reloads.erase(player_id)
+	var loaded: int = 0
+	if reason.is_empty():
+		loaded = _load_rounds(world, player, firearm, item)
+		if loaded < 1:
+			reason = REASON_NO_AMMO
+	if not reason.is_empty():
+		if player != null:
+			_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item_id, item.loaded_rounds if item != null else 0, reason))
+		GameLogger.info("firearms", "reload cancelled", {"player_id": player_id, "entity_id": item_id, "reason": reason, "operation": "step_reload"})
+		return
+	_push_event(_reload_event(EVENT_RELOADED, player, firearm.firearm_id, item_id, item.loaded_rounds, ""))
+	GameLogger.info("firearms", "reloaded", {"player_id": player_id, "entity_id": item_id, "firearm_id": firearm.firearm_id, "loaded": loaded, "operation": "step_reload"})
+
+
+## Moves rounds from the carried ammunition into the magazine: as many as
+## fit and are there, from the lowest slot on. Returns how many (0 = none,
+## nothing changed).
+func _load_rounds(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition, item: ItemInstance) -> int:
+	var wanted: int = firearm.magazine_size - item.loaded_rounds
+	var takes: Array = []
+	var loaded: int = 0
+	for stack: ItemInstance in _ammo_stacks(world, player, firearm):
+		var units: int = mini(stack.quantity, wanted - loaded)
+		if units < 1:
+			break
+		takes.append({InventoryService.OFFER_ITEM_ID: stack.item_instance_id, InventoryService.OFFER_QUANTITY: units})
+		loaded += units
+	if loaded < 1:
+		return 0
+	var log_data: Dictionary = {"player_id": player.player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": "load_rounds"}
+	var taken: ActionResult = world.inventory.take_items(player.inventory_id, takes)
+	if not taken.ok:
+		log_data["reason"] = taken.reason
+		GameLogger.error("firearms", "ammunition not taken", log_data)
+		return 0
+	var filled: ActionResult = world.inventory.set_item_firearm_state(player.inventory_id, item.item_instance_id, item.loaded_rounds + loaded, item.condition)
+	if not filled.ok:
+		log_data["reason"] = filled.reason
+		GameLogger.error("firearms", "taken rounds not loaded", log_data)
+	return loaded
+
+
+func _reload_event(event_type: String, player: PlayerState, firearm_id: String, item_id: String, loaded_rounds: int, reason: String) -> Dictionary:
+	return {
+		"event_type": event_type,
+		"attacker_id": player.player_id,
+		"firearm_id": firearm_id,
+		"position": [player.position.x, player.position.y, player.position.z],
+		"world_time": _clock.world_time_sec,
+		"duration_sec": 0.0,
+		"item_instance_id": item_id,
+		"loaded_rounds": loaded_rounds,
+		"reason": reason,
+	}
+
+
+func _push_event(event: Dictionary) -> void:
+	_events.append(event)
+	while _events.size() > _settings.max_pending_events:
+		_events.pop_front()
+		dropped_event_count += 1
+
+
+func _reject(player_id: String, item_instance_id: String, reason: String, operation: String) -> ActionResult:
+	GameLogger.debug("firearms", "request rejected", {"player_id": player_id, "entity_id": item_instance_id, "reason": reason, "operation": operation})
+	return ActionResult.failure(reason)

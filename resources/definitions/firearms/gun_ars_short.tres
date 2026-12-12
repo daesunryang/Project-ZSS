@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_ars_short"
+display_name = "AR-S 단축 소총"
+kind = 5
+ammo_item_id = "ammo_556"
+base_damage = 35.0
+pellets = 1
+fire_interval_sec = 0.09
+automatic = true
+range_m = 38.0
+spread_deg = 4.2
+recoil = 0.08
+magazine_size = 30
+reload_sec = 2.5
+max_durability = 920
+noise_loudness = 72.0
+rarity = 3
+slots = PackedStringArray("muzzle", "top", "under", "magazine", "stock")

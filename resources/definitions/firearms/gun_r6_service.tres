@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_r6_service"
+display_name = "R6 제식 리볼버"
+kind = 1
+ammo_item_id = "ammo_357"
+base_damage = 56.0
+pellets = 1
+fire_interval_sec = 0.6
+automatic = false
+range_m = 32.0
+spread_deg = 2.6
+recoil = 0.4
+magazine_size = 6
+reload_sec = 3.2
+max_durability = 850
+noise_loudness = 66.0
+rarity = 1
+slots = PackedStringArray("top", "under")

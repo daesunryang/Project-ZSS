@@ -1927,6 +1927,98 @@ row = {
 
 테스트: `tests/unit/item_exchange_test.gd`(묶음 전체 맞바꾸기와 ID 유지·이벤트, 일부 교환의 새 인스턴스와 보존, 합치기와 합쳐져 없어진 ID, 선물과 빈 제안, 꽉 찬 인벤토리끼리의 맞바꾸기, 한쪽이 못 받으면 전무(네 경우)와 불변, 잘못된 제안 사유와 불변, `condition`/`quality`, 고정 seed 300회 교환의 보존·ID·슬롯 불변식, 스냅샷 왕복), `tests/unit/trade_service_test.gd`(설정·조립·저장 문서 없음, 전체 흐름과 한 트랜잭션, 선물, 제안 변경이 양쪽 확정을 푸는 것과 낡은 확정 거부, 누가 누구에게 요청할 수 있는지와 검사 순서·서로 요청, 캐릭터 없는 접속자, 거절·철회·요청 시간 초과(주입된 시계), 세션 취소 사유 일곱 가지와 불변, 의도 직전의 상태 검사, 남의 묶음·수량 초과·상대 제안 건드리기·제3자의 의도·다른 세션 ID·제안 묶음 수 상한, 제안이 인벤토리를 따라감, 자리가 없을 때 세션 유지, 저장 → 재생성 → 로드), `tests/integration/trade_net_test.gd`(서버 1 + 클라이언트 3, 실제 ENet: 전체 흐름에서 두 당사자의 미러와 제3자가 받은 것(상태 0개, 알림 1개의 키 목록, 인벤토리 메시지 0개), 선물 / 거절·철회·시간 초과와 대기 중의 `target_busy` / 거리·수면·무동작·접속 종료·사망으로 인한 취소 / 형식이 틀린 요청 24종·인자를 더 붙인 호출·거짓 요청(남의 묶음, 수량 초과, 상대 제안 빼기, 낡은 revision, 다른 세션 ID, 자기 자신, 제3자의 의도)·클라이언트가 보낸 서버 메시지·끝난 세션에 대한 의도 / join 전 요청과 빈도 초과 / 완료 직후 저장 한 번, 서버 재시작 → 재접속 / RPC 구성·요청 검증·상태와 알림 검증 규칙), `tests/integration/trade_view_test.gd`(실제 클라이언트 세션의 `ClientView`: 실제 입력 액션으로 요청·올리기·내리기·확정·확정 취소·거절·수락·취소, HUD 블록과 결과 문구, 제3자의 이벤트 로그 한 줄), `tests/unit/trade_presentation_test.gd`(키 설정·액션·검증·겹침, 키의 뜻, 올릴 수량, HUD 블록, 결과·종료·변화 문구, 제3자 문구). 고친 기존 테스트: 프로토콜 버전을 단언하는 통합 테스트 일곱(10 → 11).
 
+### 14.31 총기(F-17 1단계, system id `firearms`, 모듈 `FirearmNet`)
+
+사용자 결정(notes/f17-firearms.md): "우클릭 조준 + 좌클릭 발사", "닳음, 발사 300~1000발", NPC "맞힘", "구경별 6종", "가상 이름", "총부터 나눠서". 이번 단계는 총·탄약·장전·발사·복제·임시 화면·루팅이다. 부착물(F-26)은 2단계이고, 정의에 자리(`slots`)와 종류(`kind`)만 미리 들어 있다. 활·투척은 없다. 수치와 임시 규칙은 전부 PROVISIONAL(docs/15 §39).
+
+**파일.** `scripts/domain/combat/ranged/`: `FirearmDefinition`(Resource: 모델 하나의 수치와 `kind`·`ammo_item_id`·`slots`), `FirearmCatalog`(`resources/definitions/firearms/` 35개, 아이템·소음·근접 무기 목록과 교차 검증), `FirearmSettings`(`data/tuning/firearm_settings.tres`), `FirearmHitRules`(노드 없는 순수 규칙: 알의 방향, 퍼짐, 경로 위의 대상 찾기), `FirearmService`(ServerSystem). 네트워크는 `scripts/services/multiplayer/`의 `FirearmNetModule`·`ClientFirearmState`·`FirearmNetSettings`(`data/tuning/firearm_net_settings.tres`). 조립: `ServerComposition.create_world`가 `combat` 바로 뒤에 `firearms`를 등록하고 NPC 대상 공급원(`NpcMeleeTargets`)을 붙인다. `install_net_modules`가 `CombatNet` 뒤에 `FirearmNet`을 등록한다. `CompositionConfig`에 `firearm`·`firearms`·`firearm_net`.
+
+**총의 상태는 아이템에 있다.** 총 한 자루는 `max_stack` 1인 아이템이고, 탄창의 탄 수는 `ItemInstance.loaded_rounds`(새 필드), 남은 발사 횟수는 근접 무기처럼 `condition`(남은 횟수/`max_durability`, 반올림)이다. 그래서 총을 내려놓고·줍고·건네고·보관함에 넣고·거래하고·저장해도 탄과 닳음이 총과 함께 간다(`ItemInstance.copy_state_from`·`has_same_state` 한 곳에서 복사·비교한다. 2단계의 부착물도 여기에 더한다). `loaded_rounds`는 0이 아닐 때만 사전에 쓰고 없으면 0으로 읽는다. 총이 아닌 아이템의 저장·전송 데이터는 전과 같고 `ItemInstance.SCHEMA_VERSION`은 1 그대로다(docs/15 F17-004). 탄약은 보통 아이템 6종(`ammo_9mm`·`ammo_45`·`ammo_357`·`ammo_556`·`ammo_762`·`ammo_12ga`)이다.
+
+`InventoryService.set_item_firearm_state(inventory_id, item_instance_id, loaded_rounds, condition)`: 총기 규칙만 부르는 변경. 거래 이벤트 `item_state_changed`를 내고 `InventoryNetModule`이 소유자에게 그 아이템을 다시 보낸다(내구도 변화와 같은 경로, 저장 예약 없음). 오류: `unknown_inventory`, `unknown_item`, `item_not_in_inventory`, `bad_condition`, `bad_loaded_rounds`.
+
+**API.**
+
+- `request_fire(world, player_id, aim_yaw, item_instance_id) -> ActionResult`: 한 발. `item_instance_id`는 클라이언트가 고른 총(인벤토리 커서)이고 `""`이면 가장 앞 칸의 총이다.
+- `request_reload(world, player_id, item_instance_id) -> ActionResult`: 장전 시작. 탄은 장전이 끝날 때 옮긴다.
+- `add_target_source(MeleeTargetSource)`: 좀비 말고 맞을 수 있는 것(NPC). `MeleeTargetSource.apply_ranged_damage(target_id, amount, attacker_id)`가 새로 생겼다.
+- `cooldown_remaining(player_id)`, `bloom_of(player_id)`, `is_reloading(player_id)`, `drain_events()`.
+
+발사 검증(순서대로, 먼저 걸린 것 하나. 거부되면 아무것도 바뀌지 않고 난수도 쓰지 않는다):
+
+| 순서 | 사유 코드 | 조건 |
+|---|---|---|
+| 1 | `combat_unavailable` | 월드·좀비·생존 시스템이 없음 |
+| 2 | `bad_aim_yaw` | NaN·무한 또는 `\|aim_yaw\|` > `FirearmSettings.max_abs_aim_yaw` |
+| 3 | `unknown_player` / `not_online` / `player_dead` | 플레이어 상태 |
+| 4 | `player_resting` / `player_prone` 등 | `ServerWorld.player_attack_block_reason`(근접과 같다) |
+| 5 | `no_firearm` | 가진 총이 없음, 또는 이름 댄 아이템이 없거나 내 인벤토리에 없음(남의 총, 바닥의 총) |
+| 6 | `not_a_firearm` | 이름 댄 내 아이템이 총이 아님 |
+| 7 | `firearm_reloading` | 장전 중 |
+| 8 | `fire_on_cooldown` | 그 플레이어의 마지막 발사에서 `fire_interval_sec`이 지나지 않음(행동 시간 `action_time_sec`, 달력 배속과 무관) |
+| 9 | `magazine_empty` | `loaded_rounds` < 1 |
+
+장전 검증: 위 1·3·4·5·6·7, 그다음 `magazine_full`(탄창이 가득), `no_ammo`(그 총의 탄약이 인벤토리에 없음).
+
+**한 발.** 승인되면 (1) 다음 발사 시각 = 지금 + `fire_interval_sec`. 연사 총(`automatic`)도 서버에는 같은 규칙 하나뿐이고, 누르고 있는 동안 간격마다 요청하는 것은 클라이언트다. (2) 이번 발의 퍼짐 = `spread_deg × (1 + 반동 쌓임)`. 그다음 쌓임에 `recoil`을 더하고(`max_bloom` 2.0까지) 쌓임은 초당 `bloom_recovery_per_sec` 1.5씩 줄어든다. (3) 알(`pellets`, 산탄총 8·나머지 1)마다 방향 = 조준 + 퍼짐 × U(−0.5, 0.5). 2D(XZ) 직선이고 높이는 보지 않는다. (4) 그 직선 위에서 사거리 안의 살아 있는 좀비와 공급원의 대상(NPC)을 반지름 `target_radius_m` 0.35m 원으로 보고 가까운 순서로 본다(같은 거리면 ID 순). 사수와 대상 중심 사이가 막혀 있으면(`ServerWorld.is_line_blocked`: 벽·닫힌 문) 건너뛴다. 처음 남는 대상 하나가 맞는다(관통 없음). **플레이어는 대상이 아니다**(PvP 꺼짐: 지나간다). 같은 발의 앞 알이 죽인 대상은 뒤 알을 막지 않는다. (5) 피해 = `base_damage × U(damage_roll_min, damage_roll_max)`(0.9~1.1, 알마다, 맞았을 때만 굴린다). 좀비는 `apply_damage_to_zombie`, NPC는 `apply_ranged_damage`(열상). (6) 알의 끝점: 맞았으면 대상 원에 들어간 점, 아니면 사거리 끝, 벽에 막히면 이분 탐색 8번(`wall_search_steps`, 사거리/256 정밀도)으로 찾은 벽 앞. 궤적 그림에만 쓴다. (7) 탄 1발과 내구도 1회를 뺀다(맞든 빗나가든). 0회가 되면 총은 부서져 인벤토리에서 사라진다(마지막 발은 나간다). (8) 소음 `noise_loudness`(모델마다, `broadband`)를 사수 자리에 낸다. (9) `StatusService.record_attack`.
+
+**장전.** 시작하면 `reload_sec` 뒤(행동 시간)에 끝난다. 끝날 때 인벤토리의 그 탄약 묶음에서 앞 칸부터 모자란 만큼(있는 만큼) 빼서 탄창에 넣는다(`take_items` 한 번 + `set_item_firearm_state` 한 번). 매 틱 조건을 다시 본다: 접속이 끊기거나 죽거나 눕거나 엎드리면 그 사유로, 총이 인벤토리를 떠나면 `firearm_gone`, 끝나는 순간 탄약이 없으면 `no_ammo`로 **취소**되고 탄은 줄지 않는다. 장전 중에는 쏠 수 없다. 여러 명의 장전은 플레이어 ID 순서로 처리한다.
+
+**이벤트**(JSON-safe, `drain_events`, 최대 `max_pending_events` 256개):
+
+- `firearm_shot`: `attacker_id`, `firearm_id`, `position`[x,y,z], `aim_yaw`, `pellets`(알마다 `{end: [x,z], target_id, damage, target_died}`, 빗나간 알은 `target_id` ""), `world_time`, 서버 전용 `item_instance_id`·`rounds_left`·`durability_left`·`firearm_broke`.
+- `firearm_reload_started`(`duration_sec` = 장전 시간) / `firearm_reloaded` / `firearm_reload_cancelled`: `attacker_id`, `firearm_id`, `position`, `world_time`, `duration_sec`, 서버 전용 `item_instance_id`·`loaded_rounds`·`reason`.
+
+**저장.** 월드 문서 `systems.firearms` = `{schema_version: 1, rng_seed, rng_state}`(64비트 값은 문자열). 같은 시드와 같은 요청이면 같은 결과이고, 저장 → 다시 만들기 → 불러오기 뒤에도 난수가 이어진다. 발사 간격·반동 쌓임·진행 중인 장전은 저장하지 않는다(다시 시작하면 0, 진행 중이던 장전은 없던 일이 되고 탄은 그대로). 손상된 문서(버전 불일치, 숫자가 아닌 시드·상태)는 거부하고 상태를 바꾸지 않는다. 총의 탄·내구도는 아이템과 함께 인벤토리·셀 문서에 저장된다.
+
+**프로토콜 변경 있음: `BuildInfo.PROTOCOL_VERSION` 27 → 28.** 새 모듈과 RPC 5개, join 스냅샷의 `modules.FirearmNet` 조각(`last_sequence`), 본인 인벤토리 행의 `loaded_rounds`.
+
+| 방향 | RPC | 채널/모드 | 받는 쪽 검증 |
+|---|---|---|---|
+| C→S | `_rpc_request_fire(request_id: int, aim_yaw: float, item_instance_id: String)` | 0 reliable | 아래 표 |
+| C→S | `_rpc_request_reload(request_id: int, item_instance_id: String)` | 0 reliable | 아래 표 |
+| S→요청자 | `_rpc_fire_result(request_id: int, ok: bool, reason: String)` | 0 reliable | 서버 발신만, 타입, `request_id` ≥ 0, `reason` ≤ 64자, `ok`일 때만 빈 사유 |
+| S→요청자 | `_rpc_reload_result(request_id: int, ok: bool, reason: String)` | 0 reliable | 위와 같다 |
+| S→클라이언트 | `_rpc_firearm_events(events: Array[Dictionary])` | 0 reliable | 서버 발신만, 배열·항목 수 ≤ 64, 항목마다 `ClientFirearmState.validate_event`와 순번 증가 |
+
+요청에는 플레이어·위치·대상·피해 인자가 없다. 사수는 보낸 peer의 플레이어이고, 인자 수가 고정이라 남의 ID를 끼워 넣은 호출은 핸들러에 닿지 않는다. 남의 총 ID를 대면 `no_firearm`이다.
+
+| 순서 | 사유 코드 | 조건 | 요청자에게 결과 |
+|---|---|---|---|
+| 1 | `not_joined` | join을 마치지 않은 peer | 보내지 않음 |
+| 2 | `bad_type` | `request_id`가 int가 아님, `aim_yaw`가 float가 아님, `item_instance_id`가 String이 아님 | `request_id`가 0 이상 int일 때만 |
+| 3 | `bad_sequence` | `request_id` < 0 | 보내지 않음 |
+| 4 | `bad_aim_yaw` | 발사만. NaN·무한·범위 밖 | 보냄 |
+| 5 | `bad_item_id` | 아이템 ID가 64자 초과 | 보냄 |
+| 6 | `rate_limited` | peer별 토큰 버킷. 발사 18/s·버스트 18, 장전 4/s·버스트 4(따로 센다). 형식이 틀린 요청은 토큰을 쓰지 않는다 | 보냄 |
+| 7 | `combat_unavailable` | 총기 시스템이 없음 | 보냄 |
+| 8 | `FirearmService`의 사유 | 위 규칙. 정상 플레이에서 흔하므로 횟수만 센다 | 보냄 |
+
+발사 한도 18/s의 근거: 가장 빠른 총의 간격이 0.065초(초당 15.4발)이므로 그보다 조금 넉넉하게 잡았다. 한도를 넘는 요청은 어차피 `fire_on_cooldown`이다(docs/15 F17-007).
+
+결과는 요청자에게만 간다. 장전 요청의 승인은 "시작했다"는 뜻이고 끝은 이벤트로 안다. 결과는 그 요청이 만든 이벤트보다 먼저 간다.
+
+공개 이벤트(모든 수신자가 같은 값을 받는다. 서버 전용 필드는 `to_public_event`의 목록에 없어 보내지지 않는다):
+
+| 필드 | 타입/범위 | 내용 |
+|---|---|---|
+| `sequence` | int ≥ 1 | 서버 세션 순번(저장하지 않음) |
+| `event_type` | `firearm_shot` / `firearm_reload_started` / `firearm_reloaded` / `firearm_reload_cancelled` | 다른 값은 버린다 |
+| `attacker_id`, `firearm_id` | String 1~64자 | 사수, 총 모델 |
+| `position` | Vector3(유한) | 사수의 서버 위치 |
+| `world_time` | float ≥ 0 | 월드 시계 |
+| `aim_yaw` | float, `\|값\|` ≤ π | 발사만 |
+| `pellets` | Array 1~16개 | 발사만. 알마다 `end: Vector2`(x,z), `target_id: String`(빗나가면 ""), `target_died: bool`, `damage: float ≥ 0`(`FirearmNetSettings.broadcast_damage_numbers`가 꺼지면 없음). 아무도 안 맞은 알이 죽였다고 하면 버린다 |
+| `duration_sec` | float ≥ 0 | 장전 이벤트만 |
+
+받는 사람(`_is_for`): 사수 본인, 사수가 서 있는 셀을 보고 있는 peer, 발사라면 맞은 좀비·NPC를 알고 있는 peer. 본인이 아직 모르는 좀비를 맞혔으면 그 좀비를 먼저 알려 준다(`ZombieNetModule.ensure_known`). 내용은 수신자마다 같아서, 모르는 대상의 ID가 다른 알에 들어 있을 수 있다(docs/15 F17-015). 늦게 접속한 클라이언트에게 지난 이벤트를 다시 보내지 않는다.
+
+**화면**(임시 모양, docs/11 키 표). `ClientPresentationSettings.aim_mouse_button`(오른쪽)을 누르고 있는 동안 조준이다(건축 모드에서는 꺼짐). 조준 중 공격 버튼(왼쪽)은 발사, 눕기 키(R)는 장전이고, 조준하지 않을 때는 둘 다 전과 같다(근접 공격, 눕기). 연사 총은 누르고 있으면 `FirearmView.wants_shot`이 간격마다 한 번 요청한다. 인벤토리 커서가 총을 가리키면 그 아이템 ID를, 아니면 ""을 보낸다(`FirearmView.request_item_id`). `FirearmView`(Node3D)가 조준선과 퍼짐의 양쪽 끝 선, 발사마다 총구 섬광(0.05초)과 알마다 궤적 선(0.1초)을 그리고, 사수 손에 총을 0.8초 보인다(로컬 플레이어는 조준하는 동안 계속). 총 모델은 `StyleAActor.show_firearm`이 `items/<총 ID>.glb`(원점 = 손잡이, 총구 −Z, 위 +Y)를 오른손 본에 붙이고, 없으면 상자다. 소지품 HUD 아래에 "총 이름 · 탄창 12/15 · 예비 30"(예비 = 그 탄약의 인벤토리 합계)과 장전 중 표시가 붙는다. 퍼짐 표시는 본인의 발사 이벤트로 서버 규칙을 따라 계산한 추정이다(서버의 쌓임은 복제하지 않는다). 거부 사유는 공격 결과 자리에 문장으로 나오고, 간격·장전 중 거부는 문구가 없다.
+
+**루팅.** 하위 표 `firearms_civilian`(권총·리볼버·사냥 소총·펌프·쌍열 22정), `firearms_military`(기관단총·저격·돌격 13정), `firearms_police`(권총 3·기관단총 2·펌프 2), `ammo_civilian`, `ammo_military`, `ammo_police`. 총의 가중치는 희귀도에서 나온다(`MeleeWeaponDefinition.RARITY_LOOT_WEIGHTS`, 근접 F-3과 같은 값). `gen_gun_store`·`gen_police`·`gen_armory`에 하위 표 줄만 더했다(docs/15 F17-013).
+
+테스트: `tests/unit/firearm_definition_test.gd`(ID 표 계약, 종류별 범위, 정의 규칙, 조립, 희귀도 가중치), `firearm_hit_rules_test.gd`, `firearm_service_test.gd`(사유 하나하나, 탄·내구도, 간격, 연사, 반동, 장전·여러 묶음·취소, 벽, 플레이어 통과, NPC, 산탄 8알, 같은 시드, 저장→불러오기, 손상 문서), `firearm_item_state_test.gd`(`loaded_rounds`가 내려놓기·줍기·건네기·보관함·거래·셀 문서·월드 저장을 거쳐 남는지), `firearm_view_test.gd`(총 고르기, HUD 줄, 요청 간격, 섬광·궤적·손의 총, 조준 버튼 설정), `tests/integration/firearm_net_test.gd`(실제 ENet 서버 + 클라이언트 2: 장전→발사, 결과와 이벤트, 조작된 인자, 접속 전 요청, 한도, 위조 서버 RPC, 사칭 불가, 늦은 접속, 잘못된 서버 메시지).
+
 ## 15. Phase 3 구현 현황
 
 Phase 3(docs/13 §5, §15) 티켓의 계약을 티켓마다 한 절씩 적는다. 결정 기록은 docs/00, 임시 수치와 확인하지 못한 것은 docs/15 §15.

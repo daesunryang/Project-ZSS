@@ -30,6 +30,7 @@ npc_debug_target_radius_px = 160.0
 npc_debug_path_height_m = 0.08
 npc_debug_path_color = Color(1, 0.35, 0.1, 1)
 attack_mouse_button = 1
+aim_mouse_button = 2
 attack_min_interval_sec = 0.15
 attack_result_duration_sec = 2.0
 hud_event_line_count = 5

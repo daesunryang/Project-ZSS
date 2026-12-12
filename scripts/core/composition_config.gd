@@ -21,6 +21,11 @@ var zombie: ZombieSettings
 ## Phase 2-C (melee combat).
 var combat: CombatSettings
 var melee_weapons: MeleeWeaponCatalog
+## F-17 (firearms, docs/09 §14.31): the rules, the models and the network
+## module (request rate; servers and clients).
+var firearm: FirearmSettings
+var firearms: FirearmCatalog
+var firearm_net: FirearmNetSettings
 ## Phase 2-N1a (zombie replication; used by servers and clients).
 var zombie_net: ZombieNetSettings
 ## Phase 2-N1b (combat network module).
@@ -175,6 +180,9 @@ static func from_defaults() -> CompositionConfig:
 	config.zombie = ZombieSettings.load_or_default()
 	config.combat = CombatSettings.load_or_default()
 	config.melee_weapons = MeleeWeaponCatalog.load_directory()
+	config.firearm = FirearmSettings.load_or_default()
+	config.firearms = FirearmCatalog.load_directory()
+	config.firearm_net = FirearmNetSettings.load_or_default()
 	config.zombie_net = ZombieNetSettings.load_or_default()
 	config.combat_net = CombatNetSettings.load_or_default()
 	config.inventory_net = InventoryNetSettings.load_or_default()
@@ -281,6 +289,9 @@ func validate() -> PackedStringArray:
 	if combat == null or melee_weapons == null:
 		errors.append("composition config is incomplete (combat)")
 		return errors
+	if firearm == null or firearms == null or firearm_net == null:
+		errors.append("composition config is incomplete (firearms)")
+		return errors
 	if player_noise == null:
 		errors.append("composition config is incomplete (player_noise)")
 		return errors
@@ -339,6 +350,9 @@ func validate() -> PackedStringArray:
 	errors.append_array(zombie.validate())
 	errors.append_array(combat.validate())
 	errors.append_array(melee_weapons.validate_against(combat.unarmed_weapon_id, catalog, noise))
+	errors.append_array(firearm.validate())
+	errors.append_array(firearms.validate_against(catalog, noise, melee_weapons, firearm.noise_frequency_profile))
+	errors.append_array(firearm_net.validate())
 	errors.append_array(zombie_net.validate())
 	errors.append_array(combat_net.validate())
 	errors.append_array(inventory_net.validate())

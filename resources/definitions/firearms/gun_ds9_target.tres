@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_ds9_target"
+display_name = "DS9 표적 권총"
+kind = 0
+ammo_item_id = "ammo_9mm"
+base_damage = 36.0
+pellets = 1
+fire_interval_sec = 0.4
+automatic = false
+range_m = 35.0
+spread_deg = 1.8
+recoil = 0.2
+magazine_size = 10
+reload_sec = 2.0
+max_durability = 650
+noise_loudness = 60.0
+rarity = 2
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

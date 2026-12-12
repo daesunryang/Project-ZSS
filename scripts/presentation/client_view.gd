@@ -49,6 +49,10 @@ var _npc_debug_presentation: NpcDebugPresentation = null
 var _survival_state: ClientSurvivalState = null
 var _combat_module: CombatNetModule = null
 var _combat_feel: CombatFeel
+## F-17: fire / reload requests and what is shown of the guns.
+var _firearm_module: FirearmNetModule = null
+var _firearm_view: FirearmView
+var _firearm_catalog: FirearmCatalog
 var _intent_sender: MoveIntentSender = null
 var _attack_policy: AttackIntentPolicy = null
 var _yaw: float = 0.0
@@ -235,6 +239,9 @@ func _ready() -> void:
 	_world_item_markers.shows = _vision.shows
 	_combat_feel = CombatFeel.new(_user_settings.combat_feel_settings(), _camera, _combat_actor, _combat_position)
 	add_child(_combat_feel)
+	_firearm_catalog = FirearmCatalog.load_directory()
+	_firearm_view = FirearmView.new(_firearm_catalog, FirearmSettings.load_or_default(), _combat_actor)
+	add_child(_firearm_view)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
 	_talk_policy = AttackIntentPolicy.new(_presentation.npc_talk_min_interval_sec)
 	_container_catalog = ContainerCatalog.load_directory()
@@ -421,12 +428,18 @@ func _physics_process(delta: float) -> void:
 		_change_trade_offer(_presentation.trade_offer_step)
 	if Input.is_action_just_pressed(ClientInputActions.TRADE_OFFER_REMOVE):
 		_change_trade_offer(-_presentation.trade_offer_step)
-	if Input.is_action_just_pressed(ClientInputActions.ATTACK) and not bool(build_input["attack"]):
+	# F-17: while the aim button is held the attack button fires the gun and
+	# the rest key reloads it; otherwise both mean what they always meant.
+	var aiming: bool = Input.is_action_pressed(ClientInputActions.AIM) and not (_build_presentation != null and _build_presentation.is_build_mode())
+	_update_firearm_aim(aiming)
+	if aiming:
+		_firearm_input()
+	elif Input.is_action_just_pressed(ClientInputActions.ATTACK) and not bool(build_input["attack"]):
 		_request_melee_attack()
 	for action: StringName in ClientInputActions.USE_ACTION_KINDS:
 		if Input.is_action_just_pressed(action):
 			_request_use(ClientInputActions.USE_ACTION_KINDS[action])
-	if Input.is_action_just_pressed(ClientInputActions.REST):
+	if Input.is_action_just_pressed(ClientInputActions.REST) and not aiming:
 		_request_rest()
 	if Input.is_action_just_pressed(ClientInputActions.PRONE):
 		_request_prone()
@@ -500,6 +513,11 @@ func _bind_network() -> void:
 			_combat_module.melee_result.connect(_on_melee_result)
 		if not _combat_module.combat_event.is_connected(_on_combat_event):
 			_combat_module.combat_event.connect(_on_combat_event)
+	_firearm_module = _network.get_module(FirearmNetModule.MODULE_NAME) as FirearmNetModule
+	if _firearm_module != null and not _firearm_module.firearm_event.is_connected(_on_firearm_event):
+		_firearm_module.firearm_event.connect(_on_firearm_event)
+		_firearm_module.fire_result.connect(_on_firearm_result)
+		_firearm_module.reload_result.connect(_on_firearm_result)
 	_inventory_module = _network.get_module(InventoryNetModule.MODULE_NAME) as InventoryNetModule
 	if _inventory_module != null and not _inventory_module.consume_result.is_connected(_on_consume_result):
 		_inventory_module.consume_result.connect(_on_consume_result)
@@ -770,6 +788,50 @@ func _on_combat_event(event: Dictionary) -> void:
 			actor.play_attack(StyleAActor.SWING, float(event[ClientCombatState.KEY_AIM_YAW]), str(event[ClientCombatState.KEY_WEAPON_ID]))
 	_combat_feel.on_melee_event(event, _state.local_player_id if _state != null else "")
 	_append_event_line(ClientPresentationFormatter.format_combat_event(event))
+
+
+func _on_firearm_event(event: Dictionary) -> void:
+	_firearm_view.on_event(event, _now_sec())
+	# The reloading mark of the gun line.
+	_refresh_inventory_hud()
+
+
+## The answer to a fire or reload request is shown where the attack results
+## are shown; refusals of normal play (the interval) show nothing.
+func _on_firearm_result(_request_id: int, ok: bool, reason: String) -> void:
+	var text: String = FirearmView.result_text(ok, reason)
+	if text.is_empty():
+		return
+	_attack_result_label.text = text
+	_attack_result_label.visible = true
+	_attack_result_until_sec = _now_sec() + _presentation.attack_result_duration_sec
+
+
+## The gun of the local mirror the next request means (null = none carried).
+func _aimed_firearm() -> FirearmDefinition:
+	if _state == null or _state.local_player_id.is_empty():
+		return null
+	return _firearm_catalog.get_definition(str(FirearmView.gun_row(_state.inventory, _selected_item_id, _firearm_catalog).get("definition_id", "")))
+
+
+## Shows the aim line while the aim button is held and a gun is carried.
+func _update_firearm_aim(aiming: bool) -> void:
+	_firearm_view.follow(_state.local_player_id if _state != null else "")
+	var firearm: FirearmDefinition = _aimed_firearm() if aiming and _state != null and _state.players.has(_state.local_player_id) else null
+	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec())
+
+
+## Aiming: the attack button asks for a shot (held: one per interval of an
+## automatic gun), the rest key for a reload. Only the aim and the chosen
+## gun are sent; the server decides.
+func _firearm_input() -> void:
+	if _firearm_module == null or _network == null or not _network.is_client() or _state == null or _state.local_player_id.is_empty():
+		return
+	var item_id: String = FirearmView.request_item_id(_state.inventory, _selected_item_id, _firearm_catalog)
+	if Input.is_action_just_pressed(ClientInputActions.REST):
+		_firearm_module.request_reload(item_id)
+	elif _firearm_view.wants_shot(Input.is_action_just_pressed(ClientInputActions.ATTACK), Input.is_action_pressed(ClientInputActions.ATTACK), _aimed_firearm(), _now_sec()):
+		_firearm_module.request_fire(_yaw, item_id)
 
 
 ## Resolve the presentation body independently of the position in the mirror.
@@ -1126,11 +1188,14 @@ func _refresh_inventory_hud() -> void:
 	_selected_item_id = InventorySelectionPolicy.resolve(_state.inventory, _selected_item_id, _selected_index)
 	_selected_index = maxi(InventorySelectionPolicy.index_of(_state.inventory, _selected_item_id), 0)
 	var candidate: Dictionary = _state.world_items.get(_pickup_candidate, {})
-	var signature: int = [_state.inventory.hash(), _selected_item_id, _pickup_candidate, candidate.hash()].hash()
+	var gun_text: String = FirearmView.hud_text(_state.inventory, _selected_item_id, _firearm_catalog, _item_catalog, _firearm_view.is_reloading())
+	var signature: int = [_state.inventory.hash(), _selected_item_id, _pickup_candidate, candidate.hash(), gun_text].hash()
 	if _inventory_label.visible and signature == _inventory_signature:
 		return
 	_inventory_signature = signature
 	var lines: PackedStringArray = ClientPresentationFormatter.build_inventory_lines(_state.inventory, _item_catalog, _selected_item_id, _presentation)
+	if not gun_text.is_empty():
+		lines.append(gun_text)
 	lines.append_array(ClientPresentationFormatter.build_pickup_lines(candidate, _item_catalog, _settings.pickup_key))
 	_inventory_label.text = "\n".join(lines)
 	_inventory_label.visible = true

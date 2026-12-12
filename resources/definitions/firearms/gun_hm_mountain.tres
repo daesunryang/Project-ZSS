@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_hm_mountain"
+display_name = "HM 산악 소총"
+kind = 3
+ammo_item_id = "ammo_762"
+base_damage = 110.0
+pellets = 1
+fire_interval_sec = 1.1
+automatic = false
+range_m = 60.0
+spread_deg = 1.0
+recoil = 0.55
+magazine_size = 4
+reload_sec = 3.4
+max_durability = 850
+noise_loudness = 76.0
+rarity = 1
+slots = PackedStringArray("muzzle", "top")

@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/inventory/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+definition_id = "gun_sg5_field"
+display_name = "SG-5 야외용 산탄총"
+max_stack = 1

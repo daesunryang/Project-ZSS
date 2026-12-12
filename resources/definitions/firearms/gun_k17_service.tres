@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_k17_service"
+display_name = "K17 제식 권총"
+kind = 0
+ammo_item_id = "ammo_9mm"
+base_damage = 34.0
+pellets = 1
+fire_interval_sec = 0.34
+automatic = false
+range_m = 30.0
+spread_deg = 2.6
+recoil = 0.25
+magazine_size = 17
+reload_sec = 1.7
+max_durability = 750
+noise_loudness = 60.0
+rarity = 0
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

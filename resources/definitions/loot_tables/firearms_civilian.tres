@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="LootTable" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/containers/loot_table.gd" id="1_loot"]
+
+[resource]
+script = ExtResource("1_loot")
+table_id = "firearms_civilian"
+rolls_min = 1
+rolls_max = 1
+nothing_weight = 0.0
+item_definition_ids = PackedStringArray("gun_p9_compact", "gun_k17_service", "gun_k45_military", "gun_ds9_target", "gun_hx45_heavy", "gun_r6_snub", "gun_r6_service", "gun_r8_longbarrel", "gun_rx_hunter", "gun_h7_bolt", "gun_l9_lever", "gun_h30_semi", "gun_hm_mountain", "gun_c10_classic", "gun_sg6_pump", "gun_sg5_field", "gun_sgs_short", "gun_sgt_tactical", "gun_db_side_by_side", "gun_db_over_under", "gun_db_sawn_off", "gun_db_coach")
+weights = PackedFloat32Array(4, 4, 2, 1, 1, 2, 2, 1, 1, 4, 4, 1, 2, 2, 4, 4, 2, 1, 4, 2, 4, 2)
+quantities_min = PackedInt32Array(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+quantities_max = PackedInt32Array(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)

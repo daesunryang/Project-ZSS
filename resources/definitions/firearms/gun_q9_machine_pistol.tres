@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_q9_machine_pistol"
+display_name = "Q9 기관권총"
+kind = 2
+ammo_item_id = "ammo_9mm"
+base_damage = 21.0
+pellets = 1
+fire_interval_sec = 0.065
+automatic = true
+range_m = 18.0
+spread_deg = 8.0
+recoil = 0.12
+magazine_size = 32
+reload_sec = 2.2
+max_durability = 420
+noise_loudness = 62.0
+rarity = 2
+slots = PackedStringArray("muzzle", "under", "magazine")

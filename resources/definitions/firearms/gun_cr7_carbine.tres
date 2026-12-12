@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_cr7_carbine"
+display_name = "CR-7 카빈"
+kind = 5
+ammo_item_id = "ammo_556"
+base_damage = 34.0
+pellets = 1
+fire_interval_sec = 0.09
+automatic = true
+range_m = 40.0
+spread_deg = 3.8
+recoil = 0.07
+magazine_size = 30
+reload_sec = 2.4
+max_durability = 900
+noise_loudness = 70.0
+rarity = 3
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

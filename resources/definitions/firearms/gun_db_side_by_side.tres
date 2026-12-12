@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_db_side_by_side"
+display_name = "수평 쌍열 산탄총"
+kind = 7
+ammo_item_id = "ammo_12ga"
+base_damage = 16.0
+pellets = 8
+fire_interval_sec = 0.3
+automatic = false
+range_m = 12.0
+spread_deg = 12.0
+recoil = 0.6
+magazine_size = 2
+reload_sec = 2.4
+max_durability = 380
+noise_loudness = 78.0
+rarity = 0
+slots = PackedStringArray()

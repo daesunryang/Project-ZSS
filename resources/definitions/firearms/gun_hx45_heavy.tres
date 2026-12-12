@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_hx45_heavy"
+display_name = "HX45 대형 권총"
+kind = 0
+ammo_item_id = "ammo_45"
+base_damage = 50.0
+pellets = 1
+fire_interval_sec = 0.5
+automatic = false
+range_m = 32.0
+spread_deg = 3.0
+recoil = 0.45
+magazine_size = 7
+reload_sec = 2.0
+max_durability = 700
+noise_loudness = 68.0
+rarity = 2
+slots = PackedStringArray("top", "under", "magazine")

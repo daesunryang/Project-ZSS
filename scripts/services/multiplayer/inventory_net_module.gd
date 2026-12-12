@@ -520,7 +520,8 @@ func _on_inventory_transaction(event: Dictionary) -> void:
 		# save is scheduled here (whoever took them decides, docs/00 ADR-025).
 		_replicate_taken(event)
 		return
-	elif event_type == InventoryService.EVENT_ITEM_CONDITION_CHANGED:
+	elif event_type == InventoryService.EVENT_ITEM_CONDITION_CHANGED or event_type == InventoryService.EVENT_ITEM_STATE_CHANGED:
+		# F-17: a shot or a reload changed a gun; told and saved the same way.
 		# F-3: a weapon lost one use. The owner gets the changed item; no save
 		# is scheduled per hit, the next regular save keeps it (docs/15 F3-05).
 		_replicate_condition_changed(event)

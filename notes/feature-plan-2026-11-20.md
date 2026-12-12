@@ -67,7 +67,7 @@
 | F-14 | **음식 부패**(FD-6): 신선도와 상한 음식(먹으면 탈 위험), 통조림 예외, 냉장 보관은 느리게. 꺼진 셀은 다시 켤 때 계산 | `scripts/domain/inventory/`, `survival/` | **Fable**(시간 적분·저장) | F-1, F-13 |
 | F-15 | **NPC 집 식량 무작위**: 월드 시드로 집 보관함마다 식량을 넣음, 플레이어가 넣은 음식도 NPC가 먹음 | `scripts/domain/npc/behaviours/`, `npc_spots/` | Codex | F-1 |
 | F-16 | **NPC 위협 기억과 집으로 피하기** | `scripts/domain/npc/mind/`, 도주 행동 | Codex(Fable 검토) | 없음 |
-| F-17 | **총기**(FD-9): 권총·소총·산탄총, 탄약, 탄창·장전, 서버 판정 즉시 명중, 퍼짐, 60m 소음. `PROTOCOL_VERSION` 올림 | `scripts/domain/combat/ranged/`(새), 전투 복제, 조준 HUD | **Fable** | F-3 |
+| F-17 | **총기**(FD-9): 권총·소총·산탄총, 탄약, 탄창·장전, 서버 판정 즉시 명중, 퍼짐, 60m 소음. `PROTOCOL_VERSION` 올림. **구현됨(1단계, 브랜치 `f17-firearms`, 2026-12-12)**: 총 35정·탄약 6종·장전·발사·복제·임시 화면·루팅, 프로토콜 28. 계약 docs/09 §14.31, 임시 가정 docs/15 §39, 메모 notes/f17-firearms.md. 활·투척과 부착물(F-26)은 아직 | `scripts/domain/combat/ranged/`(새), 전투 복제, 조준 HUD | **Fable** | F-3 |
 | F-18 | **총기·탄약 제작**(FD-9): 재료(화약·탄피·쇠 부품 등) 아이템과 루팅, 제작 요리법 | 요리법, 아이템 | Codex | F-8, F-17 |
 | F-19 | **NPC 기분대로 일하기**: 근무 시간 없이 감정·성격·피로로 일하거나 농땡이. 2026-11-23 사용자 "일 할수도 있고 자유롭게": 혼자 사는 NPC와 포섭된 NPC 모두에 적용 | `scripts/domain/npc/decision/`, `mind/` | **Fable** | F-6 |
 | F-33 | **넓은 맵과 아주 많은 집**(2026-11-23 사용자 "맵에 크기를 광활하게 해야해 집이 엄청 많아야해 프로젝트 좀보이드 처럼"): 월드 4km × 4km(셀 50m 그대로), 월드 시드로 만드는 마을 여러 개·마을 사이 길·농가, 건물 4천여 채. 셀을 처음 불러올 때 한 번만 배치하고 저장에 기록. 개발 맵은 가운데 그대로. 배치는 새로 만든 것(다른 게임의 맵을 베끼지 않음) | `scripts/domain/map_content/procedural_*`, `scripts/services/world/procedural_map_service.gd`, `data/tuning/procedural_map_settings.tres` | **Fable** | 없음(F-28의 선행) |

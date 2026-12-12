@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_h30_semi"
+display_name = "H30 반자동 사냥 소총"
+kind = 3
+ammo_item_id = "ammo_762"
+base_damage = 85.0
+pellets = 1
+fire_interval_sec = 0.45
+automatic = false
+range_m = 55.0
+spread_deg = 1.6
+recoil = 0.35
+magazine_size = 10
+reload_sec = 3.0
+max_durability = 650
+noise_loudness = 72.0
+rarity = 2
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

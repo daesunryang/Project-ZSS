@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_k45_military"
+display_name = "K45 군용 권총"
+kind = 0
+ammo_item_id = "ammo_45"
+base_damage = 44.0
+pellets = 1
+fire_interval_sec = 0.42
+automatic = false
+range_m = 30.0
+spread_deg = 2.8
+recoil = 0.35
+magazine_size = 8
+reload_sec = 1.8
+max_durability = 800
+noise_loudness = 64.0
+rarity = 1
+slots = PackedStringArray("muzzle", "top", "under", "magazine")

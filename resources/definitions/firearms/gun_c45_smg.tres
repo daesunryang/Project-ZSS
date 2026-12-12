@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_c45_smg"
+display_name = "C45 기관단총"
+kind = 2
+ammo_item_id = "ammo_45"
+base_damage = 30.0
+pellets = 1
+fire_interval_sec = 0.12
+automatic = true
+range_m = 22.0
+spread_deg = 6.0
+recoil = 0.1
+magazine_size = 25
+reload_sec = 2.6
+max_durability = 550
+noise_loudness = 64.0
+rarity = 2
+slots = PackedStringArray("muzzle", "top", "under", "magazine", "stock")

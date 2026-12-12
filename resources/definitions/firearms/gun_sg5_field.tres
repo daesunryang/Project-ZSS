@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_sg5_field"
+display_name = "SG-5 야외용 산탄총"
+kind = 6
+ammo_item_id = "ammo_12ga"
+base_damage = 14.0
+pellets = 8
+fire_interval_sec = 0.9
+automatic = false
+range_m = 16.0
+spread_deg = 9.0
+recoil = 0.45
+magazine_size = 5
+reload_sec = 3.4
+max_durability = 600
+noise_loudness = 76.0
+rarity = 0
+slots = PackedStringArray("muzzle", "top", "under")

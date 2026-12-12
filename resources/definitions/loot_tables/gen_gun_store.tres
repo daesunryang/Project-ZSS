@@ -4,6 +4,8 @@
 
 [resource]
 script = ExtResource("1_loot")
+subtable_ids = PackedStringArray("firearms_civilian", "ammo_civilian")
+subtable_weights = PackedFloat32Array(4, 6)
 table_id = "gen_gun_store"
 rolls_min = 1
 rolls_max = 3

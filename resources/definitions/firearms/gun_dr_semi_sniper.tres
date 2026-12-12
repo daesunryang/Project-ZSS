@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_dr_semi_sniper"
+display_name = "DR 반자동 저격소총"
+kind = 4
+ammo_item_id = "ammo_762"
+base_damage = 120.0
+pellets = 1
+fire_interval_sec = 0.6
+automatic = false
+range_m = 75.0
+spread_deg = 0.8
+recoil = 0.45
+magazine_size = 10
+reload_sec = 3.6
+max_durability = 500
+noise_loudness = 76.0
+rarity = 3
+slots = PackedStringArray("muzzle", "top", "magazine")

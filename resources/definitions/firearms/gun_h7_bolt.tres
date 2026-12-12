@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_h7_bolt"
+display_name = "H7 볼트액션 소총"
+kind = 3
+ammo_item_id = "ammo_762"
+base_damage = 105.0
+pellets = 1
+fire_interval_sec = 1.2
+automatic = false
+range_m = 65.0
+spread_deg = 0.9
+recoil = 0.5
+magazine_size = 5
+reload_sec = 3.6
+max_durability = 900
+noise_loudness = 74.0
+rarity = 0
+slots = PackedStringArray("muzzle", "top", "under")

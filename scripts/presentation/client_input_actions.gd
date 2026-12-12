@@ -12,6 +12,8 @@ const PICKUP: StringName = &"pickup"
 const CAMERA_HEIGHT_UP: StringName = &"camera_height_up"
 const CAMERA_HEIGHT_DOWN: StringName = &"camera_height_down"
 const ATTACK: StringName = &"attack"
+## Held: aim a gun (F-17). ATTACK then fires it and REST reloads it.
+const AIM: StringName = &"aim"
 ## Use keys, one per kind of item (P2-T6). CONSUME is the food key (the
 ## single consume key of P2-T3 kept its name and its setting `consume_key`).
 const CONSUME: StringName = &"consume"
@@ -91,6 +93,7 @@ static func register(settings: CameraSettings, presentation: ClientPresentationS
 	_add_key_action(CAMERA_HEIGHT_DOWN, settings.camera_height_down_key, settings.input_deadzone)
 	if presentation != null:
 		_add_mouse_action(ATTACK, presentation.attack_mouse_button, settings.input_deadzone)
+		_add_mouse_action(AIM, presentation.aim_mouse_button, settings.input_deadzone)
 		_add_key_action(CONSUME, presentation.consume_key, settings.input_deadzone)
 		_add_key_action(DRINK, presentation.drink_key, settings.input_deadzone)
 		_add_key_action(USE_BANDAGE, presentation.bandage_key, settings.input_deadzone)

@@ -95,6 +95,10 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# it uses. It acts on requests (request_melee_attack), not in step().
 	if world.register_system(CombatService.new(config.combat, config.melee_weapons, world.clock)) != OK:
 		return null
+	# F-17 (docs/09 §14.31): firearms. After combat; like it, it uses
+	# survival, noise and the zombies. Its step ends the running reloads.
+	if world.register_system(FirearmService.new(config.firearm, config.firearms, world.clock)) != OK:
+		return null
 	# P3-3 (docs/09 §15.3): containers. After survival and posture, which can
 	# stop a player from acting, so its step sees what this tick did to
 	# whoever has a container open (a death, a rest, a move). A hit interrupts
@@ -257,6 +261,10 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 		var combat: CombatService = world.get_system(CombatService.SYSTEM_ID) as CombatService
 		if combat == null or combat.add_target_source(NpcMeleeTargets.new(npc_health, config.npc_health)) != OK:
 			return null
+		# F-17: a pellet hits an NPC that stands in its way (user: "맞힘").
+		var firearm_system: FirearmService = world.get_system(FirearmService.SYSTEM_ID) as FirearmService
+		if firearm_system == null or firearm_system.add_target_source(NpcMeleeTargets.new(npc_health, config.npc_health)) != OK:
+			return null
 
 	# P4-8: a read-only query over the exact scheduler/executor instances.
 	# Metadata is runtime-only and avoids changing the established NPC APIs.
@@ -350,6 +358,12 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 	if combat_net_error != OK:
 		combat_net.free()
 		return combat_net_error
+	# F-17: fire and reload intents + firearm event replication.
+	var firearm_net: FirearmNetModule = FirearmNetModule.new(config.firearm_net, config.firearm.max_abs_aim_yaw)
+	error = service.register_module(firearm_net)
+	if error != OK:
+		firearm_net.free()
+		return error
 	# P2-T2: drop intent + replication of inventory changes (items put down
 	# in the world, items leaving an inventory).
 	var inventory_net: InventoryNetModule = InventoryNetModule.new(config.inventory_net)

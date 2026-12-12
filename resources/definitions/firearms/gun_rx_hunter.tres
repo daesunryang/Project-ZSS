@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="FirearmDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/firearm_definition.gd" id="1_firearm"]
+
+[resource]
+script = ExtResource("1_firearm")
+firearm_id = "gun_rx_hunter"
+display_name = "RX 사냥용 리볼버"
+kind = 1
+ammo_item_id = "ammo_357"
+base_damage = 70.0
+pellets = 1
+fire_interval_sec = 0.75
+automatic = false
+range_m = 40.0
+spread_deg = 2.0
+recoil = 0.45
+magazine_size = 6
+reload_sec = 3.4
+max_durability = 880
+noise_loudness = 70.0
+rarity = 2
+slots = PackedStringArray("top", "under")

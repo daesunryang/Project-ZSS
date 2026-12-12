@@ -25,3 +25,9 @@ func melee_target_position(_target_id: String) -> Vector3:
 ## A swing of `attacker_id` with `weapon` landed on `target_id`.
 func apply_melee_damage(_target_id: String, _amount: float, _attacker_id: String, _weapon: MeleeWeaponDefinition) -> ActionResult:
 	return ActionResult.failure("unknown_target")
+
+
+## A pellet of `attacker_id`'s firearm landed on `target_id` (F-17: the
+## same sources are what a shot can hit besides zombies). Same success event.
+func apply_ranged_damage(_target_id: String, _amount: float, _attacker_id: String) -> ActionResult:
+	return ActionResult.failure("unknown_target")

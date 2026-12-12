@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="FirearmNetSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/services/multiplayer/firearm_net_settings.gd" id="1_firearm_net"]
+
+[resource]
+script = ExtResource("1_firearm_net")
+fire_intent_rate_per_sec = 18.0
+fire_intent_burst = 18
+reload_intent_rate_per_sec = 4.0
+reload_intent_burst = 4
+max_events_per_message = 32
+recent_event_capacity = 64
+broadcast_damage_numbers = true
