@@ -4,7 +4,7 @@ extends SceneTree
 ## game's overcast mood, or measures GPU frame time for a zombie crowd.
 ## Not used by the game or the tests. Needs a real window (no --headless).
 ##
-##   ZSS_REALPILOT_MODE  lineup | closeup | grip | street | strip | perf
+##   ZSS_REALPILOT_MODE  lineup | closeup | grip | firearm | street | strip | perf
 ##   ZSS_REALPILOT_ROWS  strip only: two rows as asset:clip, e.g. person:walk,zombie:walk
 ##   ZSS_REALPILOT_SET   style_a | realpilot   (street and perf only)
 ##   ZSS_REALPILOT_OUT   PNG path (stills) or text file path (perf)
@@ -74,6 +74,8 @@ func _initialize() -> void:
 			_build_compare([-0.98, -0.40, 0.22, 0.70], Vector3(0, 1.56, 3.2), Vector3(0, 1.50, 0), 22.0)
 		"grip":
 			_build_grip()
+		"firearm":
+			_build_firearm()
 		"street":
 			_build_street(model_set)
 		"strip":
@@ -174,6 +176,20 @@ func _build_compare(places: Array[float], eye: Vector3, target: Vector3, fov: fl
 		["style_a", "person"], ["style_a", "zombie"], ["realpilot", "person"], ["realpilot", "zombie"]]
 	for index: int in range(cast.size()):
 		_actor(cast[index][0], cast[index][1], "realpilot_compare_%d" % index, Vector3(places[index], 0, 0), 0.0)
+
+
+## F-17: pilot people at idle holding guns (ZSS_REALPILOT_GUNS, comma list) the way
+## FirearmView shows them; with the photo-textured set the CC0 pieces are used.
+func _build_firearm() -> void:
+	StyleAModels.use_environment_model_set("realpilot")
+	_camera.fov = 26.0
+	_camera.look_at_from_position(Vector3(1.4, 1.55, 3.6), Vector3(0, 1.1, 0))
+	_slab(Vector3(0, 0.0, 0), Vector3(30, 0.02, 30), Color(0.20, 0.22, 0.24))
+	var guns: PackedStringArray = OS.get_environment("ZSS_REALPILOT_GUNS").split(",", false)
+	for index: int in range(guns.size()):
+		var x: float = (float(index) - float(guns.size() - 1) * 0.5) * 0.9
+		var actor: StyleAActor = _actor("realpilot", "person", "realpilot_gun_%d" % index, Vector3(x, 0, 0), 0.5)
+		actor.show_firearm(guns[index].strip_edges())
 
 
 ## The swing at its contact key with a server-style weapon ID: step 1 left, pilot right.
