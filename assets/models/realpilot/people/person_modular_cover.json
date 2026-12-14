@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "covers": {
+    "bottom_pants__f": [
+      "body_ankle__f",
+      "body_shin__f",
+      "body_thigh__f",
+      "body_waist__f"
+    ],
+    "bottom_pants__m": [
+      "body_ankle__m",
+      "body_shin__m",
+      "body_thigh__m",
+      "body_waist__m"
+    ],
+    "bottom_shorts__f": [
+      "body_thigh__f",
+      "body_waist__f"
+    ],
+    "bottom_shorts__m": [
+      "body_thigh__m",
+      "body_waist__m"
+    ],
+    "shoes_boots__f": [
+      "body_ankle__f",
+      "body_foot__f"
+    ],
+    "shoes_boots__m": [
+      "body_ankle__m",
+      "body_foot__m"
+    ],
+    "shoes_sneakers__f": [
+      "body_ankle__f",
+      "body_foot__f"
+    ],
+    "shoes_sneakers__m": [
+      "body_ankle__m",
+      "body_foot__m"
+    ],
+    "top_hoodie__f": [
+      "body_forearm__f",
+      "body_torso__f",
+      "body_waist__f"
+    ],
+    "top_hoodie__m": [
+      "body_forearm__m",
+      "body_torso__m",
+      "body_waist__m"
+    ],
+    "top_jacket__f": [
+      "body_forearm__f",
+      "body_torso__f",
+      "body_waist__f"
+    ],
+    "top_jacket__m": [
+      "body_forearm__m",
+      "body_torso__m",
+      "body_waist__m"
+    ],
+    "top_tee__f": [
+      "body_torso__f",
+      "body_waist__f"
+    ],
+    "top_tee__m": [
+      "body_torso__m",
+      "body_waist__m"
+    ]
+  }
+}

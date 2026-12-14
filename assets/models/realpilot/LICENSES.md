@@ -12,6 +12,17 @@
 | `zombie.glb` | 같은 방법, 마른 몸 | 몸, `young_asian_male` 피부(색 보정), `male_casualsuit04`, `shoes02`, `short02`, `eyebrow006`, `eyelashes01`, `low-poly` 눈, ambientCG `Leaking003`·`Ground054`·`Fabric061` | CC0 |
 | `person_rp_person_skin.png`, `person_rp_person_outfit.png` | Godot이 `person.glb`에서 꺼낸 1024×1024 텍스처 | 위와 같음 | CC0 |
 | `zombie_rp_zombie_skin.png`, `zombie_rp_zombie_outfit.png` | Godot이 `zombie.glb`에서 꺼낸 1024×1024 텍스처 | 위와 같음 | CC0 |
+| `people/person_modular.glb`, `people/person_modular_cover.json` | `tools/blender/realpilot_people.py` (MPFB 2.0.18 남·여 몸 덮임 영역 분할 + MakeHuman CC0 시스템 에셋 + 절차적 수염·후드·장신구 + Mixamo 동작 굽기) | 몸(MPFB 기본 메시·얼굴/나이 타깃), 피부 `young_asian_male`·`young_asian_female`, 눈 `low-poly`(`brown`), 눈썹 `eyebrow001`·`eyebrow010`, 머리 `short04`·`bob02`·`short01`·`long01`, 옷 `male_casualsuit05`(재킷)·`male_casualsuit06`(티셔츠·남성 바지/반바지)·`male_casualsuit02`(후디 기반)·`female_casualsuit01`(여성 바지)·`female_casualsuit02`(여성 반바지), 신발 `shoes05`·`shoes03`, ambientCG `Fabric061`(1K-JPG Color/NormalGL/Roughness). 원본 소재는 `<downloads>`에만 보관 | 메시·텍스처·커버 표 CC0, 동작 클립은 아래 Mixamo 조건 |
+
+### 사람 부품 8회차 추가 소재 (2026-12-14)
+
+`people/person_modular.glb`에 사용한 MakeHuman 시스템 에셋. 원본은 `<downloads>/makehuman_system_assets/extracted`에서 읽었다.
+
+| 부품 | 원본 | 라이선스 |
+|---|---|---|
+| 머리 crop / parted / afro | `short02` / `short03` / `afro01` 메시와 diffuse | 각각 CC0 |
+| 눈썹 arched / fine / thick / natural | `eyebrow002` / `eyebrow006` / `eyebrow009` / `eyebrow012` 메시와 텍스처 | 각각 CC0 |
+| 수염 stubble / full / mustache / goatee | 직접 생성한 메시와 절차식 텍스처 | CC0 |
 
 ## 받은 원본
 
