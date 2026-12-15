@@ -69,6 +69,8 @@ user://saves/<world_id>/
 
 각 저장 파일에 `schema_version`을 포함한다. 버전 N → N+1 마이그레이션 함수를 제공한다. 마이그레이션 전 백업을 생성하고, 부분 마이그레이션 실패 시 원본을 보존한다.
 
+플레이어 파일 `players/<player_id>.json`의 현재 스키마는 v5다. v4 → v5에서 `SaveMigrations.player_v4_to_v5`는 캐릭터가 있으면 폐기된 머리 ID만 변환한다(docs/15 PL-002). 새 외형 칸은 `CharacterRules.restore_profile`이 기본값으로 채운다. 키 배율은 저장하지 않으므로 기존 키 ID를 유지한다.
+
 구현 메모(P3-1, 임시): world_state.json은 스키마 4다. v3 → v4는 문서를 바꾸지 않는다: v3 문서(월드 아이템과 좀비가 전부 world_state에 있다)는 "셀 문서에 저장되지 않은 엔티티가 world_state에 있다"는 v4의 뜻에 그대로 맞는다. 서버가 그것들을 위치로 셀에 배정해 메모리에 올리고 다음 저장에서 셀 파일로 옮긴다. world_state의 `systems.world_cells.grid`에 저장할 때의 셀 크기와 맵 경계를 적어 두고, 시작할 때 설정과 다르면 저장된 셀을 전부 읽어 새 격자로 나눈 뒤 셀 파일 전체를 한 세대에 바꿔 쓴다. 셀 문서는 스키마 1이다.
 
 ## 7. 무결성

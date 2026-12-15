@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "dev_npc_woojin"
 display_name = "정우진"
 appearance = {
+"age": "young",
+"beard": "none",
 "body_type": "athletic",
 "bottom_color": "olive",
+"brow_style": "thick",
+"face_shape": "base",
+"glasses": "none",
 "hair_color": "black",
 "hair_style": "short",
 "height": "above_average",
+"sex": "male",
 "skin_tone": "tone_4",
 "top_color": "green"
 }

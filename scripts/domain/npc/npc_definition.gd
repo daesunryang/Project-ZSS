@@ -164,7 +164,9 @@ func validate() -> PackedStringArray:
 ## against the trait data (null = traits are not checked).
 func validate_against(appearance_catalog: AppearanceCatalog, trait_catalog: TraitCatalog = null) -> PackedStringArray:
 	var errors: PackedStringArray = []
-	if appearance_catalog != null and not appearance_catalog.is_complete_selection(appearance):
+	if AppearanceCatalog.has_disallowed_beard(appearance):
+		errors.append("npc %s: female appearance requires beard none" % definition_id)
+	elif appearance_catalog != null and not appearance_catalog.is_complete_selection(appearance):
 		errors.append("npc %s: appearance must name an existing option of every appearance slot" % definition_id)
 	if trait_catalog == null:
 		return errors

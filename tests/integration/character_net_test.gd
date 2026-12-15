@@ -18,7 +18,7 @@ const DELAY_SEC: float = 1.5
 const FORGED_REQUEST_ID: int = 777
 const ALICE_NAME: String = "Alice Kim"
 const BOB_NAME: String = "김철수"
-const ALICE_LOOK: Dictionary = {"top_color": "red", "hair_style": "ponytail", "height": "tall", "skin_tone": "tone_5"}
+const ALICE_LOOK: Dictionary = {"top_color": "red", "hair_style": "long", "sex": "female", "age": "middle", "brow_style": "fine", "glasses": "glasses", "face_shape": "square", "height": "tall", "skin_tone": "tone_5"}
 const BOB_LOOK: Dictionary = {"top_color": "navy", "body_type": "heavy"}
 
 var _cluster: NetTestCluster = null
@@ -322,7 +322,7 @@ func test_after_a_death_the_player_creates_the_next_character() -> void:
 	assert_eq(_world.get_player(alice_id).character_generation, 1)
 	assert_eq(_mirror(b).character_name(alice_id), ALICE_NAME, "the dead character keeps its name")
 
-	var second_look: Dictionary = {"top_color": "green", "hair_style": "bald", "hair_color": "white", "body_type": "slim"}
+	var second_look: Dictionary = {"top_color": "green", "hair_style": "buzz", "beard": "full", "hair_color": "white", "body_type": "slim"}
 	assert_eq(await _create(a, "Second One", second_look), [true, ""])
 	assert_true(await _wait(func() -> bool: return _vitals_mirror(a).is_alive(alice_id) and _vitals_mirror(b).is_alive(alice_id)), "both see alice alive again")
 	await _assert_everybody_sees([a, b], [alice_id, bob_id], "second character")
@@ -380,6 +380,7 @@ func test_manipulated_creation_requests_are_rejected_and_change_nothing() -> voi
 		[15, "alice", {"top_color": Color.RED}, IntentValidator.REASON_BAD_TYPE, true],
 		[16, "alice", {7: "red"}, IntentValidator.REASON_BAD_TYPE, true],
 		[17, "alice", {"top_color": "r".repeat(5000)}, CharacterNetModule.REASON_PAYLOAD_TOO_LARGE, true],
+		[18, "alice", {"sex": "female", "beard": "full"}, CharacterRules.REASON_BEARD_NOT_ALLOWED, true],
 		["x", "alice", {}, IntentValidator.REASON_BAD_TYPE, false],
 		[4.0, "alice", {}, IntentValidator.REASON_BAD_TYPE, false],
 		[-1, "alice", {}, IntentValidator.REASON_BAD_SEQUENCE, false],
@@ -734,7 +735,7 @@ func test_a_client_without_a_screen_creates_its_character_by_itself() -> void:
 # ------------------------------------------------------------ 6. contract
 
 func test_default_settings_protocol_and_request_validation() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 28, "the creation intent and the character rows changed the protocol (7); 8 since P2-T10..T12, 9 since the hand-over RPCs (P2-T14), 10 since they were withdrawn and the drop intent got a quantity (P2-T15), 11 since the trade RPCs (P2-T16), 12 since the structure RPCs (P3-4a), 13 since the replication scope by cell (P3-2), 14 since the construction RPCs (P3-5), 15 since the container RPCs (P3-3)")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 29, "protocol 29 changes appearance slots and hair ids; the creation intent and the character rows changed the protocol (7); 8 since P2-T10..T12, 9 since the hand-over RPCs (P2-T14), 10 since they were withdrawn and the drop intent got a quantity (P2-T15), 11 since the trade RPCs (P2-T16), 12 since the structure RPCs (P3-4a), 13 since the replication scope by cell (P3-2), 14 since the construction RPCs (P3-5), 15 since the container RPCs (P3-3)")
 	assert_eq(CharacterNetModule.MODULE_NAME, "CharacterNet")
 	var service: NetworkService = NetworkService.new()
 	assert_eq(ServerComposition.install_net_modules(service, CompositionConfig.from_defaults()), OK)

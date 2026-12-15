@@ -64,6 +64,20 @@ func _source(npc_id: String = NPC_A, position: Vector3 = Vector3(3.0, 0.0, 4.0),
 	}
 
 
+func test_shipped_npc_appearance_survives_public_row_round_trip() -> void:
+	var catalog: NpcCatalog = NpcCatalog.load_directory()
+	assert_eq(catalog.size(), 13)
+	for definition_id: String in catalog.definition_ids():
+		var definition: NpcDefinition = catalog.get_definition(definition_id)
+		var source: Dictionary = _source()
+		source[NpcNetProtocol.KEY_NAME] = definition.display_name
+		source[NpcNetProtocol.KEY_APPEARANCE] = definition.appearance
+		var row: Array = NpcNetProtocol.encode_public_row(source)
+		assert_false(row.is_empty(), definition_id)
+		if not row.is_empty():
+			assert_eq(NpcNetProtocol.decode_public_row(row)[NpcNetProtocol.KEY_APPEARANCE], definition.appearance)
+
+
 func _row(npc_id: String = NPC_A, position: Vector3 = Vector3(3.0, 0.0, 4.0), action_label: String = "idle") -> Array:
 	return NpcNetProtocol.encode_public_row(_source(npc_id, position, action_label))
 

@@ -9,6 +9,7 @@ extends RefCounted
 ## uses the same object to check what the player typed before sending.
 
 const REASON_BAD_TYPE: String = "bad_type"
+const REASON_BEARD_NOT_ALLOWED: String = "beard_not_allowed"
 
 var settings: CharacterSettings
 var catalog: AppearanceCatalog
@@ -29,7 +30,7 @@ func _init(character_settings: CharacterSettings, appearance_catalog: Appearance
 ## Failure: bad_type (name is not a String / appearance is not a Dictionary
 ## of Strings / traits is not an Array of Strings), then the name's reason
 ## (CharacterNameRules.REASON_*), then the appearance's
-## (AppearanceCatalog.REASON_*), then the traits' (TraitRules.REASON_*).
+## (AppearanceCatalog.REASON_* or beard_not_allowed), then the traits' (TraitRules.REASON_*).
 ## A request without traits (the default) asks for none.
 func check_request(raw_name: Variant, raw_appearance: Variant, raw_traits: Variant = []) -> ActionResult:
 	if typeof(raw_name) != TYPE_STRING or typeof(raw_appearance) != TYPE_DICTIONARY:
@@ -42,6 +43,8 @@ func check_request(raw_name: Variant, raw_appearance: Variant, raw_traits: Varia
 	var appearance_result: ActionResult = catalog.check_selection(raw_appearance)
 	if not appearance_result.ok:
 		return appearance_result
+	if AppearanceCatalog.has_disallowed_beard(appearance_result.event["appearance"]):
+		return ActionResult.failure(REASON_BEARD_NOT_ALLOWED)
 	var trait_result: ActionResult = traits.check_selection(raw_traits)
 	if not trait_result.ok:
 		return trait_result
@@ -71,7 +74,11 @@ func restore_profile(saved: CharacterProfile) -> CharacterProfile:
 	var kept: PackedStringArray = traits.restore_selection(saved.traits)
 	if kept.size() != saved.traits.size():
 		GameLogger.warning("character", "saved traits that no longer exist were dropped", {"character_name": saved.name, "saved": ",".join(saved.traits), "kept": ",".join(kept), "operation": "restore_profile"})
-	return CharacterProfile.create(saved.name, catalog.restore_selection(saved.appearance), kept)
+	var appearance: Dictionary = catalog.restore_selection(saved.appearance)
+	if AppearanceCatalog.has_disallowed_beard(appearance):
+		GameLogger.warning("character", "saved beard not allowed (reset to none)", {"character_name": saved.name, "beard": appearance["beard"], "operation": "restore_profile"})
+		appearance["beard"] = AppearanceCatalog.NO_BEARD
+	return CharacterProfile.create(saved.name, appearance, kept)
 
 
 ## The same character without its traits: the next character of a player

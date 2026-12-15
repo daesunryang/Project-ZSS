@@ -140,33 +140,33 @@ func test_the_screen_builds_one_row_per_appearance_slot_from_the_data() -> void:
 func test_a_slot_added_to_the_data_appears_on_the_screen() -> void:
 	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
 	var extra: AppearanceSlot = AppearanceSlot.new()
-	extra.slot_id = "glasses"
-	extra.display_name = "안경"
+	extra.slot_id = "earrings"
+	extra.display_name = "귀걸이"
 	extra.kind = AppearanceSlot.KIND_STYLE
 	extra.sort_order = 45
 	for option_id: String in ["none", "round", "square"]:
 		var option: AppearanceOption = AppearanceOption.new()
 		option.option_id = option_id
-		option.display_name = "안경 " + option_id
+		option.display_name = "귀걸이 " + option_id
 		extra.options.append(option)
 	extra.default_option_id = "none"
 	assert_eq(catalog.add(extra), OK)
 	var screen: CharacterCreationScreen = _open_screen(CharacterRules.new(CharacterSettings.new(), catalog))
 	if screen == null:
 		return
-	assert_eq(screen.slot_ids().size(), 8)
-	assert_eq(Array(screen.slot_ids()).find("glasses"), 4, "between hair style (40) and hair colour (50)")
-	var row: Control = screen.slot_row("glasses")
+	assert_eq(screen.slot_ids().size(), 14)
+	assert_eq(Array(screen.slot_ids()).find("earrings"), 7, "between hair style (40) and hair colour (50)")
+	var row: Control = screen.slot_row("earrings")
 	assert_not_null(row)
-	assert_eq((row.get_node("SlotName") as Label).text, "안경")
+	assert_eq((row.get_node("SlotName") as Label).text, "귀걸이")
 	_press(row.get_node("Next"))
-	assert_eq(screen.selection()["glasses"], "round")
-	assert_eq((row.get_node("Value") as Label).text, "안경 round")
+	assert_eq(screen.selection()["earrings"], "round")
+	assert_eq((row.get_node("Value") as Label).text, "귀걸이 round")
 	screen.open(true)
 	_name_edit(screen).text = "Rick Grimes"
 	_press(screen.get_node("%ConfirmButton"))
 	assert_eq(_requests.size(), 1)
-	assert_eq((_requests[0][1] as Dictionary).get("glasses", ""), "round", "the new slot is part of the payload")
+	assert_eq((_requests[0][1] as Dictionary).get("earrings", ""), "round", "the new slot is part of the payload")
 
 
 func test_previous_next_and_random_change_the_selection() -> void:

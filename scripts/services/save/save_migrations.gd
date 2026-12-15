@@ -21,9 +21,14 @@ extends RefCounted
 ## player       v3 -> v4 (P2-T9): adds "character" (docs/00 ADR-015); every
 ##              player saved before had a character in the world, which gets
 ##              the default name and the default appearance.
+## player       v4 -> v5: maps retired hair style ids to the new catalog.
 
 const WORLD_SCHEMA_VERSION: int = 4
-const PLAYER_SCHEMA_VERSION: int = 4
+const PLAYER_SCHEMA_VERSION: int = 5
+const V4_HAIR_STYLES: Dictionary[String, String] = {
+	"bob": "long", "medium": "parted", "ponytail": "long",
+	"bun": "long", "curly": "afro", "bald": "buzz",
+}
 ## Same value as WorldCellDocument.SCHEMA_VERSION.
 const CELL_SCHEMA_VERSION: int = 1
 ## Same keys as ServerWorld.KEY_WORLD_TIME / KEY_ACTION_TIME.
@@ -50,6 +55,7 @@ static func defaults() -> Dictionary[String, SaveMigrator]:
 		1: func(doc: Dictionary) -> Dictionary: return player_v1_to_v2(doc),
 		2: func(doc: Dictionary) -> Dictionary: return player_v2_to_v3(doc),
 		3: func(doc: Dictionary) -> Dictionary: return player_v3_to_v4(doc),
+		4: func(doc: Dictionary) -> Dictionary: return player_v4_to_v5(doc),
 	}
 	var migrators: Dictionary[String, SaveMigrator] = {
 		SaveService.CATEGORY_WORLD: SaveMigrator.new(WORLD_SCHEMA_VERSION, world_steps),
@@ -119,4 +125,19 @@ static func player_v3_to_v4(document: Dictionary) -> Dictionary:
 	if not result.has(KEY_CHARACTER):
 		result[KEY_CHARACTER] = {"name": DEFAULT_CHARACTER_NAME, "appearance": {}}
 	result["schema_version"] = 4
+	return result
+
+
+## Preserve null characters and missing slots. Leave malformed documents
+## for PlayerState validation and unknown ids for profile restoration.
+static func player_v4_to_v5(document: Dictionary) -> Dictionary:
+	var result: Dictionary = document.duplicate(true)
+	result["schema_version"] = 5
+	var character: Variant = result.get(KEY_CHARACTER)
+	if character is Dictionary:
+		var appearance: Variant = (character as Dictionary).get("appearance")
+		if appearance is Dictionary:
+			var hair: Variant = (appearance as Dictionary).get("hair_style")
+			if hair is String and V4_HAIR_STYLES.has(hair):
+				appearance["hair_style"] = V4_HAIR_STYLES[hair]
 	return result

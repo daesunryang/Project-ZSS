@@ -7,19 +7,19 @@
 script = ExtResource("2_option")
 option_id = "very_short"
 display_name = "아주 작은 키"
-scale = 0.88
+scale = 0.95
 
 [sub_resource type="Resource" id="option_short"]
 script = ExtResource("2_option")
 option_id = "short"
 display_name = "작은 키"
-scale = 0.92
+scale = 0.966666667
 
 [sub_resource type="Resource" id="option_below_average"]
 script = ExtResource("2_option")
 option_id = "below_average"
 display_name = "조금 작은 키"
-scale = 0.96
+scale = 0.983333333
 
 [sub_resource type="Resource" id="option_average"]
 script = ExtResource("2_option")
@@ -31,19 +31,19 @@ scale = 1.0
 script = ExtResource("2_option")
 option_id = "above_average"
 display_name = "조금 큰 키"
-scale = 1.04
+scale = 1.016666667
 
 [sub_resource type="Resource" id="option_tall"]
 script = ExtResource("2_option")
 option_id = "tall"
 display_name = "큰 키"
-scale = 1.08
+scale = 1.033333333
 
 [sub_resource type="Resource" id="option_very_tall"]
 script = ExtResource("2_option")
 option_id = "very_tall"
 display_name = "아주 큰 키"
-scale = 1.12
+scale = 1.05
 
 [resource]
 script = ExtResource("1_slot")

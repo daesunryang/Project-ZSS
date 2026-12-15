@@ -275,10 +275,10 @@ func test_style_a_character_uses_selected_parts_and_private_materials() -> void:
 	tree.root.add_child(actor)
 	tree.root.add_child(other)
 	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
-	var selection: Dictionary = {"body_type": "heavy", "height": "tall", "hair_style": "curly",
+	var selection: Dictionary = {"body_type": "heavy", "height": "tall", "hair_style": "afro",
 		"top_color": "red", "bottom_color": "olive", "skin_tone": "tone_6", "hair_color": "auburn"}
 	actor.apply_appearance(catalog, selection, BASE_HEIGHT, 0.6)
-	other.apply_appearance(catalog, {"hair_style": "bald"}, BASE_HEIGHT)
+	other.apply_appearance(catalog, {"hair_style": "buzz"}, BASE_HEIGHT)
 	assert_true(actor.scale.x > 1.0 and actor.scale.z > 1.0)
 	assert_true(actor.scale.y > BASE_HEIGHT / StyleAActor.MODEL_HEIGHT_M)
 	assert_true((actor.find_child("hair_curly", true, false) as Node3D).visible)
@@ -302,6 +302,27 @@ func test_style_a_character_uses_selected_parts_and_private_materials() -> void:
 	assert_eq(matched.size(), 4)
 	actor.free()
 	other.free()
+
+
+func test_style_a_appearance_hair_and_cap_at_both_distances() -> void:
+	var actor: StyleAActor = StyleAActor.create("person", "guard", "security")
+	assert_not_null(actor)
+	if actor == null:
+		return
+	tree.root.add_child(actor)
+	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
+	var parts: Dictionary = {"short": "short", "buzz": "buzz", "long": "long", "crop": "short", "parted": "medium", "afro": "curly"}
+	for style: String in parts:
+		actor.apply_appearance(catalog, {"hair_style": style}, BASE_HEIGHT)
+		for prefix: String in ["", "lod_"]:
+			var visible_hair: Array[String] = []
+			for part: Node in actor.find_children(prefix + "hair_*", "MeshInstance3D", true, false):
+				if (part as MeshInstance3D).visible:
+					visible_hair.append(str(part.name))
+			assert_eq(visible_hair, [prefix + "hair_" + parts[style]], style)
+			var cap: Node3D = actor.find_child(prefix + "hat_cap", true, false) as Node3D
+			assert_eq(cap.visible, style in ["short", "buzz", "crop"], style)
+	actor.free()
 
 
 func _style_a_triangles(part: MeshInstance3D) -> int:
@@ -409,7 +430,7 @@ func test_style_a_lod_shares_rig_and_appearance_with_the_near_mesh() -> void:
 		return
 	tree.root.add_child(actor)
 	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
-	actor.apply_appearance(catalog, {"hair_style": "bob", "top_color": "brown"}, BASE_HEIGHT, 0.55)
+	actor.apply_appearance(catalog, {"hair_style": "long", "top_color": "brown"}, BASE_HEIGHT, 0.55)
 	var counts: Dictionary[String, int] = {}
 	var hat_hair_triangles: int = 0
 	for node: Node in actor.find_children("lod_*", "MeshInstance3D", true, false):

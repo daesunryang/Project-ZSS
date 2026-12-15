@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "dev_npc_seoyun"
 display_name = "한서윤"
 appearance = {
+"age": "young",
+"beard": "none",
 "body_type": "lean",
 "bottom_color": "navy",
+"brow_style": "base",
+"face_shape": "long",
+"glasses": "none",
 "hair_color": "dark_brown",
-"hair_style": "ponytail",
+"hair_style": "long",
 "height": "average",
+"sex": "female",
 "skin_tone": "tone_2",
 "top_color": "teal"
 }

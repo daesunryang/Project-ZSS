@@ -90,7 +90,7 @@ func _combat(world: ServerWorld) -> CombatService:
 
 
 func _look(overrides: Dictionary = {}) -> Dictionary:
-	var selection: Dictionary = {"top_color": "red", "hair_style": "ponytail", "height": "tall"}
+	var selection: Dictionary = {"top_color": "red", "hair_style": "long", "height": "tall"}
 	selection.merge(overrides, true)
 	return selection
 
@@ -337,6 +337,7 @@ func test_refused_requests_change_nothing() -> void:
 		["x".repeat(100000), {}, CharacterNameRules.REASON_TOO_LONG],
 		["al!ce", {}, CharacterNameRules.REASON_BAD_CHARACTERS],
 		["al\nice", {}, CharacterNameRules.REASON_BAD_CHARACTERS],
+		["alice", {"sex": "female", "beard": "full"}, CharacterRules.REASON_BEARD_NOT_ALLOWED],
 		["alice", {"tail": "long"}, AppearanceCatalog.REASON_UNKNOWN_SLOT],
 		["alice", {"top_color": "ultraviolet"}, AppearanceCatalog.REASON_UNKNOWN_OPTION],
 		["alice", {"top_color": Color.RED}, AppearanceCatalog.REASON_BAD_TYPE],
@@ -396,13 +397,13 @@ func test_after_a_death_the_next_character_waits_for_the_player() -> void:
 	# A dead character still cannot act.
 	assert_eq(world.try_pickup(alice.player_id, item_id).reason, SurvivalService.REASON_PLAYER_DEAD)
 
-	var result: ActionResult = world.create_character(alice.player_id, "Second One", {"top_color": "green", "hair_style": "bald"})
+	var result: ActionResult = world.create_character(alice.player_id, "Second One", {"top_color": "green", "hair_style": "buzz"})
 	assert_true(result.ok, result.reason)
 	assert_true(survival.is_alive(alice.player_id))
 	assert_eq(alice.character_generation, 2, "the generation goes up")
 	assert_eq(alice.character.name, "Second One")
 	assert_eq(alice.character.appearance["top_color"], "green")
-	assert_eq(alice.character.appearance["hair_style"], "bald")
+	assert_eq(alice.character.appearance["hair_style"], "buzz")
 	assert_eq(alice.position, SPAWN_AT)
 	assert_eq(world.inventory.items_in_inventory(alice.inventory_id).size(), 0, "the new character starts empty")
 	assert_eq(world.inventory.get_item(item_id).location_type, ItemInstance.LOCATION_WORLD)
@@ -534,11 +535,11 @@ func test_name_appearance_and_generation_survive_save_and_restart() -> void:
 	var bob: PlayerState = world.join("bob")
 	var carol: PlayerState = world.join("carol")
 	assert_true(_create(world, alice.player_id, "First One").ok)
-	assert_true(_create(world, bob.player_id, "김철수", {"top_color": "navy", "body_type": "heavy"}).ok)
+	assert_true(_create(world, bob.player_id, "김철수", {"top_color": "navy", "body_type": "heavy", "beard": "goatee"}).ok)
 	# Alice is on her second character; carol never created one.
 	_kill(world, alice.player_id)
 	_run(world, DELAY_SEC + 1.0)
-	assert_true(world.create_character(alice.player_id, "Second One", {"hair_color": "red", "height": "very_tall"}).ok)
+	assert_true(world.create_character(alice.player_id, "Second One", {"hair_color": "red", "height": "very_tall", "sex": "female", "face_shape": "round", "age": "old", "glasses": "glasses", "brow_style": "fine"}).ok)
 	var alice_look: Dictionary = alice.character.appearance.duplicate()
 	var bob_look: Dictionary = bob.character.appearance.duplicate()
 	for player_id: String in [alice.player_id, bob.player_id, carol.player_id]:
@@ -614,7 +615,7 @@ func test_the_player_file_carries_the_character_and_older_files_are_migrated() -
 	state.player_key = "alice"
 	state.inventory_id = "inventory_000002"
 	assert_null(state.character, "a new player state has no character")
-	assert_eq(PlayerState.SCHEMA_VERSION, 4)
+	assert_eq(PlayerState.SCHEMA_VERSION, 5)
 	assert_eq(SaveMigrations.PLAYER_SCHEMA_VERSION, PlayerState.SCHEMA_VERSION)
 	var without: Dictionary = state.to_dict()
 	assert_true(without.has(PlayerState.KEY_CHARACTER))
@@ -668,6 +669,37 @@ func test_the_player_file_carries_the_character_and_older_files_are_migrated() -
 	assert_true(PlayerState.validate_dict(impossible).size() > 0, "generation 2 without a character")
 
 
+func test_player_save_migration_v4_to_v5_only_remaps_retired_hair_styles() -> void:
+	var migrator: SaveMigrator = SaveMigrations.defaults()[SaveService.CATEGORY_PLAYER]
+	var rules: CharacterRules = CharacterRules.new(CharacterSettings.new(), AppearanceCatalog.load_directory())
+	var state: PlayerState = PlayerState.new()
+	state.player_id = "player_000001"
+	state.player_key = "alice"
+	state.inventory_id = "inventory_000002"
+	var old: Dictionary = state.to_dict()
+	old["schema_version"] = 4
+	assert_eq(migrator.migrate(old), state.to_dict(), "still waiting for creation")
+	var styles: Dictionary = {
+		"bob": "long", "medium": "parted", "ponytail": "long", "bun": "long",
+		"curly": "afro", "bald": "buzz", "short": "short", "buzz": "buzz", "long": "long",
+	}
+	for hair: String in styles:
+		old["character"] = {"name": "Alice", "appearance": {"hair_style": hair, "height": "tall"}, "traits": ["farm_raised"]}
+		var expected: Dictionary = old.duplicate(true)
+		expected["schema_version"] = 5
+		expected["character"]["appearance"]["hair_style"] = styles[hair]
+		var migrated: Dictionary = migrator.migrate(old)
+		assert_eq(migrated, expected, hair)
+		assert_eq(old["character"]["appearance"]["hair_style"], hair)
+		var profile: CharacterProfile = rules.restore_profile(PlayerState.from_dict(migrated).character)
+		assert_eq(profile.appearance["hair_style"], styles[hair])
+		assert_eq(profile.appearance["sex"], "male")
+		assert_true(rules.catalog.is_complete_selection(profile.appearance))
+	for unchanged: Variant in [{"name": "Alice", "appearance": {}}, {"name": "Alice", "appearance": {"hair_style": "unknown"}}, {"appearance": []}, 42]:
+		old["character"] = unchanged
+		assert_eq(migrator.migrate(old)["character"], unchanged)
+
+
 func test_a_migrated_player_gets_the_default_look_when_the_world_loads() -> void:
 	var world: ServerWorld = _lenient_world()
 	var alice: PlayerState = world.join("alice")
@@ -676,13 +708,13 @@ func test_a_migrated_player_gets_the_default_look_when_the_world_loads() -> void
 	# What SaveMigrations writes for a pre-P2-T9 player, plus a slot and an
 	# option that do not exist in today's data.
 	var player_doc: Dictionary = (documents["players"] as Dictionary)[alice.player_id]
-	player_doc[PlayerState.KEY_CHARACTER] = {"name": SaveMigrations.DEFAULT_CHARACTER_NAME, "appearance": {"top_color": "no_such_colour", "tail": "long", "hair_style": "bald"}}
+	player_doc[PlayerState.KEY_CHARACTER] = {"name": SaveMigrations.DEFAULT_CHARACTER_NAME, "appearance": {"top_color": "no_such_colour", "tail": "long", "hair_style": "buzz"}}
 	var restored: ServerWorld = _strict_world()
 	var errors: PackedStringArray = restored.restore_documents(documents["world_state"], documents["players"])
 	assert_eq(errors.size(), 0, "a data change does not make a save unloadable: " + "; ".join(errors))
 	var restored_alice: PlayerState = restored.get_player(alice.player_id)
 	var expected: Dictionary = restored.character_rules.catalog.default_selection()
-	expected["hair_style"] = "bald"
+	expected["hair_style"] = "buzz"
 	assert_eq(restored_alice.character.appearance, expected)
 	assert_true(restored.character_rules.catalog.is_complete_selection(restored_alice.character.appearance))
 	restored.join("alice")

@@ -434,12 +434,38 @@ func test_rules_give_a_default_profile_and_repair_saved_ones() -> void:
 func test_the_shipped_appearance_data_is_valid_and_varied() -> void:
 	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
 	assert_eq(catalog.validate().size(), 0, "; ".join(catalog.validate()))
-	assert_eq(Array(catalog.slot_ids()), ["body_type", "height", "skin_tone", "hair_style", "hair_color", "top_color", "bottom_color"])
+	assert_eq(Array(catalog.slot_ids()), ["sex", "age", "body_type", "height", "skin_tone", "face_shape", "hair_style", "hair_color", "brow_style", "beard", "glasses", "top_color", "bottom_color"])
 	for slot: AppearanceSlot in catalog.slots():
 		assert_eq(slot.validate().size(), 0, "%s: %s" % [slot.slot_id, "; ".join(slot.validate())])
 		assert_false(slot.display_name.is_empty(), "%s has display text" % slot.slot_id)
-		var minimum: int = 8 if slot.kind == AppearanceSlot.KIND_COLOR else (6 if slot.slot_id == "hair_style" else 4)
-		assert_true(slot.options.size() >= minimum, "%s has %d options (at least %d)" % [slot.slot_id, slot.options.size(), minimum])
+		assert_true(slot.slot_id.length() <= NpcNetProtocol.MAX_APPEARANCE_ID_LENGTH, slot.slot_id)
+		for option_id: String in slot.option_ids():
+			assert_true(option_id.length() <= NpcNetProtocol.MAX_APPEARANCE_ID_LENGTH, option_id)
+		if slot.kind == AppearanceSlot.KIND_COLOR:
+			assert_true(slot.options.size() >= 8, slot.slot_id)
+	assert_true(catalog.size() <= NpcNetProtocol.MAX_APPEARANCE_SLOTS)
+	var styles: Dictionary = {
+		"sex": ["male", "female"], "age": ["young", "middle", "old"],
+		"face_shape": ["base", "round", "long", "square"],
+		"hair_style": ["short", "buzz", "long", "crop", "parted", "afro"],
+		"brow_style": ["base", "arched", "fine", "thick", "natural"],
+		"beard": ["none", "stubble", "full", "mustache", "goatee"],
+		"glasses": ["none", "glasses"],
+	}
+	for slot_id: String in styles:
+		var style: AppearanceSlot = catalog.get_slot(slot_id)
+		assert_eq(style.kind, AppearanceSlot.KIND_STYLE)
+		assert_eq(style.visual_role, AppearanceSlot.ROLE_NONE)
+		assert_eq(Array(style.option_ids()), styles[slot_id])
+		assert_eq(style.default_option_id, styles[slot_id][0])
+	var height: AppearanceSlot = catalog.get_slot("height")
+	assert_eq(Array(height.option_ids()), ["very_short", "short", "below_average", "average", "above_average", "tall", "very_tall"])
+	for index: int in height.options.size():
+		assert_true(is_equal_approx(height.options[index].scale, 0.95 + index / 60.0), height.options[index].option_id)
+	var body: AppearanceSlot = catalog.get_slot("body_type")
+	assert_eq(Array(body.option_ids()), ["slim", "lean", "average", "athletic", "sturdy", "heavy"])
+	for index: int in body.options.size():
+		assert_eq(body.options[index].scale, [0.85, 0.92, 1.0, 1.08, 1.16, 1.25][index])
 	assert_eq(catalog.slot_with_role(AppearanceSlot.ROLE_CAPSULE_COLOR).slot_id, "top_color")
 	assert_eq(catalog.slot_with_role(AppearanceSlot.ROLE_CAPSULE_HEIGHT).slot_id, "height")
 	assert_eq(catalog.slot_with_role(AppearanceSlot.ROLE_CAPSULE_RADIUS).slot_id, "body_type")
@@ -458,10 +484,41 @@ func test_the_shipped_appearance_data_is_valid_and_varied() -> void:
 	assert_true(catalog.is_complete_selection(catalog.default_selection()))
 
 
+func test_appearance_beard_rules_for_requests_restoration_and_random_selection() -> void:
+	var catalog: AppearanceCatalog = AppearanceCatalog.load_directory()
+	var rules: CharacterRules = CharacterRules.new(_settings(), catalog)
+	assert_true(rules.check_request("Alice", {"sex": "female"}).ok)
+	assert_true(rules.check_request("Alice", {"sex": "female", "beard": "none"}).ok)
+	assert_eq(rules.check_request("Alice", {"sex": "female", "beard": "invalid"}).reason, AppearanceCatalog.REASON_UNKNOWN_OPTION)
+	for beard: String in ["stubble", "full", "mustache", "goatee"]:
+		assert_true(rules.check_request("Bob", {"beard": beard}).ok, "male by default")
+		var look: Dictionary = catalog.default_selection()
+		look["sex"] = "female"
+		look["beard"] = beard
+		assert_eq(rules.check_request("Alice", look).reason, "beard_not_allowed")
+		assert_false(catalog.is_complete_selection(look))
+		var saved: CharacterProfile = CharacterProfile.create("Alice", look)
+		GameLogger.set_capture(true)
+		var repaired: CharacterProfile = rules.restore_profile(saved)
+		var log_text: String = "\n".join(GameLogger.captured_lines())
+		GameLogger.set_capture(false)
+		assert_contains(log_text, "[WARNING]")
+		assert_contains(log_text, "operation=restore_profile")
+		assert_contains(log_text, "character_name=Alice")
+		assert_eq(saved.appearance["beard"], beard)
+		look["beard"] = "none"
+		assert_eq(repaired.appearance, look)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 29
+	for draw: int in 100:
+		var random_look: Dictionary = catalog.random_selection(rng)
+		assert_true(rules.check_request("Alice", random_look).ok, str(draw))
+
+
 func test_the_default_composition_carries_the_character_rules() -> void:
 	var config: CompositionConfig = CompositionConfig.from_defaults()
 	assert_not_null(config.character)
 	assert_not_null(config.appearance)
 	assert_eq(config.validate().size(), 0, "; ".join(config.validate()))
-	assert_eq(config.appearance.size(), 7)
+	assert_eq(config.appearance.size(), 13)
 	assert_false(config.require_character_creation, "compositions built for tests and tools create a default character on join")

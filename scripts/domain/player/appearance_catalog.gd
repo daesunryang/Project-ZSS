@@ -16,6 +16,7 @@ extends RefCounted
 const DEFAULT_DIRECTORY: String = "res://resources/definitions/appearance"
 ## Protocol and save limit on the number of slots.
 const MAX_SLOTS: int = 64
+const NO_BEARD: String = "none"
 
 const REASON_BAD_TYPE: String = "bad_type"
 ## More entries than there are slots.
@@ -119,6 +120,11 @@ func check_selection(raw: Variant) -> ActionResult:
 	return ActionResult.success({"appearance": selection})
 
 
+## Shared by creation, NPC definitions, saved profiles and random looks.
+static func has_disallowed_beard(selection: Dictionary) -> bool:
+	return selection.get("sex", "") == "female" and selection.get("beard", NO_BEARD) != NO_BEARD
+
+
 ## True when `selection` names every slot of this catalog, nothing else, and
 ## every option exists (the form the server stores and replicates).
 func is_complete_selection(selection: Variant) -> bool:
@@ -131,7 +137,7 @@ func is_complete_selection(selection: Variant) -> bool:
 		var slot: AppearanceSlot = _slots.get(key as String, null)
 		if slot == null or not slot.has_option(given[key] as String):
 			return false
-	return true
+	return not has_disallowed_beard(given)
 
 
 ## Repairs a saved selection against today's data: slots that no longer
@@ -153,13 +159,15 @@ func restore_selection(saved: Dictionary) -> Dictionary:
 	return selection
 
 
-## A uniformly random option for every slot (the creation screen's random
-## button). Always a complete, valid selection.
+## Randomize each slot, then apply the beard restriction independently of
+## the display order so the creation screen always gets a valid selection.
 func random_selection(rng: RandomNumberGenerator) -> Dictionary:
 	var selection: Dictionary = {}
 	for slot_id: String in _order:
 		var slot: AppearanceSlot = _slots[slot_id]
 		selection[slot_id] = slot.options[rng.randi_range(0, slot.options.size() - 1)].option_id
+	if has_disallowed_beard(selection):
+		selection["beard"] = NO_BEARD
 	return selection
 
 

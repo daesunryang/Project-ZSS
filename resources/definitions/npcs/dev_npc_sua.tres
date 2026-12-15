@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "dev_npc_sua"
 display_name = "배수아"
 appearance = {
+"age": "young",
+"beard": "none",
 "body_type": "slim",
 "bottom_color": "beige",
+"brow_style": "natural",
+"face_shape": "base",
+"glasses": "none",
 "hair_color": "light_brown",
 "hair_style": "long",
 "height": "below_average",
+"sex": "female",
 "skin_tone": "tone_2",
 "top_color": "orange"
 }

@@ -20,16 +20,28 @@
 ### PlayerState
 `player_id`, `peer_id`(런타임 연결 정보), `position`, `rotation`, `health`, `injuries`, `needs`, `infection`, `inventory_id`, `shelter_membership`, `last_saved_at`, `character_generation`(P2-T4 임시안: 같은 `player_id`의 몇 번째 캐릭터인지. 첫 캐릭터 1, 영구 사망 뒤 새 캐릭터마다 +1. docs/09 §14.19), `character`(P2-T9 임시안: 현재 캐릭터의 `CharacterProfile`, 아직 캐릭터를 만든 적이 없으면 null. null은 세대 1에서만 가능하다. 죽은 캐릭터의 값은 새 캐릭터가 만들어질 때까지 남는다. docs/09 §14.24).
 
-플레이어 파일(players/<id>.json) 스키마는 v4다: v2 `systems`, v3 `character_generation`, v4 `character`. `character`가 null인 접속자는 월드 밖이다(다른 플레이어에게 보이지 않고 행동할 수 없다).
+플레이어 파일 `players/<id>.json`은 v2에 `systems`, v3에 `character_generation`, v4에 `character`를 추가했다. 현재 v5는 이전 머리 ID를 변환한다(docs/15 PL-002). `character`가 null인 접속자는 월드 밖이다(다른 플레이어에게 보이지 않고 행동할 수 없다).
 
 ### CharacterProfile (동적, PlayerState의 일부)
-`name`(서버가 이름 규칙으로 정리·검증한 문자열, 1~64자), `appearance`(`{slot_id: option_id}`: 외형 항목마다 고른 선택지의 안정된 ID. 색도 팔레트의 선택지 ID이며 임의 RGB는 저장하지 않는다). 다른 플레이어에게 공개되는 정보다(이름과 외형은 관찰 가능한 사실, docs/00 ADR-009).
+`name`(서버가 이름 규칙으로 정리·검증한 문자열, 1~64자), `appearance`(`{slot_id: option_id}`: 외형 항목마다 고른 선택지의 안정된 ID. 색도 팔레트의 선택지 ID이며 임의 RGB는 저장하지 않는다). 이름과 외형은 공개하고(docs/00 ADR-009) 정렬된 `traits` 목록은 본인에게만 보낸다. 외형은 복구 시 기본값을 채운다. `sex=female`이면 `beard=none`만 허용한다. 생성 요청은 위반 시 `beard_not_allowed`로 거부하고, 저장 복구는 경고 후 수염만 `none`으로 고친다.
 
 ### AppearanceSlot / AppearanceOption (정적)
-`slot_id`, `display_name`, `sort_order`, `kind`(`style`/`color`/`scale`), `visual_role`(임시 캡슐에 나타나는 방식, 비어 있으면 아직 표시 불가), `default_option_id`, `options`[`option_id`, `display_name`, `color`, `scale`]. `resources/definitions/appearance/*.tres`에 항목 하나당 파일 하나. 항목과 선택지는 파일만 고쳐서 늘린다. ID는 저장과 전송에 쓰이므로 바꾸지 않는다. 없어진 ID를 가진 저장은 기본 선택지로 읽는다.
+`slot_id`, `display_name`, `sort_order`, `kind`(`style`/`color`/`scale`), `visual_role`(임시 캡슐에 나타나는 방식, 비어 있으면 아직 표시 불가), `default_option_id`, `options`[`option_id`, `display_name`, `color`, `scale`]. `resources/definitions/appearance/*.tres`에 항목 하나당 파일 하나. 항목과 선택지는 파일만 고쳐서 늘린다. ID는 저장과 전송에 쓰이므로 바꾸지 않는다. 이전 규칙이 없는 폐기 ID는 기본 선택지로 읽는다.
+
+기본 13칸 중 색은 `skin_tone`, `hair_color`, `top_color`, `bottom_color`다. 배율은 `body_type` 6단계(반지름 0.85~1.25)와 `height` 7단계(높이 0.95~1.05)다. 다음 7칸은 `kind=style`이고 `visual_role`은 빈 문자열이다. 각 행의 첫 ID가 기본값이다.
+
+| 칸 | 선택지 ID |
+|---|---|
+| sex | male, female |
+| age | young, middle, old |
+| face_shape | base, round, long, square |
+| hair_style | short, buzz, long, crop, parted, afro |
+| brow_style | base, arched, fine, thick, natural |
+| beard | none, stubble, full, mustache, goatee |
+| glasses | none, glasses |
 
 ### NPCDefinition (정적)
-`npc_definition_id`, 외형/초기 특성/기본 능력/시작 장비/배경 태그.
+`NpcDefinition.definition_id`, `display_name`, `appearance`, `age_group`, 배경 태그, 성격, 능력, 특성, 직업과 장소. `validate_against`는 플레이어와 같은 외형 칸을 빠짐없이 요구하고 여성의 수염을 금지한다. 외형 나이 `age`와 배경의 `age_group`은 별도다. 프로토콜 29의 NPC 공개 행은 최대 16칸, 칸·선택지 ID 각각 최대 16자다. NPC 저장은 `definition_id`로 정의를 다시 찾아 외형을 읽는다.
 
 ### NPCState (동적)
 `npc_id`, `definition_id`, `identity`, `skills`, `personality`, `needs`, `emotions`, `health`, `memories`, `relationships`, `goals`, `job`, `knowledge`, `location`, `simulation_tier`, `rng_state`.
@@ -172,7 +184,7 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 
 - schema 1(F-9)은 모양이 같고 id만 옛것이다. 읽을 때 `building`을 `construction`으로 옮긴다. 한 조각에 옛 id와 새 id가 함께 있으면 더하고 최대 경험치에서 자른다. 다시 저장하면 schema 2다.
 - schema 2에서는 이름을 옮기지 않는다. 목록에 없는 id는 경고를 남기고 버린다(없어진 능력 때문에 저장을 못 읽는 일이 없게).
-- 플레이어 파일 자체의 schema(v4)는 그대로다.
+- 이 조각은 플레이어 파일의 버전과 독립적이다(현재 플레이어 v5).
 
 ### NPCDefinition의 능력
 
@@ -252,7 +264,7 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 
 ### 캐릭터의 특성 (플레이어 파일 `character.traits`)
 
-`CharacterProfile`은 `{"name", "appearance", "traits": [특성 id]}`로 저장한다. `traits`는 id 순으로 정렬된 목록이다. 플레이어 파일의 schema_version은 4 그대로다. 특성이 생기기 전에 쓴 파일에는 `traits` 키가 없고, 그 캐릭터는 특성이 없는 것으로 읽는다. 읽을 때 데이터에 없는 id와 겹친 id는 경고와 함께 버린다(`CharacterRules.restore_profile`). 포인트와 충돌은 다시 따지지 않는다. 만들 때의 규칙으로 만든 캐릭터는 그대로 둔다.
+`CharacterProfile`은 `{"name", "appearance", "traits": [특성 id]}`로 저장한다. `traits`는 id 순으로 정렬된 목록이다. 특성의 저장 형식은 플레이어 파일 v5에도 그대로 유지된다. 특성이 생기기 전에 쓴 파일에는 `traits` 키가 없고, 그 캐릭터는 특성이 없는 것으로 읽는다. 읽을 때 데이터에 없는 id와 겹친 id는 경고와 함께 버린다(`CharacterRules.restore_profile`). 포인트와 충돌은 다시 따지지 않는다. 만들 때의 규칙으로 만든 캐릭터는 그대로 둔다.
 
 특성은 캐릭터의 것이다. 캐릭터가 죽고 새 캐릭터를 만들면 새 요청의 특성을 갖는다. 서버가 캐릭터를 스스로 시작하는 곳(만들기를 요구하지 않는 조립: 테스트, 도구)에서는 이름과 외형만 이어지고 특성은 없다.
 

@@ -10,7 +10,8 @@ extends RefCounted
 ## ServerWorld; PlayerState itself ignores that key.
 ## v3 (P2-T4): adds "character_generation".
 ## v4 (P2-T9): adds "character" (name and appearance; null = none yet).
-const SCHEMA_VERSION: int = 4
+## v5: remaps retired hair styles, leaving new slots to profile restoration.
+const SCHEMA_VERSION: int = 5
 const PLAYER_ID_PATTERN: String = "^player_[0-9]+$"
 ## Generation of a player's first character.
 const FIRST_CHARACTER_GENERATION: int = 1

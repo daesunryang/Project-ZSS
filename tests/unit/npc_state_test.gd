@@ -251,6 +251,19 @@ func test_the_shipped_dev_roster_is_ten_valid_npcs_in_test_map_buildings() -> vo
 	assert_ne(first.personality(), second.personality())
 
 
+func test_npc_appearance_definitions_require_compatible_beards() -> void:
+	var config: CompositionConfig = CompositionConfig.from_defaults()
+	assert_eq(config.npc_definitions.size(), 13)
+	var errors: PackedStringArray = config.npc_definitions.validate_against(config.appearance, config.traits)
+	assert_eq(errors.size(), 0, "; ".join(errors))
+	var definition: NpcDefinition = _definition("test_npc", "Alice")
+	definition.appearance = config.appearance.default_selection()
+	definition.appearance["sex"] = "female"
+	assert_true(definition.validate_against(config.appearance).is_empty())
+	definition.appearance["beard"] = "mustache"
+	assert_contains("; ".join(definition.validate_against(config.appearance)), "test_npc: female appearance requires beard none")
+
+
 func test_definition_and_roster_validation_refuses_bad_data() -> void:
 	var definition: NpcDefinition = _definition("Bad Id", "")
 	definition.age_group = "ancient"

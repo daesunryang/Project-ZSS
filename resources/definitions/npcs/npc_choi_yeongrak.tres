@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "npc_choi_yeongrak"
 display_name = "최영락"
 appearance = {
+"age": "young",
+"beard": "none",
 "body_type": "heavy",
 "bottom_color": "denim",
+"brow_style": "natural",
+"face_shape": "round",
+"glasses": "glasses",
 "hair_color": "black",
-"hair_style": "medium",
+"hair_style": "parted",
 "height": "short",
+"sex": "male",
 "skin_tone": "tone_2",
 "top_color": "gray"
 }

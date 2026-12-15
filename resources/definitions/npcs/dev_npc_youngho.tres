@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "dev_npc_youngho"
 display_name = "김영호"
 appearance = {
+"age": "middle",
+"beard": "goatee",
 "body_type": "heavy",
 "bottom_color": "brown",
+"brow_style": "base",
+"face_shape": "round",
+"glasses": "glasses",
 "hair_color": "dark_brown",
-"hair_style": "bald",
+"hair_style": "buzz",
 "height": "average",
+"sex": "male",
 "skin_tone": "tone_5",
 "top_color": "blue"
 }

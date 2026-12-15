@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "npc_jang_dohun"
 display_name = "장도훈"
 appearance = {
+"age": "young",
+"beard": "stubble",
 "body_type": "sturdy",
 "bottom_color": "charcoal",
+"brow_style": "base",
+"face_shape": "square",
+"glasses": "none",
 "hair_color": "black",
 "hair_style": "short",
 "height": "below_average",
+"sex": "male",
 "skin_tone": "tone_4",
 "top_color": "navy"
 }

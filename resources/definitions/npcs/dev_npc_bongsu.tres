@@ -7,11 +7,17 @@ script = ExtResource("1_npc")
 definition_id = "dev_npc_bongsu"
 display_name = "최봉수"
 appearance = {
+"age": "old",
+"beard": "full",
 "body_type": "sturdy",
 "bottom_color": "khaki",
+"brow_style": "thick",
+"face_shape": "square",
+"glasses": "none",
 "hair_color": "white",
 "hair_style": "short",
 "height": "below_average",
+"sex": "male",
 "skin_tone": "tone_6",
 "top_color": "brown"
 }

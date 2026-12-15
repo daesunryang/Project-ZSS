@@ -174,7 +174,8 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    _rpc_firearm_events (shots with their pellets, reloads). The join
 ##    snapshot has a "FirearmNet" fragment (the newest event sequence). An
 ##    inventory item may carry "loaded_rounds".
-const PROTOCOL_VERSION: int = 28
+## 29: CharacterNet and NpcNet share six new appearance slots and revised hair style ids.
+const PROTOCOL_VERSION: int = 29
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

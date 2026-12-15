@@ -27,7 +27,9 @@ const CASUAL_TOPS: PackedStringArray = ["jacket", "tee", "hoodie", "vest"]
 const BOTTOMS: PackedStringArray = ["pants", "shorts", "skirt"]
 const SHOES: PackedStringArray = ["boots", "sneakers", "work_shoes"]
 const HATS: PackedStringArray = ["", "", "", "cap", "beanie"]
-const HAT_HAIR: PackedStringArray = ["short", "buzz", "bald"]
+## Catalog ids whose closest Style A part has a different name (both LODs).
+const HAIR_PARTS: Dictionary[String, String] = {"crop": "short", "parted": "medium", "afro": "curly"}
+const HAT_HAIR: PackedStringArray = ["short", "buzz", "crop"]
 const PRONE_FEET_SHAPE: StringName = &"prone_feet"
 const DARK_UNIFORM_TINT: Color = Color("68788c")
 const JOB_OUTFITS: Dictionary[String, PackedStringArray] = {
@@ -576,11 +578,12 @@ func _select_outfit(entity_id: String, job_outfit: String) -> void:
 
 
 func _show_parts(hairstyle: String) -> void:
+	var hair_part: String = HAIR_PARTS.get(hairstyle, hairstyle)
 	for part: MeshInstance3D in _parts:
 		var part_name: String = str(part.name).trim_prefix(LOD_PREFIX)
 		var slot: String = part_name.get_slice("_", 0)
 		if slot == "hair":
-			part.visible = part_name == "hair_" + hairstyle
+			part.visible = part_name == "hair_" + hair_part
 		elif _outfit.has(slot):
 			part.visible = part_name == slot + "_" + _outfit[slot] and (slot != "hat" or HAT_HAIR.has(hairstyle))
 
