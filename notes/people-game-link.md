@@ -43,3 +43,40 @@
 - 2026-12-16 최종 Godot 4.7.2 필터별 통과 수는 character 138, appearance 8, npc_state 11, npc_net 18, save 155, migration 3, presentation 109, protocol 5(중복 제외 396건). 추가 rpc_table 6, default_settings 19까지 총 472회, 중복 제외 416건 통과·0 실패. 숫자 29를 확인하는 13개 테스트 모두 실행. 모든 실행에서 Failed to read the root certificate store. 때문에 run_tests.sh 종료 1, 다른 엔진 오류·resources still in use 없음. 전체 check.sh 및 실제 화면은 미확인.
 - 2026-12-16 3단계에서는 여성 선택 시 수염을 none으로 바꾸고 줄을 숨기며 beard_not_allowed 전용 안내 문구도 확인한다. 좀비 전송 변경 시 이미 사용한 29 다음 번호를 검토한다.
 - 2026-12-16 샌드박스가 임시 복사본 삭제 승인 요청을 거절해 .tmp_s1/ 안에만 .gitignore를 두었다. 검사 로그와 복사본은 커밋에서 제외한다.
+
+## 게임 연결 2단계 — 실사 플레이어·NPC
+
+- 2026-12-16 기준 52a23ba 확인. 사용자 “실사 모드에서만 (추천) — realpilot 설정일 때만 새 모델을 씁니다. 기본 Style A는 그대로라 그림 승인 전에 게임 기본 모습이 바뀌지 않습니다.” 원래 assets 변경 709건을 보존하고 .tmp_s2/test에서만 import·검사한다.
+- 2026-12-16 순수 계산 단계. GLB의 64개 메시·재질 9개·키 8개를 확인했다. 내보내기 설정에서 커버 JSON이 빠질 수 있어 동일한 남녀 공통 표를 코드에 두고 원본 14행과 검사한다.
+- 2026-12-16 연결 단계. 루트가 제자리인 이동 클립은 골반부터 발까지 변환을 합성해 접지 속도를 구한다. 다시 선택한 부품만 새 GLB 인스턴스에서 가져와 원래 뼈대에 붙이고 나머지는 해제한다.
+- 2026-12-16 검사 단계. 첫 realpilot_motion 실행이 parts_for의 PackedStringArray.erase에서 signal 11로 중단됐다. 몸 영역은 덮개 합집합으로, 필요한 부품 목록은 find와 remove_at으로 바꿔 재검사한다.
+- 2026-12-16 재검사. 삭제를 없애도 덮개 반복 중 같은 종료가 재현됐다. COVERS의 값 선언을 실제 리터럴과 같은 Array로 맞춘 뒤 realpilot 3건 통과, 스크립트는 인증서 오류로 종료 1. 다음은 외형 교체·NPC·50명 측정이다.
+- 2026-12-16 회귀 단계. 첫 신규 6건 중 2건은 String과 StringName 비교로 실패했고 부품 교체 때 재질 해제 오류와 owner 경고도 확인했다. 클립 상수 비교, 교체 전 재질 해제와 owner 분리 후 presentation 115건 통과. 인증서 오류는 별도다. 실제 ClientView에서 사망 뒤 다른 성별로 재생성하는 검사를 추가한다.
+- 2026-12-16 캡처·문서 단계. 접속 위치나 NPC 이동에 의존하지 않도록 capture_view.gd의 PNG 저장을 쓰는 고정 배치 검사 장면에 플레이어 1명과 실제 NPC 정의 3명을 놓는다. 서버와 연결한 재생성은 별도 통합 검사에서 확인한다.
+
+### 2026-12-16 보폭과 부품
+
+- `tools/blender/realpilot_people.py`는 보폭을 출력하지만 이 GLB의 빌드 수치 기록은 저장소에서 찾지 못했다. `notes/art-real-pilot.md`의 0.93/2.32/0.24는 이전 모델 값이다. 새 GLB에서 walk/run/crawl의 골반 Z 시작·끝 차이는 각각 0.018/0.00004/0.00007mm로 거의 제자리다. 클립 길이로 나누면 실제 보폭을 얻을 수 없다.
+- `realpilot_mixamo.py`의 접지 기준을 가져와 30Hz GLB 키마다 루트와 골반부터 좌우 Foot까지 부모 변환을 곱했다. 각 발의 최저 Y + 0.03m 이하에 연속 두 키가 있을 때 월드 Z 차의 절댓값을 키 시간 차로 나눈 뒤 양발을 합쳐 평균했다. walk 45구간 0.91917, run 11구간 2.31919, crawl 85구간 0.22293m/s. 코드에는 소수 둘째 자리까지 쓴다. 이동 규칙은 그대로이며 실제 발 미끄러짐은 미확인이다.
+- 옷·체형·재질 대응은 docs/15 §40 PL-006~010에 기록했다. 수염 네 부품의 재질은 모두 brow다. 새 모델은 별도 lod_body와 prone_feet가 없다. 기존 실사 사람의 두 거리 예산 검사는 원본 person.glb를 직접 불러와 유지한다.
+- 3단계에서는 같은 actor에 apply_appearance를 다시 호출할 수 있다. 해제된 부품 참조는 보관하지 말고, 여성 선택 시 수염을 none으로 바꾼다. 4단계에서는 원래 옷과 얼굴을 유지하려면 좀비 ID로 옷을 다시 추첨하지 않도록 한다. 현재 사람용 동작과 별개로 zombie_* 클립·감염 재질·전송 범위와 거리별 비용을 확인한다.
+
+### 2026-12-16 조정자용 화면 확인
+
+Git Bash에서 Godot 4.7.2로 import가 끝난 검사 복사본을 쓴다. 아래 명령은 이 작업 폴더에서 실행한다. 다른 검사 복사본을 쓰면 `--path`를 바꾼다. `tests/capture_modular_people.gd`는 `tools/capture_view.gd`의 PNG 저장 기능을 상속하고 이 프로세스에서만 realpilot을 선택한다. 서버 접속 없이 왼쪽부터 노년 플레이어, 한서윤, 강말순, 류도현을 고정 배치한다. 실제 접속 화면과 프레임 성능은 따로 확인한다.
+
+```bash
+export GODOT='D:/LAST-HAVEN/godot/Godot_v4.7.2-stable_win64.exe'
+export ZSS_CAPTURE_PATH="$(pwd -W)/.tmp_s2/people-$(date +%s).png"
+"$GODOT" --path .tmp_s2/test --windowed --resolution 1600x900 --script res://tests/capture_modular_people.gd
+```
+
+- 1600×900 헤드리스 뷰포트 투영에서 배우 4명의 발 위치와 높이 2m 지점이 화면 안에 들어옴을 확인했다. 실제 창의 PNG, 머리카락 알파, 손과 물체 위치, 피부 경계, 움직일 때의 옷 겹침과 FPS는 미확인이다.
+
+### 2026-12-16 2단계 최종 검사
+
+- Godot 4.7.2 Stable, `.tmp_s2/test`에서 `bash tools/run_tests.sh`를 순차 실행했다. `--filter=presentation` 116건, `--filter=character` 146건, `--filter=npc_visual --files=modular_character_presentation,npc_net_state,npc_dialogue_net_state` 1건, `--filter=client_view --files=client_presentation,character_creation_screen` 3건, `--files=modular_character_presentation,npc_net_state,npc_dialogue_net_state,test_tiers,project_scripts_compile,combat_feel_test` 53건. 합계 319회, 파일·메서드 이름 중복 제외 272건 통과, 실패 0건이다.
+- 다섯 실행 모두 `ERROR: Failed to read the root certificate store.` 때문에 스크립트 종료 1이다. 다른 엔진 오류·경고와 resources still in use는 없었다. 전체 check.sh는 미실행이다. 작업 폴더 밖에서 쓰기가 필요한 검사는 조정자가 확인한다.
+- 실제 GLB에서 11개 클립, 오른손 b_hand_r 부착, 엎드림↔기기, 피격 중 성별 교체, 머리 키 초기화, 사망·투명도 복원, 간호사 직업 옷, 사망 NPC 눕기, 서버 접속 후 사망과 다른 얼굴로 재생성을 확인했다. 원본 64개 중 노년 남성 경비복 사례는 55개가 즉시 해제되고 9개가 남았다.
+- `test_realpilot_character_batch_cost`에서 시드 52로 외형 50개를 미리 뽑고 GLB를 캐시한 뒤 생성·트리 추가·첫 외형 적용을 쟀다. 최종 세 실행에서 116.266, 117.787, 113.559ms(중앙값 116.266ms). 로딩·개수 집계·마지막 해제는 제외했다. 메시 8개 16명, 9개 18명, 10개 13명, 11개 3명. 머리에 눈 표면이 하나 더 있어 50명 합계 453메시·503표면, 1명 평균 9.06메시·10.06표면이다. 화면 FPS와는 별개다.
+- 원본과 검사 복사본의 수정·추가 코드 및 테스트 12개가 해시로 일치했다. 원본 assets의 기존 변경 목록 709건 동일. 조정자가 쓸 복사본과 로그는 `.tmp_s2/`에만 남긴다.

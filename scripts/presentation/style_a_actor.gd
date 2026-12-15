@@ -31,7 +31,6 @@ const HATS: PackedStringArray = ["", "", "", "cap", "beanie"]
 const HAIR_PARTS: Dictionary[String, String] = {"crop": "short", "parted": "medium", "afro": "curly"}
 const HAT_HAIR: PackedStringArray = ["short", "buzz", "crop"]
 const PRONE_FEET_SHAPE: StringName = &"prone_feet"
-const DARK_UNIFORM_TINT: Color = Color("68788c")
 const JOB_OUTFITS: Dictionary[String, PackedStringArray] = {
 	"scrubs": ["scrubs", "pants", "work_shoes", ""],
 	"coveralls": ["coveralls", "pants", "boots", ""],
@@ -87,6 +86,7 @@ var _combat_speed: float = 1.0
 var _combat_falling: bool = false
 var _combat_process_mode: AnimationMixer.AnimationCallbackModeProcess
 var _parts: Array[MeshInstance3D] = []
+var _modular_scene: PackedScene
 var _prone_feet: Dictionary[MeshInstance3D, int] = {}
 var _locomotion: StringName = IDLE
 var _one_shot: StringName = &""
@@ -116,9 +116,12 @@ static func create(asset: String, entity_id: String = "", job_outfit: String = "
 	var variant: String = asset
 	if asset == "zombie":
 		variant = ZOMBIE_VARIANTS[CharacterCapsuleLook.cosmetic_index(entity_id, "zombie", ZOMBIE_VARIANTS.size())]
-	var actor: StyleAActor = _instantiate_scene(StyleAModels.pilot_actor_scene_for(asset), asset == "zombie")
+	var pilot: PackedScene = StyleAModels.pilot_actor_scene_for(asset)
+	var actor: StyleAActor = _instantiate_scene(pilot, asset == "zombie")
+	if actor != null and asset == "person":
+		actor._modular_scene = pilot
 	if actor != null and actor._animation.has_animation(HIT):
-		actor._stride_mps = StyleAModels.pilot_stride_mps(asset)
+		actor._stride_mps = StyleAModels.pilot_stride_mps(StyleAModels.MODULAR_PERSON if actor._modular_scene != null else asset)
 		actor._run_from_mps = StyleAModels.pilot_run_from_mps(asset)
 	if actor == null:
 		actor = _instantiate("actors/" + variant, asset == "zombie")
@@ -126,7 +129,13 @@ static func create(asset: String, entity_id: String = "", job_outfit: String = "
 		actor = _instantiate(asset, asset == "zombie")
 	if actor != null and asset == "person":
 		actor._select_outfit(entity_id, job_outfit)
-		actor._show_parts("short")
+		if actor._modular_scene == null:
+			actor._show_parts("short")
+		else:
+			# Tools can pose a person before any character row is available.
+			var defaults: PackedStringArray = ModularPersonLook.parts_for({}, actor._outfit)
+			for part: MeshInstance3D in actor._parts:
+				part.visible = defaults.has(str(part.name))
 	return actor
 
 
@@ -556,12 +565,14 @@ func _notification(what: int) -> void:
 		return
 	set_combat_flash(null)
 	for part: MeshInstance3D in _parts:
-		if not is_instance_valid(part):
-			continue
-		for surface: int in range(part.mesh.get_surface_count()):
-			var override: Material = part.get_surface_override_material(surface)
-			if override != null:
-				part.set_surface_override_material(surface, null)
+		if is_instance_valid(part):
+			_release_overrides(part)
+
+
+static func _release_overrides(part: MeshInstance3D) -> void:
+	for surface: int in part.mesh.get_surface_count():
+		if part.get_surface_override_material(surface) != null:
+			part.set_surface_override_material(surface, null)
 
 
 func _select_outfit(entity_id: String, job_outfit: String) -> void:
@@ -588,22 +599,61 @@ func _show_parts(hairstyle: String) -> void:
 			part.visible = part_name == slot + "_" + _outfit[slot] and (slot != "hat" or HAT_HAIR.has(hairstyle))
 
 
+## All modular parts are siblings with the same relative skeleton path. Recover
+## absent pieces without replacing the live rig, attachments or animation clock.
+func _apply_modular_parts(selection: Dictionary) -> void:
+	var wanted: PackedStringArray = ModularPersonLook.parts_for(selection, _outfit)
+	var weights: Dictionary = ModularPersonLook.shapes_for(selection)
+	var parent: Node = _parts[0].get_parent()
+	var flash: Material = _parts[0].material_overlay if not _combat_overlays.is_empty() else null
+	var kept: Array[MeshInstance3D] = []
+	for part: MeshInstance3D in _parts:
+		var slot: int = wanted.find(str(part.name))
+		if slot >= 0:
+			wanted.remove_at(slot)
+			kept.append(part)
+		else:
+			_combat_overlays.erase(part)
+			_prone_feet.erase(part)
+			part.material_overlay = null
+			_release_overrides(part)
+			part.free()
+	if not wanted.is_empty():
+		var fresh: Node = _modular_scene.instantiate()
+		for node: Node in fresh.find_children("*", "MeshInstance3D", true, false):
+			if not wanted.has(str(node.name)):
+				continue
+			var part := node as MeshInstance3D
+			part.owner = null
+			part.get_parent().remove_child(part)
+			parent.add_child(part)
+			kept.append(part)
+			if flash != null:
+				_combat_overlays[part] = part.material_overlay
+				part.material_overlay = flash
+		fresh.free()
+	_parts = kept
+	for part: MeshInstance3D in _parts:
+		part.show()
+		for key: String in ModularPersonLook.SHAPE_KEYS:
+			var index: int = part.find_blend_shape_by_name(key)
+			if index >= 0:
+				part.set_blend_shape_value(index, weights.get(key, 0.0))
+
+
 ## Appearance changes infrequently. Instance-only overrides preserve shared GLBs.
 func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_m: float, alpha: float = 1.0, dead: bool = false) -> void:
-	var build: AppearanceOption = _option(catalog, selection, "body_type")
 	var height: AppearanceOption = _option(catalog, selection, "height")
-	var hair: AppearanceOption = _option(catalog, selection, "hair_style")
-	var width: float = build.scale if build != null else 1.0
+	var width: float = 1.0
+	if _modular_scene != null:
+		_apply_modular_parts(catalog.restore_selection(selection))
+	else:
+		var build: AppearanceOption = _option(catalog, selection, "body_type")
+		var hair: AppearanceOption = _option(catalog, selection, "hair_style")
+		width = build.scale if build != null else 1.0
+		_show_parts(hair.option_id if hair != null else "short")
 	scale = Vector3(width, height_m * (height.scale if height != null else 1.0) / MODEL_HEIGHT_M, width)
-	var hairstyle: String = hair.option_id if hair != null else "short"
-	var colors: Dictionary[String, Color] = {}
-	for slot_id: String in ["skin_tone", "hair_color", "top_color", "bottom_color"]:
-		var option: AppearanceOption = _option(catalog, selection, slot_id)
-		if option != null:
-			colors[slot_id] = option.color
-	if _outfit.get("top") == "security" and colors.has("top_color") and colors["top_color"].v < 0.25:
-		colors["top_color"] = colors["top_color"].lerp(DARK_UNIFORM_TINT, 0.48)
-	_show_parts(hairstyle)
+	var colors: Dictionary[String, Color] = ModularPersonLook.colors_for(catalog, selection, _outfit)
 	var materials: Dictionary[Material, Material] = {}
 	for part: MeshInstance3D in _parts:
 		for surface: int in range(part.mesh.get_surface_count()):
@@ -613,10 +663,7 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 			if materials.has(source):
 				part.set_surface_override_material(surface, materials[source])
 				continue
-			var tint: Color = _tint(source, colors)
-			if dead:
-				tint = tint.darkened(0.35)
-			tint.a *= alpha
+			var tint: Color = ModularPersonLook.surface_color(source.resource_name, source.albedo_color, colors, alpha, dead)
 			if tint.is_equal_approx(source.albedo_color):
 				materials[source] = null
 				part.set_surface_override_material(surface, null)
@@ -635,22 +682,3 @@ static func _option(catalog: AppearanceCatalog, selection: Dictionary, slot_id: 
 		return null
 	var chosen: AppearanceOption = slot.get_option(str(selection.get(slot_id, "")))
 	return chosen if chosen != null else slot.get_option(slot.default_option_id)
-
-
-static func _tint(source: StandardMaterial3D, colors: Dictionary[String, Color]) -> Color:
-	match source.resource_name:
-		"skin", "skin_light":
-			return colors.get("skin_tone", source.albedo_color).lightened(0.08 if source.resource_name == "skin_light" and colors.has("skin_tone") else 0.0)
-		"jacket", "jacket_light":
-			return colors.get("top_color", source.albedo_color).lightened(0.13 if source.resource_name == "jacket_light" and colors.has("top_color") else 0.0)
-		"pants":
-			return colors.get("bottom_color", source.albedo_color)
-		"hair":
-			return colors.get("hair_color", source.albedo_color)
-		"brow":
-			if colors.has("hair_color"):
-				return colors["hair_color"].lerp(Color("826451"), 0.23)
-		"eyelid", "lip_upper", "lip_lower":
-			if colors.has("skin_tone"):
-				return colors["skin_tone"].lerp(source.albedo_color, 0.40)
-	return source.albedo_color

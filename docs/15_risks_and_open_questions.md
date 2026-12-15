@@ -3482,7 +3482,7 @@ BSN-19(실제로 지어지는 층 1층뿐)는 그대로다. 사용자 요청(2~4
 
 ## 40. 실사 사람 외형 연결 임시 가정 (2026-12-16, PROVISIONAL)
 
-게임 연결 1단계의 외형·저장 규칙은 §13의 P2-163·P2-175를 다음과 같이 갱신한다. 프로토콜은 29이며 새 사람 모델 그리기와 좀비 외형 상속은 뒤 단계에 적용한다.
+게임 연결 1단계의 외형·저장 규칙은 §13의 P2-163·P2-175를 다음과 같이 갱신한다. 프로토콜은 29다. 2단계는 실사 플레이어·NPC에만 적용하며 좀비 외형 상속은 뒤 단계에 적용한다.
 
 | 번호 | 항목 | 적용 규칙 |
 |---|---|---|
@@ -3500,3 +3500,46 @@ BSN-19(실제로 지어지는 층 1층뿐)는 그대로다. 사용자 요청(2~4
 | 신규 | crop | hair_short |
 | medium | parted | hair_medium |
 | curly | afro | hair_curly |
+
+### 게임 연결 2단계 · 실사 플레이어와 NPC (PROVISIONAL)
+
+**PL-006 옷 대응**. ID 해시와 NPC 직업 판정은 그대로 둔다. `ModularPersonLook.OUTFIT_ALIASES`는 실사 모델에 없는 옷만 바꾼다.
+
+| 그림체 A 선택 | 실사 부품 |
+|---|---|
+| jacket, tee, hoodie / pants, shorts / sneakers, boots | 같은 이름의 상의 / 하의 / 신발 |
+| vest, scrubs, apron | tee |
+| coveralls, security | jacket |
+| skirt | shorts |
+| work_shoes | boots |
+| cap, beanie, 모자 없음 | 모자 없음 |
+
+상의·하의·신발에 `__m` 또는 `__f`를 붙이고 `person_modular_cover.json`에 나열된 몸 영역의 합집합을 숨긴다. 내보낸 게임에도 같은 표가 있도록 성별 공통 부분을 코드에 두고 JSON 14행과 대조한다.
+
+**PL-007 체형 키**. 표시할 모든 메시에서 아래 키가 있으면 적용한다. 키(신장)는 기존 Y 배율을 쓰고 X·Z는 1이다.
+
+| 체형 | body_thin | body_heavy | body_muscle |
+|---|---:|---:|---:|
+| slim | 1 | 0 | 0 |
+| lean | 0.5 | 0 | 0 |
+| average | 0 | 0 | 0 |
+| athletic | 0 | 0 | 1 |
+| sturdy | 0 | 0.5 | 0.5 |
+| heavy | 0 | 1 | 0 |
+
+얼굴은 선택한 `face_round/long/square`, 나이는 `age_middle/old`만 1이다. base·young은 해당 종류의 키가 모두 0이다. old는 `body_headaged`, 나머지는 `body_head`를 쓴다.
+
+**PL-008 재질 색**. 공유 원본은 유지하고 죽은 몸은 아래 결과에 `darkened(0.35)`를 적용한다. 투명도는 마지막에 곱한다.
+
+| 실사 재질 | 적용할 색 |
+|---|---|
+| skin, skin_aged | skin_tone |
+| jacket | top_color. security에서 명도 0.25 미만이면 #68788c를 48% 혼합 |
+| pants | bottom_color |
+| hair | hair_color |
+| brow | hair_color에 #826451을 23% 혼합. 수염도 같은 규칙 |
+| shoes, eye, acc | 원래 재질 색 |
+
+**PL-009 부품 수명**. 첫 적용에서 64개 중 선택하지 않은 메시 노드를 즉시 해제한다. 외형을 다시 받으면 남은 부품의 키와 색을 초기값부터 갱신한다. 없어진 부품이 필요할 때만 캐시한 장면을 다시 인스턴스화하고 필요한 노드를 기존 뼈대로 옮긴 뒤 임시 장면을 해제한다. 동작 시계·손의 부착물·피격 표시를 유지한다.
+
+**PL-010 실사 사람 동작**. `person_modular`의 walk 0.92, run 2.32, crawl 0.22m/s는 GLB에서 측정한 클립 배속 기준이다([계산과 검사](../notes/people-game-link.md)). 달리기 전환 기준 1.6m/s와 게임 이동 속도는 유지한다. 별도 원거리 메시가 없어 다수 표시 비용은 실제 화면에서 확인해야 한다.

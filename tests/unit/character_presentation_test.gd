@@ -620,12 +620,17 @@ func test_actor_model_set_defaults_to_style_a_and_rejects_unknown_names() -> voi
 	assert_null(StyleAModels.pilot_actor_scene_for("person"))
 
 
-## Step 2 pilot (branch art-real-pilot): the textured person and zombie run on
-## the unchanged Style A actor code and stay inside the pilot budgets.
+## Keep the original pilot's two-LOD asset budgets covered even though the
+## live person now uses the modular GLB (modular_character_presentation_test).
 func test_realpilot_set_runs_on_the_style_a_actor_code() -> void:
 	StyleAModels.use_actor_model_set(ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT)
 	for asset: String in ["person", "zombie"]:
-		var actor: StyleAActor = StyleAActor.create(asset, "pilot_test")
+		var actor: StyleAActor
+		if asset == "person":
+			var original := load(StyleAModels.PILOT_DIRECTORY + "person.glb") as PackedScene
+			actor = StyleAActor._instantiate_scene(original, false)
+		else:
+			actor = StyleAActor.create(asset, "pilot_test")
 		assert_not_null(actor, asset)
 		if actor == null:
 			continue

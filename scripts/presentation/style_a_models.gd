@@ -4,14 +4,16 @@ extends RefCounted
 
 const DIRECTORY: String = "res://assets/models/style_a/"
 const ITEM_DIRECTORY: String = "items/"
-## Step 2 comparison pilot (one textured person, one textured zombie).
+## The modular person and the original textured zombie.
 const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
+const MODULAR_PERSON: String = "person_modular"
 ## CC0 photo-textured pieces, one GLB each with its own 1K textures (2026-12-12).
 const CC0_DIRECTORY: String = "res://assets/models/realpilot/cc0/"
-## Ground speed (m/s) at which each pilot travel clip plays without foot sliding,
-## as measured by tools/blender/realpilot_characters.py --mixamo.
+## Contact speeds in m/s. Original pilots measured on the source FBX,
+## modular person on the baked GLB (notes/people-game-link.md).
 const PILOT_STRIDE_MPS: Dictionary[String, Dictionary] = {
 	"person": {&"walk": 0.93, &"run": 2.32, &"crawl": 0.24},
+	MODULAR_PERSON: {&"walk": 0.92, &"run": 2.32, &"crawl": 0.22},
 	"zombie": {&"walk": 0.40, &"run": 2.54, &"crawl": 0.16},
 }
 ## From this ground speed the pilot shows its run clip instead of a sped-up walk.
@@ -78,9 +80,10 @@ static func environment_is_pilot() -> bool:
 static func pilot_actor_scene_for(asset: String) -> PackedScene:
 	if actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
 		return null
-	var key: String = "pilot/" + asset
+	var model: String = "people/" + MODULAR_PERSON if asset == "person" else asset
+	var key: String = "pilot/" + model
 	if not _actors.has(key):
-		var path: String = PILOT_DIRECTORY + asset + ".glb"
+		var path: String = PILOT_DIRECTORY + model + ".glb"
 		_actors[key] = load(path) as PackedScene if ResourceLoader.exists(path, "PackedScene") else null
 	return _actors[key]
 

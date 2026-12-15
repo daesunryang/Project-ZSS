@@ -491,3 +491,42 @@ func test_a_session_started_with_a_character_name_needs_no_screen() -> void:
 	assert_false(screen.is_open(), "the screen never opened")
 	assert_true(view.is_game_input_enabled())
 	assert_true(await _wait(func() -> bool: return _tag_text(view, player_id) == "Auto Annie"), "the name is shown")
+
+
+func test_realpilot_client_view_receives_a_new_face_after_death() -> void:
+	assert_true(_start_server(), "server started")
+	var previous: String = StyleAModels.actor_model_set()
+	StyleAModels.use_actor_model_set(ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT)
+	await _check_modular_player()
+	StyleAModels.use_actor_model_set(previous)
+
+
+func _check_modular_player() -> void:
+	var bootstrap := _start_session("modular")
+	if bootstrap == null:
+		return
+	var network := bootstrap.get_network()
+	var view := bootstrap.get_client_view() as ClientView
+	var screen := view.get_node("%CharacterCreationScreen") as CharacterCreationScreen
+	if not await _wait(func() -> bool: return screen.is_open()):
+		fail("first character creation did not open")
+		return
+	var id: String = network.client_state.local_player_id
+	var characters := network.get_module(CharacterNetModule.MODULE_NAME) as CharacterNetModule
+	characters.request_create_character("First", {"age": "old", "beard": "full"})
+	if not await _wait(func() -> bool: return _tag_text(view, id) == "First" and not screen.is_open()):
+		fail("first character did not appear")
+		return
+	assert_not_null(_visual(view, id).find_child("body_headaged__m", true, false))
+	assert_not_null(_visual(view, id).find_child("beard_full__m", true, false))
+	_kill(id)
+	if not await _wait(func() -> bool: return screen.is_open()):
+		fail("next character creation did not open")
+		return
+	characters.request_create_character("Second", {"sex": "female", "hair_style": "afro"})
+	if not await _wait(func() -> bool: return _tag_text(view, id) == "Second"):
+		fail("second character did not appear")
+		return
+	assert_not_null(_visual(view, id).find_child("body_head__f", true, false))
+	assert_not_null(_visual(view, id).find_child("hair_afro__f", true, false))
+	assert_null(_visual(view, id).find_child("*__m", true, false))
