@@ -5888,6 +5888,445 @@ def patch_posture(source, output, from_9d=False):
     output.write_bytes(raw)
 
 
+# Round ten uses the exported rest surface, in glTF metres (X across, Y up, Z forward).
+_Z_SIZE = 1024
+_Z_PREFIX = "person_modular_zombie_"
+_Z_BITES = {
+    "a": [(.044, 1.514, .039), (-.454, 1.474, -.020)],
+    "b": [(-.750, 1.485, -.066), (.112, .405, .018)],
+    "c": [(.769, 1.489, -.055), (-.048, 1.511, .027)],
+}
+
+
+def _zombie_surfaces(path):
+    doc, _ = parse_glb_json(path)
+    raw = path.read_bytes()
+    base = 28 + struct.unpack_from("<I", raw, 12)[0]
+
+    def read(index, width):
+        a = doc["accessors"][index]
+        view = doc["bufferViews"][a["bufferView"]]
+        assert "byteStride" not in view and "sparse" not in a
+        offset = base + view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        dtype = {5121:"u1", 5123:"<u2", 5125:"<u4", 5126:"<f4"}[a["componentType"]]
+        return np.frombuffer(raw, dtype, a["count"] * width, offset)
+
+    groups = defaultdict(list)
+    heads = {}
+    for node in doc["nodes"]:
+        if "mesh" not in node:
+            continue
+        name = node["name"]
+        for prim in doc["meshes"][node["mesh"]]["primitives"]:
+            mat = doc["materials"][prim["material"]]["name"]
+            attr = prim["attributes"]
+            if mat == "skin_aged":
+                assert heads[name.replace("headaged", "head")] == attr["TEXCOORD_0"]
+                continue
+            if mat not in ("skin", "jacket", "pants", "shoes"):
+                continue
+            if name.startswith("body_head__"):
+                heads[name] = attr["TEXCOORD_0"]
+            xyz = read(attr["POSITION"], 3).reshape(-1, 3)
+            uv = read(attr["TEXCOORD_0"], 2).reshape(-1, 2) * _Z_SIZE - .5
+            tri = read(prim["indices"], 1).reshape(-1, 3)
+            groups[mat].append((name, xyz, uv, tri))
+    return groups
+
+
+def _zombie_raster(parts):
+    """Use one canonical surface on shared UVs. Keep both sexes for seam testing."""
+    pos = np.zeros((_Z_SIZE, _Z_SIZE, 3), np.float32)
+    valid = np.zeros(pos.shape[:2], bool)
+    edges = {}
+    pairs = []
+    for name, xyz, uv, tri in sorted(parts, key=lambda p: p[0][-1]):
+        keys = [tuple(v) for v in np.rint(xyz*1e5).astype(int)]
+        for face in tri.tolist():
+            for i, j in zip(face, face[1:] + face[:1]):
+                if keys[i] > keys[j]:
+                    i, j = j, i
+                key = (name[-1], keys[i], keys[j])
+                line = uv[[i,j]]
+                other = edges.setdefault(key, line)
+                if other is not line and np.max(abs(other-line)) > .1:
+                    count = max(1, math.ceil(max(np.linalg.norm(l[1]-l[0]) for l in (line,other))))
+                    t = ((np.arange(count)+.5)/count)[:,None,None]
+                    both = np.stack((line,other))
+                    pairs.append(both[:,0] + t*(both[:,1]-both[:,0]))
+        # Vectorized barycentric interpolation at texel centres.
+        for start in range(0, len(tri), 512):
+            faces = tri[start:start+512]
+            corners = uv[faces]
+            lo = np.ceil(corners.min(1)).astype(int)
+            size = np.floor(corners.max(1)).astype(int) - lo + 1
+            counts = size.prod(1)
+            fid = np.repeat(np.arange(len(faces)), counts)
+            k = np.arange(len(fid)) - (counts.cumsum()-counts)[fid]
+            x = lo[fid,0] + k % size[fid,0]
+            y = lo[fid,1] + k // size[fid,0]
+            a,b,c = corners[fid].transpose(1,0,2)
+            def cross(p,q):
+                return p[:,0]*q[:,1]-p[:,1]*q[:,0]
+            v = np.stack((x,y),1)-a
+            with np.errstate(invalid="ignore", divide="ignore"):
+                u = cross(v,c-a)/cross(b-a,c-a)
+                w = cross(b-a,v)/cross(b-a,c-a)
+                ok = (u>=0) & (w>=0) & (u+w<=1)
+            weights = np.stack((1-u[ok]-w[ok],u[ok],w[ok]),1)
+            pos[y[ok],x[ok]] = np.einsum("ij,ijk->ik", weights, xyz[faces[fid[ok]]])
+            valid[y[ok],x[ok]] = True
+    return pos[valid], valid, np.concatenate(pairs)
+
+
+def _zombie_paint(points, slot, variant):
+    x,y,z = points.T
+    i = "abc".index(variant)
+    rng = np.random.default_rng(1037+i)
+    grid = rng.random((64,64,64), dtype=np.float32)
+
+    def noise(freq):
+        coord = points*freq
+        low = np.floor(coord).astype(int)
+        frac = coord-low
+        s = frac*frac*(3-2*frac)
+        field = np.zeros_like(x)
+        for corner in np.ndindex(2,2,2):
+            field += grid[tuple(((low+corner)%64).T)] * np.prod(np.where(corner,s,1-s),1)
+        return field-.5
+
+    def sat(a):
+        return np.clip(a,0,1)
+
+    def spot(cx,cy,cz,rx,ry,rz):
+        return np.exp(-((x-cx)/rx)**2-((y-cy)/ry)**2-((z-cz)/rz)**2)
+
+    coarse, grain, fine = noise(16), noise(67), noise(222)
+    broken = coarse*.85 + grain*.72 + fine*.51
+    side = (1,-1,1)[i]
+    height = np.zeros_like(x)
+    if slot == "skin":
+        # Subcutaneous discolouration stays below the opaque-mark threshold.
+        face = (abs(x)<.081) & (y>1.49) & (z>.027)
+        veins = np.exp(-((grain+.35*coarse+.09*fine)/.037)**2)
+        dirt = (.17*sat(3*coarse+.25)+.09*veins) * np.where(face,.12,1.)
+        under = (81,63,76)
+        # Follow both lip margins, tapering into the commissures.
+        u = abs(x)/.024
+        mid = 1.534 - .002*u + .0015*grain
+        edge = (.0055+.001*i)*sat(1-u*u)
+        lips = np.exp(-((abs(y-mid)-edge)/.004)**2-((z-.085)/.017)**2)
+        blood = lips*sat((1.21-u)*4)*sat(.76+grain+.45*fine)
+        for sign in (-1,1):
+            corner = spot(.023*sign,1.531,.079,.008,.008,.015)
+            blood = np.maximum(blood,corner*sat(.92+broken))
+        for start,length in (((.014,.032),(-.020,.012)), ((-.017,.035),), ((-.006,.024),(.020,.032)))[i]:
+            t = (1.53-y)/length
+            axis = start*(1+.28*t)+.003*grain+.001*fine
+            run = spot(axis,1.53-.45*length,.077,.0038-.0015*sat(t),.58*length,.024)
+            blood = np.maximum(blood,run*sat(1+broken))
+        blood *= sat((1.548-y)*300)
+        hand = sat((abs(x)-.684)*13)
+        blood = np.maximum(blood, hand*sat(.33+broken*1.95+.09*np.sign(x)*side))
+        for cx,cy,cz in _Z_BITES[variant]:
+            palm = abs(cx)>.65
+            dx = x-cx
+            dy = (z-cz) if palm else (y-cy)
+            depth = ((y-cy) if palm else (z-cz))/.027
+            angle = rng.uniform(-.65,.65)
+            c,s = math.cos(angle),math.sin(angle)
+            width = rng.uniform(.019,.028)
+            u = (dx*c+dy*s)/width + .11*grain
+            v = (dy*c-dx*s)/rng.uniform(.012,.018) + .21*fine
+            bruise = np.exp(-.74*(u*u+v*v)-depth**2)
+            dirt = np.maximum(dirt, bruise*sat(.67+.38*broken))
+            if palm:
+                blood *= 1-.95*sat(bruise*2.4)
+            # Offset the two jaws and vary missing teeth, spacing and pressure.
+            wound = bruise*sat(.29+.51*broken)
+            for sign in (-1,1):
+                a = u+rng.uniform(-.16,.16)
+                b = v-sign*(rng.uniform(.68,.92)-.32*a*a)-.19*grain
+                arc = np.exp(-(b/.25)**2-depth**2)*sat((1.03-abs(a))*4)
+                teeth = np.zeros_like(x)
+                for center in np.linspace(-.81,.81,rng.integers(5,8)):
+                    if rng.random()<.14:
+                        continue
+                    d = (a-center+rng.uniform(-.07,.07))/rng.uniform(.105,.235)
+                    teeth += np.exp(-d*d-((b+rng.uniform(-.18,.18))/.24)**2-depth**2)
+                wound += arc*sat(.36+broken)+teeth*1.27
+                height += .19*arc-.78*teeth
+            blood = np.maximum(blood,sat(wound))
+    else:
+        under = (87,65,46)
+        # Broad pooled stains with denser dried edges and narrow gravity trails.
+        spread = noise(34)
+        def pool(cx,cy,cz,w,h,d):
+            u = (x-cx)/w+.38*coarse+.15*grain
+            v = (cy-y)/h+.32*spread
+            depth = ((z-cz)/d)**2
+            slope = rng.uniform(-.65,.65)
+            mass = np.exp(-(u/.86)**2-((v-slope*u)/.53)**2-depth)
+            # Overlapping patches of soaked fabric and a few detached spatters.
+            for _ in range(8):
+                a,b = rng.uniform(-1.08,1.08,2)
+                radius = rng.uniform(.12,.49)
+                mass += .91*np.exp(-((u-a)/radius)**2-((v-b)/(.84*radius))**2-depth)
+            for offset in rng.uniform(-.61,.61,3):
+                length = rng.uniform(.6,2.35)
+                width = rng.uniform(.046,.135)
+                mass += .92*np.exp(-((u-offset)/width)**2-((v-.48*length)/(.56*length))**2-depth)
+            return mass*sat(.82+.65*spread+.39*grain)
+
+        if slot == "jacket":
+            hem = sat((1.08-y)*7)+sat((abs(x)-.52)*7)
+            stain = pool(side*(.073,.113,.028)[i],(1.355,1.25,1.392)[i],.123,.052,.067,.127)
+            stain += pool(-side*.31,1.456,.023,.038,.036,.115)
+            stain += pool(side*.63,1.47,-.048,.044,.039,.12)
+            stain += .6*pool(-side*.12,1.32,-.122,.055,.067,.065)
+        elif slot == "pants":
+            hem = sat((.31-y)*6)+spot(np.sign(x)*.11,.52,.08,.105,.12,.1)
+            hem += .7*np.exp(-((y-.815)/.055)**2)
+            stain = pool(-side*.116,.88-.073*i,.098,.038,.052,.086)
+        else:
+            hem = sat((.204-y)*6)
+            stain = .68*pool(side*.11,.075,.078,.035,.031,.083)
+        dirt = sat(.16+.34*hem+broken*.99)*.84
+        blood = .84*sat((stain-.22)*3.9)
+    if slot == "skin":
+        red = np.array((111,19,20)) + (grain*57+fine*43-coarse*31)[:,None]*[1,.32,.28]
+    else:
+        edge = np.exp(-((stain-.46)/.17)**2)
+        red = np.array((103,22,18)) + (coarse*34+grain*18+spread*30-edge*32)[:,None]*[1,.32,.28]
+    alpha = blood+dirt*(1-blood)
+    rgb = np.array(under)+(red-under)*(blood/np.maximum(alpha,1e-6))[:,None]
+    return np.column_stack((rgb,alpha*255,height)).astype(np.float32)
+
+
+def _zombie_pad(values, valid, pairs):
+    tex = np.zeros((*valid.shape,5),np.float32)
+    tex[valid] = values
+    filled = valid.copy()
+    for _ in range(5):
+        old = filled.copy()
+        for shift in (-1,1):
+            for axis in (0,1):
+                mask = ~filled & np.roll(old,shift,axis)
+                y,x = np.where(mask)
+                tex[y,x] = tex[(y-shift*(axis==0))%_Z_SIZE,(x-shift*(axis==1))%_Z_SIZE]
+                filled[mask] = True
+    # Reconcile bilinear footprints across splits, including narrow UV islands.
+    ij = np.floor(pairs).astype(int)
+    fx,fy = np.moveaxis(pairs-ij,-1,0)
+    weights = np.stack(((1-fx)*(1-fy),fx*(1-fy),(1-fx)*fy,fx*fy),2)
+    idx = (ij[:,:,1]*_Z_SIZE+ij[:,:,0])[:,:,None] + [0,1,_Z_SIZE,_Z_SIZE+1]
+    ids, inv = np.unique(idx.ravel(),return_inverse=True)
+    inv = inv.reshape(idx.shape)
+    pixels = tex.reshape(-1,5)
+    data = pixels[ids]
+    norm = np.bincount(inv.ravel(),weights.ravel())[:,None]
+    for _ in range(48):
+        samples = np.einsum("ijk,ijkl->ijl",weights,data[inv])
+        err = samples.mean(1,keepdims=True)-samples
+        for c in range(5):
+            data[:,c] += .94*np.bincount(inv.ravel(),(weights*err[:,:,c,None]).ravel())/norm[:,0].clip(1e-6)
+        # Solve inside the representable PNG gamut. Clipping only at export
+        # can undo the match on small islands with shared filter footprints.
+        np.clip(data[:,:4],0,255,out=data[:,:4])
+    # Prioritise outliers on crowded shoe seams without smoothing whole islands.
+    for _ in range(40):
+        samples = np.einsum("ijk,ijk->ij",weights,data[:,3][inv])
+        active = abs(samples[:,0]-samples[:,1])>5
+        if not active.any():
+            break
+        w = weights[active]
+        indices = inv[active].ravel()
+        delta = samples[active].mean(1,keepdims=True)-samples[active]
+        change = np.bincount(indices,(w*delta[:,:,None]).ravel(),minlength=len(ids))
+        data[:,3] += .62*change/np.bincount(indices,w.ravel(),minlength=len(ids)).clip(1e-6)
+        np.clip(data[:,3],0,255,out=data[:,3])
+    pixels[ids] = data
+    alpha = np.rint(tex[:,:,3]).clip(0,255)/255
+    a,b = np.einsum("ijk,ijk->ij",weights,alpha.ravel()[idx]).T
+    diff = abs(a-b)
+    return tex, dict(samples=len(diff), median=float(np.median(diff)), maximum=float(diff.max()))
+
+
+def _zombie_bake(path):
+    from subprocess import run
+    folder = path.parent
+    def save(name, values):
+        fmt = "rgba" if values.shape[2]==4 else "rgb"
+        target = folder/(_Z_PREFIX+name)
+        run(["magick","-size","1024x1024","-depth","8",fmt+":-","-strip","-quality","96",
+             ("PNG32:" if fmt=="rgba" else "JPEG:")+str(target)], check=True,
+            input=np.rint(values).clip(0,255).astype(np.uint8).tobytes())
+        return target.name
+
+    tones = dict(parse_tres_colors(APPEARANCE_DIR/"skin_tone.tres"))
+    def pale(c):
+        lum = np.dot(c,[.2126,.7152,.0722])
+        return np.round(.22*np.array(c)+.61*lum+[.117,.154,.155],6).tolist()
+    info = dict(schema_version=1, space="sRGB 0..1",
+                rule="Y=dot(rgb,[0.2126,0.7152,0.0722]); zombie=0.22*rgb+0.61*Y+[0.117,0.154,0.155]",
+                skin_tone={k:pale(v) for k,v in tones.items()},
+                blend="linear mix(base * tint, detail.rgb, detail.a); same alpha for tangent normal",
+                patterns={k:dict(bites_gltf_m=v) for k,v in _Z_BITES.items()})
+    eye = run(["magick",str(folder/"person_modular_tex_eye_albedo.jpg"),"-depth","8","rgb:-"],
+              capture_output=True,check=True).stdout
+    rgb = np.frombuffer(eye,np.uint8).reshape(1024,1024,3)
+    # A thin neutral veil. Darken and desaturate the sclera independently.
+    iris = np.clip((145-rgb.mean(2))/65,0,1)[:,:,None]
+    sclera = .83*rgb+.10*rgb.mean(2,keepdims=True)
+    film = .84*rgb+np.array([157,167,169])*.16
+    info["eye"] = save("eye_albedo.jpg",sclera+(film-sclera)*iris)
+    for slot,parts in _zombie_surfaces(path).items():
+        points,valid,pairs = _zombie_raster(parts)
+        for variant,entry in info["patterns"].items():
+            values = _zombie_paint(points,slot,variant)
+            tex,seam = _zombie_pad(values,valid,pairs)
+            stem = variant+"_"+slot
+            record = dict(albedo=save(stem+"_albedo.png",tex[:,:,:4]),seam=seam)
+            if slot=="skin":
+                normal = height_to_normal(tex[::-1,:,4],1.15)[::-1,:,:3]
+                record["normal"] = save(stem+"_normal.jpg",normal*255)
+                x,y,z = points.T
+                face = (abs(x)<.075)&(y>=1.49)&(y<1.71)&(z>.034)
+                chin = face & (y<1.553)&(abs(x)<.049)
+                masks = dict(skin=valid[valid],face=face,chin=chin,rest=face&~chin,hands=abs(x)>.685)
+                opaque = np.rint(tex[:,:,3][valid])>76.5
+                record["coverage_gt_0_3"] = {k:float(opaque[m].mean()) for k,m in masks.items()}
+            entry[slot] = record
+            print(stem,record,flush=True)
+    (folder/"person_modular_zombie.json").write_text(json.dumps(info,indent=2)+"\n",encoding="utf8")
+    return info
+
+
+def _zombie_detail(meshes, folder, info, variant):
+    """Mix the untinted detail after the living material's colour multiplier."""
+    copies = {}
+    for obj in meshes.values():
+        if obj.hide_render:
+            continue
+        for index,mat in enumerate(obj.data.materials):
+            slot = mat.name.split(".")[0].replace("skin_aged","skin")
+            if slot not in ("skin","jacket","pants","shoes","eye"):
+                continue
+            if mat in copies:
+                obj.data.materials[index] = copies[mat]
+                continue
+            copy = copies[mat] = mat.copy()
+            obj.data.materials[index] = copy
+            tree = copy.node_tree
+            def texture(file, normal=False):
+                node = tree.nodes.new("ShaderNodeTexImage")
+                node.image = bpy.data.images.load(str(folder/file),check_existing=True)
+                if normal:
+                    node.image.colorspace_settings.name = "Non-Color"
+                return node
+            base = next(n for n in tree.nodes if n.type=="BSDF_PRINCIPLED").inputs["Base Color"]
+            if slot=="eye":
+                tree.links.new(texture(info["eye"]).outputs["Color"],base)
+                continue
+            files = info["patterns"][variant][slot]
+            detail = texture(files["albedo"])
+            def overlay(target, source):
+                mix = tree.nodes.new("ShaderNodeMix")
+                mix.data_type = "RGBA"
+                tree.links.new(detail.outputs["Alpha"],mix.inputs["Factor"])
+                tree.links.new(target.links[0].from_socket,mix.inputs["A"])
+                tree.links.new(source.outputs["Color"],mix.inputs["B"])
+                tree.links.new(mix.outputs["Result"],target)
+            overlay(base,detail)
+            if slot=="skin":
+                normal = next(n for n in tree.nodes if n.type=="NORMAL_MAP")
+                overlay(normal.inputs["Color"],texture(files["normal"],True))
+
+
+def _zombie_render(opts, info):
+    from subprocess import run
+    tmp = ROOT/".tmp_r10b"
+    tmp.mkdir(exist_ok=True)
+    folder = opts.out.parent
+    covers = load_cover_table(opts.cover_json)["covers"]
+    opts.samples.mkdir(exist_ok=True,parents=True)
+    palette = {k:dict(parse_tres_colors(APPEARANCE_DIR/(k+".tres")))
+               for k in ("skin_tone","hair_color","top_color","bottom_color")}
+
+    def sheet(filename, layouts, close=False, comparison=False):
+        rows = []
+        # Limit EEVEE readback and rig copies to half a comparison row.
+        halves = [(g,y,part) for g,y,c in layouts for part in (c[:len(c)//2],c[len(c)//2:])]
+        for r,(gender,yaw,cases) in enumerate(halves):
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            width,height = (352,432) if close else (288,704)
+            # Keep horizontal camera fit on the two-person comparison strips.
+            stride = width*2 if close else max(width, math.ceil(height/len(cases)))
+            step = (.341 if close else 1.96)*stride/height
+            scene,cam = _setup_overcast_scene(stride*len(cases),height)
+            labels = []
+            for col,(tone,variant,long) in enumerate(cases):
+                x = (col-(len(cases)-1)/2)*step
+                rig,meshes = _import_modular_instance(opts.out,(x,0,0),yaw)
+                key = "tone_"+str(tone)
+                colors = dict(skin_tone=(info if variant else palette)["skin_tone"][key],
+                              hair_color=palette["hair_color"]["dark_brown"],
+                              top_color=palette["top_color"]["gray" if long else "blue"],
+                              bottom_color=palette["bottom_color"]["charcoal"])
+                _configure_instance(rig,meshes,gender,hair="crop" if gender=="m" else "parted",
+                                    top="jacket" if long else "tee",bottom="pants" if long else "shorts",
+                                    shoes="boots" if long else "sneakers",covers=covers,colors=colors,
+                                    clip="idle")
+                rig.rotation_mode = "XYZ"
+                rig.rotation_euler.z = math.radians(yaw)
+                if variant:
+                    source = opts.round_ten_backup if comparison and col==0 else folder
+                    _zombie_detail(meshes,source,info,variant)
+                state = "Z-"+variant.upper() if variant else "ALIVE"
+                if comparison:
+                    state = "R10" if col==0 else "R10B"
+                label = f"{gender.upper()}   T{tone}   {state}   {yaw:03d}"
+                if filename.startswith("35"):
+                    label = f"{gender.upper()}   {'JACKET' if long else 'TEE'}   {state}   {yaw:03d}"
+                labels.extend(["-fill","#efb195" if variant else "#c0e0e5",
+                               "-annotate",f"+{col*width+22}+28",label])
+            cam.location = (0,-5,(1.627 if gender=="m" else 1.641) if close else .91)
+            cam.rotation_euler = (math.pi/2,0,0)
+            cam.data.ortho_scale = step*len(cases)
+            strip = _render_to_array(scene,tmp/"row.png")
+            start = (stride-width)//2
+            row = tmp/f"strip{r}.png"
+            _save_array_png(np.concatenate([cell[:,start:start+width] for cell in
+                                            np.split(strip,len(cases),axis=1)],axis=1),row)
+            run(["magick",str(row),"-background","#17212a","-splice","0x42","-font","Arial-Bold",
+                 "-pointsize","18",*labels,str(row)],check=True)
+            if r%2:
+                joined = tmp/f"joined{r}.png"
+                run(["magick",str(tmp/f"strip{r-1}.png"),str(row),"+append",str(joined)],check=True)
+                rows.append(str(joined))
+        target = (tmp if comparison else opts.samples)/filename
+        run(["magick",*rows,"-append","-strip",str(target)],check=True)
+        print("Rendered",filename,flush=True)
+
+    pairs = [(t,v,False) for t in (1,4,7,8) for v in ("","a")]
+    sheet("36_zombie_face_closeup.png",[(g,0,pairs[j:j+4]) for g in "mf" for j in (0,4)],True)
+    sheet("34_zombie_alive_vs_zombie.png",[(g,y,pairs) for g in "mf" for y in (0,38)])
+    patterns = [(4,v,long) for long in (False,True) for v in "abc"]
+    sheet("35_zombie_patterns.png",[(g,y,patterns) for g in "mf" for y in (0,180)])
+    if opts.round_ten_backup:
+        # Each half-row contains the same person with the two texture sets.
+        cases = [(t,"a",False) for t in (1,8) for _ in range(2)]
+        rows = []
+        for gender in "mf":
+            for close in (False,True):
+                name = f"compare_{gender}_{int(close)}.png"
+                sheet(name,[(gender,0,cases)],close,comparison=True)
+                rows.append(str(tmp/name))
+        run(["magick","(","(",rows[0],"-resize","1408x",")",rows[1],"-append",")",
+             "(", "(",rows[2],"-resize","1408x",")",rows[3],"-append",")","+append","-strip",
+             str(opts.samples/"37_zombie_r10_vs_r10b.png")],check=True)
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
@@ -5917,7 +6356,14 @@ def main():
     parser.add_argument("--previous-body", type=Path, help="9b GLB for comparison sheet 31")
     parser.add_argument("--portraits-only", action="store_true")
     parser.add_argument("--skip-renders", action="store_true")
+    parser.add_argument("--round-ten", action="store_true")
+    parser.add_argument("--round-ten-backup", type=Path, help="Read R10 textures for comparison sheet 37")
     opts = parser.parse_args(args)
+    if opts.round_ten:
+        info = _zombie_bake(opts.out)
+        if not opts.skip_renders:
+            _zombie_render(opts, info)
+        return
     if opts.test_body_deltas:
         _test_body_deltas()
         return
