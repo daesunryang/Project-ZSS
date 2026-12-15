@@ -23,20 +23,10 @@ const CRAWL: StringName = &"crawl"
 const PACE_MIN: float = 0.6
 const PACE_MAX: float = 1.8
 const ZOMBIE_VARIANTS: PackedStringArray = ["workwear", "suit", "patient", "police", "firefighter", "student", "delivery"]
-const CASUAL_TOPS: PackedStringArray = ["jacket", "tee", "hoodie", "vest"]
-const BOTTOMS: PackedStringArray = ["pants", "shorts", "skirt"]
-const SHOES: PackedStringArray = ["boots", "sneakers", "work_shoes"]
-const HATS: PackedStringArray = ["", "", "", "cap", "beanie"]
 ## Catalog ids whose closest Style A part has a different name (both LODs).
 const HAIR_PARTS: Dictionary[String, String] = {"crop": "short", "parted": "medium", "afro": "curly"}
 const HAT_HAIR: PackedStringArray = ["short", "buzz", "crop"]
 const PRONE_FEET_SHAPE: StringName = &"prone_feet"
-const JOB_OUTFITS: Dictionary[String, PackedStringArray] = {
-	"scrubs": ["scrubs", "pants", "work_shoes", ""],
-	"coveralls": ["coveralls", "pants", "boots", ""],
-	"security": ["security", "pants", "boots", "cap"],
-	"apron": ["apron", "pants", "boots", ""],
-}
 const RIGHT_HAND_BONE: String = "b_hand_r"
 const GRIP_DIRECTION: Vector3 = Vector3(0.0, 0.26, 1.0)
 const GRIP_INSET_M: float = 0.085
@@ -576,16 +566,7 @@ static func _release_overrides(part: MeshInstance3D) -> void:
 
 
 func _select_outfit(entity_id: String, job_outfit: String) -> void:
-	var uniform: PackedStringArray = JOB_OUTFITS.get(job_outfit, PackedStringArray())
-	if not uniform.is_empty():
-		_outfit = {"top": uniform[0], "bottom": uniform[1], "shoes": uniform[2], "hat": uniform[3]}
-		return
-	_outfit = {
-		"top": CASUAL_TOPS[CharacterCapsuleLook.cosmetic_index(entity_id, "top", CASUAL_TOPS.size())],
-		"bottom": BOTTOMS[CharacterCapsuleLook.cosmetic_index(entity_id, "bottom", BOTTOMS.size())],
-		"shoes": SHOES[CharacterCapsuleLook.cosmetic_index(entity_id, "shoes", SHOES.size())],
-		"hat": HATS[CharacterCapsuleLook.cosmetic_index(entity_id, "hat", HATS.size())],
-	}
+	_outfit = PersonOutfit.pick(entity_id, job_outfit)
 
 
 func _show_parts(hairstyle: String) -> void:

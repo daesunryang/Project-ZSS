@@ -782,3 +782,22 @@ func test_fifty_hurt_npcs_cost_little_per_tick() -> void:
 	var per_tick_ms: float = float(Time.get_ticks_usec() - started_usec) / 1000.0 / float(ticks)
 	print("[measure] npc health: 50 hurt NPCs, %.4f ms per tick" % per_tick_ms)
 	assert_time_bound(per_tick_ms, 1.0, "the health stage for 50 hurt NPCs")
+
+
+func test_zombie_inherits_only_the_dead_npcs_appearance_and_job_clothes() -> void:
+	_health_settings.rise_delay_world_sec = 0.0
+	var world: ServerWorld = _started()
+	var npc_id: String = _spawn(world, ASIDE)
+	var definition: NpcDefinition = _npcs(world).definition_of(npc_id)
+	definition.appearance = world.character_rules.catalog.default_selection()
+	definition.appearance["sex"] = "female"
+	definition.job_role = "medical"
+	var expected: Dictionary = {"appearance": definition.appearance.duplicate(), "outfit": PersonOutfit.pick(npc_id, "scrubs")}
+	assert_true(_hit(world, npc_id, 200.0, Wound.Type.BITE, "zombie_7").ok)
+	_run(world, 1.5)
+	assert_false(_npcs(world).has_npc(npc_id))
+	assert_eq(_zombies(world).zombie_count(), 1)
+	var zombie: ZombieState = _zombies(world).get_zombie(_zombies(world).zombie_ids()[0])
+	assert_eq(zombie.look, expected)
+	for forbidden: String in ["player_id", "npc_id", "name", definition.display_name, npc_id]:
+		assert_not_contains(JSON.stringify(zombie.look), forbidden)

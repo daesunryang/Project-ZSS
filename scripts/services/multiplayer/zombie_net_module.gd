@@ -65,6 +65,9 @@ const MODULE_NAME: String = "ZombieNet"
 
 ## Client: the mirror. Stays empty on the server.
 var client_state: ClientZombieState
+## Separate from replaceable movement rows. Membership follows the mirror.
+var _client_looks: Dictionary[String, Dictionary] = {}
+var _joining: Dictionary = {}
 ## Server diagnostics: snapshot messages, snapshot rows and events sent,
 ## each counted once per receiving peer.
 var sent_snapshot_message_count: int = 0
@@ -107,6 +110,9 @@ func _init(settings: ZombieNetSettings = null) -> void:
 	name = MODULE_NAME
 	_settings = settings if settings != null else ZombieNetSettings.new()
 	client_state = ClientZombieState.new(_settings)
+	client_state.changed.connect(_load_join_looks)
+	client_state.event_received.connect(_remember_look)
+	client_state.zombie_removed.connect(_forget_look)
 
 
 # ------------------------------------------------------------ server side
@@ -170,6 +176,7 @@ func build_join_fragment(player_id: String) -> Dictionary:
 		if peer_id != 0:
 			_streams[peer_id] = stream
 	var rows: Array = []
+	var looks: Dictionary = {}
 	for row: Dictionary in _zombies.snapshot_rows():
 		var zombie_id: String = str(row.get("id", ""))
 		if not network.is_cell_of_interest(peer_id, _world.cell_index.cell_of(zombie_id)):
@@ -178,13 +185,22 @@ func build_join_fragment(player_id: String) -> Dictionary:
 		if encoded.is_empty():
 			continue
 		rows.append(encoded)
+		var look: Dictionary = _zombies.get_zombie(zombie_id).look
+		if not look.is_empty():
+			if ZombieNetProtocol.valid_look(look):
+				looks[zombie_id] = look.duplicate(true)
+			else:
+				GameLogger.warning("net", "invalid zombie join look omitted", {"entity_id": zombie_id, "operation": "build_join_fragment"})
 		if joining:
 			stream.known[zombie_id] = true
-	return {
+	var fragment: Dictionary = {
 		ZombieNetProtocol.KEY_TICK: _tick,
 		ZombieNetProtocol.KEY_EVENT_SEQUENCE: stream.sequence,
 		ZombieNetProtocol.KEY_ROWS: rows,
 	}
+	if not looks.is_empty():
+		fragment[ZombieNetProtocol.KEY_LOOKS] = looks
+	return fragment
 
 
 ## Server: true when `peer_id` was told about this zombie (it is in that
@@ -217,7 +233,13 @@ func _collect_events() -> void:
 	if drained.is_empty():
 		return
 	for event: Dictionary in drained:
-		var wire: Dictionary = ZombieNetProtocol.encode_event(event)
+		var source: Dictionary = event
+		if event.get("event_type") == ZombieService.EVENT_SPAWNED:
+			var zombie: ZombieState = _zombies.get_zombie(event["zombie_id"])
+			if zombie != null and not zombie.look.is_empty():
+				source = event.duplicate()
+				source[ZombieNetProtocol.KEY_LOOK] = zombie.look
+		var wire: Dictionary = ZombieNetProtocol.encode_event(source)
 		if wire.is_empty():
 			unsendable_event_count += 1
 			GameLogger.error("net", "zombie event does not fit the wire format", {"entity_id": str(event.get("zombie_id", "")), "event_type": str(event.get("event_type", "")), "operation": "collect_events"})
@@ -274,7 +296,8 @@ func _force_known(stream: PeerStream, zombie_id: String) -> bool:
 
 
 func _queue_entered(stream: PeerStream, row: Dictionary) -> bool:
-	var wire: Dictionary = ZombieNetProtocol.entered_event(row, _world.clock.world_time_sec)
+	var look: Dictionary = _zombies.get_zombie(row["id"]).look
+	var wire: Dictionary = ZombieNetProtocol.entered_event(row, _world.clock.world_time_sec, look)
 	if wire.is_empty():
 		unsendable_event_count += 1
 		GameLogger.error("net", "zombie event does not fit the wire format", {"entity_id": str(row.get("id", "")), "event_type": ZombieNetProtocol.EVENT_ENTERED, "operation": "queue_entered"})
@@ -377,11 +400,57 @@ func _encode_row(row: Dictionary) -> Array:
 
 # ------------------------------------------------------------ client side
 
+## Read-only inherited cosmetics for the view. Missing means generic.
+func client_look(zombie_id: String) -> Dictionary:
+	return _client_looks.get(zombie_id, {})
+
+
+func _forget_look(zombie_id: String) -> void:
+	_client_looks.erase(zombie_id)
+
+
+## Only validated reliable events reach this signal, in sequence order.
+func _remember_look(event: Dictionary) -> void:
+	if event["event_type"] not in [ZombieService.EVENT_SPAWNED, ZombieNetProtocol.EVENT_ENTERED]:
+		return
+	var zombie_id: String = event["zombie_id"]
+	if client_state.has_zombie(zombie_id) and event.has(ZombieNetProtocol.KEY_LOOK):
+		_client_looks[zombie_id] = event[ZombieNetProtocol.KEY_LOOK]
+	else:
+		_forget_look(zombie_id)
+
+
 func apply_join_fragment(fragment: Dictionary) -> void:
 	received_snapshot_message_count = 0
 	received_snapshot_row_count = 0
 	received_event_count = 0
+	_client_looks.clear()
+	_joining = fragment
 	client_state.apply_join(fragment)
+
+
+## The mirror emits changed synchronously after loading its rows. Install the
+## corresponding looks before presentation subscribers handle that signal.
+func _load_join_looks() -> void:
+	if _joining.is_empty():
+		return
+	var looks: Variant = _joining.get(ZombieNetProtocol.KEY_LOOKS, {})
+	_joining = {}
+	if typeof(looks) != TYPE_DICTIONARY or (looks as Dictionary).size() > _settings.max_mirrored_zombies:
+		_reject_join_look("")
+		return
+	for key: Variant in (looks as Dictionary):
+		if typeof(key) != TYPE_STRING or (key as String).length() > ZombieNetProtocol.MAX_ID_LENGTH:
+			_reject_join_look("")
+		elif not client_state.has_zombie(key) or not ZombieNetProtocol.valid_look(looks[key]):
+			_reject_join_look(key)
+		else:
+			_client_looks[key] = (looks[key] as Dictionary).duplicate(true)
+
+
+func _reject_join_look(zombie_id: String) -> void:
+	client_state.rejected_payload_count += 1
+	GameLogger.warning("net", "invalid zombie join look ignored", {"entity_id": zombie_id, "operation": "apply_join_look"})
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 2)

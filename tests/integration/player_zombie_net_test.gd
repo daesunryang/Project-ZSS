@@ -211,6 +211,8 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	var b_survival_events: Array[Dictionary] = _survival_events_of(b)
 	assert_eq(_zombie_mirror(a).zombie_count() + _zombie_mirror(b).zombie_count(), 0, "no zombie anywhere yet")
 
+	var profile: CharacterProfile = _world.get_player(alice_id).character
+	var expected: Dictionary = {"appearance": profile.appearance.duplicate(), "outfit": PersonOutfit.pick(alice_id, "")}
 	# --- alice is infected and turns ---
 	_infect(alice_id)
 	assert_true(await _wait(func() -> bool: return not _survival().is_alive(alice_id)), "alice died of the infection")
@@ -236,7 +238,12 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	if not a_spawned.is_empty():
 		var keys: Array = a_spawned[0].keys()
 		keys.sort()
-		assert_eq(keys, ["event_type", "position", "sequence", "type", "world_time", "yaw", "zombie_id"])
+		assert_eq(keys, ["event_type", "look", "position", "sequence", "type", "world_time", "yaw", "zombie_id"])
+		assert_eq(a_spawned[0].get("look"), expected)
+		for forbidden: String in ["player_id", "npc_id", "name", profile.name, alice_id]:
+			assert_not_contains(JSON.stringify(a_spawned), forbidden)
+		for client: NetworkService in clients:
+			assert_eq((client.get_module(ZombieNetModule.MODULE_NAME) as ZombieNetModule).client_look(zombie_id), expected)
 		for value: Variant in a_spawned[0].values():
 			assert_ne(value, alice_id, "the zombie event names the player")
 	assert_eq(_zombie_mirror(b).get_zombie(zombie_id).keys().size(), 5, "position, yaw, state, health_fraction, type only")
@@ -279,6 +286,7 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	assert_eq(_zombie_mirror(c).zombie_ids(), PackedStringArray([zombie_id]))
 	var all: Array[NetworkService] = [a, b, c]
 	await _assert_zombie_mirrors_match(all, "after carol joined")
+	assert_eq((c.get_module(ZombieNetModule.MODULE_NAME) as ZombieNetModule).client_look(zombie_id), expected)
 	assert_eq(_zombie_mirror(a).rejected_payload_count + _zombie_mirror(b).rejected_payload_count + _zombie_mirror(c).rejected_payload_count, 0, "the server's own messages pass the client validation")
 
 

@@ -3,7 +3,7 @@ extends RefCounted
 ## Wire format of zombie replication (P2-N1a, docs/09 §14.12). Pure static
 ## functions shared by the server (encode = whitelist of what may leave the
 ## server) and the client (validate = type, length, finite values). No
-## state, no nodes.
+## gameplay state, no nodes.
 ##
 ## Snapshot row (join fragment and channel 2 snapshots) is a flat array:
 ##   [zombie_id: String, position: Vector3, yaw: float,
@@ -12,7 +12,8 @@ extends RefCounted
 ##
 ## Event (channel 0) is a Dictionary with exactly `event_type`, `zombie_id`,
 ## `world_time` and the fields EVENT_FIELDS lists for its type; values are
-## the ones ZombieService produced (docs/09 §14.9). Fields in PRIVATE_FIELDS
+## the ones ZombieService produced (docs/09 §14.9). Spawn and entry may
+## also carry a public look, never part of a row. Fields in PRIVATE_FIELDS
 ## are optional: the server only sends them to the player named by the
 ## event's PRIVATE_OWNER_FIELD (docs/15 P2-9: the infection result of a hit
 ## and the target's exact health are for the attacked player alone).
@@ -39,7 +40,8 @@ extends RefCounted
 ##   STATE     one of ZombieState.STATE_NAMES
 ##   POINT     [x, y, z] array of finite floats
 ##   FRACTION  finite float within 0..1
-enum Kind { ID, TEXT, NUMBER, ANGLE, FLAG, STATE, POINT, FRACTION }
+##   LOOK      bounded appearance and clothing IDs
+enum Kind { ID, TEXT, NUMBER, ANGLE, FLAG, STATE, POINT, FRACTION, LOOK }
 
 const MAX_ID_LENGTH: int = 64
 const MAX_TEXT_LENGTH: int = 64
@@ -65,6 +67,8 @@ const ROW_SIZE: int = 6
 const KEY_TICK: String = "tick"
 const KEY_EVENT_SEQUENCE: String = "event_sequence"
 const KEY_ROWS: String = "rows"
+const KEY_LOOKS: String = "looks"
+const KEY_LOOK: String = "look"
 
 const KEY_EVENT_TYPE: String = "event_type"
 const KEY_ZOMBIE_ID: String = "zombie_id"
@@ -101,6 +105,11 @@ const EVENT_FIELDS: Dictionary = {
 	EVENT_ENTERED: {"position": Kind.POINT, "yaw": Kind.ANGLE, "state": Kind.STATE, "health_fraction": Kind.FRACTION, "type": Kind.ID},
 	EVENT_LEFT: {},
 }
+## Optional public fields. Generic zombies omit look entirely.
+const OPTIONAL_FIELDS: Dictionary = {
+	ZombieService.EVENT_SPAWNED: {KEY_LOOK: Kind.LOOK},
+	EVENT_ENTERED: {KEY_LOOK: Kind.LOOK},
+}
 ## event_type -> {field: Kind}; optional, owner-only fields.
 ## zombie_attacked: the infection result and the target's exact health are
 ## the attacked player's own business (docs/15 P2-9, P2-85); everyone still
@@ -111,6 +120,10 @@ const PRIVATE_FIELDS: Dictionary = {
 }
 ## Event field naming the player who may see that event's private fields.
 const PRIVATE_OWNER_FIELD: String = "target_id"
+
+
+## Read-only local definitions, loaded only when the first inherited look arrives.
+static var _look_catalog: AppearanceCatalog
 
 
 # ------------------------------------------------------------ rows
@@ -174,6 +187,8 @@ static func encode_event(event: Dictionary) -> Dictionary:
 		return {}
 	if not _copy_fields(event, wire, EVENT_FIELDS[event_type] as Dictionary, true):
 		return {}
+	if not _copy_fields(event, wire, OPTIONAL_FIELDS.get(event_type, {}) as Dictionary, false):
+		return {}
 	if not _copy_fields(event, wire, PRIVATE_FIELDS.get(event_type, {}) as Dictionary, false):
 		return {}
 	return wire
@@ -189,6 +204,7 @@ static func event_error(event: Variant) -> String:
 	if typeof(event_type) != TYPE_STRING or not EVENT_FIELDS.has(event_type):
 		return REASON_BAD_EVENT_TYPE
 	var fields: Dictionary = EVENT_FIELDS[event_type]
+	var optional: Dictionary = OPTIONAL_FIELDS.get(event_type, {})
 	var private_fields: Dictionary = PRIVATE_FIELDS.get(event_type, {})
 	var expected_size: int = COMMON_FIELDS.size() + fields.size()
 	for key: String in COMMON_FIELDS:
@@ -197,12 +213,13 @@ static func event_error(event: Variant) -> String:
 	for key: String in fields:
 		if not values.has(key) or not _is_valid(fields[key] as Kind, values[key]):
 			return REASON_BAD_EVENT_FIELD
-	for key: String in private_fields:
-		if not values.has(key):
-			continue
-		if not _is_valid(private_fields[key] as Kind, values[key]):
-			return REASON_BAD_EVENT_FIELD
-		expected_size += 1
+	for group: Dictionary in [optional, private_fields]:
+		for key: String in group:
+			if not values.has(key):
+				continue
+			if not _is_valid(group[key] as Kind, values[key]):
+				return REASON_BAD_EVENT_FIELD
+			expected_size += 1
 	if values.size() != expected_size:
 		return REASON_UNKNOWN_EVENT_FIELD
 	return ""
@@ -211,12 +228,12 @@ static func event_error(event: Variant) -> String:
 ## Server: the wire event that brings a zombie into a client's view, from
 ## one ZombieService.snapshot_rows() entry, or {} when the entry does not
 ## fit the format.
-static func entered_event(row: Dictionary, world_time: float) -> Dictionary:
+static func entered_event(row: Dictionary, world_time: float, look: Dictionary = {}) -> Dictionary:
 	var position: Variant = row.get("position", null)
 	if typeof(position) != TYPE_VECTOR3:
 		return {}
 	var point: Vector3 = position
-	return encode_event({
+	var event: Dictionary = {
 		KEY_EVENT_TYPE: EVENT_ENTERED,
 		KEY_ZOMBIE_ID: row.get("id", null),
 		KEY_WORLD_TIME: world_time,
@@ -225,7 +242,10 @@ static func entered_event(row: Dictionary, world_time: float) -> Dictionary:
 		"state": row.get("state", null),
 		"health_fraction": row.get("health_fraction", null),
 		"type": row.get("type", ZombieTypeDefinition.NORMAL_ID),
-	})
+	}
+	if not look.is_empty():
+		event[KEY_LOOK] = look
+	return encode_event(event)
 
 
 ## Server: the wire event that takes a zombie out of a client's view.
@@ -286,8 +306,19 @@ static func _encode(kind: Kind, value: Variant) -> Variant:
 	return encoded if _is_valid(kind, encoded) else null
 
 
+## Unlike old saves, wire slots and options must all be current catalog IDs.
+static func valid_look(value: Variant) -> bool:
+	if not ZombieLook.valid_shape(value):
+		return false
+	if _look_catalog == null:
+		_look_catalog = AppearanceCatalog.load_directory()
+	return _look_catalog.is_complete_selection(value["appearance"])
+
+
 static func _is_valid(kind: Kind, value: Variant) -> bool:
 	match kind:
+		Kind.LOOK:
+			return valid_look(value)
 		Kind.ID:
 			return typeof(value) == TYPE_STRING and not (value as String).is_empty() and (value as String).length() <= MAX_ID_LENGTH
 		Kind.TEXT:

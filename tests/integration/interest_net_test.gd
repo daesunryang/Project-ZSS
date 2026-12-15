@@ -854,3 +854,34 @@ func test_the_client_learns_the_map_layout_from_the_server_it_joined() -> void:
 	for position: Vector3 in [Vector3(0.0, 0.0, 0.0), Vector3(-30.0, 0.0, 49.0), Vector3(37.5, 0.0, -12.5)]:
 		assert_eq(map.cell_id_at(position), _world.cell_id_at(position), "both name the same cell at %s" % str(position))
 	assert_eq((waiting.get_module(WorldCellNetModule.MODULE_NAME) as WorldCellNetModule).rejected_fragment_count, 0)
+
+
+func test_zombie_look_join_leave_and_reentry_over_enet() -> void:
+	_config.zombie.sight_range_m = 0.0
+	assert_true(_start())
+	var look: Dictionary = ZombieLook.inherited(_config.appearance.default_selection(), "npc_123456", "security")
+	var result: ActionResult = _zombies().spawn_zombie(_world, Vector3(-40.0, 0.0, 10.0), 0.0, look)
+	assert_true(result.ok)
+	var id: String = result.event["zombie_id"]
+	var a: NetworkService = await _join("alice")
+	assert_not_null(a)
+	var module: ZombieNetModule = _zombie_module(a)
+	assert_eq(module.client_look(id), look)
+	var fragment: Dictionary = _zombie_module(_cluster.server).build_join_fragment(_player_id(a))
+	assert_eq(fragment.get("looks", {}).get(id), look)
+	var events: Array[Dictionary] = []
+	_mirror(a).event_received.connect(func(event: Dictionary) -> void: events.append(event))
+	await _place(a, AT_A)
+	assert_true(await _wait(func() -> bool: return not _mirror(a).has_zombie(id)))
+	assert_eq(module.client_look(id), {})
+	assert_false(_zombie_module(_cluster.server).build_join_fragment(_player_id(a)).has("looks"))
+	await _place(a, Vector3.ZERO)
+	assert_true(await _wait(func() -> bool: return _mirror(a).has_zombie(id)))
+	await _settle()
+	assert_eq(module.client_look(id), look)
+	assert_eq(events.size(), 2)
+	assert_eq(events.back()["event_type"], ZombieNetProtocol.EVENT_ENTERED)
+	assert_eq(events.back()["look"], look)
+	for forbidden: String in ["name", "player_id", "npc_id", "npc_123456", _player_id(a)]:
+		assert_not_contains(JSON.stringify([fragment, events]), forbidden)
+	assert_eq(_mirror(a).rejected_payload_count, 0)

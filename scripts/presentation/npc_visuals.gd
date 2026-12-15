@@ -119,18 +119,7 @@ func _job_outfit(entry: Dictionary) -> String:
 		if matched != null:
 			return ""
 		matched = candidate
-	if matched == null:
-		return ""
-	var tags: PackedStringArray = matched.background_tags
-	if tags.has("nurse") or matched.job_role == "medical":
-		return "scrubs"
-	if tags.has("mechanic") or matched.job_role in ["maintenance", "construction", "cleaning"]:
-		return "coveralls"
-	if tags.has("security_guard") or matched.job_role == "guard":
-		return "security"
-	if tags.has("gardener") or matched.job_role in ["farming", "cooking", "animal_care"]:
-		return "apron"
-	return ""
+	return PersonOutfit.job_for(matched)
 
 
 func visual_count() -> int:

@@ -363,6 +363,8 @@ func test_a_player_killed_by_a_zombie_can_turn_inside_the_zombie_step() -> void:
 	assert_eq(zombies.zombie_count(), 2, "the bitten, infected player turned in the same step")
 	var turned_id: String = zombies.zombie_ids()[1]
 	assert_ne(turned_id, attacker_id)
+	assert_eq(zombies.get_zombie(attacker_id).look, {})
+	assert_eq(zombies.get_zombie(turned_id).look, {"appearance": alice.character.appearance, "outfit": PersonOutfit.pick(alice.player_id, "")})
 	assert_eq(zombies.get_zombie(turned_id).position, DEATH_AT)
 	assert_true(zombies.get_zombie(attacker_id).is_alive(), "the attacker is unaffected")
 	_run(world, 2.0)
@@ -398,12 +400,19 @@ func test_the_player_zombie_survives_a_save_and_restart() -> void:
 	var alice: PlayerState = world.join("alice")
 	alice.position = DEATH_AT
 	alice.yaw = DEATH_YAW
+	alice.character.appearance["hair_style"] = "afro"
+	alice.character.appearance["age"] = "old"
 	_infect(world, alice.player_id)
 	_run(world, INFECTION_RUN_SEC)
 	var zombies: ZombieService = _zombies(world)
 	assert_eq(zombies.zombie_count(), 1)
 	var zombie_id: String = zombies.zombie_ids()[0]
 	var saved: Dictionary = zombies.get_zombie(zombie_id).to_dict()
+	var expected: Dictionary = {"appearance": alice.character.appearance.duplicate(), "outfit": PersonOutfit.pick(alice.player_id, "")}
+	assert_eq(saved["look"], expected)
+	assert_eq(expected["appearance"].size(), 13)
+	for forbidden: String in ["player_id", "npc_id", "name", alice.character.name, alice.player_id]:
+		assert_not_contains(JSON.stringify(saved["look"]), forbidden)
 	assert_eq(persistence.save(world), OK)
 
 	var restored: ServerWorld = WorldPersistence.new(SaveService.new(_root), config).load_or_create(WORLD)
@@ -417,6 +426,7 @@ func test_the_player_zombie_survives_a_save_and_restart() -> void:
 	var zombie: ZombieState = restored_zombies.get_zombie(zombie_id)
 	assert_eq(zombie.position, DEATH_AT)
 	assert_true(zombie.is_alive())
+	assert_eq(zombie.look, expected)
 	assert_eq(JSON.stringify(zombie.to_dict()), JSON.stringify(saved), "restored exactly as saved")
 	assert_false(_survival(restored).is_alive(alice.player_id), "the player is still dead")
 	# Logging in again does not make the death happen a second time.

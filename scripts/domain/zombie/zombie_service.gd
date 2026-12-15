@@ -6,7 +6,7 @@ extends ServerSystem
 ## queried at movement time through its system id. No networking here.
 ##
 ## Public API:
-##   spawn_zombie(world, position, yaw = 0.0) -> ActionResult
+##   spawn_zombie(world, position, yaw = 0.0, look = {}) -> ActionResult
 ##   spawn_room_at(world, position) -> int, has_spawn_room(), area_count(world)
 ##   apply_damage_to_zombie(zombie_id, amount, source_id) -> ActionResult
 ##   has_zombie(id), get_zombie(id) -> ZombieState (read-only), zombie_ids(),
@@ -17,11 +17,9 @@ extends ServerSystem
 ##       hook for SurvivalService.player_died, connected by ServerComposition
 ##
 ## Player zombies (P2-T5, docs/00 ADR-008, docs/09 §14.20): a player whose
-## death matches ZombieSettings.player_death_zombie_rule (default: the
-## infection killed it) leaves one ordinary zombie at the place and facing
-## of the death. It is spawned like any other zombie (same id series, same
-## "zombie_spawned" event, saved with the others) and nothing in its state or
-## events says which player it was. At `max_active_zombies` the spawn is
+## death matches ZombieSettings.player_death_zombie_rule leaves one zombie
+## at the place and facing of the death. It inherits only visible cosmetics,
+## never the character's name or identity (ADR-009). At `max_active_zombies` the spawn is
 ## skipped, logged and counted; it is not retried. A death reported while
 ## this system is inside its own step (a zombie killed the player) is
 ## spawned at the end of that step.
@@ -237,7 +235,7 @@ var _events: Array[Dictionary] = []
 ## Placement RNG (dev seeding, future spawners). State is saved.
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## True while step() runs: a player zombie requested then waits in
-## `_pending_player_zombies` ({player_id, position, yaw}) until the step is
+## `_pending_player_zombies` ({player_id, position, yaw, look}) until the step is
 ## over, so the step never changes the zombie set it is working on.
 var _stepping: bool = false
 var _pending_player_zombies: Array[Dictionary] = []
@@ -300,7 +298,7 @@ func add_target_source(source: ZombieTargetSource) -> Error:
 ## Success event: zombie_spawned. Fails on non-finite input or when the
 ## area of `position` has no room (spawn_room_at, "The zombie limit" in the
 ## header).
-func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0) -> ActionResult:
+func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0, look: Dictionary = {}) -> ActionResult:
 	if world == null or not position.is_finite() or not is_finite(yaw):
 		return _reject("spawn_zombie", "", REASON_BAD_POSITION)
 	if spawn_room_at(world, position) <= 0:
@@ -310,6 +308,11 @@ func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0) -> Ac
 		return _reject("spawn_zombie", zombie_id, REASON_ID_FAILED)
 	var zombie: ZombieState = ZombieState.new()
 	zombie.zombie_id = zombie_id
+	if not look.is_empty():
+		if ZombieLook.valid_shape(look) and world.character_rules.catalog.is_complete_selection(look["appearance"]):
+			zombie.look = look.duplicate(true)
+		else:
+			GameLogger.warning("zombie", "invalid spawn look, using generic zombie", {"entity_id": zombie_id, "operation": "spawn_zombie"})
 	zombie.position = world.clamp_to_world(position)
 	zombie.yaw = wrapf(yaw, -PI, PI)
 	# F-2: own hash, so the per-zombie RNG sequence stays as it was before kinds.
@@ -540,7 +543,8 @@ func on_player_died(world: ServerWorld, player_id: String, cause: String, infect
 		GameLogger.warning("zombie", "player zombie not spawned", {"player_id": player_id, "reason": ServerWorld.REASON_UNKNOWN_PLAYER, "operation": "on_player_died"})
 		skipped_player_zombie_count += 1
 		return
-	var request: Dictionary = {"player_id": player_id, "position": player.position, "yaw": player.yaw}
+	var look: Dictionary = ZombieLook.inherited(player.character.appearance, player_id, "") if player.has_character() else {}
+	var request: Dictionary = {"player_id": player_id, "position": player.position, "yaw": player.yaw, "look": look}
 	if _stepping:
 		_pending_player_zombies.append(request)
 		return
@@ -571,7 +575,7 @@ func _spawn_pending_player_zombies(world: ServerWorld) -> void:
 ## skipped for good: logged and counted, never retried.
 func _spawn_player_zombie(world: ServerWorld, request: Dictionary) -> void:
 	var player_id: String = str(request["player_id"])
-	var result: ActionResult = spawn_zombie(world, request["position"] as Vector3, float(request["yaw"]))
+	var result: ActionResult = spawn_zombie(world, request["position"] as Vector3, float(request["yaw"]), request["look"])
 	if not result.ok:
 		skipped_player_zombie_count += 1
 		GameLogger.warning("zombie", "player zombie not spawned", {"player_id": player_id, "reason": result.reason, "operation": "spawn_player_zombie"})
@@ -652,7 +656,9 @@ func to_world_document() -> Dictionary:
 func _restored_zombie(entry: Variant) -> ZombieState:
 	if typeof(entry) != TYPE_DICTIONARY:
 		return null
-	var zombie: ZombieState = ZombieState.from_dict(entry as Dictionary, _settings.highest_max_health())
+	var world: ServerWorld = _world()
+	var catalog: AppearanceCatalog = world.character_rules.catalog if world != null else null
+	var zombie: ZombieState = ZombieState.from_dict(entry as Dictionary, _settings.highest_max_health(), catalog)
 	if zombie == null:
 		return null
 	if not _settings.has_type(zombie.type_id):

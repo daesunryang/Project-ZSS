@@ -25,6 +25,8 @@ const NO_TIME: float = -1.0
 var zombie_id: String = ""
 ## F-2: ZombieTypeDefinition.type_id. Saves without it are normal zombies.
 var type_id: String = ZombieTypeDefinition.NORMAL_ID
+## Optional inherited cosmetics. Never a source identity.
+var look: Dictionary = {}
 var position: Vector3 = Vector3.ZERO
 ## Facing around Y, radians (ZombiePerception yaw convention).
 var yaw: float = 0.0
@@ -71,6 +73,7 @@ func to_dict() -> Dictionary:
 	return {
 		"zombie_id": zombie_id,
 		"type_id": type_id,
+		"look": look.duplicate(true),
 		"position": _vector_to_array(position),
 		"yaw": yaw,
 		"state": STATE_NAMES[state],
@@ -94,7 +97,7 @@ func to_dict() -> Dictionary:
 
 
 ## Returns null when `data` is malformed. `max_health` bounds the health.
-static func from_dict(data: Dictionary, max_health: float) -> ZombieState:
+static func from_dict(data: Dictionary, max_health: float, catalog: AppearanceCatalog = null) -> ZombieState:
 	var id: Variant = data.get("zombie_id", null)
 	if typeof(id) != TYPE_STRING or RegEx.create_from_string(ZOMBIE_ID_PATTERN).search(str(id)) == null:
 		return null
@@ -136,6 +139,7 @@ static func from_dict(data: Dictionary, max_health: float) -> ZombieState:
 		return null
 	zombie.rng.seed = seed_text.to_int()
 	zombie.rng.state = state_text.to_int()
+	zombie.look = ZombieLook.restore(data.get("look", {}), zombie.zombie_id, catalog)
 	return zombie
 
 

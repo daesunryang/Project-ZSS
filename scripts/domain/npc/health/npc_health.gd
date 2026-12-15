@@ -567,7 +567,11 @@ func _rise(world: ServerWorld, npcs: NpcService, npc: NpcState, vitals: NpcVital
 		vitals.rise_at_world_time = NpcVitals.NO_RISE_TIME
 		npcs.mark_npc_dirty(npc.npc_id)
 		return
-	var spawned: ActionResult = zombies.spawn_zombie(world, npc.position, npc.yaw)
+	var definition: NpcDefinition = npcs.definition_of(npc.npc_id)
+	var look: Dictionary = {}
+	if definition != null:
+		look = ZombieLook.inherited(definition.appearance, npc.npc_id, PersonOutfit.job_for(definition))
+	var spawned: ActionResult = zombies.spawn_zombie(world, npc.position, npc.yaw, look)
 	if not spawned.ok:
 		refused_rise_count += 1
 		vitals.rise_at_world_time = now + _settings.rise_retry_world_sec
