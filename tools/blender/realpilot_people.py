@@ -5979,6 +5979,222 @@ def _zombie_raster(parts):
     return pos[valid], valid, np.concatenate(pairs)
 
 
+def _zombie_marks(points, slot, variant, coarse, grain, fibre):
+    """Project marks in rest-space mm. Depth selects the near surface, not a UV island."""
+    x,y,z = points.T*1000
+    rng = np.random.default_rng(4160+"abc".index(variant))
+    fresh = np.zeros_like(x)
+    aged = np.zeros_like(x)
+    droplets = np.zeros_like(x)
+
+    def dab(cx,cy,cz,rx,ry,depth,angle=0,opacity=.9,old=False,soak=False,drop=False):
+        # Work locally so a spray of tiny flecks doesn't evaluate the entire atlas.
+        reach = 2*max(rx,ry)+8
+        mask = (abs(x-cx)<reach)&(abs(y-cy)<reach)&(abs(z-cz)<depth)
+        dx,dy = x[mask]-cx,y[mask]-cy
+        c,s = math.cos(angle),math.sin(angle)
+        u,v = (c*dx+s*dy)/rx,(c*dy-s*dx)/ry
+        g,f = grain[mask],fibre[mask]
+        if soak:
+            u += .65*coarse[mask]+.39*g
+            v += .58*g+.24*f
+        radius = np.sqrt(u*u+v*v)
+        # A broad capillary fringe with short wicks along the yarn. Avoid holes in the core.
+        r = radius + (.21 if soak else .10)*g + .14*f
+        fade = np.clip((1.51-r)/1.04,0,1)
+        alpha = fade*fade*(3-2*fade)*opacity*(1+.15*f+.12*g)
+        alpha *= np.clip((1-abs(z[mask]-cz)/depth)*2.3,0,1)
+        layer = droplets if drop else aged if old else fresh
+        layer[mask] = np.maximum(layer[mask],alpha)
+
+    def spray(cx,cy,cz,dx,dy,depth,scale=1):
+        angle = math.atan2(dy,dx)
+        for _ in range(42):
+            t = rng.uniform(-.2,1)
+            offset = rng.normal(0,(14+28*t)*scale)
+            radius = rng.uniform(2.2,8.6)*scale*(1-.52*t)
+            dab(cx+dx*t-offset*math.sin(angle),cy+dy*t+offset*math.cos(angle),
+                cz,radius*rng.uniform(1,1.83),radius,depth,angle+rng.normal(0,.17),.94,
+                drop=radius<4.2)
+
+    def wipe(cx,cy,cz,dx,dy,depth,old=False,width=80,load=.86):
+        # Swept contact in mm. The four pads overlap at the knuckles,
+        # then lift at different distances along the curve.
+        length = math.hypot(dx,dy)
+        mask = (abs(x-cx)<abs(dx)+width)&(abs(y-cy)<abs(dy)+width)&(abs(z-cz)<depth)
+        a,b = x[mask]-cx,y[mask]-cy
+        along = (a*dx+b*dy)/length
+        t = np.clip(along/length,0,1)
+        cross = (b*dx-a*dy)/length - math.copysign(32,dx)*t*(1-t)
+        g,f,h = grain[mask],fibre[mask],coarse[mask]
+        cross += 4*h+2*g
+        lateral = cross/width
+        heel = np.minimum(along,0)/(.34*width)
+        palm = np.hypot(2*lateral,heel)
+        edge = .065*g+.075*f
+        contact = np.clip((1.08-palm-edge)/.18,0,1)*np.clip((.46-t)/.14,0,1)
+        lift = np.clip((t-.34)/.51,0,1)
+        for offset,tip,radius in ((-.33,.76,.124),(-.11,.94,.14),(.11,1,.144),(.33,.86,.125)):
+            centre = offset*(1+.19*lift)
+            side = (lateral-centre)/(radius*(1-.36*lift))
+            end = np.maximum(along-tip*length,0)/(.10*width)
+            pad = np.clip((1.13-np.hypot(side,end)-edge)/.29,0,1)
+            tail = np.clip((t-tip+.23)/.23,0,1)
+            transfer = np.clip(1+tail*(1.7*f+.95*g-.65),0,1)
+            contact = np.maximum(contact,pad*transfer*np.clip((t-.19)/.13,0,1))
+        alpha = load*contact*(1-.30*t)*(1+.24*h+.19*g+.22*f)
+        alpha *= np.clip((1-abs(z[mask]-cz)/depth)*2.3,0,1)
+        layer = aged if old else fresh
+        layer[mask] = np.maximum(layer[mask],alpha)
+
+    def run(cx,cy,cz,length,drift,depth):
+        for offset,ratio,width in ((0,1,5),(-14,.55,3.8),(19,.32,3)):
+            h = length*ratio
+            # Short, overlapping segments allow the rivulet to bend before it beads.
+            for t in (.1,.32,.54,.76,.93):
+                dab(cx+offset+drift*t*t*ratio,cy-h*t,cz,width*(1.6-t),h*.21,
+                    depth,math.atan2(2*drift*t,length),.89)
+            dab(cx+offset+drift*ratio,cy-h,cz,width,width*1.4,depth)
+
+    if slot == "skin":
+        # The arm axis is horizontal in the rest pose. Stop neck marks below the jaw.
+        sign = -1 if variant=="b" else 1
+        j = "abc".index(variant)
+        wipe(sign*(514,592,453)[j],1462,-27,sign*82,(21,-17,9)[j],51,width=76,load=.52)
+        spray(-sign*(637,502,572)[j],1468,-30,sign*68,(-14,22,-25)[j],48,.67)
+        wipe(-sign*654,1467,-46,-sign*42,10,28,width=72,load=.42)
+        dab(sign*33,1474,31,14,7,24,sign*.51,.69)
+        spray(-sign*24,1470,35,(-17,16,28)[j],11,31,.43)
+        spray(sign*36,1481,26,-sign*22,-18,27,.32)
+        spray(sign*625,1475,-40,-sign*49,20,41,.43)
+    elif slot == "jacket":
+        if variant=="a":
+            dab(100,1444,94,35,46,117,-.41,soak=True)
+            run(98,1422,114,189,-24,101)
+            spray(-287,1464,10,78,39,88)
+            spray(-94,1210,114,130,-113,93)
+            wipe(-126,1046,104,52,-43,98,True)
+            dab(-75,1345,-110,37,29,81,old=True,soak=True)
+            spray(-44,1330,-117,150,-78,77)
+            wipe(546,1473,-65,68,13,106)
+            dab(-98,1390,108,30,39,102,.55,.78,True,True)
+            spray(-108,1372,114,98,-68,102,1.17)
+            dab(107,1089,115,39,26,92,-.46,soak=True)
+            spray(89,1076,114,-64,-104,98,.91)
+            wipe(135,1190,-101,-97,-82,80,True)
+            spray(-94,1005,-105,64,96,74)
+            dab(-520,1468,-19,46,30,87,.24,soak=True)
+            spray(274,1481,-15,82,-31,108,1.13)
+        elif variant=="b":
+            dab(-139,1200,79,39,49,93,.58,soak=True)
+            dab(-98,1168,116,23,16,74,old=True,soak=True)
+            dab(-147,1150,97,7,34,91,.16,.78,soak=True)
+            wipe(115,1356,128,-53,-22,74,True,width=74)
+            spray(88,1010,116,-162,-45,86)
+            dab(276,1464,9,31,23,87,old=True,soak=True)
+            wipe(118,1434,-111,-114,-73,89)
+            dab(101,1036,-103,34,42,74,old=True,soak=True)
+            spray(-461,1457,-42,-168,43,96)
+            dab(-52,1450,109,34,29,94,.54,.85,True,True)
+            spray(-72,1443,94,-93,-112,104,1.19)
+            wipe(129,1170,108,-84,-49,96,width=76)
+            spray(104,1197,115,-60,82,85)
+            dab(-94,1221,-109,36,44,87,-.32,soak=True)
+            run(-92,1214,-115,109,10,74)
+            spray(-124,1241,-118,144,56,88,1.2)
+            spray(-284,1477,6,82,-37,87)
+            dab(578,1451,-26,38,26,94,old=True,soak=True)
+        else:
+            spray(90,1010,126,-211,100,99,1.34)
+            spray(-50,979,127,176,-7,91)
+            wipe(-103,1373,117,83,-94,87)
+            dab(-109,1380,115,33,28,83,opacity=.54,old=True,soak=True)
+            dab(-78,1398,115,12,27,83,.48,.49,old=True,soak=True)
+            spray(127,1425,85,115,26,103)
+            spray(-114,1416,-123,239,-160,86,1.46)
+            spray(55,1294,-111,21,-128,75)
+            wipe(-124,1133,-94,82,-33,86,True)
+            dab(-306,1461,-53,21,34,117,soak=True)
+            # A vertical drip in the rest pose turns across the lowered sleeve.
+            wipe(-568,1492,-35,-64,-36,91,width=78)
+            dab(75,1234,132,29,38,89,.56,.79,True,True)
+            spray(61,1222,129,86,-64,99,1.19)
+            dab(-117,1124,108,32,24,87,.42,soak=True)
+            run(-119,1120,110,118,18,96)
+            spray(-105,1126,110,71,72,87,.94)
+            dab(32,1450,114,19,26,82,-.38,.76,True,True)
+            spray(339,1461,-39,186,43,105,1.16)
+            wipe(590,1492,-62,45,-28,103,True)
+            dab(122,1004,-98,29,38,89,old=True,soak=True)
+    elif slot == "pants":
+        if variant=="a":
+            dab(-108,855,105,29,36,68,old=True,soak=True)
+            run(-107,850,91,106,15,72)
+            spray(121,722,76,-55,-114,72)
+            wipe(69,541,47,35,-48,50,True)
+            spray(-109,214,32,26,-91,59)
+            dab(92,805,-89,24,19,56,soak=True)
+            spray(-124,844,96,66,-167,79,1.28)
+            dab(94,742,86,33,39,64,.5,.82,True,True)
+            wipe(-136,683,-70,52,-62,64)
+            spray(104,795,-83,17,-132,55,1.13)
+            dab(-93,515,43,31,35,68,.37,soak=True)
+            run(-95,500,38,122,22,68)
+            spray(130,380,-70,-48,-132,51,1.3)
+            dab(90,143,36,36,27,59,old=True,soak=True)
+            dab(121,590,-71,29,41,64,.5,.82,True,True)
+            spray(-117,380,-71,51,-181,55,1.12)
+        elif variant=="b":
+            wipe(-142,571,54,45,-74,67)
+            spray(-119,829,104,52,-142,69)
+            dab(115,657,81,25,31,57,old=True,soak=True)
+            wipe(74,860,-88,38,-46,62,True)
+            dab(122,163,27,22,31,56,soak=True)
+            dab(124,833,103,37,29,69,-.51,.82,True,True)
+            spray(134,826,104,-61,-116,74,1.11)
+            dab(-116,780,-78,24,33,57,.34,soak=True)
+            spray(-116,763,-78,16,-134,66)
+            spray(-102,493,43,31,-98,58,1.04)
+            wipe(93,404,-72,28,-81,45,True)
+            dab(-86,215,32,24,29,59,.42,.85,True,True)
+            spray(114,189,35,-27,128,62)
+        else:
+            spray(95,854,104,-32,-176,73,1.22)
+            wipe(-134,761,81,34,-57,73,True)
+            dab(98,485,46,23,31,57,soak=True)
+            spray(-96,690,-74,-34,-112,53)
+            wipe(-128,208,25,25,-52,62)
+            spray(-103,761,82,-18,-126,72,.9)
+            dab(107,765,-79,26,29,63,.2,.8,True,True)
+            spray(114,215,47,-24,-81,53,.93)
+    else:
+        if variant=="a":
+            spray(-124,53,109,40,39,62,.72)
+            dab(132,64,-91,16,19,36,old=True,soak=True)
+            spray(125,64,101,-37,48,59,.83)
+            dab(-100,96,-90,19,21,42,.4,soak=True)
+            spray(114,159,-77,-38,35,46,.94)
+        elif variant=="b":
+            wipe(81,50,122,34,16,26,width=74,load=.46)
+            spray(-131,113,-84,29,-68,51,.58)
+            dab(-116,58,111,13,12,54,-.4,soak=True)
+            spray(-119,64,104,36,65,62,.54)
+            dab(120,102,-88,17,19,52,.48,.83,True,True)
+            spray(98,84,-79,22,72,54,.66)
+            spray(124,122,40,-23,75,64,.57)
+            dab(-96,154,36,14,13,55,.56,.85,True,True)
+            spray(-127,174,-71,45,62,49,.65)
+        else:
+            dab(-116,67,103,18,15,51,soak=True)
+            spray(123,90,79,-41,-52,63,.65)
+            dab(94,48,-90,14,12,36,old=True,soak=True)
+            spray(-114,82,89,36,48,69,.88)
+            spray(-96,89,-89,-29,-55,44,.8)
+            spray(123,142,-76,9,48,48,.78)
+    stain = np.maximum(fresh,aged)
+    return np.clip(np.maximum(stain,droplets),0,1), aged>fresh, droplets>stain
+
+
 def _zombie_paint(points, slot, variant):
     x,y,z = points.T
     i = "abc".index(variant)
@@ -6011,23 +6227,27 @@ def _zombie_paint(points, slot, variant):
         veins = np.exp(-((grain+.35*coarse+.09*fine)/.037)**2)
         dirt = (.17*sat(3*coarse+.25)+.09*veins) * np.where(face,.12,1.)
         under = (81,63,76)
-        # Follow both lip margins, tapering into the commissures.
+        # Broken upper/lower margins, loaded on one side and a single off-axis run.
         u = abs(x)/.024
-        mid = 1.534 - .002*u + .0015*grain
-        edge = (.0055+.001*i)*sat(1-u*u)
-        lips = np.exp(-((abs(y-mid)-edge)/.004)**2-((z-.085)/.017)**2)
-        blood = lips*sat((1.21-u)*4)*sat(.76+grain+.45*fine)
+        mid = 1.534 - .002*u + .0017*grain
+        edge = (.0055+.0007*i)*sat(1-u*u)
+        lips = np.exp(-((abs(y-mid)-edge)/.0046)**2-((z-.085)/.017)**2)
+        start,drift,length,width = ((.012,-.011,.034,.0058),(-.019,-.008,.025,.0047),
+                                   (.003,.019,.031,.0067))[i]
+        load = sat(.58+side*x*16+.49*grain+.58*fine)
+        blood = lips*sat((1.21-u)*4)*load
         for sign in (-1,1):
-            corner = spot(.023*sign,1.531,.079,.008,.008,.015)
-            blood = np.maximum(blood,corner*sat(.92+broken))
-        for start,length in (((.014,.032),(-.020,.012)), ((-.017,.035),), ((-.006,.024),(.020,.032)))[i]:
-            t = (1.53-y)/length
-            axis = start*(1+.28*t)+.003*grain+.001*fine
-            run = spot(axis,1.53-.45*length,.077,.0038-.0015*sat(t),.58*length,.024)
-            blood = np.maximum(blood,run*sat(1+broken))
-        blood *= sat((1.548-y)*300)
+            corner = spot(.023*sign,1.531,.079,.009,.007,.015)
+            blood = np.maximum(blood,corner*sat(.63+.26*sign*side+broken))
+        t = sat((1.53-y)/length)
+        axis = start+drift*t**1.45+.005*grain+.002*fine
+        run = spot(axis,1.53-.44*length,.077,width*(1-.55*t),.61*length,.024)
+        blood = np.maximum(blood,run*sat(1.12+broken))*sat((1.548-y)*300)
+        marks,_,_ = _zombie_marks(points,slot,variant,coarse,grain,fine)
+        blood = np.maximum(blood,marks*np.where(abs(x)>.1,1,sat((1.49-y)*400)))
         hand = sat((abs(x)-.684)*13)
         blood = np.maximum(blood, hand*sat(.33+broken*1.95+.09*np.sign(x)*side))
+        recent = np.zeros_like(x)
         for cx,cy,cz in _Z_BITES[variant]:
             palm = abs(cx)>.65
             dx = x-cx
@@ -6057,47 +6277,31 @@ def _zombie_paint(points, slot, variant):
                 wound += arc*sat(.36+broken)+teeth*1.27
                 height += .19*arc-.78*teeth
             blood = np.maximum(blood,sat(wound))
+            recent = np.maximum(recent,sat(bruise*2.4))
     else:
         under = (87,65,46)
-        # Broad pooled stains with denser dried edges and narrow gravity trails.
-        spread = noise(34)
-        def pool(cx,cy,cz,w,h,d):
-            u = (x-cx)/w+.38*coarse+.15*grain
-            v = (cy-y)/h+.32*spread
-            depth = ((z-cz)/d)**2
-            slope = rng.uniform(-.65,.65)
-            mass = np.exp(-(u/.86)**2-((v-slope*u)/.53)**2-depth)
-            # Overlapping patches of soaked fabric and a few detached spatters.
-            for _ in range(8):
-                a,b = rng.uniform(-1.08,1.08,2)
-                radius = rng.uniform(.12,.49)
-                mass += .91*np.exp(-((u-a)/radius)**2-((v-b)/(.84*radius))**2-depth)
-            for offset in rng.uniform(-.61,.61,3):
-                length = rng.uniform(.6,2.35)
-                width = rng.uniform(.046,.135)
-                mass += .92*np.exp(-((u-offset)/width)**2-((v-.48*length)/(.56*length))**2-depth)
-            return mass*sat(.82+.65*spread+.39*grain)
-
         if slot == "jacket":
             hem = sat((1.08-y)*7)+sat((abs(x)-.52)*7)
-            stain = pool(side*(.073,.113,.028)[i],(1.355,1.25,1.392)[i],.123,.052,.067,.127)
-            stain += pool(-side*.31,1.456,.023,.038,.036,.115)
-            stain += pool(side*.63,1.47,-.048,.044,.039,.12)
-            stain += .6*pool(-side*.12,1.32,-.122,.055,.067,.065)
         elif slot == "pants":
             hem = sat((.31-y)*6)+spot(np.sign(x)*.11,.52,.08,.105,.12,.1)
             hem += .7*np.exp(-((y-.815)/.055)**2)
-            stain = pool(-side*.116,.88-.073*i,.098,.038,.052,.086)
         else:
             hem = sat((.204-y)*6)
-            stain = .68*pool(side*.11,.075,.078,.035,.031,.083)
         dirt = sat(.16+.34*hem+broken*.99)*.84
-        blood = .84*sat((stain-.22)*3.9)
+        # Longer capillary fibres along the body and along the outstretched sleeves.
+        fibre = noise(np.array([295,69,167],np.float32))
+        if slot=="jacket":
+            fibre = np.where(abs(x)>.22,noise(np.array([69,295,167],np.float32)),fibre)
+        blood,old,drop = _zombie_marks(points,slot,variant,coarse,grain,fibre)
     if slot == "skin":
         red = np.array((111,19,20)) + (grain*57+fine*43-coarse*31)[:,None]*[1,.32,.28]
+        # Preserve the entire lower face and the colour near the bites.
+        red += (1-np.maximum(face,recent))[:,None]*[-19,3,1]
     else:
-        edge = np.exp(-((stain-.46)/.17)**2)
-        red = np.array((103,22,18)) + (coarse*34+grain*18+spread*30-edge*32)[:,None]*[1,.32,.28]
+        edge = np.exp(-((blood-.48)/.19)**2)
+        base = np.where(old[:,None],[55,23,17],[70,24,18])
+        base = np.where(drop[:,None],[111,21,17],base)
+        red = base+(coarse*24+grain*19+fibre*15-edge*21)[:,None]*[1,.36,.28]
     alpha = blood+dirt*(1-blood)
     rgb = np.array(under)+(red-under)*(blood/np.maximum(alpha,1e-6))[:,None]
     return np.column_stack((rgb,alpha*255,height)).astype(np.float32)
@@ -6175,11 +6379,24 @@ def _zombie_bake(path):
     eye = run(["magick",str(folder/"person_modular_tex_eye_albedo.jpg"),"-depth","8","rgb:-"],
               capture_output=True,check=True).stdout
     rgb = np.frombuffer(eye,np.uint8).reshape(1024,1024,3)
-    # A thin neutral veil. Darken and desaturate the sclera independently.
-    iris = np.clip((145-rgb.mean(2))/65,0,1)[:,:,None]
-    sclera = .83*rgb+.10*rgb.mean(2,keepdims=True)
-    film = .84*rgb+np.array([157,167,169])*.16
-    info["eye"] = save("eye_albedo.jpg",sclera+(film-sclera)*iris)
+    # Keep the film's luminance. Only the iris carries a trace of the
+    # original brown through the neutral veil. Leave a margin for JPEG.
+    mean = rgb.mean(2)
+    weights = [.2126,.7152,.0722]
+    lum = rgb @ weights
+    iris = np.clip((145-mean)/65,0,1)
+    pupil = np.clip((22-mean)/9,0,1)
+    sclera = .69*lum+.24*mean
+    veil = np.dot([147,171,178],weights)+pupil*np.dot([11,-2,-6],weights)
+    film = .61*lum+.08*mean+.31*veil
+    value = sclera+(film-sclera)*iris
+    warmth = np.clip((rgb[:,:,0].astype(float)-rgb[:,:,2])/90,0,1)
+    y,x = np.ogrid[:_Z_SIZE,:_Z_SIZE]
+    radius = np.minimum(np.hypot(x-721,y-305),np.hypot(x-298,y-727))
+    ring = np.clip((radius-38)/12,0,1)*np.clip((124-radius)/15,0,1)
+    brown = ring*(.081+.065*warmth)*value
+    eye_rgb = value[:,:,None]+brown[:,:,None]*[.54,-.11,-.46]
+    info["eye"] = save("eye_albedo.jpg",eye_rgb)
     for slot,parts in _zombie_surfaces(path).items():
         points,valid,pairs = _zombie_raster(parts)
         for variant,entry in info["patterns"].items():
@@ -6245,7 +6462,7 @@ def _zombie_detail(meshes, folder, info, variant):
 
 def _zombie_render(opts, info):
     from subprocess import run
-    tmp = ROOT/".tmp_r10b"
+    tmp = ROOT/".tmp_r10e"
     tmp.mkdir(exist_ok=True)
     folder = opts.out.parent
     covers = load_cover_table(opts.cover_json)["covers"]
@@ -6253,16 +6470,25 @@ def _zombie_render(opts, info):
     palette = {k:dict(parse_tres_colors(APPEARANCE_DIR/(k+".tres")))
                for k in ("skin_tone","hair_color","top_color","bottom_color")}
 
-    def sheet(filename, layouts, close=False, comparison=False):
+    def sheet(filename, layouts, close=False, comparison=False, crops=False, eyes=False):
         rows = []
         # Limit EEVEE readback and rig copies to half a comparison row.
-        halves = [(g,y,part) for g,y,c in layouts for part in (c[:len(c)//2],c[len(c)//2:])]
-        for r,(gender,yaw,cases) in enumerate(halves):
+        halves = [(g,y,part,crop) for g,y,c in layouts
+                  for crop in (("UPPER","LOWER") if crops else ("",))
+                  for part in (c[:len(c)//2],c[len(c)//2:])]
+        for r,(gender,yaw,cases,crop) in enumerate(halves):
             bpy.ops.wm.read_factory_settings(use_empty=True)
             width,height = (352,432) if close else (288,704)
+            span = .341 if close else 1.96
+            center = (1.627 if gender=="m" else 1.641) if close else .91
+            if eyes:
+                height,span = 168,.074
+            if crop:
+                width,height = 568,640
+                span,center = (.92,1.225) if crop=="UPPER" else (1.07,.495)
             # Keep horizontal camera fit on the two-person comparison strips.
             stride = width*2 if close else max(width, math.ceil(height/len(cases)))
-            step = (.341 if close else 1.96)*stride/height
+            step = span*stride/height
             scene,cam = _setup_overcast_scene(stride*len(cases),height)
             labels = []
             for col,(tone,variant,long) in enumerate(cases):
@@ -6284,13 +6510,16 @@ def _zombie_render(opts, info):
                     _zombie_detail(meshes,source,info,variant)
                 state = "Z-"+variant.upper() if variant else "ALIVE"
                 if comparison:
-                    state = "R10" if col==0 else "R10B"
+                    state = "R10D" if col==0 else "R10E"
                 label = f"{gender.upper()}   T{tone}   {state}   {yaw:03d}"
                 if filename.startswith("35"):
                     label = f"{gender.upper()}   {'JACKET' if long else 'TEE'}   {state}   {yaw:03d}"
+                if crop:
+                    outfit = "JACKET / PANTS" if long else "TEE / SHORTS"
+                    label = f"M T4   {outfit}   {state}   {crop}   {'BACK' if yaw else 'FRONT'}"
                 labels.extend(["-fill","#efb195" if variant else "#c0e0e5",
                                "-annotate",f"+{col*width+22}+28",label])
-            cam.location = (0,-5,(1.627 if gender=="m" else 1.641) if close else .91)
+            cam.location = (0,-5,center)
             cam.rotation_euler = (math.pi/2,0,0)
             cam.data.ortho_scale = step*len(cases)
             strip = _render_to_array(scene,tmp/"row.png")
@@ -6313,18 +6542,19 @@ def _zombie_render(opts, info):
     sheet("34_zombie_alive_vs_zombie.png",[(g,y,pairs) for g in "mf" for y in (0,38)])
     patterns = [(4,v,long) for long in (False,True) for v in "abc"]
     sheet("35_zombie_patterns.png",[(g,y,patterns) for g in "mf" for y in (0,180)])
+    sheet("38_zombie_stains_closeup.png",[("m",y,patterns) for y in (0,180)],crops=True)
     if opts.round_ten_backup:
         # Each half-row contains the same person with the two texture sets.
         cases = [(t,"a",False) for t in (1,8) for _ in range(2)]
         rows = []
         for gender in "mf":
-            for close in (False,True):
-                name = f"compare_{gender}_{int(close)}.png"
-                sheet(name,[(gender,0,cases)],close,comparison=True)
+            for view in ("body","face","eyes"):
+                name = f"compare_{gender}_{view}.png"
+                sheet(name,[(gender,0,cases)],view!="body",comparison=True,eyes=view=="eyes")
                 rows.append(str(tmp/name))
-        run(["magick","(","(",rows[0],"-resize","1408x",")",rows[1],"-append",")",
-             "(", "(",rows[2],"-resize","1408x",")",rows[3],"-append",")","+append","-strip",
-             str(opts.samples/"37_zombie_r10_vs_r10b.png")],check=True)
+        run(["magick","(","(",rows[0],"-resize","1408x",")",*rows[1:3],"-append",")",
+             "(", "(",rows[3],"-resize","1408x",")",*rows[4:],"-append",")","+append","-strip",
+             str(opts.samples/"40_zombie_r10d_vs_r10e.png")],check=True)
 
 
 def main():
@@ -6357,7 +6587,7 @@ def main():
     parser.add_argument("--portraits-only", action="store_true")
     parser.add_argument("--skip-renders", action="store_true")
     parser.add_argument("--round-ten", action="store_true")
-    parser.add_argument("--round-ten-backup", type=Path, help="Read R10 textures for comparison sheet 37")
+    parser.add_argument("--round-ten-backup", type=Path, help="Read R10d textures for comparison sheet 40")
     opts = parser.parse_args(args)
     if opts.round_ten:
         info = _zombie_bake(opts.out)

@@ -63,23 +63,23 @@
         "albedo": "person_modular_zombie_a_skin_albedo.png",
         "seam": {
           "samples": 12269,
-          "median": 0.000603271423386325,
+          "median": 0.0006157080514099245,
           "maximum": 0.029290940318987935
         },
         "normal": "person_modular_zombie_a_skin_normal.jpg",
         "coverage_gt_0_3": {
-          "skin": 0.029259467992689026,
-          "face": 0.047621896500149564,
-          "chin": 0.213877880029556,
+          "skin": 0.03440953291339858,
+          "face": 0.03667364642536644,
+          "chin": 0.16470746288708268,
           "rest": 0.0,
-          "hands": 0.496727149397999
+          "hands": 0.49852467356282854
         }
       },
       "pants": {
         "albedo": "person_modular_zombie_a_pants_albedo.png",
         "seam": {
           "samples": 2088,
-          "median": 0.0007091447967113307,
+          "median": 0.0006997166025963265,
           "maximum": 0.00844216151312429
         }
       },
@@ -87,16 +87,16 @@
         "albedo": "person_modular_zombie_a_shoes_albedo.png",
         "seam": {
           "samples": 55311,
-          "median": 0.0009490057574215172,
-          "maximum": 0.03826234432269382
+          "median": 0.0010093131113514398,
+          "maximum": 0.04119189629190495
         }
       },
       "jacket": {
         "albedo": "person_modular_zombie_a_jacket_albedo.png",
         "seam": {
           "samples": 6757,
-          "median": 0.0009411451618482891,
-          "maximum": 0.0232737172105682
+          "median": 0.0009736399222777525,
+          "maximum": 0.02517657799941006
         }
       }
     },
@@ -117,23 +117,23 @@
         "albedo": "person_modular_zombie_b_skin_albedo.png",
         "seam": {
           "samples": 12269,
-          "median": 0.0005960075025106034,
+          "median": 0.0005993567384899451,
           "maximum": 0.022083778891389766
         },
         "normal": "person_modular_zombie_b_skin_normal.jpg",
         "coverage_gt_0_3": {
-          "skin": 0.02229255731548974,
-          "face": 0.02636853125934789,
-          "chin": 0.11842547188822462,
+          "skin": 0.026819881617008292,
+          "face": 0.021717020640143584,
+          "chin": 0.0975347618727749,
           "rest": 0.0,
-          "hands": 0.41499067322367306
+          "hands": 0.41519416652535185
         }
       },
       "pants": {
         "albedo": "person_modular_zombie_b_pants_albedo.png",
         "seam": {
           "samples": 2088,
-          "median": 0.0007592472554111204,
+          "median": 0.0007599900642080229,
           "maximum": 0.008006605273469858
         }
       },
@@ -141,16 +141,16 @@
         "albedo": "person_modular_zombie_b_shoes_albedo.png",
         "seam": {
           "samples": 55311,
-          "median": 0.0010570360384459243,
-          "maximum": 0.03543308143554336
+          "median": 0.0011138573557844533,
+          "maximum": 0.03996131692437044
         }
       },
       "jacket": {
         "albedo": "person_modular_zombie_b_jacket_albedo.png",
         "seam": {
           "samples": 6757,
-          "median": 0.0009527349939832119,
-          "maximum": 0.023374090862342378
+          "median": 0.0009842636493571089,
+          "maximum": 0.029543033008751635
         }
       }
     },
@@ -171,23 +171,23 @@
         "albedo": "person_modular_zombie_c_skin_albedo.png",
         "seam": {
           "samples": 12269,
-          "median": 0.0006068737917494516,
-          "maximum": 0.015848133129848785
+          "median": 0.0006149321570647626,
+          "maximum": 0.01264517401071541
         },
         "normal": "person_modular_zombie_c_skin_normal.jpg",
         "coverage_gt_0_3": {
-          "skin": 0.034087264642967234,
-          "face": 0.05172001196530063,
-          "chin": 0.23228320010747633,
+          "skin": 0.03975731798070127,
+          "face": 0.04605145079270117,
+          "chin": 0.20682474642305368,
           "rest": 0.0,
-          "hands": 0.5430218755299304
+          "hands": 0.5464134305579108
         }
       },
       "pants": {
         "albedo": "person_modular_zombie_c_pants_albedo.png",
         "seam": {
           "samples": 2088,
-          "median": 0.0007492298712736822,
+          "median": 0.0007501441303700042,
           "maximum": 0.009185193889287568
         }
       },
@@ -195,16 +195,16 @@
         "albedo": "person_modular_zombie_c_shoes_albedo.png",
         "seam": {
           "samples": 55311,
-          "median": 0.0010336401425312947,
-          "maximum": 0.03888270387313497
+          "median": 0.0010569237003009643,
+          "maximum": 0.052951124783932824
         }
       },
       "jacket": {
         "albedo": "person_modular_zombie_c_jacket_albedo.png",
         "seam": {
           "samples": 6757,
-          "median": 0.00090177545186991,
-          "maximum": 0.027156796988925952
+          "median": 0.0009288940915636867,
+          "maximum": 0.031204244269652737
         }
       }
     }
