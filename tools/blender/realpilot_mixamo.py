@@ -54,6 +54,13 @@ PERSON_CLIPS = {
     "crouch_walk": {"file": "Crouch Walk Forward", "stride": True},
     "pickup": {"file": "Pick Up One Hand", "step": 2, "travel": "pin"},
 }
+# Only the modular rig opts in. Keep the main pilot and zombie sources unchanged.
+MODULAR_CLIPS = {**PERSON_CLIPS, "idle": {
+    **PERSON_CLIPS["idle"],
+    "posture": {"knee": (5.2, 7.8), "source_bend": (17., 38.), "chest": 4., "sway": .2,
+                "neck": 9., "head": 1., "arm_out": 2., "wrist_clearance": .296, "sole_offset": .007,
+                "refine": {"neck": 4., "head": 0., "back": 4., "down": 1., "clearance": 3.}},
+}}
 ZOMBIE_CLIPS = {
     "idle": {"file": "Zombie Standing Idle", "step": 2},
     "walk": {"file": "Zombie Walk", "step": 2, "stride": True},
@@ -188,6 +195,149 @@ def _keys(spec, first, last):
     return keys
 
 
+SIDES = ("Left", "Right")
+POSTURE_CHAIN = {"Hips": None, "Spine": "Hips", "Spine1": "Spine", "Spine2": "Spine1",
+                 "Neck": "Spine2", "Head": "Neck"}
+for _side in SIDES:
+    for _parent, _child in zip(("", "UpLeg", "Leg", "Foot"), ("UpLeg", "Leg", "Foot", "ToeBase")):
+        POSTURE_CHAIN[_side + _child] = _side + _parent if _parent else HIPS
+    POSTURE_CHAIN[_side + "Shoulder"] = "Spine2"
+    POSTURE_CHAIN[_side + "Arm"] = _side + "Shoulder"
+    POSTURE_CHAIN[_side + "ForeArm"] = _side + "Arm"
+    POSTURE_CHAIN[_side + "Hand"] = _side + "ForeArm"
+
+POSTURE_INPUTS = ("ForeArm", "Hand")
+
+
+def refine_standing(spec, across, turns):
+    """Apply the same world-space adjustment to baked 9d and fresh retargets."""
+    up = Vector((0, 0, 1))
+    for name, angle in (("Neck", spec["neck"]), ("Head", spec["neck"] + spec["head"])):
+        turns[name] = Quaternion(across, -math.radians(angle)) @ turns[name]
+    for side, sign in zip(SIDES, (1, -1)):
+        back = Quaternion(up, sign * math.radians(spec["back"]))
+        down = Quaternion(up.cross(across), sign * math.radians(spec["down"]))
+        key = side + "Shoulder"
+        turns[key] = back @ down @ turns[key]
+        # Offset the sleeves from the ribs without dragging the hands backwards.
+        arm = side + "Arm"
+        turns[arm] = Quaternion(across.cross(up), sign * math.radians(spec["clearance"])) @ turns[arm]
+
+
+def standing_pose(spec, rest, pose, anchors):
+    """Return corrected world rotations and pelvis, in metres with Z up.
+    rest and pose map each joint to its world point and orientation.
+    """
+    root, pelvis = pose[HIPS]
+    origin = anchors.setdefault(HIPS, root.copy())
+    centre = origin.lerp(root, spec["sway"])
+    up = Vector((0, 0, 1))
+    across = pose["LeftUpLeg"][0] - pose["RightUpLeg"][0]
+    across.z = 0
+    across.normalize()
+    legs = []
+    for side in SIDES:
+        thigh, shin, foot = (side + suffix for suffix in ("UpLeg", "Leg", "Foot"))
+        hip, knee, ankle = (pose[k][0] for k in (thigh, shin, foot))
+        upper, lower = knee - hip, ankle - knee
+        if side not in anchors:
+            target = ankle.copy()
+            # One skeleton serves boots and sneakers. Centre their sole height spread.
+            target.z = rest[foot][0].z - spec["sole_offset"]
+            turn = pose[foot][1] @ rest[foot][1].inverted()
+            forward = turn @ Vector((0, -1, 0))
+            anchors[side] = target, Quaternion(up, math.atan2(forward.x, -forward.y))
+        target, yaw = anchors[side]
+        low, high = spec["source_bend"]
+        weight = min(1., max(0., (math.degrees(upper.angle(lower)) - low) / (high - low)))
+        a, b = spec["knee"]
+        bend = math.radians(a + weight * (b - a))
+        span = math.sqrt(upper.length_squared + lower.length_squared +
+                         2 * upper.length * lower.length * math.cos(bend))
+        legs.append((side, hip - root, upper, lower, target, yaw, span))
+
+    # Solve pelvis roll and height together so both leg lengths reach fixed ankles.
+    roll = Quaternion()
+    for _ in range(4):
+        heights = []
+        for _, offset, _, _, target, _, span in legs:
+            delta = target - (roll @ offset)
+            heights.append(delta.z + math.sqrt(span**2 - (delta.x-centre.x)**2 - (delta.y-centre.y)**2))
+        roll = Quaternion(across.cross(up), (heights[0]-heights[1]) / (legs[0][1]-legs[1][1]).length) @ roll
+    point = Vector((centre.x, centre.y, sum(heights)/2))
+    result = {HIPS: roll @ pelvis, "Spine": pose["Spine"][1]}
+    for side, offset, upper, lower, target, yaw, span in legs:
+        axis = (target - point - roll @ offset).normalized()
+        # Keep the knee facing its planted foot during lateral weight shifts.
+        forward = yaw @ Vector((0, -1, 0))
+        pole = (forward - axis * forward.dot(axis)).normalized()
+        along = (span**2 + upper.length_squared - lower.length_squared) / (2 * span)
+        first = axis * along + pole * math.sqrt(max(0., upper.length_squared - along**2))
+        for part, old, new in (("UpLeg", upper, first), ("Leg", lower, axis * span - first)):
+            name = side + part
+            # A planted shoe also has shin weights. Don't twist it as the hips sway.
+            rotation = pose[name][1]
+            if part == "Leg":
+                old, rotation = anchors.setdefault(name, (old, rotation))
+            result[name] = old.rotation_difference(new) @ rotation
+        for part in ("Foot", "ToeBase"):
+            name = side + part
+            result[name] = yaw @ rest[name][1]
+
+    chest = spec["chest"]
+    for name, angle in (("Spine1", chest/2), ("Spine2", chest), ("Neck", chest + spec["neck"]),
+                        ("Head", chest + spec["neck"] + spec["head"])):
+        result[name] = Quaternion(across, -math.radians(angle)) @ pose[name][1]
+    for side, sign in zip(SIDES, (1, -1)):
+        extension = Quaternion(across, -math.radians(chest))
+        result[side+"Shoulder"] = extension @ pose[side+"Shoulder"][1]
+        # Let arms hang under gravity instead of swinging back with the rib cage.
+        shoulder = pose[side+"Arm"][0]
+        reach = pose[side+"Hand"][0] - shoulder
+        pivot = pose["Spine2"][0]
+        arm = pivot - root + extension @ (shoulder - pivot)
+        angle = math.radians(spec["arm_out"])
+        # Limit inward swing only when the wrist approaches the widest jacket.
+        for _ in range(3):
+            swing = Quaternion(across.cross(up), sign * angle)
+            wrist = swing @ reach
+            gap = spec["wrist_clearance"] - sign * across.dot(arm + wrist)
+            if gap <= 0:
+                break
+            angle += gap / -wrist.z
+        result[side+"Arm"] = swing @ pose[side+"Arm"][1]
+    refine_standing(spec["refine"], across, result)
+    return point, result
+
+
+def _bake_standing(rig, spec, last):
+    """Sample the original interpolated action before inserting any corrected keys."""
+    bones = {k: rig.data.bones[bone(k)] for k in POSTURE_CHAIN}
+    rest = {k: (b.head_local.copy(), b.matrix_local.to_quaternion()) for k,b in bones.items()}
+    tracks = {k: rig.pose.bones[bone(k)] for k in bones}
+    anchors, frames = {}, []
+    for frame in range(last + 1):
+        bpy.context.scene.frame_set(frame)
+        pose = {k: (p.head.copy(), p.matrix.to_quaternion()) for k,p in tracks.items()}
+        frames.append(standing_pose(spec, rest, pose, anchors))
+    previous = {}
+    for frame, (point, rotations) in enumerate(frames):
+        for k, parent in POSTURE_CHAIN.items():
+            if k.endswith(POSTURE_INPUTS):
+                continue
+            q = rest[k][1].inverted()
+            if parent:
+                q = q @ rest[parent][1] @ rotations[parent].inverted()
+            q = q @ rotations[k]
+            if k in previous and previous[k].dot(q) < 0:
+                q.negate()
+            previous[k] = q
+            tracks[k].rotation_quaternion = q
+            tracks[k].keyframe_insert(data_path="rotation_quaternion", frame=frame)
+        tracks[HIPS].location = rest[HIPS][1].inverted() @ (point - rest[HIPS][0])
+        tracks[HIPS].keyframe_insert(data_path="location", frame=frame)
+
+
 def retarget(rig, clips, directory):
     """Bake each clip onto the rig as a muted NLA track. Returns stride speeds in m/s."""
     scene = bpy.context.scene
@@ -259,6 +409,8 @@ def retarget(rig, clips, directory):
             root = rig.pose.bones[hips]
             root.location = hips_frame @ (point + Vector((0, 0, spec.get("lift", 0.0))) - hips_rest)
             root.keyframe_insert(data_path="location", frame=out)
+        if spec.get("posture"):
+            _bake_standing(rig, spec["posture"], samples[-1][0])
         data.action = None
         track = data.nla_tracks.new()
         track.name = clip

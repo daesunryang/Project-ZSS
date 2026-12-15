@@ -18,6 +18,18 @@ Run from the repository root with Blender 5.3 (no --factory-startup so MPFB load
 After export, re-encode embedded JPEGs for Godot 4.7.2 compatibility:
   node tools/glb_reencode_jpeg.mjs assets/models/realpilot/people/person_modular.glb
 
+For 9e, use --refine-posture .tmp_r9e/r9d.glb --before-posture .tmp_r9d/r9c.glb
+with textures beside both inputs. --round-posture rebuilds from uncorrected 9c:
+--round-posture .tmp_r9d/r9c.glb --measure-fit
+--previous <8b.glb> --previous-body <9b.glb>. Keep a copy of the external
+9c textures beside that input for sheet 32. Use --before-posture <9c.glb>
+with --verify-only to regenerate the comparison without patching again.
+For round 9a, use --export-body-deltas .tmp_r9/body_deltas.npz with --assets
+and --mixamo. The comparison GLB (--out) is read only. --test-body-deltas
+runs the synthetic archive and distance checks without MPFB.
+For round 9c, save the 9b output first, then use --round-nine <9a.glb>
+--body-deltas .tmp_r9c/body_deltas.npz --skip-renders. Generate sheets 01-31
+with --verify-only --measure-fit --previous <8b.glb> --previous-body <9b.glb>.
 For round 8, use --round-eight <round7.glb> --assets <downloads>/makehuman_system_assets/extracted
 --skip-renders, then --verify-only --measure-fit --previous <round7.glb>.
 For round 7, use --round-seven <round6.glb> --skip-renders (runs the JPEG
@@ -49,7 +61,7 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 sys.dont_write_bytecode = True
@@ -1914,12 +1926,179 @@ def build_all_materials(assets_dir, textures_dir):
 
 # ---------------------------------------------------------------- gender builder
 
-def build_gender_parts(gender, assets_dir, mixamo_dir, shared_bones=None):
-    """Build all meshes for one gender ('m' or 'f') in an isolated scene, then return serialized mesh/rig specs
-    or objects ready to merge into the master scene.
+# Round 9c: muscle 1.0 alone and weight 0.0 alone read too close to average on screen.
+BODY_ENDPOINTS = {"body_thin": {"weight": 0.0, "muscle": 0.30}, "body_heavy": {"weight": 1.0},
+                  "body_muscle": {"muscle": 1.0, "weight": 0.70}}
 
-    Returns (rig_obj_or_None, dict_of_part_objects, delete_group_report, landmarks, head_shape_info).
-    """
+
+def _fit_rest_rig(rig, fit):
+    mixamo.apply_rest_pose(rig)
+    rig.data.transform(fit @ rig.matrix_world)
+    rig.matrix_world = Matrix.Identity(4)
+
+
+def _body_samples(base, rig, fit, shared_bones):
+    """Freeze all endpoints on one neutral rig, then skin them identically."""
+    from bl_ext.user_default.mpfb.entities.objectproperties import HumanObjectProperties
+    from bl_ext.user_default.mpfb.services.targetservice import TargetService
+
+    macros = {"neutral": TargetService.get_macro_info_dict_from_basemesh(base)}
+    frozen = {}
+    for key in ("neutral", *BODY_ENDPOINTS):
+        if key != "neutral":
+            requested = dict(macros["neutral"], **BODY_ENDPOINTS[key])
+            for prop in ("weight", "muscle"):
+                HumanObjectProperties.set_value(prop, requested[prop], entity_reference=base)
+            TargetService.reapply_macro_details(base, remove_zero_weight_targets=False)
+            macros[key] = TargetService.get_macro_info_dict_from_basemesh(base)
+            for prop in ("weight", "muscle"):
+                if not np.isclose(macros[key][prop], requested[prop]):
+                    raise ValueError(f"{key}: unexpected {prop} {macros[key][prop]}")
+        sample = base.copy()
+        sample.data = base.data.copy()
+        bpy.context.collection.objects.link(sample)
+        freeze_mesh(sample, fit, keep_masks=("body",))
+        frozen[key] = sample
+
+    _fit_rest_rig(rig, fit)
+    if shared_bones is None:
+        mixamo.add_grip_bone(rig, style_a.GRIP_UP)
+    else:
+        # The head-only rigid warp cannot represent shoulders, hips or limbs.
+        # Apply the full weighted alignment BEFORE subtracting neutral.
+        for sample in frozen.values():
+            sample.modifiers.new("AlignRig", "ARMATURE").object = rig
+        align_female_rig_to_shared(rig, shared_bones)
+        for sample in frozen.values():
+            freeze_mesh(sample, Matrix.Identity(4))
+
+    points = {k: np.array([v.co[:] for v in obj.data.vertices], dtype=np.float32)
+              for k, obj in frozen.items()}
+    return _body_arrays(points, fit, macros)
+
+
+def _body_arrays(points, fit, macros):
+    neutral = points["neutral"]
+    if not len(neutral) or neutral.shape != (len(neutral), 3) or not np.isfinite(neutral).all():
+        raise ValueError("Invalid body neutral")
+    arrays = dict(neutral=neutral, fit=np.asarray(fit), macros_json=np.array(json.dumps(macros)))
+    for key in BODY_ENDPOINTS:
+        if points[key].shape != neutral.shape:
+            raise ValueError(f"{key}: body topology changed")
+        delta = points[key] - neutral
+        if not np.isfinite(delta).all() or not np.any(delta):
+            raise ValueError(f"{key}: invalid or empty displacement")
+        arrays[key] = delta
+    return arrays
+
+
+def _write_body_npz(path, bodies):
+    """Blender world metres, m_/f_ prefixes, no Python object arrays."""
+    arrays = {g+"_"+k: a for g in "mf" for k, a in bodies[g].items()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as stream:
+        np.savez_compressed(stream, **arrays)
+    with np.load(path, allow_pickle=False) as saved:
+        for k, a in arrays.items():
+            np.testing.assert_array_equal(saved[k], a)
+
+
+def _body_tree(neutral):
+    from mathutils.kdtree import KDTree
+    tree = KDTree(len(neutral))
+    for i, point in enumerate(neutral):
+        tree.insert(tuple(point), i)
+    tree.balance()
+    return tree
+
+
+def _distance_mm(tree, points):
+    return np.array([tree.find(p)[2] * 1000 for p in points])
+
+
+def _distance_stats(distances):
+    return np.percentile(distances, [50, 95, 100])
+
+
+def _check_body_space(glb_path, bodies):
+    _, meshes = _sample_template(glb_path)
+    bpy.context.view_layer.update()
+    failures = []
+    for gender in "mf":
+        tree = _body_tree(bodies[gender]["neutral"])
+        skin = []
+        skin_points = []
+        for name, obj in sorted(meshes.items()):
+            if name.endswith(("__m", "__f")) and not name.endswith("__"+gender):
+                continue
+            vertices = [obj.matrix_world @ v.co for v in obj.data.vertices]
+            distances = _distance_mm(tree, vertices)
+            stats = _distance_stats(distances)
+            log("BODY_GAP mm median/p95/max", gender, name, len(distances), stats.round(4).tolist())
+            if name.startswith("body_"):
+                skin.append(distances)
+                skin_points.extend(vertices)
+                if stats[0] > 1:
+                    log("BODY_REGION above 1 mm", name)
+        if "body_headaged__"+gender not in meshes or len(skin) < 2:
+            raise ValueError(f"{gender}: missing skin meshes")
+        stats = _distance_stats(np.concatenate(skin))
+        log("BODY_TOTAL mm median/p95/max", gender, stats.round(4).tolist())
+        if stats[0] > 1:
+            for source, xyz in (("GLB", np.asarray(skin_points)), ("MPFB", bodies[gender]["neutral"])):
+                log("BODY_BOUNDS m", gender, source, xyz.min(axis=0), xyz.max(axis=0))
+            failures.append(gender)
+    if failures:
+        raise ValueError(f"Body median exceeds 1 mm: {failures}. Inspect fit, T-pose, "
+                         "female alignment and mesh simplification before transfer.")
+
+
+def export_body_deltas(opts):
+    """Extract MPFB references without rebuilding or writing the comparison GLB."""
+    global MODEL_HEIGHT
+    from realpilot_characters import MODEL_HEIGHT
+    bpy.ops.wm.read_homefile(use_empty=True)
+    if "bl_ext.user_default.mpfb" not in bpy.context.preferences.addons:
+        bpy.ops.preferences.addon_enable(module="bl_ext.user_default.mpfb")
+    bodies = {}
+    shared = None
+    for gender in "mf":
+        base, rig, fit, *_ = _prepare_gender(gender, opts.assets, opts.mixamo)
+        bodies[gender] = _body_samples(base, rig, fit, shared)
+        if gender == "m":
+            shared = {b.name: b.head_local.copy() for b in rig.data.bones}
+        log("BODY_REFERENCE", gender, bodies[gender]["neutral"].shape, fit,
+            bodies[gender]["macros_json"].item())
+    _check_body_space(opts.out, bodies)
+    _write_body_npz(opts.export_body_deltas, bodies)
+    log("BODY_DELTAS_OK", opts.export_body_deltas)
+
+
+def _test_body_deltas():
+    from tempfile import TemporaryDirectory
+    (ROOT / ".tmp_r9").mkdir(exist_ok=True)
+    neutral = np.array([[0., 0., 0.], [1., 0., 0.]])
+    points = {key: neutral + i for i, key in enumerate(("neutral", *BODY_ENDPOINTS))}
+    sample = _body_arrays(points, Matrix.Identity(4), {"neutral": GENDER_MACROS["m"]})
+    with TemporaryDirectory(dir=ROOT / ".tmp_r9") as directory:
+        path = Path(directory) / "test.npz"
+        _write_body_npz(path, {"m": sample, "f": sample})
+        with np.load(path, allow_pickle=False) as saved:
+            np.testing.assert_array_equal(saved["f_body_heavy"], np.full((2, 3), 2.))
+            assert json.loads(saved["m_macros_json"].item())["neutral"] == GENDER_MACROS["m"]
+    distances = _distance_mm(_body_tree(neutral), [(0, 0, 0), (1, .001, 0), (0, .003, .004)])
+    np.testing.assert_allclose(_distance_stats(distances), [1., 4.6, 5.], atol=1e-5)
+    for bad in (neutral, neutral[:1], neutral * np.nan):
+        try:
+            _body_arrays(dict(points, body_thin=bad), Matrix.Identity(4), {})
+        except ValueError:
+            continue
+        raise AssertionError("Invalid endpoint accepted")
+    log("BODY_SELF_TEST_OK")
+
+
+def _prepare_gender(gender, assets_dir, mixamo_dir):
+    """Shared MPFB creation, T-pose and shoe-inclusive neutral fit."""
     from bl_ext.user_default.mpfb.services.humanservice import HumanService
     from bl_ext.user_default.mpfb.services.targetservice import TargetService
 
@@ -2002,6 +2181,14 @@ def build_gender_parts(gender, assets_dir, mixamo_dir, shared_bones=None):
     scale = MODEL_HEIGHT / (top - low)
     fit = Matrix.Scale(scale, 4) @ Matrix.Translation((0.0, 0.0, -low))
     log(gender, "raw height", round(top - low, 4), "scale", round(scale, 4))
+    return (base, mpfb_rig, fit, eyes, brow, suit05, suit06, suit02, pants_raw,
+            shorts_raw, hairs, shoes_objs, raw_del_map)
+
+
+def build_gender_parts(gender, assets_dir, mixamo_dir, shared_bones=None):
+    """Build and partition one gender on the shared skeleton."""
+    (base, mpfb_rig, fit, eyes, brow, suit05, suit06, suit02, pants_raw,
+     shorts_raw, hairs, shoes_objs, raw_del_map) = _prepare_gender(gender, assets_dir, mixamo_dir)
 
     # Record the 5 face/age shape key deltas BEFORE freezing/decimating base!
     ref_positions, ref_deltas = compute_head_shape_deltas(base, gender, fit, mpfb_rig)
@@ -2013,9 +2200,7 @@ def build_gender_parts(gender, assets_dir, mixamo_dir, shared_bones=None):
         freeze_mesh(obj, fit)
 
     # Apply T-pose + fit onto mpfb_rig so its rest pose is in world meters with identity matrix_world
-    mixamo.apply_rest_pose(mpfb_rig)
-    mpfb_rig.data.transform(fit @ mpfb_rig.matrix_world)
-    mpfb_rig.matrix_world = Matrix.Identity(4)
+    _fit_rest_rig(mpfb_rig, fit)
 
     if shared_bones is None:
         mixamo.add_grip_bone(mpfb_rig, style_a.GRIP_UP)
@@ -2331,7 +2516,7 @@ def build_modular_glb(assets_dir, textures_dir, mixamo_dir, out_path, cover_json
             bpy.data.materials.remove(bpy.data.materials[tmp])
 
     # Retarget all Mixamo person clips onto shared_rig (exact same clip set as person.glb)
-    strides = mixamo.retarget(shared_rig, mixamo.PERSON_CLIPS, mixamo_dir)
+    strides = mixamo.retarget(shared_rig, mixamo.MODULAR_CLIPS, mixamo_dir)
     log("Strides (m/s):", {k: round(v, 2) for k, v in strides.items()})
 
     # Export GLB with JPEG image format (opaque albedos, all normals, all ORMs -> JPEG; MASK hair/brow albedo -> PNG)
@@ -3340,6 +3525,15 @@ def _beard_maps(stubble):
             alpha = fade**.54*(.17+.86*grain+.37*tuft)
             shade = .15+.80*grain+.37*tuft
             relief = grain*.66+tuft*.3
+            if lip:
+                # Broader, swept locks survive portrait downsampling. Break the
+                # lower contour along the same fibres as the normal map.
+                locks = noise(5,46)
+                tips = np.clip(edge*.91+.84*(locks-.55)+.38*(grain-.5),0,1)
+                part = .45+.55*np.clip(abs(u)*13+.4*t,0,1)
+                alpha = tips**.78*part*(.14+.53*grain+.67*locks+.23*tuft)
+                shade = .09+.47*grain+.64*locks+.13*tuft
+                relief = .32*grain+.66*locks
         maps[0][start:end] = np.dstack([shade,shade,shade,np.clip(alpha,0,1)])
         maps[1][start:end] = height_to_normal(relief[::-1],2.1)[::-1]
         maps[2][start:end] = np.dstack([.84+.15*tuft,.81-.14*grain,x*0,x*0+1])
@@ -3371,6 +3565,14 @@ def _r8_atlas(doc,data,extra,assets,slot,additions):
         lum = pixels[:,:,:3] @ [.3,.59,.11]
         alpha = np.minimum(1,pixels[:,:,3]*(.91 if path.parent.name=="afro01" else (2.8 if hair else 1.85)))
         value = np.clip((lum/max(.08,lum[alpha>.25].mean()))**.68,.38,1.32)*.73
+        if path.parent.name=="afro01":
+            # Jittered ringlets on the existing hair cards.
+            y,x = np.mgrid[:size,:size]
+            a = x+2*np.sin(.31*y)+3*np.cos(.17*x+.13*y)
+            b = y+3*np.sin(.25*x-.08*y)
+            radius = np.hypot(a%15-7.5,b%13-6.5)
+            curl = np.exp(-((radius-4.4)/1.6)**2)
+            value = np.clip(value*(.78+.52*curl),.17,1)
         cells.append((np.dstack([value*1.02,value,value*.96,alpha]),
                       height_to_normal(value,2.2),np.dstack([.76+.24*value,0*value+.78,0*value])))
     side_maps = _temple_maps() if hair else []
@@ -3486,6 +3688,14 @@ def _r8_hair(g,style,xyz,tri,uv,skin,skin_tri,frame,poses):
         keep = np.clip((48-oy)/36,0,1)*np.clip((abs(ox)-42)/23,0,1)*np.clip((85-oz)/40,0,1)
         xyz += keep[:,None]*(original-xyz[0])
         xyz[:,:,1] -= 5*front*np.exp(-(x/30)**2)
+        # Roll both front and side edges onto an ellipsoid. Ease in above
+        # the temples and preserve the lower hairline and glasses clearance.
+        crown = (xyz[0]-centre)/scale
+        offset = crown-[0,34,-4]
+        radius = np.linalg.norm(offset/[104,109,128],axis=1)
+        blend = np.clip((crown[:,1]-44)/56,0,1)
+        blend = blend**2*(3-2*blend)
+        xyz += scale*offset*(blend*(1/np.maximum(radius,.1)-1))[:,None]
     if style=="short" and male:
         # Lift the side panels over the ear helix instead of covering the ear.
         x,y,z = (xyz[0]-centre).T
@@ -3582,6 +3792,8 @@ def _r8_beard(style,skin,tri):
                 bulk = (4.7 if narrow else 6.2)*(1-w*w)**2
                 ripple = .5*math.sin(37*u+t*3)+.26*math.cos(61*u)
                 depth = 1.32 if stubble else 1.62+taper*((2.4 if lip else .8+bulk)+ripple)
+                if style=="mustache":
+                    depth += taper*(1.45*(1-w**2)+.6*math.cos(27*u+4*t))
                 points.append(base+np.array(direction)*depth)
                 uv.append([(256+241*u+(0 if stubble else 512))/1024,
                            ((118-108*t) if lip else (502-364*t))/1024])
@@ -3745,7 +3957,247 @@ def _round_eight(poses,doc, data, extra, assets, parts, vectors, read, write, un
 
 
 
-def refine_people(source, output, round_four=False, measure=False, round_five=False, round_seven=False, assets_r8=None):
+def _stabilize_body_faces(chunks):
+    """Project locally inverted triangles back toward their basis orientation.
+
+    Work on welded positions so UV seams and split cover regions cannot open.
+    The gradient of signed area moves the shortest altitude most, which keeps
+    corrections local even on narrow cuffs and lapels.
+    """
+    points = np.concatenate([p for p, _, _ in chunks])
+    starts = np.cumsum([0]+[len(p) for p, _, _ in chunks])
+    faces = np.concatenate([f.astype(int)+start for start, (_,f,_) in zip(starts,chunks)])
+    xyz, first, inv = np.unique(points, axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel()
+    tri = inv[faces]
+    delta = np.concatenate([d for _,_,d in chunks])[first]
+    a,b,c = xyz[tri].transpose(1,0,2)
+    ref = np.cross(b-a,c-a).astype(float)
+    area = np.linalg.norm(ref,axis=1)
+    ref /= np.maximum(area[:,None],1e-16)
+    for offsets in delta.transpose(1,0,2):
+        for _ in range(40):
+            a,b,c = (xyz+offsets)[tri].transpose(1,0,2)
+            deficit = .16*area - np.sum(ref*np.cross(b-a,c-a),axis=1)
+            bad = np.flatnonzero(deficit > .0001*area)
+            if not len(bad):
+                break
+            for i in bad:
+                grad = np.cross([b[i]-c[i],c[i]-a[i],a[i]-b[i]],ref[i])
+                offsets[tri[i]] += grad * (deficit[i]/max(np.sum(grad*grad),1e-20))
+        else:
+            raise ValueError("Body surface correction did not converge")
+    for start,(_,_,d) in zip(starts,chunks):
+        d[:] = delta[inv[start:start+len(d)]]
+
+
+def _round_nine(doc, arrays, read, write, unit):
+    """Transfer world-space endpoints to glTF streams. Keep existing accessors intact."""
+    def append(values, position):
+        index = len(doc["accessors"])
+        acc = dict(componentType=5126, type="VEC3")
+        if position:
+            acc["min"] = []
+        doc["accessors"].append(acc)
+        write(index, values)
+        return index
+
+    def normals(points, faces):
+        a, b, c = points[faces].transpose(1, 0, 2)
+        summed = np.zeros_like(points)
+        for col in faces.T:
+            np.add.at(summed, col, np.cross(b-a, c-a))
+        return unit(summed)
+
+    def gltf(a):
+        return a[:, [0, 2, 1]] * [1, 1, -1]
+
+    cache = {}
+    if any(not m["name"].endswith(("__m","__f")) for m in doc["meshes"]):
+        raise ValueError("Expected gender-specific modular meshes")
+    for g in "mf":
+        ref = gltf(arrays[g+"_neutral"])
+        field = np.stack([gltf(arrays[g+"_"+k]) for k in BODY_ENDPOINTS], axis=1)
+        if not np.isfinite(field).all() or not np.isfinite(ref).all():
+            raise ValueError("Nonfinite body samples")
+        x, y, z = ref.T
+        tree = _body_tree(ref)
+        head = next(m for m in doc["meshes"] if m["name"]=="body_head__"+g)
+        sample = read(head["primitives"][0]["attributes"]["POSITION"])
+        median = np.median(_distance_mm(tree,sample))
+        if not np.isfinite(median) or median > 1:
+            raise ValueError(f"{g}: head and reference mismatch ({median} mm)")
+        # Partition the T-pose. Opposite thighs must never attract inseam points.
+        regions = {}
+        for side in (-1, 1):
+            for region, mask in (("leg", y < 1.06), ("arm", (y > 1.21) & (abs(x) > .155))):
+                ids = np.flatnonzero(mask & (x*side >= 0))
+                regions[region,side] = (_body_tree(ref[ids]), ids)
+        ids = np.flatnonzero((abs(x) < .195) & (y > .75) & (y < 1.49))
+        regions["trunk",0] = (_body_tree(ref[ids]), ids)
+        anchor = field[(y > 1.55) & (abs(x) < .025) & (z > .055)].mean(0)
+        # Fixed rig: limit vertical drift of scalp vs. head-weighted cards.
+        anchor[:,1] = np.clip(anchor[:,1],-.001,.001)
+        if not np.isfinite(anchor).all():
+            raise ValueError("Missing bridge anchors: "+g)
+        log("Head anchor mm", g, (anchor*1000).round(3))
+        pending = defaultdict(list)
+        for mesh in doc["meshes"]:
+            name = mesh["name"]
+            if not name.endswith("__"+g):
+                continue
+            names = mesh.setdefault("extras", {}).setdefault("targetNames", [])
+            if names not in ([], list(SHAPE_KEY_NAMES)):
+                raise ValueError("Unexpected input keys: "+name)
+            names.extend(BODY_ENDPOINTS)
+            mesh.setdefault("weights", []).extend([0.0]*3)
+            for prim in mesh["primitives"]:
+                targets = prim.setdefault("targets", [])
+                attr = prim["attributes"]
+                token = (attr["POSITION"], prim["indices"])
+                if token in cache:  # aged and regular head share every stream
+                    cache[token].append(targets)
+                    continue
+                points = read(attr["POSITION"])
+                faces = read(prim["indices"]).reshape(-1, 3)
+                cloth = name.startswith(("top_", "bottom_", "shoes_"))
+                delta = np.empty((len(points), 3, 3))
+                for i, (px, py, pz) in enumerate(points):
+                    local, subset = tree, None
+                    if cloth:
+                        side = 1 if px >= 0 else -1
+                        if not name.startswith("top_"):
+                            if py < .86:
+                                local, subset = regions["leg",side]
+                        elif abs(px) > .18 and py > 1.20:
+                            local, subset = regions["arm",side]
+                        else:
+                            local, subset = regions["trunk",0]
+                    near = local.find_n(points[i], 4)
+                    idx = [j for _, j, d in near]
+                    if subset is not None:
+                        idx = subset[idx]
+                    if near[0][2] < .0002:
+                        delta[i] = field[idx[0]]
+                    else:
+                        weights = [1/max(d, .0001)**2 for _, j, d in near]
+                        delta[i] = np.average(field[idx], axis=0, weights=weights)
+                if cloth:
+                    # Smooth the offsets across shared UV seams, never the garment itself.
+                    unique, inv = np.unique(points, axis=0, return_inverse=True)
+                    inv = inv.ravel()
+                    a, b, c = inv[faces].T
+                    u = np.concatenate([a,b,c])
+                    degree = np.maximum(1,np.bincount(u,minlength=len(unique)))[:,None,None]
+                    for _ in range(3):
+                        avg = np.zeros((len(unique),3,3))
+                        np.add.at(avg, u, delta[faces[:,[1,2,0]].T.ravel()])
+                        delta = .5*(delta + (avg/degree)[inv])
+                # Broad volume corrections continue across the skin/cloth boundary.
+                # Keep the pinned collar, inner arms and the boot cuff out of the falloff.
+                px, py, pz = points.T
+                if cloth or name.startswith("body_"):
+                    trunk = np.clip((.24-abs(px))/.07,0,1)
+                    waist = trunk*np.exp(-((py-1.095)/.19)**2)
+                    front = np.clip((pz+.025)/.115,0,1)
+                    delta[:,1,0] += waist*px*.16
+                    belly = .034 if g=="m" else .019
+                    delta[:,1,2] += waist*(belly*front+.06*pz)
+                    delta[:,0,0] -= waist*px*.055
+                    delta[:,0,2] -= waist*front*.011
+                    chest = trunk*np.exp(-((py-1.308)/.107)**2)
+                    delta[:,2,2] += .009*front*chest
+                    shoulder = np.exp(-((abs(px)-.205)/.135)**2-((py-1.44)/.12)**2)
+                    delta[:,2,0] += np.sign(px)*shoulder*.023
+                    delta[:,2,1] += shoulder*.006
+                    delta[:,2,2] += shoulder*(pz+.065)*.12
+                # Blend to a single rigid bridge translation over the neck. Preserve
+                # contact clearances at temples, straps, lashes and beard roots.
+                px, py, pz = points.T
+                blend = np.clip((py-1.325)/.085, 0, 1)*np.clip((.245-abs(px))/.10, 0, 1)
+                if name.startswith(("hair_", "brow_", "beard_", "acc_")):
+                    blend[:] = 1
+                delta += (anchor-delta)*blend[:,None,None]
+                if cloth or name.startswith("body_"):
+                    # Carry the outer shoulder through the neck transition.
+                    outer = shoulder*np.clip((abs(px)-.09)/.115,0,1)*blend
+                    delta[:,2,0] += np.sign(px)*outer*.023
+                    delta[:,2,1] += outer*.006
+                    # The hit pose folds the male forearm across the outer chest.
+                    # Keep fullness at the sternum, taper toward the arm contact.
+                    if g=="m":
+                        lateral = np.clip((abs(px)-.055)/.045,0,1)*np.clip((.235-abs(px))/.065,0,1)
+                        chest_contact = lateral*np.clip((.149-abs(py-1.36))/.075,0,1)*np.clip((pz-.025)/.052,0,1)
+                        delta *= (1-chest_contact[:,None,None])
+                    # Bind both layers to the same smooth field at the waistband.
+                    # Preserve the cut of the original ankle cuffs and inseams.
+                    belt = np.clip((.19-abs(py-.956))/.105,0,1)
+                    belt_field = np.zeros_like(delta)
+                    belt_field[:,0,0] = -.086*px
+                    belt_field[:,0,2] = -.075*pz
+                    belt_field[:,1,0] = .155*px
+                    belt_field[:,1,2] = .155*pz+.009
+                    belt_field[:,2,0] = -.022*px
+                    belt_field[:,2,2] = .025*pz
+                    delta += (belt_field-delta)*belt[:,None,None]
+                    cuff = np.clip((.194-abs(py-.22))/.092,0,1)
+                    delta *= (1-.96*cuff[:,None,None])
+                    # Fixed elbows and wrists shear against the tee and jacket
+                    # during hit/crawl. Fade to the original cut beyond the biceps.
+                    sleeve = np.clip((abs(px)-.288)/.10,0,1)
+                    knee = np.clip((.148-abs(py-.556))/.087,0,1)
+                    delta *= (1-np.maximum(sleeve,.96*knee)[:,None,None])
+                    # Change girth around the T-pose limb axes without translating
+                    # the fixed joints. Use the same field on bare skin and sleeves.
+                    arm = np.clip((py-1.29)/.10,0,1)*np.clip((abs(px)-.185)/.105,0,1)
+                    upper = arm*np.exp(-((abs(px)-.35)/.105)**2)
+                    lower = arm*np.exp(-((abs(px)-.535)/.09)**2)
+                    thigh = np.exp(-((py-.707)/.117)**2)
+                    calf = np.exp(-((py-.421)/.084)**2)
+                    for k, biceps, forearm, quad, shin in (
+                            (0,-.17,-.14,-.135,-.13), (2,.19,.075,.095,.065)):
+                        radius = biceps*upper + forearm*lower
+                        if k == 2:
+                            # Keep the inner elbow clear of the chest in hit and swing.
+                            inside = np.clip((1.485-py)/.045,0,1)
+                            radius *= 1 - inside*np.exp(-((abs(px)-.435)/.125)**2)
+                        delta[:,k,1] += radius*(py-1.477)
+                        delta[:,k,2] += radius*(pz+.070)
+                        delta[:,k,0] += np.sign(px)*(quad*thigh*(abs(px)-.094)
+                                                     + shin*calf*(abs(px)-.112))
+                        delta[:,k,2] += quad*thigh*(pz-.013) + shin*calf*(pz+.038)
+                    # Carry the waistband over the hip flexion crease where the
+                    # raised thigh meets the jacket and tee in crouch_walk.
+                    if g=="f":
+                        fold = np.clip((py-.70)/.085,0,1)*np.clip((.92-py)/.06,0,1)
+                        delta[:,2] += (belt_field[:,2]-delta[:,2])*fold[:,None]
+                # Ease the paired inner hems to zero around the narrow crotch.
+                crotch = np.clip((.114-abs(px))/.075,0,1)*np.clip((.15-abs(py-.816))/.10,0,1)
+                delta *= (1-crotch[:,None,None])
+                # Local cheek fullness below the frames, fading before the mask strap.
+                if name.startswith(("body_head","beard_")):
+                    cheek = np.exp(-((py-(1.578 if g=="m" else 1.594))/.024)**2
+                                   -((abs(px)-.057)/.019)**2 - ((pz-.058)/.034)**2)
+                    delta[:,1,0] += np.sign(px)*cheek*.00035
+                    delta[:,0,0] -= np.sign(px)*cheek*.001
+                cache[token] = [targets]
+                group = "skin" if name.startswith("body_") else name
+                pending[group].append((points,faces,delta,token))
+        for chunks in pending.values():
+            _stabilize_body_faces([(p,f,d) for p,f,d,_ in chunks])
+            for points, faces, delta, token in chunks:
+                base_n = normals(points, faces)
+                added = []
+                for offsets in delta.transpose(1,0,2):
+                    dn = normals(points+offsets,faces)-base_n
+                    if np.ptp(offsets,axis=0).max()<1e-8:
+                        dn.fill(0)
+                    added.append(dict(POSITION=append(offsets, True), NORMAL=append(dn, False)))
+                for targets in cache[token]:
+                    targets.extend(added)
+
+
+def refine_people(source, output, round_four=False, measure=False, round_five=False, round_seven=False, assets_r8=None, body_deltas=None):
     """Edit exported vertex streams without rebaking the skeleton, UVs or clips.
 
     Only the original MPFB morph support is changed. Sparse zero entries, including
@@ -3803,7 +4255,7 @@ def refine_people(source, output, round_four=False, measure=False, round_five=Fa
         if "min" in acc:
             acc.update(min=values.min(axis=0).tolist(), max=values.max(axis=0).tolist())
 
-    if round_four or round_five or round_seven or measure or assets_r8:
+    if round_four or round_five or round_seven or measure or assets_r8 or body_deltas:
         widths = dict(SCALAR=1, VEC2=2, VEC3=3, VEC4=4)
 
         def read(index):
@@ -3825,6 +4277,11 @@ def refine_people(source, output, round_four=False, measure=False, round_five=Fa
                 acc.update(min=array.min(axis=0).tolist(), max=array.max(axis=0).tolist())
 
         parts = {n["name"]: doc["meshes"][n["mesh"]]["primitives"][0] for n in doc["nodes"] if "mesh" in n}
+        if body_deltas:
+            with np.load(body_deltas, allow_pickle=False) as source_arrays:
+                _round_nine(doc, source_arrays, read, write, unit)
+            _write_people(output, doc, data + extra)
+            return
         if assets_r8:
             _round_eight(_r8_pose_trees(source),doc,data,extra,assets_r8,parts,vectors,read,write,unit)
             _write_people(output,doc,data+extra)
@@ -4032,6 +4489,70 @@ def _visible_body_meshes(gender, all_body_meshes, top, bottom, shoes, covers):
     return sorted(m for m in all_body_meshes if m not in hidden)
 
 
+BODY_CASES = {"base": {}, **{k+str(v): {k:v} for k in BODY_ENDPOINTS for v in (.5, 1)},
+              "mix": {"body_heavy":.5, "body_muscle":.5}}
+
+
+def _body_contacts(meshes, deps, g, summary):
+    """Measure intersecting patches in millimetres. Keep intentional layering separate."""
+    surfaces = {}
+    for name, obj in meshes.items():
+        if not name.endswith("__"+g) or not name.startswith(
+                ("top_", "bottom_", "shoes_", "body_forearm", "body_shin")):
+            continue
+        ev = obj.evaluated_get(deps)
+        pts = [ev.matrix_world @ v.co * 1000 for v in ev.data.vertices]
+        faces = np.array([tuple(f.vertices) for f in ev.data.polygons])
+        def surface(label, fs):
+            if len(fs):
+                surfaces[label] = (BVHTree.FromPolygons(pts, fs, all_triangles=True), pts, fs)
+        n = name[:-3]
+        surface(n, faces)
+        if n.startswith(("top_", "bottom_", "body_forearm", "body_shin")):
+            # Classify before posing, with a margin at connected seams.
+            x,y,z = np.array([tuple(v.co) for v in obj.data.vertices])[faces].mean(1).T
+            if n.startswith(("top_", "body_forearm")):
+                surface(n+"_arms", faces[abs(x) > .219])
+                surface(n+"_core", faces[abs(x) < .162])
+            else:
+                leg = (z < .845)&(z > .43)
+                surface(n+"_left", faces[(x > .008)&leg])
+                surface(n+"_right", faces[(x < -.008)&leg])
+
+    def pair(a,b,label):
+        if a not in surfaces or b not in surfaces:
+            return
+        first, second = surfaces[a], surfaces[b]
+        hits = first[0].overlap(second[0])
+        # A common edge or vertex of the same mesh is not a self-intersection.
+        if first[1] is second[1]:
+            hits = [(i,j) for i,j in hits if set(first[2][i]).isdisjoint(second[2][j])]
+        depth = 0
+        if hits:
+            for src, dst, ids in ((first,second,0),(second,first,1)):
+                for i in np.unique(src[2][np.array(hits)[:,ids]]):
+                    p = src[1][i]
+                    q, n, _, _ = dst[0].find_nearest(p)
+                    depth = max(depth, (q-p).dot(n))
+
+        row = summary.setdefault(label, [0,0,0])
+        row[0] += 1
+        row[1] += bool(hits)
+        row[2] = max(row[2],round(depth,3))
+
+    for top in ("top_jacket","top_tee","top_hoodie"):
+        pair(top+"_arms",top+"_core","arm")
+        if top=="top_tee":
+            pair("body_forearm_arms",top+"_core","arm")
+        for bot in ("bottom_shorts","bottom_pants"):
+            pair(top,bot,"waist")
+    pair("body_shin_left","body_shin_right","thigh")
+    for bot in ("bottom_shorts","bottom_pants"):
+        pair(bot+"_left",bot+"_right","thigh")
+        for shoe in ("shoes_boots","shoes_sneakers"):
+            pair(bot,shoe,"ankle")
+
+
 def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run", 6), ("swing", 10)), threshold_m=0.001):
     """Check every (gender, top, bottom, shoes, pose_frame) combination for non-hidden body vertices
     protruding > threshold_m (1mm) outside any worn garment surface.
@@ -4056,7 +4577,15 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
 
     # Pre-evaluate every posed mesh once per (clip, frame) so checking all 24 combos per frame is super fast!
     eval_cache = {}
-    for clip_name, fr in pose_frames:
+    head_keys = meshes["body_head__m"].data.shape_keys
+    cases = BODY_CASES if head_keys and "body_thin" in head_keys.key_blocks else {"base":{}}
+    contacts = defaultdict(dict)
+    for case, clip_name, fr in [(c, k, f) for c in cases for k,f in pose_frames]:
+        for obj in meshes.values():
+            if obj.data.shape_keys:
+                for key in BODY_ENDPOINTS:
+                    if key in obj.data.shape_keys.key_blocks:
+                        obj.data.shape_keys.key_blocks[key].value = cases[case].get(key,0.)
         if rig.animation_data:
             for track in rig.animation_data.nla_tracks:
                 if track.name == clip_name and track.strips:
@@ -4066,6 +4595,9 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
         bpy.context.view_layer.update()
         deps = bpy.context.evaluated_depsgraph_get()
 
+        if len(cases)>1:
+            for g in "mf":
+                _body_contacts(meshes, deps, g, contacts[case])
         garment_bvhs = {}
         body_verts = {}
         for name, obj in meshes.items():
@@ -4091,8 +4623,17 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
                         skin_vids.update(p.vertices)
                 body_verts[name] = [(em.vertices[vi].co.copy(), em.vertices[vi].normal.copy(), vi) for vi in skin_vids]
                 bpy.data.meshes.remove(em)
-        eval_cache[(clip_name, fr)] = (garment_bvhs, body_verts)
+        eval_cache[(case,clip_name,fr)] = (garment_bvhs, body_verts)
+    for case, stats in contacts.items():
+        log("CONTACT",case,stats)
+    for obj in meshes.values():
+        if obj.data.shape_keys:
+            for key in BODY_ENDPOINTS:
+                if key in obj.data.shape_keys.key_blocks:
+                    obj.data.shape_keys.key_blocks[key].value = 0.
+    bpy.context.view_layer.update()
 
+    hit_cache = {}
     results = []
     total_over_1mm = 0
     max_poke_mm = 0.0
@@ -4108,28 +4649,29 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
                         "visible_body_regions": vis_bodies,
                         "frames": {},
                     }
-                    for clip_name, fr in pose_frames:
-                        garment_bvhs, body_verts = eval_cache[(clip_name, fr)]
+                    for (case,clip_name,fr), (garment_bvhs,body_verts) in eval_cache.items():
                         poke_count = 0
                         frame_max_mm = 0.0
                         by_pair = defaultdict(int)
                         for bname in vis_bodies:
-                            for p, n, vi in body_verts[bname]:
-                                hit_any = False
-                                for gname in gnames:
+                            seen = set()
+                            for gname in gnames:
+                                token = (case,clip_name,fr,bname,gname)
+                                if token not in hit_cache:
+                                    hits = {}
                                     bvh = garment_bvhs[gname]
-                                    hit, hit_nrm, _, dist = bvh.ray_cast(p, -n, 0.022)
-                                    if hit is not None and dist > threshold_m and hit_nrm.dot(n) > 0.35:
-                                        hit_any = True
-                                        d_mm = dist * 1000.0
-                                        log("Poke", bname, vi, meshes[bname].data.vertices[vi].co, gname, clip_name, d_mm)
-                                        if d_mm > frame_max_mm:
-                                            frame_max_mm = d_mm
-                                        by_pair[f"{bname}->{gname}"] += 1
-                                        break
-                                if hit_any:
-                                    poke_count += 1
-                        row["frames"][f"{clip_name}@{fr}"] = {
+                                    for p,n,vi in body_verts[bname]:
+                                        hit, normal, _, dist = bvh.ray_cast(p,-n,.022)
+                                        if hit is not None and dist > threshold_m and normal.dot(n) > .35:
+                                            hits[vi] = dist*1000
+                                            log("Poke",case,bname,vi,meshes[bname].data.vertices[vi].co,gname,clip_name,dist*1000)
+                                    hit_cache[token] = hits
+                                for vi, depth in hit_cache[token].items():
+                                    frame_max_mm = max(frame_max_mm,depth)
+                                    by_pair[f"{bname}->{gname}"] += 1
+                                    seen.add(vi)
+                            poke_count += len(seen)
+                        row["frames"][f"{case}/{clip_name}@{fr}"] = {
                             "verts_over_1mm": poke_count,
                             "max_mm": round(frame_max_mm, 2),
                             "sources": dict(by_pair) if by_pair else {},
@@ -4139,10 +4681,11 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
                     results.append(row)
     return {
         "threshold_mm": round(threshold_m * 1000.0, 2),
-        "total_cases": len(results) * len(pose_frames),
+        "total_cases": len(results) * len(eval_cache),
         "total_verts_over_1mm": total_over_1mm,
         "max_poke_mm": round(max_poke_mm, 2),
         "rows": results,
+        "contact_counts_hits_max_mm": dict(contacts),
     }
 
 
@@ -4190,13 +4733,20 @@ def _r8_check(errors):
         for g in "mf":
             names = ["acc_glasses","acc_mask"]+["hair_"+h for h in R8_HAIR]+["brow_"+b for b in R8_BROWS]
             beards = ["beard_"+b for b in R8_BEARDS] if g=="m" else []
-            for key in ("base",*SHAPE_KEY_NAMES):
+            variants = [(k,"base") for k in ("base",*SHAPE_KEY_NAMES)]
+            if "body_thin" in meshes["body_head__"+g].data.shape_keys.key_blocks:
+                variants += [("base",c) for c in BODY_CASES if c!="base"]
+                variants += [("age_old",k+"1") for k in BODY_ENDPOINTS]+[("face_round","body_heavy1")]
+            for key,case in variants:
                 head = "body_headaged" if key=="age_old" else "body_head"
                 objects = {n:meshes[n+"__"+g] for n in names+beards+[head]}
                 for n,obj in objects.items():
                     blocks = obj.data.shape_keys.key_blocks
                     for k in SHAPE_KEY_NAMES:
                         blocks[k].value = float(key==k)
+                    for k in BODY_ENDPOINTS:
+                        if k in blocks:
+                            blocks[k].value = BODY_CASES[case].get(k,0.)
                 bpy.context.view_layer.update()
                 deps = bpy.context.evaluated_depsgraph_get()
                 geom = {}
@@ -4205,20 +4755,22 @@ def _r8_check(errors):
                     pts = [ev.matrix_world@v.co*1000 for v in ev.data.vertices]
                     fs = [tuple(p.vertices) for p in ev.data.polygons if p.material_index==0]
                     edges = None
-                    if n.startswith(("acc_glasses","beard_")):
+                    if n.startswith(("acc_glasses","acc_mask","beard_")):
                         edges = np.unique(np.sort(np.array(fs)[:,[[0,1],[1,2],[2,0]]].reshape(-1,2)),axis=0)
                     geom[n] = (BVHTree.FromPolygons(pts,fs),pts,fs,edges)
                 def check(a,b,measure=False):
                     nonlocal cases
                     cases += 1
                     hits = geom[a][0].overlap(geom[b][0])
-                    label = (g,key,a,b)
+                    label = (g,key if case=="base" else case+"_"+key,a,b)
                     if hits:
                         errors.append(f"{clip} {label} hits={len(hits)}")
-                    if measure:
+                    if measure and (case=="base" or b==head):
                         gap = 0 if hits else _r8_min_distance(geom[a],geom[b])
                         minima[label] = min(minima.get(label,1e6),gap)
                 check("acc_glasses",head,True)
+                if "body_thin" in blocks:
+                    check("acc_mask",head,True)
                 for h in R8_HAIR:
                     check("hair_"+h,head)
                     check("acc_glasses","hair_"+h,True)
@@ -4250,6 +4802,14 @@ def verify_glb(glb_path, cover_json_path=DEFAULT_COVER_JSON, ref_person_glb=REF_
 
     # 2. Inspect raw GLB JSON (image mimeTypes, material names, texture links)
     gltf, size_bytes = parse_glb_json(glb_path)
+    body_keys = list(BODY_ENDPOINTS) if any(
+        set(BODY_ENDPOINTS).intersection(m.get("extras", {}).get("targetNames", []))
+        for m in gltf["meshes"]) else []
+    if body_keys:
+        for m in gltf["meshes"]:
+            names = m["extras"]["targetNames"]
+            if names[-3:] != body_keys or any(len(p["targets"]) != len(names) for p in m["primitives"]):
+                errors.append("Invalid body targets: " + m["name"])
     images_meta = gltf.get("images", [])
     mats_meta = gltf.get("materials", [])
     mat_names = {m["name"] for m in mats_meta}
@@ -4277,7 +4837,7 @@ def verify_glb(glb_path, cover_json_path=DEFAULT_COVER_JSON, ref_person_glb=REF_
             expected["name"] = aged["name"]
             expected["primitives"][0]["material"] = next(i for i,m in enumerate(mats_meta) if m["name"]=="skin_aged")
             if (other != expected or dict(original, name=aged["name"], mesh=aged["mesh"]) != aged
-                    or mesh["extras"]["targetNames"] != list(SHAPE_KEY_NAMES)):
+                    or mesh["extras"]["targetNames"] != list(SHAPE_KEY_NAMES) + body_keys):
                 errors.append("Aged head geometry, rig or targets differ: "+g)
     if missing_mats:
         errors.append(f"Missing required material names: {sorted(missing_mats)}")
@@ -4348,6 +4908,9 @@ def verify_glb(glb_path, cover_json_path=DEFAULT_COVER_JSON, ref_person_glb=REF_
         if not MESH_NAME_RE.match(name):
             errors.append(f"Mesh name '{name}' violates <slot>_<option>[__m|__f] rule")
         t = tris_of(obj)
+        if body_keys and (not obj.data.shape_keys or
+                          obj.data.shape_keys.key_blocks.keys()[-3:] != body_keys):
+            errors.append("Missing imported body keys: " + name)
         mesh_tris[name] = t
         mesh_faces[name] = len(obj.data.polygons)
         mesh_mats[name] = [m.name for m in obj.data.materials if m is not None]
@@ -4369,7 +4932,7 @@ def verify_glb(glb_path, cover_json_path=DEFAULT_COVER_JSON, ref_person_glb=REF_
                 if collar_mm[name] > 0:
                     errors.append(f"Motion below collar: {name}")
         elif name.startswith("body_"):
-            if obj.data.shape_keys and len(obj.data.shape_keys.key_blocks) > 1:
+            if obj.data.shape_keys and len(obj.data.shape_keys.key_blocks) > 1 + len(body_keys):
                 errors.append(f"Non-head body region '{name}' should not carry face shape keys")
             if mesh_mats[name] != ["skin"]:
                 errors.append(f"Body region '{name}' materials={mesh_mats[name]}, expected ['skin']")
@@ -4474,8 +5037,8 @@ def verify_glb(glb_path, cover_json_path=DEFAULT_COVER_JSON, ref_person_glb=REF_
 
     # 6. Automated penetration check across ALL 24 combos x 3 poses (idle, run, swing)
     penetration = run_penetration_check(glb_path, cover_data)
-    if penetration["total_cases"] != 72 or penetration["total_verts_over_1mm"]:
-        errors.append("Expected 72 cover checks without penetration over 1 mm")
+    if penetration["total_cases"] != 72 * (len(BODY_CASES) if body_keys else 1) or penetration["total_verts_over_1mm"]:
+        errors.append("Expected all cover checks without penetration over 1 mm")
 
     report = {
         "glb_size_mb": round(size_bytes / (1024 * 1024), 2),
@@ -4827,7 +5390,7 @@ def render_all_samples(glb_path, samples_dir, cover_json_path=DEFAULT_COVER_JSON
 
     # ---- Set 3b: 12 top colors (2 rows of 6, cycling jacket / tee / hoodie)
     panels = []
-    tmp_png = ROOT / ".tmp_r8b" / "_tmp_panel.png"
+    tmp_png = ROOT / ".tmp_r9e" / "_tmp_panel.png"
     tmp_png.parent.mkdir(exist_ok=True)
     for row_idx in (0, 1):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -4986,13 +5549,115 @@ def render_all_samples(glb_path, samples_dir, cover_json_path=DEFAULT_COVER_JSON
         tmp_png.unlink()
 
 
+def _closest_arm_frames(path):
+    """Search all integer action frames for the closest bare forearm to tee torso."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, meshes = _sample_template(path)
+    pairs = []
+    for g in "mf":
+        arm, top = [meshes[n+"__"+g] for n in ("body_forearm","top_tee")]
+        arm.hide_viewport = top.hide_viewport = False
+        ids = [v.index for v in arm.data.vertices if .34 < abs(v.co.x) < .72]
+        faces = [tuple(p.vertices) for p in top.data.polygons if abs(p.center.x)<.162]
+        pairs.append((arm,top,ids,faces))
+    result = []
+    for clip in ("run","swing"):
+        action = next(t.strips[0].action for t in rig.animation_data.nla_tracks if t.name==clip)
+        rig.animation_data.action = action
+        start,end = map(int,action.frame_range)
+        best = (float("inf"),None)
+        for key in ("body_heavy","body_muscle"):
+            for arm,top,_,_ in pairs:
+                for obj in (arm,top):
+                    for k in BODY_ENDPOINTS:
+                        obj.data.shape_keys.key_blocks[k].value = float(k==key)
+            for frame in range(start,end+1):
+                bpy.context.scene.frame_set(frame)
+                deps = bpy.context.evaluated_depsgraph_get()
+                for arm,top,ids,faces in pairs:
+                    a,b = arm.evaluated_get(deps),top.evaluated_get(deps)
+                    tree = BVHTree.FromPolygons([b.matrix_world@v.co for v in b.data.vertices],faces,all_triangles=True)
+                    gap = min(tree.find_nearest(a.matrix_world@a.data.vertices[i].co)[3] for i in ids)
+                    best = min(best,(gap,frame))
+        log("CLOSEST",clip,start,end,best[1],round(best[0]*1000,3))
+        result.append((clip,best[1]))
+    return result
+
+
+def render_body_samples(path, samples, cover_json, previous_body=None, comparison_only=False, before=None,
+                        before_refine=None):
+    """Columns share the camera, tint and action time within each comparison."""
+    covers = load_cover_table(cover_json)["covers"]
+    samples.mkdir(parents=True, exist_ok=True)
+    tmp = ROOT/".tmp_r9e"/"body_row.png"
+    tmp.parent.mkdir(exist_ok=True)
+    colors = {slot:dict(parse_tres_colors(APPEARANCE_DIR/(slot+".tres")))[tone]
+              for slot,tone in (("skin_tone","tone_3"),("hair_color","dark_brown"),
+                                ("top_color","blue"),("bottom_color","charcoal"))}
+    def row(cases, yaw, clip="idle", frame=0, jacket=False, height=320, width=168, old_columns=(),
+            baseline=previous_body, eye_level=False):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        scene, cam = _setup_overcast_scene(width*len(cases), height)
+        step = (1.35 if eye_level else 2.02)*width/height
+        for i,(g,shapes) in enumerate(cases):
+            source = baseline if i in old_columns else path
+            rig, meshes = _import_modular_instance(source, ((i-(len(cases)-1)/2)*step,0,0),yaw)
+            _configure_instance(rig,meshes,g,hair="crop",top="jacket" if jacket else "tee",
+                                bottom="pants" if jacket else "shorts",shoes="boots" if jacket else "sneakers",
+                                colors=colors,shapes=shapes,covers=covers,clip=clip,frame=frame)
+            rig.rotation_mode = "XYZ"
+            rig.rotation_euler.z = math.radians(yaw)
+        cam.location = (0,-5,.905)
+        cam.rotation_euler = (math.pi/2,0,0)
+        cam.data.ortho_scale = step*len(cases)
+        if eye_level:
+            # Keep the optical axis horizontal. Shift the frame to include the shorts.
+            cam.location.z = 1.63
+            cam.data.shift_y = (1.19 - cam.location.z) / cam.data.ortho_scale
+        return _render_to_array(scene,tmp)
+
+    def sheet(filename,rows):
+        _save_array_png(np.concatenate(rows[::-1]),samples/filename)
+        log("Rendered",filename)
+
+    endpoints = [{k:1.} for k in BODY_ENDPOINTS]
+    if before_refine:
+        sheet("33_posture_9d_vs_9e.png",
+              [row([(g,{}) for g in "mmff"], yaw, jacket=j, height=896, width=520,
+                   old_columns=(0,2), baseline=before_refine, eye_level=True)
+               for j in (False,True) for yaw in (0,90)])
+    if before:
+        sheet("32_posture_before_after.png",
+              [row([(g,{}) for g in "mmff"], yaw, jacket=j, height=560, width=266,
+                   old_columns=(0,2), baseline=before) for j in (False,True) for yaw in (0,90)])
+    if previous_body:
+        thin, heavy, muscle = endpoints
+        sheet("31_body_9b_vs_9c.png",
+              [row([(g,s) for s in ({},thin,thin,muscle,muscle,heavy)], yaw,
+                   height=460, width=218, old_columns=(1,3))
+               for g in "mf" for yaw in (0,90)])
+        if comparison_only:
+            return
+    for g in "mf":
+        cases = [(g,shape) for shape in [{},*endpoints]]
+        sheet("27_body_types_"+g+".png",
+              [row(cases,yaw,jacket=j,height=210,width=120) for j in (False,True) for yaw in (0,40,90)])
+    action = [(g,shape) for g in "mf" for shape in endpoints[1:]]
+    poses = list(dict.fromkeys([("run",6),("swing",10),*_closest_arm_frames(path)]))
+    sheet("28_body_types_anim.png",[row(action,25,clip,fr,width=264,height=300) for clip,fr in poses])
+    mixed = [{k:.5} for k in BODY_ENDPOINTS]+[BODY_CASES["mix"]]
+    combined = [dict(shape,age_old=1.) for shape in endpoints]+[dict(body_heavy=1.,face_round=1.)]
+    sheet("29_body_mix.png",[row([(g,shape) for shape in group],22,height=312)
+                             for g in "mf" for group in (mixed,combined)])
+
+
 def render_age_samples(glb_path, samples_dir, cover_json_path, previous=None):
     """Rows alternate frontal and three-quarter views, male then female."""
     covers = load_cover_table(cover_json_path)["covers"]
     swatch = lambda key: dict(parse_tres_colors(APPEARANCE_DIR / (key + ".tres")))
     colors = dict(skin_tone=swatch("skin_tone")["tone_3"], hair_color=swatch("hair_color")["dark_brown"],
                   top_color=swatch("top_color")["gray"])
-    tmp = ROOT / ".tmp_r8b" / "portrait.png"
+    tmp = ROOT / ".tmp_r9e" / "portrait.png"
     tmp.parent.mkdir(exist_ok=True)
     samples_dir.mkdir(exist_ok=True, parents=True)
 
@@ -5044,8 +5709,10 @@ def render_age_samples(glb_path, samples_dir, cover_json_path, previous=None):
                 start = (stride-tile)//2
                 rows.append(np.concatenate([cell[:, start:start+tile] for cell in
                                             np.split(strip, len(cases), axis=1)], axis=1))
-        _save_array_png(np.concatenate(rows[::-1], axis=0), samples_dir / filename)
+        panel = np.concatenate(rows[::-1], axis=0)
+        _save_array_png(panel, samples_dir / filename)
         log("Rendered", filename)
+        return panel
 
     if any(n.get("name")=="hair_crop__m" for n in parse_glb_json(glb_path)[0]["nodes"]):
         for g in "mf":
@@ -5059,12 +5726,20 @@ def render_age_samples(glb_path, samples_dir, cover_json_path, previous=None):
         sheet("24_beards_mask.png",[(glb_path,"age_old",1,"buzz",b,"mask") for b in R8_BEARDS],
               angles=(0,),crop=True,portrait=True,genders="m")
         if previous and any(n.get("name")=="beard_goatee__m" for n in parse_glb_json(previous)[0]["nodes"]):
-            sheet("25_beards_compare.png",
+            beards = sheet("25_beards_compare.png",
                   [(p,"age_old",0,"buzz",b,"") for b in R8_BEARDS for p in (previous,glb_path)],
-                  crop=True,genders="m",palette=("black","brown","gray"))
-            sheet("26_hair_compare.png",
+                  crop=True,genders="m",palette=("black","brown","gray","white"))
+            hair_panel = sheet("26_hair_compare.png",
                   [(p,"age_old",0,h,"","glasses") for h in ("short","afro") for p in (previous,glb_path)],
                   angles=(0,38,85),crop=True)
+            # Pair each before/after lip crop with its matching 3/4 view.
+            lip_rows = np.split(beards[:,640:960],8)
+            lips = np.vstack([np.hstack(lip_rows[2::2][::-1]),np.hstack(lip_rows[3::2][::-1])])
+            afro_rows = np.split(hair_panel[:,416:],6)
+            afro = np.vstack([np.hstack(afro_rows[:3][::-1]),np.hstack(afro_rows[3:][::-1])])
+            gutter = (afro.shape[1]-lips.shape[1])//2
+            lips = np.pad(lips,((0,0),(gutter,gutter),(0,0)),mode="constant",constant_values=1)
+            _save_array_png(np.vstack([afro,lips]), samples_dir/"30_mustache_afro_compare.png")
     # Eight columns keep each swatch in a fixed position across both lights.
     if previous and any(m["name"]=="skin_aged" for m in parse_glb_json(previous)[0]["materials"]):
         colors["hair_color"] = swatch("hair_color")["gray"]
@@ -5142,6 +5817,77 @@ def render_age_samples(glb_path, samples_dir, cover_json_path, previous=None):
     tmp.unlink()
 
 
+def patch_posture(source, output, from_9d=False):
+    """Edit private idle outputs in 9c or 9d, preserving even JSON padding."""
+    raw = bytearray(source.read_bytes())
+    size = struct.unpack_from("<I", raw, 12)[0]
+    doc = json.loads(raw[20:20+size])
+    idle = next(a for a in doc["animations"] if a["name"] == "idle")
+    nodes = {n["name"]: n for n in doc["nodes"]}
+    chain = mixamo.POSTURE_CHAIN
+    tracks = {}
+    outputs = [s["output"] for a in doc["animations"] for s in a["samplers"]]
+    for channel in idle["channels"]:
+        target = channel["target"]
+        name = doc["nodes"][target["node"]]["name"].removeprefix(mixamo.PREFIX)
+        if name not in chain or (target["path"] != "rotation" and
+                                 (name, target["path"]) != ("Hips", "translation")):
+            continue
+        key = "point" if target["path"] == "translation" else name
+        sampler = idle["samplers"][channel["sampler"]]
+        index = sampler["output"]
+        acc = doc["accessors"][index]
+        view = doc["bufferViews"][acc["bufferView"]]
+        width = 3 if key == "point" else 4
+        if (outputs.count(index) != 1 or acc["componentType"] != 5126 or
+                acc["type"] != f"VEC{width}" or acc.get("byteOffset", 0) or
+                acc["count"] != doc["accessors"][sampler["input"]]["count"] or
+                view.get("byteStride", 4*width) != 4*width or view.get("buffer", 0) or
+                sampler["input"] != idle["samplers"][0]["input"] or
+                view["byteLength"] != acc["count"] * width * 4 or
+                sum(a.get("bufferView")==acc["bufferView"] for a in doc["accessors"]) != 1):
+            raise ValueError("Expected private packed 9c stream: " + key)
+        tracks[key] = np.ndarray((acc["count"], width), "<f4", raw, 28+size+view["byteOffset"])
+
+    # glTF Y-up to Blender Z-up. Joint offsets are constant on the 9c rig.
+    to_z = Quaternion((1,0,0), math.pi/2)
+    def world(frame=None):
+        joints = {}
+        for k, parent in chain.items():
+            node = nodes[mixamo.bone(k)]
+            x,y,z,w = node.get("rotation", (0,0,0,1)) if frame is None else tracks[k][frame]
+            offset = Vector(node.get("translation", (0,0,0)))
+            if parent is None and frame is not None:
+                offset = Vector(tracks["point"][frame])
+            pt, rot = joints[parent] if parent else (Vector(), to_z)
+            joints[k] = pt + rot @ offset, rot @ Quaternion((w,x,y,z)).normalized()
+        return joints
+
+    rest, anchors = world(), {}
+    spec = mixamo.MODULAR_CLIPS["idle"]["posture"]
+    for frame in range(len(tracks["point"])):
+        pose = world(frame)
+        if from_9d:
+            across = pose["LeftUpLeg"][0] - pose["RightUpLeg"][0]
+            across.z = 0
+            turns = {k: rotation for k, (_, rotation) in pose.items()}
+            mixamo.refine_standing(spec["refine"], across.normalized(), turns)
+        else:
+            point, turns = mixamo.standing_pose(spec, rest, pose, anchors)
+            tracks["point"][frame] = to_z.inverted() @ point
+        for k, parent in chain.items():
+            if from_9d and k not in ("Neck", "Head") and not k.endswith(("Shoulder", "Arm")):
+                continue
+            if k.endswith(mixamo.POSTURE_INPUTS):
+                continue
+            q = (turns[parent] if parent else to_z).inverted() @ turns[k]
+            values = np.array((q.x,q.y,q.z,q.w))
+            if np.dot(values, tracks[k][max(frame-1,0)]) < 0:
+                values *= -1
+            tracks[k][frame] = values
+    output.write_bytes(raw)
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
@@ -5152,22 +5898,55 @@ def main():
     parser.add_argument("--cover-json", type=Path, default=DEFAULT_COVER_JSON)
     parser.add_argument("--samples", type=Path, default=DEFAULT_SAMPLES)
     parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--export-body-deltas", type=Path)
+    parser.add_argument("--test-body-deltas", action="store_true")
     parser.add_argument("--measure-fit", action="store_true")
     parser.add_argument("--round-four", type=Path)
+    parser.add_argument("--round-nine", type=Path)
+    parser.add_argument("--round-posture", type=Path, help="Patch idle in a distinct 9c GLB")
+    parser.add_argument("--refine-posture", type=Path, help="Adjust only upper body idle in a 9d GLB")
+    parser.add_argument("--before-posture", type=Path, help="Original 9c GLB for sheet 32")
+    parser.add_argument("--before-refine", type=Path, help="Original 9d GLB for sheet 33 in verify mode")
+    parser.add_argument("--body-deltas", type=Path)
     parser.add_argument("--round-eight", type=Path)
     parser.add_argument("--round-seven", type=Path)
     parser.add_argument("--round-six", type=Path)
     parser.add_argument("--round-five", type=Path)
     parser.add_argument("--refine-from", type=Path)
     parser.add_argument("--previous", type=Path)
+    parser.add_argument("--previous-body", type=Path, help="9b GLB for comparison sheet 31")
     parser.add_argument("--portraits-only", action="store_true")
     parser.add_argument("--skip-renders", action="store_true")
     opts = parser.parse_args(args)
+    if opts.test_body_deltas:
+        _test_body_deltas()
+        return
+    if opts.export_body_deltas:
+        if not opts.assets or not opts.mixamo or opts.export_body_deltas.suffix.lower() != ".npz":
+            parser.error("Body export needs --assets, --mixamo and an .npz destination")
+        export_body_deltas(opts)
+        return
     opts.samples = opts.samples.resolve()
     if opts.previous:
         opts.previous = opts.previous.resolve()
 
-    if opts.round_eight:
+    if opts.body_deltas and not opts.round_nine:
+        parser.error("--body-deltas requires --round-nine")
+    if opts.refine_posture:
+        if opts.round_posture or opts.verify_only or opts.refine_posture.resolve() == opts.out.resolve():
+            parser.error("Use a separate 9d input and a single patch mode")
+        patch_posture(opts.refine_posture, opts.out, from_9d=True)
+    elif opts.round_posture:
+        if opts.verify_only or opts.round_posture.resolve() == opts.out.resolve():
+            parser.error("Supply a distinct 9c GLB and omit --verify-only")
+        patch_posture(opts.round_posture, opts.out)
+        opts.before_posture = opts.round_posture
+    elif opts.round_nine:
+        if (not opts.body_deltas or opts.verify_only or opts.round_nine.resolve() == opts.out.resolve()
+                or opts.body_deltas.resolve() == opts.out.resolve()):
+            parser.error("Supply --body-deltas and a distinct pre-body GLB")
+        refine_people(opts.round_nine, opts.out, body_deltas=opts.body_deltas)
+    elif opts.round_eight:
         if not opts.assets or opts.verify_only or opts.round_eight.resolve()==opts.out.resolve():
             parser.error("Supply --assets and a distinct R7 input")
         refine_people(opts.round_eight,opts.out,assets_r8=opts.assets)
@@ -5203,8 +5982,13 @@ def main():
 
     if opts.measure_fit:
         refine_people(opts.out, None, measure=True)
-    report = verify_glb(opts.out, opts.cover_json, legacy=not (opts.verify_only or opts.round_five or opts.round_six or opts.round_seven or opts.round_eight))
+    report = verify_glb(opts.out, opts.cover_json, legacy=not (opts.verify_only or opts.round_five or opts.round_six or opts.round_seven or opts.round_eight or opts.round_nine or opts.round_posture or opts.refine_posture))
+    if (opts.round_nine or opts.round_posture or opts.refine_posture) and report["penetration"]["total_cases"] != len(BODY_CASES)*72:
+        raise ValueError("Body verification did not run")
     if not opts.skip_renders:
+        if report["penetration"]["total_cases"] > 72:
+            render_body_samples(opts.out, opts.samples, opts.cover_json, opts.previous_body,
+                                before=opts.before_posture, before_refine=opts.refine_posture or opts.before_refine)
         render_age_samples(opts.out, opts.samples, opts.cover_json, opts.previous)
         if not opts.portraits_only:
             render_all_samples(opts.out, opts.samples, opts.cover_json)
