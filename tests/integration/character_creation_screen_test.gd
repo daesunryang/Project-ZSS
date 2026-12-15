@@ -206,6 +206,174 @@ func test_previous_next_and_random_change_the_selection() -> void:
 	assert_eq(_requests.size(), 0, "changing the look sends nothing")
 
 
+func test_new_slots_cycle_both_ways_and_only_men_see_the_beard_row() -> void:
+	var rules := _shipped_rules()
+	var screen := _open_screen(rules)
+	if screen == null:
+		return
+	screen.open(true)
+	for id: String in ["sex", "face_shape", "age", "brow_style", "beard", "glasses"]:
+		var row := screen.slot_row(id)
+		assert_not_null(row, id)
+		if row == null:
+			continue
+		assert_true(row.is_visible_in_tree(), id)
+		var slot := rules.catalog.get_slot(id)
+		var start: String = screen.selection()[id]
+		_press(row.get_node("Next"))
+		var next: String = screen.selection()[id]
+		assert_ne(next, start, id)
+		assert_eq((row.get_node("Value") as Label).text, slot.get_option(next).display_name)
+		_press(row.get_node("Previous"))
+		assert_eq(screen.selection()[id], start, id)
+	var beard := screen.slot_row("beard")
+	var sex := screen.slot_row("sex")
+	_press(beard.get_node("Next"))
+	_press(sex.get_node("Next"))
+	assert_false(beard.visible)
+	assert_eq(screen.selection()["beard"], AppearanceCatalog.NO_BEARD)
+	_name_edit(screen).text = "지수"
+	_press(screen.get_node("%ConfirmButton"))
+	assert_eq(_requests.size(), 1)
+	assert_eq(_requests[0][1]["beard"], AppearanceCatalog.NO_BEARD)
+	screen.show_server_reason(CharacterRules.REASON_BEARD_NOT_ALLOWED)
+	assert_contains(_error_label(screen).text, "수염")
+	assert_not_contains(_error_label(screen).text, CharacterRules.REASON_BEARD_NOT_ALLOWED)
+	assert_false(screen.is_busy())
+	_press(sex.get_node("Previous"))
+	assert_true(beard.is_visible_in_tree())
+	assert_eq((beard.get_node("Value") as Label).text, "없음")
+	for sample: int in 8:
+		_press(screen.get_node("%RandomButton"))
+		assert_eq(beard.visible, screen.selection()["sex"] == "male")
+
+
+func test_preview_reuses_the_idle_actor_and_releases_the_stage_in_both_sets() -> void:
+	var previous := StyleAModels.actor_model_set()
+	var screen := _open_screen(_shipped_rules())
+	if screen == null:
+		return
+	var container := screen.get_node("%PreviewContainer") as SubViewportContainer
+	assert_eq(container.get_child_count(), 0, "setup leaves no hidden actor")
+	for model_set: String in [ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT, ClientPresentationSettings.ACTOR_MODEL_SET_STYLE_A]:
+		StyleAModels.use_actor_model_set(model_set)
+		screen.open(true)
+		assert_eq(container.get_child_count(), 1)
+		var viewport := container.get_child(0) as SubViewport
+		assert_true(viewport.find_world_3d() != screen.get_viewport().find_world_3d())
+		var actor := viewport.find_child("StyleAActor", true, false) as StyleAActor
+		assert_not_null(actor)
+		if actor == null:
+			break
+		var animation := actor.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+		assert_eq(animation.current_animation, StyleAActor.IDLE)
+		var pilot: bool = model_set == ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT
+		var suffix: String = "__m" if pilot else ""
+		assert_true(_visible_part(actor, "hair_short" + suffix))
+		_press(screen.slot_row("hair_style").get_node("Next"))
+		assert_true(_visible_part(actor, "hair_buzz" + suffix))
+		assert_false(_visible_part(actor, "hair_short" + suffix))
+		_press(screen.slot_row("sex").get_node("Next"))
+		if pilot:
+			assert_true(_visible_part(actor, "hair_buzz__f"))
+			assert_null(actor.find_child("*__m", true, false))
+		assert_eq(viewport.find_child("StyleAActor", true, false), actor)
+		assert_true(animation.is_playing())
+		screen.close()
+		assert_false(is_instance_valid(actor))
+		assert_false(is_instance_valid(viewport))
+		assert_eq(container.get_child_count(), 0)
+		screen.open(false)
+		assert_eq(screen.selection()["sex"], "female")
+		assert_true(_visible_part(container, "hair_buzz__f" if pilot else "hair_buzz"))
+		_press(screen.slot_row("sex").get_node("Previous"))
+		_press(screen.slot_row("hair_style").get_node("Previous"))
+		screen.close()
+	StyleAModels.use_actor_model_set(previous)
+
+
+func _visible_part(parent: Node, part_name: String) -> bool:
+	var part := parent.find_child(part_name, true, false) as MeshInstance3D
+	return part != null and part.is_visible_in_tree()
+
+
+func test_preview_framing_buttons_and_mouse_drag_at_default_resolution() -> void:
+	var screen := _open_screen(_shipped_rules())
+	if screen == null:
+		return
+	var ui := SubViewport.new()
+	ui.size = Vector2i(1280, 720)
+	tree.root.add_child(ui)
+	screen.reparent(ui, false)
+	screen.open(false)
+	var area := screen.get_node("%PreviewArea") as Control
+	var viewport := screen.get_node("%PreviewContainer").get_child(0) as SubViewport
+	var actor := viewport.find_child("StyleAActor", true, false) as StyleAActor
+	await tree.process_frame
+	await tree.process_frame
+	var panel := screen.get_node("%Panel") as Control
+	assert_true(ui.get_visible_rect().encloses(panel.get_global_rect()), "panel %s" % panel.get_global_rect())
+	assert_true(area.size.x > 0 and area.size.y > 0)
+	assert_eq(viewport.size, Vector2i(area.size))
+	var camera := viewport.get_camera_3d()
+	for height: float in [0.0, 2.0]:
+		assert_true(viewport.get_visible_rect().has_point(camera.unproject_position(Vector3.UP * height)))
+	var start: float = actor.rotation.y
+	_press(screen.get_node("%RotateLeft"))
+	assert_true(actor.rotation.y < start)
+	_press(screen.get_node("%RotateRight"))
+	assert_true(is_equal_approx(actor.rotation.y, start))
+	var click := InputEventMouseButton.new()
+	click.position = area.get_global_rect().get_center()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.button_mask = MOUSE_BUTTON_MASK_LEFT
+	var move := InputEventMouseMotion.new()
+	move.relative = Vector2(40, 0)
+	move.position = click.position + move.relative
+	move.button_mask = MOUSE_BUTTON_MASK_LEFT
+	ui.push_input(move, true)
+	assert_true(is_equal_approx(actor.rotation.y, start), "drag must start on the preview")
+	ui.push_input(click, true)
+	ui.push_input(move, true)
+	var rotated: float = actor.rotation.y
+	assert_true(rotated > start, "horizontal drag turns the actor")
+	click.pressed = false
+	click.button_mask = 0
+	ui.push_input(click, true)
+	ui.push_input(move, true)
+	_press(screen.slot_row("height").get_node("Next"))
+	assert_true(is_equal_approx(actor.rotation.y, rotated), "release ends the drag and edits keep the angle")
+	assert_eq(_requests.size(), 0)
+	screen.close()
+	ui.free()
+
+
+func test_realpilot_creation_capture_poses_follow_the_widgets() -> void:
+	const Capture = preload("res://tests/capture_character_creation.gd")
+	var previous := StyleAModels.actor_model_set()
+	var screen := _open_screen(_shipped_rules())
+	if screen == null:
+		return
+	StyleAModels.use_actor_model_set(ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT)
+	screen.open(true)
+	StyleAModels.use_actor_model_set(previous)
+	var actor := screen.find_child("StyleAActor", true, false) as StyleAActor
+	var front: float = actor.rotation.y
+	Capture.pose(screen, "female")
+	assert_false(screen.slot_row("beard").visible)
+	assert_true(_visible_part(actor, "hair_long__f"))
+	Capture.pose(screen, "male")
+	assert_true(screen.slot_row("beard").visible)
+	assert_true(_visible_part(actor, "beard_full__m"))
+	assert_true(_visible_part(actor, "acc_glasses__m"))
+	assert_true(is_equal_approx(actor.rotation.y, front))
+	var male := screen.selection()
+	Capture.pose(screen, "rotated")
+	assert_true(is_equal_approx(actor.rotation.y - front, PI / 3.0))
+	assert_eq(screen.selection(), male)
+
+
 func test_confirming_emits_the_creation_payload() -> void:
 	var rules: CharacterRules = _shipped_rules()
 	var screen: CharacterCreationScreen = _open_screen(rules)

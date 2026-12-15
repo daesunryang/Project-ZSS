@@ -80,3 +80,35 @@ export ZSS_CAPTURE_PATH="$(pwd -W)/.tmp_s2/people-$(date +%s).png"
 - 실제 GLB에서 11개 클립, 오른손 b_hand_r 부착, 엎드림↔기기, 피격 중 성별 교체, 머리 키 초기화, 사망·투명도 복원, 간호사 직업 옷, 사망 NPC 눕기, 서버 접속 후 사망과 다른 얼굴로 재생성을 확인했다. 원본 64개 중 노년 남성 경비복 사례는 55개가 즉시 해제되고 9개가 남았다.
 - `test_realpilot_character_batch_cost`에서 시드 52로 외형 50개를 미리 뽑고 GLB를 캐시한 뒤 생성·트리 추가·첫 외형 적용을 쟀다. 최종 세 실행에서 116.266, 117.787, 113.559ms(중앙값 116.266ms). 로딩·개수 집계·마지막 해제는 제외했다. 메시 8개 16명, 9개 18명, 10개 13명, 11개 3명. 머리에 눈 표면이 하나 더 있어 50명 합계 453메시·503표면, 1명 평균 9.06메시·10.06표면이다. 화면 FPS와는 별개다.
 - 원본과 검사 복사본의 수정·추가 코드 및 테스트 12개가 해시로 일치했다. 원본 assets의 기존 변경 목록 709건 동일. 조정자가 쓸 복사본과 로그는 `.tmp_s2/`에만 남긴다.
+
+## 게임 연결 3단계 — 생성 화면의 외형과 3D 미리보기
+
+- 2026-12-16 기준 734b84e 확인. 2026-12-15 사용자 선택 “넣기 (추천)”, 계획 승인 “그렇게 해”. 새 6칸과 선택지의 한국어 이름은 이미 있다. 기존 assets 변경 709건을 보존하고 `.tmp_s3/test`에서만 검사한다.
+- 2026-12-16 모델 단계. select와 cycle은 여성 수염을 none으로 정리하며 남성 복귀 시에도 유지한다. 무작위는 카탈로그를 그대로 쓴다. 생성 화면에서만 beard_not_allowed를 한국어로 안내한다.
+- 2026-12-16 미리보기 단계. 왼쪽에 독립 월드와 player_preview 한 명을 두고 여는 동안만 유지한다. 외형 줄은 따로 스크롤하고 회전은 버튼당 30도, 드래그 가로 1px당 0.01rad로 둔다.
+- 2026-12-16 검사 준비. 모델은 4개 시드 128회와 직접 선택·양방향 순환, 화면은 6칸과 요청·거절, 두 모델의 대기 동작·부품·해제·재열기를 검사한다.
+- 2026-12-16 기존 생성 화면 10건 통과. 확장 검사 첫 실행은 48건 통과·1건 실패. 두 모델의 idle 값을 String과 StringName으로 비교해 실패한 단언을 StyleAActor.IDLE로 고쳤다. 1280×720 패널·카메라 투영과 드래그 입력은 통과했다. 두 실행 모두 인증서 저장소 오류가 있었다.
+- 2026-12-16 캡처 단계. 조정자가 아래 명령으로 realpilot 여성 정면, 남성 정면, 같은 남성 오른쪽 60도를 차례로 저장한다. 그림과 조명 검토는 실제 PNG에서 한다.
+- 2026-12-16 문서 단계. docs/09 §14.24, docs/11 §2.8·4·16, docs/15 P2-179·§40 PL-011~012를 갱신했다. 재검사에서 character 152건과 client_view 3건이 모두 통과했고 두 번 다 인증서 오류로 종료 1이다.
+
+### 2026-12-16 조정자용 생성 화면 캡처
+
+Windows Git Bash에서 이 작업 폴더의 import가 끝난 검사 복사본을 사용한다. 기존 파일이 있으면 덮어쓰지 않는다. 출력은 `.tmp_s3/creation-<시각>-{female,male,rotated}.png` 세 장이다.
+
+```bash
+export GODOT='D:/LAST-HAVEN/godot/Godot_v4.7.2-stable_win64.exe'
+export ZSS_CAPTURE_PATH="$(pwd -W)/.tmp_s3/creation-$(date +%s).png"
+"$GODOT" --path .tmp_s3/test --windowed --resolution 1600x900 --script res://tests/capture_character_creation.gd
+```
+
+### 2026-12-16 3단계 최종 검사
+
+- Godot 4.7.2 Stable로 `.tmp_s3/test`에서 `bash tools/run_tests.sh`를 한 번에 하나씩 실행했다. `--filter=character` 152건, `--filter=client_view` 3건, `--filter=presentation` 118건, `--files=trait_view,project_scripts_compile,test_tiers` 9건 통과. 총 282회, 파일명·메서드 기준 중복 제외 242건 통과, 실패 0건이다.
+- 네 실행 모두 `ERROR: Failed to read the root certificate store.` 때문에 종료 1이다. 다른 엔진 오류·경고 및 `resources still in use`는 없었다. 로그는 `.tmp_s3/{character,client_view,presentation,extra}.log`에 있다. 전체 check.sh, 실제 창 PNG와 시각 품질은 미확인이다.
+- 변경·추가한 코드와 씬·테스트·문서 12개는 검사 복사본과 해시가 일치했다. 원본 assets의 기존 변경 목록 709건도 같다. docs/09는 저장소에 CRLF로 들어 있어 일반 `git diff --check`가 추가한 세 줄의 CR을 지적한다. 원래 줄바꿈을 유지했고 `git -c core.whitespace=cr-at-eol diff --check -- scripts scenes tests docs notes`는 통과했다.
+- 4단계에서는 사망한 세대의 외형 13칸과 원래 옷을 결정한 ID·NPC 직업을 보존해야 한다. 미리보기 ID와 새 좀비 ID로 옷을 다시 고르지 않는다. 공개 정보 및 전송 변경 여부를 따로 검토한다.
+
+### 2026-12-16 조정자 확인 (2·3단계)
+
+- 2단계: 조정자가 check.sh 1965/0 통과, 실제 창 캡처(노년 플레이어와 NPC 3명)를 확인하고 734b84e 로 커밋했다. 캡처에서 회색 머리 노인의 눈썹이 거의 안 보이고 수염이 머리보다 진했다. 그림 판단은 사용자에게 넘겼다.
+- 3단계: 거절 문구 "여성 캐릭터는 수염을 선택할 수 없습니다."를 화면 코드에서 ClientPresentationFormatter.format_creation_reason 으로 옮겼다(다른 거절 문구와 같은 자리). check.sh 1971/0 통과. 실제 창 캡처 3장(여성·남성·회전)에서 여성일 때 수염 줄이 숨고 미리보기 외형이 바뀌며 회전 버튼이 동작함을 확인했다.

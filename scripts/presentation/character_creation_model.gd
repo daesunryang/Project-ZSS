@@ -32,6 +32,7 @@ func _init(character_rules: CharacterRules) -> void:
 ## Back to the default option of every slot and no traits.
 func reset() -> void:
 	_selection = rules.catalog.default_selection()
+	_normalize_beard()
 	_traits = PackedStringArray()
 
 
@@ -58,17 +59,29 @@ func cycle(slot_id: String, step: int) -> String:
 	if slot == null:
 		return ""
 	var index: int = posmod(slot.index_of(option_id(slot_id)) + step, slot.options.size())
-	_selection[slot_id] = slot.options[index].option_id
+	select(slot_id, slot.options[index].option_id)
 	return option_id(slot_id)
 
 
-## Chooses one option. False (no change) when the slot or option is unknown.
+## Returns false if the option is unknown or cannot be kept for this look.
 func select(slot_id: String, wanted_option_id: String) -> bool:
 	var slot: AppearanceSlot = rules.catalog.get_slot(slot_id)
 	if slot == null or not slot.has_option(wanted_option_id):
 		return false
 	_selection[slot_id] = wanted_option_id
-	return true
+	_normalize_beard()
+	return option_id(slot_id) == wanted_option_id
+
+
+## Keep the slot in the payload even while its row is hidden.
+func _normalize_beard() -> void:
+	if AppearanceCatalog.has_disallowed_beard(_selection):
+		_selection["beard"] = AppearanceCatalog.NO_BEARD
+
+
+## Only offer options that apply to the current character.
+func is_slot_visible(slot_id: String) -> bool:
+	return slot_id != "beard" or option_id("sex") != "female"
 
 
 ## A random option for every slot (the random button). Traits stay.

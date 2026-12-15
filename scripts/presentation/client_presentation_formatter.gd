@@ -476,6 +476,8 @@ static func format_creation_reason(reason: String, settings: CharacterSettings) 
 			return "이미 다른 캐릭터가 쓰는 이름입니다."
 		AppearanceCatalog.REASON_UNKNOWN_SLOT, AppearanceCatalog.REASON_UNKNOWN_OPTION, AppearanceCatalog.REASON_TOO_LARGE:
 			return "서버가 모르는 외형 선택입니다. 게임 버전을 확인하세요."
+		CharacterRules.REASON_BEARD_NOT_ALLOWED:
+			return "여성 캐릭터는 수염을 선택할 수 없습니다."
 		SurvivalService.REASON_CHARACTER_ALIVE:
 			return "이미 살아 있는 캐릭터가 있습니다."
 		SurvivalService.REASON_RESPAWN_WAIT:

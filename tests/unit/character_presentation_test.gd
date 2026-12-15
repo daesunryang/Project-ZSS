@@ -168,6 +168,47 @@ func test_selecting_randomising_and_resetting() -> void:
 	assert_eq(model.selection(), _catalog().default_selection())
 
 
+func test_beard_is_cleared_on_selection_and_cycling_and_stays_cleared() -> void:
+	var model := CharacterCreationModel.new(CharacterRules.new(CharacterSettings.new(), AppearanceCatalog.load_directory()))
+	assert_true(model.select("beard", "full"))
+	assert_true(model.select("sex", "female"))
+	assert_eq(model.option_id("beard"), AppearanceCatalog.NO_BEARD)
+	assert_false(model.is_slot_visible("beard"))
+	assert_true(model.check("김철수").ok)
+	assert_false(model.select("beard", "mustache"))
+	assert_eq(model.cycle("beard", -1), AppearanceCatalog.NO_BEARD)
+	assert_true(model.check("김철수").ok)
+	assert_eq(model.cycle("sex", -1), "male")
+	assert_true(model.is_slot_visible("beard"))
+	assert_eq(model.option_id("beard"), AppearanceCatalog.NO_BEARD)
+	assert_eq(model.cycle("beard", 1), "stubble")
+	assert_true(model.check("김철수").ok)
+	assert_eq(model.cycle("sex", 1), "female")
+	assert_true(model.select("sex", "male"))
+	assert_eq(model.option_id("beard"), AppearanceCatalog.NO_BEARD)
+	assert_true(model.check("김철수").ok)
+
+
+func test_random_creation_looks_pass_the_server_check_across_seeds() -> void:
+	var model := CharacterCreationModel.new(CharacterRules.new(CharacterSettings.new(), AppearanceCatalog.load_directory()))
+	var rng := RandomNumberGenerator.new()
+	var saw_female: bool = false
+	var saw_beard: bool = false
+	for fixed_seed: int in [0, 1, 52, 20261216]:
+		rng.seed = fixed_seed
+		for sample: int in 32:
+			model.randomize_selection(rng)
+			var result := model.check("김철수")
+			assert_true(result.ok, "seed %d sample %d: %s" % [fixed_seed, sample, result.reason])
+			assert_eq(result.event.get("appearance"), model.selection())
+			if model.option_id("sex") == "female":
+				saw_female = true
+				assert_eq(model.option_id("beard"), AppearanceCatalog.NO_BEARD)
+			elif model.option_id("beard") != AppearanceCatalog.NO_BEARD:
+				saw_beard = true
+	assert_true(saw_female and saw_beard)
+
+
 func test_the_model_checks_a_name_with_the_rules_of_the_server() -> void:
 	var model: CharacterCreationModel = CharacterCreationModel.new(_rules())
 	model.select("top_color", "red")

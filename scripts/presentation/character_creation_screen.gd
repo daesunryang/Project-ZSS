@@ -54,8 +54,13 @@ const POINTS_OK_COLOR: Color = Color(1.0, 1.0, 1.0)
 const POINTS_SHORT_COLOR: Color = Color(1.0, 0.45, 0.4)
 ## setup() argument: seed the random button from the clock.
 const RANDOM_SEED: int = -1
+## Leave room at 720p for confirmation and credits. Taller windows show more rows.
+const PANEL_HEIGHT_LIMIT: float = 800.0
+const PANEL_VERTICAL_GAP: float = 32.0
 
 @onready var _hint_label: Label = %HintLabel
+@onready var _preview: CharacterCreationPreview = %CharacterPreview
+@onready var _panel: PanelContainer = %Panel
 @onready var _name_edit: LineEdit = %NameEdit
 @onready var _name_rule_label: Label = %NameRuleLabel
 @onready var _slot_rows: VBoxContainer = %SlotRows
@@ -86,11 +91,17 @@ static func should_open(can_create: bool, auto_create: bool) -> bool:
 
 func _ready() -> void:
 	visible = false
+	resized.connect(_resize_panel)
+	_resize_panel()
 	_random_button.pressed.connect(_on_random_pressed)
 	_confirm_button.pressed.connect(_on_confirm_pressed)
 	_name_edit.text_submitted.connect(_on_name_submitted)
 	_donate_button.pressed.connect(_on_donate_pressed)
 	set_donation(DonationSettings.load_or_default())
+
+
+func _resize_panel() -> void:
+	_panel.custom_minimum_size.y = clampf(size.y - PANEL_VERTICAL_GAP, 0.0, PANEL_HEIGHT_LIMIT)
 
 
 ## Uses `settings` for the donate button (shown only for a valid page).
@@ -153,6 +164,8 @@ func open(first_character: bool) -> void:
 	_error_label.text = ""
 	_set_busy(false)
 	visible = true
+	if _model != null:
+		_preview.open(_model.rules.catalog, _model.selection())
 	if is_inside_tree():
 		_name_edit.grab_focus()
 
@@ -160,6 +173,7 @@ func open(first_character: bool) -> void:
 func close() -> void:
 	_set_busy(false)
 	visible = false
+	_preview.close()
 
 
 func is_open() -> bool:
@@ -353,8 +367,10 @@ func _refresh_rows() -> void:
 		var option: AppearanceOption = _model.option(slot_id)
 		if row == null or option == null:
 			continue
+		row.visible = _model.is_slot_visible(slot_id)
 		(row.get_node(NODE_VALUE) as Label).text = option.display_name
 		(row.get_node(NODE_SWATCH) as ColorRect).color = option.color
+	_preview.update_selection(_model.rules.catalog, _model.selection())
 
 
 func _set_busy(busy: bool) -> void:
@@ -385,7 +401,7 @@ func _on_confirm_pressed() -> void:
 		return
 	var checked: ActionResult = _model.check(_name_edit.text)
 	if not checked.ok:
-		_error_label.text = ClientPresentationFormatter.format_creation_reason(checked.reason, _model.rules.settings)
+		show_server_reason(checked.reason)
 		return
 	_error_label.text = ""
 	_set_busy(true)

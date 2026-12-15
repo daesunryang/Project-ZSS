@@ -1118,7 +1118,7 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 | `restore_selection(saved)` | 저장을 읽을 때 | 실패하지 않는다. 없어진 항목은 버리고, 없어진 선택지와 새로 생긴 항목은 기본값. 데이터를 고쳤다고 저장이 안 읽히는 일이 없게 한다 |
 | `is_complete_selection(selection)` | 클라이언트 미러 | 모든 항목이 있고 그 밖의 키가 없으며 선택지와 성별·수염 조합이 모두 유효 |
 
-`CharacterRules.check_request`는 항목별 기본값 적용과 ID 검사 뒤, 특성 검사 전에 `sex=female`이고 `beard`가 `none`이 아닌 요청을 `beard_not_allowed`로 거부한다. `NpcDefinition.validate_against`도 같은 조합을 거부한다. 무작위 선택에서는 여성의 수염을 `none`으로 맞춘다. 생성 화면에서 수염 줄을 숨기는 처리는 3단계에 한다.
+`CharacterRules.check_request`는 항목별 기본값 적용과 ID 검사 뒤, 특성 검사 전에 `sex=female`이고 `beard`가 `none`이 아닌 요청을 `beard_not_allowed`로 거부한다. `NpcDefinition.validate_against`도 같은 조합을 거부한다. 무작위 선택에서는 여성의 수염을 `none`으로 맞춘다. 생성 화면에서도 수염 줄을 숨기고 요청에는 `beard=none`을 포함한다.
 
 #### 데이터: 이름 규칙
 
@@ -1273,6 +1273,8 @@ row = {
 
 #### 클라이언트(`scripts/presentation/`, `scenes/ui/character_creation_screen.tscn`)
 
+- **성별과 수염**. `CharacterCreationModel`은 초기화와 직접 선택·순환 때 `AppearanceCatalog.has_disallowed_beard`로 조합을 확인한다. 여성을 선택하면 수염을 `none`으로 바꾸고 남성으로 돌아와도 이전 수염을 복원하지 않는다. 무작위는 `AppearanceCatalog.random_selection`을 쓴다. 화면은 모델의 `is_slot_visible`에 따라 줄을 숨기거나 보여 준다. 서버가 `beard_not_allowed`를 보내면 “여성 캐릭터는 수염을 선택할 수 없습니다.”라고 표시한다.
+- **3D 미리보기**. 화면을 열면 `CharacterCreationPreview`가 `SubViewportContainer` 아래 독립 월드의 `SubViewport`를 만들고 `StyleAActor.create("person", "player_preview")`로 한 명을 배치한다. 현재 `actor_model_set`에 따라 실사 또는 Style A 인물을 사용한다. `sync_pose`로 정면 대기 동작을 시작하고 최초 표시와 선택 변경 때만 같은 인물에 `apply_appearance`를 호출한다. 드래그와 두 버튼은 인물의 Y축 회전만 바꾼다. 화면을 닫으면 뷰포트와 인물을 해제하고 다음에 열 때 모델에 남은 선택을 다시 적용한다. 옷·카메라·회전값은 docs/15 §40 PL-011~012를 따른다.
 - **생성 화면**(`CharacterCreationScreen`, Control): 이름 입력, 항목마다 한 줄(항목 이름, 이전 ◀, 색 견본(색 항목만), 선택지 이름, 다음 ▶), 무작위 버튼, 만들기 버튼, 거부 사유 줄. 줄은 `CharacterNetModule.character_rules()`의 카탈로그에서 만들고 항목·선택지 문구는 데이터의 `display_name`이다. 확인하면 서버와 같은 `CharacterRules`로 먼저 검사해 틀린 이름은 보내지 않고 사유를 표시하며, 통과하면 `create_requested(이름, 외형 선택, 특성 목록)` 시그널만 낸다. 화면은 아무것도 결정하지 않는다.
 - **언제 뜨나**: `ClientView`가 미러의 `can_create_character()`를 보고 연다(`CharacterCreationScreen.should_open`). 처음 접속했을 때와, 죽은 뒤 서버가 만들 수 있다고 알렸을 때다. 서버가 요청을 승인하면 함께 온 생성 가능 상태(false)로 닫힌다. `--character-name=`으로 시작한 세션에서는 뜨지 않는다. 다시 열릴 때 지난번의 이름과 선택이 남아 있다.
 - **입력**: 화면이 떠 있는 동안 마우스 캡처를 풀고(`MOUSE_MODE_VISIBLE`), 이동·공격·사용·휴식·줍기 입력을 보내지 않는다(`ClientView.is_game_input_enabled()`).
