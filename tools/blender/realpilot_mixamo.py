@@ -73,6 +73,21 @@ ZOMBIE_CLIPS = {
     "crawl": {"file": "Zombie Crawl", "step": 2, "stride": True},
     "bite": {"file": "Zombie Biting Ground", "step": 2},
 }
+# The modular patch measures the lowest posed surface across both bodies.
+# Leave a sub-mm margin at contact. Keep the flight phase of the running stride.
+MODULAR_ZOMBIE_CLIPS = {
+    "zombie_" + name: {**spec, "ground_margin": .0005, "flight": name == "run"}
+    for name, spec in ZOMBIE_CLIPS.items()
+}
+# Blend into the resting limb corrections only after the fall. Angles in degrees.
+MODULAR_ZOMBIE_CLIPS["zombie_lie"].update(settle={"Leg": 24., "Arm": 28.})
+MODULAR_ZOMBIE_CLIPS["zombie_die"].update(settle={"Leg": 24., "Arm": 28.}, blend=(67, 79))
+MODULAR_ZOMBIE_CLIPS["zombie_crawl"].update(settle={"Leg": 16., "Arm": 16.})
+# Spread measured relative to the shoulders. Extra clearance near the face in bite.
+MODULAR_ZOMBIE_CLIPS["zombie_idle"].update(spread=4.)
+MODULAR_ZOMBIE_CLIPS["zombie_die"].update(spread=4., fade=(0, 20))
+MODULAR_ZOMBIE_CLIPS["zombie_crawl"].update(spread=4.)
+MODULAR_ZOMBIE_CLIPS["zombie_bite"].update(spread=4., face_clearance=(.33, .23, 14.))
 PIN_KEEP = 0.12
 STANCE_HEIGHT = 0.03
 

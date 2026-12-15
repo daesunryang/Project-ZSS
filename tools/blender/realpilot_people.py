@@ -18,6 +18,9 @@ Run from the repository root with Blender 5.3 (no --factory-startup so MPFB load
 After export, re-encode embedded JPEGs for Godot 4.7.2 compatibility:
   node tools/glb_reencode_jpeg.mjs assets/models/realpilot/people/person_modular.glb
 
+For 11, use --add-zombie-clips .tmp_r11/r10.glb --mixamo <downloads>/mixamo
+--measure-fit. Use --zombie-samples to redraw only 41-42 from the patched GLB,
+or --measure-zombie-clips for the separate motion diagnostics.
 For 9e, use --refine-posture .tmp_r9e/r9d.glb --before-posture .tmp_r9d/r9c.glb
 with textures beside both inputs. --round-posture rebuilds from uncorrected 9c:
 --round-posture .tmp_r9d/r9c.glb --measure-fit
@@ -4553,7 +4556,8 @@ def _body_contacts(meshes, deps, g, summary):
             pair(bot,shoe,"ankle")
 
 
-def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run", 6), ("swing", 10)), threshold_m=0.001):
+def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run", 6), ("swing", 10)),
+                          threshold_m=0.001, fps=None):
     """Check every (gender, top, bottom, shoes, pose_frame) combination for non-hidden body vertices
     protruding > threshold_m (1mm) outside any worn garment surface.
 
@@ -4562,6 +4566,8 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
     at distance d in (threshold_m, 0.022m).
     """
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    if fps is not None:
+        bpy.context.scene.render.fps = fps
     bpy.ops.import_scene.gltf(filepath=str(glb_path))
     rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     meshes = {o.name: o for o in bpy.data.objects if o.type == "MESH" and not o.name.startswith("Icosphere")}
@@ -4591,7 +4597,7 @@ def run_penetration_check(glb_path, cover_data, pose_frames=(("idle", 0), ("run"
                 if track.name == clip_name and track.strips:
                     rig.animation_data.action = track.strips[0].action
                     break
-        bpy.context.scene.frame_set(fr)
+        bpy.context.scene.frame_set(int(fr), subframe=fr-int(fr))
         bpy.context.view_layer.update()
         deps = bpy.context.evaluated_depsgraph_get()
 
@@ -4882,8 +4888,10 @@ def verify_glb(glb_path, cover_json_path=DEFAULT_COVER_JSON, ref_person_glb=REF_
         errors.append("Missing right-hand socket bone b_hand_r")
 
     clips = set(a.name for a in bpy.data.actions)
+    if any(name.startswith("zombie_") for name in clips):
+        ref_clips.update(mixamo.MODULAR_ZOMBIE_CLIPS)
     if clips != ref_clips:
-        errors.append(f"Clip set mismatch vs person.glb: missing={ref_clips - clips}, extra={clips - ref_clips}")
+        errors.append(f"Clip set mismatch: missing={ref_clips - clips}, extra={clips - ref_clips}")
 
     for img in bpy.data.images:
         if list(img.size) != [1024, 1024]:
@@ -6557,6 +6565,406 @@ def _zombie_render(opts, info):
              str(opts.samples/"40_zombie_r10d_vs_r10e.png")],check=True)
 
 
+# Round eleven. Use the imported skeleton for retargeting and surface measurements
+# only. Re-exporting the scene would rewrite the existing animation and mesh data.
+_R11_SHAPES = ("base", "body_muscle1", "body_heavy1")
+_R11_OLD = REF_PERSON_GLB.with_name("zombie.glb")
+
+
+def _r11_body(objects, case):
+    for obj in objects:
+        for name in BODY_ENDPOINTS:
+            obj.data.shape_keys.key_blocks[name].value = BODY_CASES[case].get(name, 0.)
+
+
+def _r11_points(obj, deps):
+    # R10 meshes are untransformed children of the rig.
+    vertices = obj.evaluated_get(deps).data.vertices
+    coords = np.empty(len(vertices)*3, np.float32)
+    vertices.foreach_get("co", coords)
+    return coords.reshape(-1, 3)
+
+
+def _r11_floor(rig, frames, spec):
+    surfaces = [o for o in rig.children if o.type == "MESH" and
+                o.name.startswith(("shoes_", "body_", "top_", "bottom_", "hair_crop", "hair_parted"))
+                and not o.name.startswith(("body_headaged", "body_foot"))]
+    floor = np.full(len(frames), np.inf)
+    for case in _R11_SHAPES:
+        _r11_body(surfaces, case)
+        for i in frames:
+            bpy.context.scene.frame_set(i)
+            deps = bpy.context.evaluated_depsgraph_get()
+            floor[i] = min(floor[i], min(_r11_points(o, deps)[:,2].min() for o in surfaces))
+    lift = spec["ground_margin"] - floor
+    if spec["flight"]:
+        lift = np.maximum(lift, 0.)
+    return lift
+
+
+def _r11_turn(joint, axis, angle):
+    basis = joint.matrix.to_quaternion()
+    return (joint.rotation_quaternion @ basis.inverted() @ Quaternion(axis, angle) @ basis).normalized()
+
+
+def _r11_spread(rig, frames, spec):
+    """Open each arm relative to the shoulder line, including when bent over."""
+    bones = rig.pose.bones
+    turns = []
+    for i in frames:
+        bpy.context.scene.frame_set(i)
+        left, right = [bones[mixamo.bone(side+"Arm")] for side in mixamo.SIDES]
+        across = (left.head-right.head).normalized()
+        for side, arm, outward in zip(mixamo.SIDES, (left, right), (across, -across)):
+            hand = bones[mixamo.bone(side+"Hand")].head
+            degrees = spec["spread"]
+            if "face_clearance" in spec:
+                far, near, extra = spec["face_clearance"]
+                distance = (hand-bones[mixamo.bone("Head")].head).length
+                degrees += extra*min(1., max(0., (far-distance)/(far-near)))
+            if "fade" in spec:
+                start, end = spec["fade"]
+                degrees *= min(1., max(0., (end-i)/(end-start)))
+            # A non-normalized cross product attenuates the turn for outstretched arms.
+            axis = (hand-arm.head).normalized().cross(outward)
+            if axis.length > 1e-6:
+                turns.append((i, arm, _r11_turn(arm, axis.normalized(), math.radians(degrees)*axis.length)))
+    for frame, joint, turn in turns:
+        joint.rotation_quaternion = turn
+        joint.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+
+
+
+def _r11_settle(rig, frames, spec, lift):
+    """Lower unsupported extremities on the prone body, without horizontal root motion."""
+    # Hands are in body_head. Use rest X to keep left/right labels as the body rolls.
+    parts = []
+    for obj in rig.children:
+        if obj.name.startswith(("shoes_", "body_head__")):
+            limb = "Leg" if obj.name.startswith("shoes_") else "Arm"
+            x = np.array([v.co.x for v in obj.data.vertices])
+            limit = 0. if limb == "Leg" else .685
+            parts.append((obj, limb, x > limit, x < -limit))
+    _r11_body([o for o, *_ in parts], "base")
+    turns = []
+    for i in frames:
+        blend = 1.
+        if "blend" in spec:
+            start, end = spec["blend"]
+            t = min(1., max(0., (i-start)/(end-start)))
+            blend = t*t*(3-2*t)
+        if not blend:
+            continue
+        bpy.context.scene.frame_set(i)
+        deps = bpy.context.evaluated_depsgraph_get()
+        contacts = defaultdict(list)
+        for obj, limb, left, right in parts:
+            points = _r11_points(obj, deps)
+            contacts["Left", limb].append(points[left])
+            contacts["Right", limb].append(points[right])
+        for (side, limb), arrays in contacts.items():
+            joint = rig.pose.bones[mixamo.bone(side+limb)]
+            end = rig.pose.bones[mixamo.bone(side+("Foot" if limb=="Leg" else "Hand"))]
+            reach = end.head - joint.head
+            reach.z = 0
+            if reach.length < .1:
+                continue
+            axis = reach.normalized().cross(Vector((0,0,-1)))
+            # Find the largest downward rotation before a shoe or finger touches.
+            rel = np.concatenate(arrays) - np.array(joint.head)
+            along = rel @ np.array(reach.normalized())
+            low, high = 0., math.radians(spec["settle"][limb])
+            for _ in range(12):
+                mid = (low+high)*.5
+                z = rel[:,2]*math.cos(mid) - along*math.sin(mid) + joint.head.z + lift[i]
+                if z.min() < spec["ground_margin"]:
+                    high = mid
+                else:
+                    low = mid
+            turns.append((i, joint, _r11_turn(joint, axis, low*blend)))
+    # Sample the whole unmodified action before inserting any intermediate keys.
+    for frame, joint, turn in turns:
+        joint.rotation_quaternion = turn
+        joint.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+
+
+
+def add_zombie_clips(source, output, directory):
+    """Append new packed time/rotation/translation streams to an R10 GLB."""
+    doc, _ = parse_glb_json(source)
+    raw = source.read_bytes()
+    data = bytearray(raw[28 + struct.unpack_from("<I", raw, 12)[0]:])
+    names = [a["name"] for a in doc["animations"]]
+    if sorted(names) != sorted(mixamo.MODULAR_CLIPS) or len(data) != doc["buffers"][0]["byteLength"]:
+        raise ValueError("Expected the unpatched modular GLB with 11 human clips")
+    nodes = {n["name"]: i for i,n in enumerate(doc["nodes"])}
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.render.fps = mixamo.FPS
+    bpy.ops.import_scene.gltf(filepath=str(source.resolve()))
+    rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    rig.animation_data_clear()
+    bpy.ops.object.select_all(action="DESELECT")
+    mixamo.retarget(rig, mixamo.MODULAR_ZOMBIE_CLIPS, directory.resolve())
+
+    def stream(values, kind):
+        arr = np.asarray(values, "<f4")
+        if not np.isfinite(arr).all():
+            raise ValueError("Non-finite zombie sampler")
+        acc = dict(bufferView=len(doc["bufferViews"]), componentType=5126, type=kind, count=len(arr))
+        if kind == "SCALAR":
+            acc.update(min=[float(arr[0])], max=[float(arr[-1])])
+        doc["accessors"].append(acc)
+        doc["bufferViews"].append(dict(buffer=0, byteOffset=len(data), byteLength=arr.nbytes))
+        data.extend(arr.tobytes())
+        return len(doc["accessors"])-1
+
+    # Undo the importer's bone-axis choices using each joint's world rest frame.
+    to_z = Quaternion((1,0,0), math.pi/2)
+    bones = [b for b in rig.data.bones if b.name.startswith(mixamo.PREFIX)]
+    bind, axes = {}, {}
+    hips = mixamo.bone("Hips")
+    for bone in bones:
+        parent = bind[bone.parent.name] if bone.parent else to_z
+        x,y,z,w = doc["nodes"][nodes[bone.name]].get("rotation", (0,0,0,1))
+        bind[bone.name] = parent @ Quaternion((w,x,y,z)).normalized()
+        axes[bone.name] = bone.matrix_local.to_quaternion().inverted() @ bind[bone.name]
+    for clip, spec in mixamo.MODULAR_ZOMBIE_CLIPS.items():
+        action = bpy.data.actions[clip]
+        rig.animation_data.action = action
+        frames = range(round(action.frame_range.y)+1)
+        if spec.get("spread"):
+            _r11_spread(rig, frames, spec)
+        lift = _r11_floor(rig, frames, spec)
+        if spec.get("settle"):
+            _r11_settle(rig, frames, spec, lift)
+            lift = _r11_floor(rig, frames, spec)
+        log("LIFT_MM", clip, round(lift.min()*1000, 3), round(lift.max()*1000, 3))
+        times = stream(np.arange(len(frames))/mixamo.FPS, "SCALAR")
+        tracks = {b.name: [] for b in bones}
+        positions = []
+        for i in frames:
+            bpy.context.scene.frame_set(i)
+            world = {}
+            for bone in bones:
+                name = bone.name
+                pose = rig.pose.bones[name].matrix
+                world[name] = pose.to_quaternion() @ axes[name]
+                parent = world[bone.parent.name] if bone.parent else to_z
+                q = (parent.inverted() @ world[name]).normalized()
+                values = np.array((q.x,q.y,q.z,q.w))
+                if i and np.dot(values, tracks[name][-1]) < 0:
+                    values *= -1
+                tracks[name].append(values)
+                if name == hips:
+                    p = pose.translation
+                    positions.append((p.x, p.z + lift[i], -p.y))
+        channels, samplers = [], []
+        for name, values in [*tracks.items(), (hips, positions)]:
+            path = "translation" if values is positions else "rotation"
+            channels.append(dict(sampler=len(samplers), target=dict(node=nodes[name], path=path)))
+            samplers.append(dict(input=times, output=stream(values, "VEC3" if values is positions else "VEC4")))
+        doc["animations"].append(dict(name=clip, channels=channels, samplers=samplers))
+    _write_people(output, doc, data)
+
+
+
+def _r11_samples(path):
+    doc, _ = parse_glb_json(path)
+    samples = {}
+    for anim in doc["animations"]:
+        if anim["name"] in mixamo.MODULAR_ZOMBIE_CLIPS:
+            time = doc["accessors"][anim["samplers"][0]["input"]]
+            end = round(time["max"][0]*mixamo.FPS)
+            samples[anim["name"]] = (0, end//2 if end > 1 else .5, end)
+    if samples.keys() != mixamo.MODULAR_ZOMBIE_CLIPS.keys():
+        raise ValueError("Missing zombie actions")
+    return samples
+
+
+def _r11_pokes(path, cover, samples):
+    # Batch by action to bound the evaluated-mesh cache.
+    for name, frames in samples.items():
+        report = run_penetration_check(path, cover, [(name, f) for f in frames], fps=mixamo.FPS)
+        for f in frames:
+            cases = [v for row in report["rows"] for key,v in row["frames"].items()
+                     if key.endswith(f"/{name}@{f}")]
+            log("R11_RAY", name, f, sum(bool(v["verts_over_1mm"]) for v in cases),
+                len(cases), max(v["max_mm"] for v in cases))
+
+
+
+def _r11_render(opts):
+    """One synchronized frame per strip so every rig uses the same scene time."""
+    from subprocess import run
+    tmp = ROOT / ".tmp_r11"
+    tmp.mkdir(exist_ok=True)
+    opts.samples.mkdir(exist_ok=True, parents=True)
+    folder = opts.out.parent
+    info = load_cover_table(folder / "person_modular_zombie.json")
+    covers = load_cover_table(opts.cover_json)["covers"]
+    palette = {k: dict(parse_tres_colors(APPEARANCE_DIR/(k+".tres")))
+               for k in ("hair_color", "top_color", "bottom_color")}
+    shots = dict(idle=65, walk=31, run=5, attack=11, hit=9, die=48, lie=1, crawl=77, bite=104)
+
+    def strip(name, compare=False):
+        frame = shots[name]
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        wide = name in ("lie", "crawl", "bite") or compare
+        cell = 800 if wide else 400
+        height = 340 if name in ("lie", "crawl") else 510 if name=="bite" else 600
+        if compare and name!="crawl":
+            height = 780
+        cases = [("old", True), ("m", True), ("f", True)] if compare else [
+            ("m", False), ("f", False), ("m", True), ("f", True)]
+        width = cell*len(cases)
+        scene, cam = _setup_overcast_scene(width, height)
+        scene.render.fps = mixamo.FPS
+        actors = []
+        for gender, jacket in cases:
+            if gender == "old":
+                rig, meshes = _sample_template(_R11_OLD)
+                meshes["body"].hide_render = meshes["body"].hide_viewport = False
+                rig.animation_data.action = next(t.strips[0].action for t in rig.animation_data.nla_tracks
+                                                 if t.name == name)
+                label = "ORIGINAL"
+            else:
+                rig, meshes = _import_modular_instance(opts.out)
+                colors = dict(skin_tone=info["skin_tone"]["tone_4"],
+                              hair_color=palette["hair_color"]["dark_brown"],
+                              top_color=palette["top_color"]["gray" if jacket else "blue"],
+                              bottom_color=palette["bottom_color"]["charcoal"])
+                _configure_instance(rig, meshes, gender, hair="crop" if gender=="m" else "parted",
+                                    top="jacket" if jacket else "tee", bottom="pants" if jacket else "shorts",
+                                    shoes="boots" if jacket else "sneakers", colors=colors, covers=covers,
+                                    clip="zombie_"+name, frame=frame)
+                _zombie_detail(meshes, folder, info, "a")
+                label = ("MODULAR   " if compare else "") + gender.upper() + ("   JACKET" if jacket else "   TEE")
+            rig.rotation_mode = "XYZ"
+            rig.rotation_euler.z = math.radians(75 if compare else 90)
+            actors.append((rig, meshes, label))
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        deps = bpy.context.evaluated_depsgraph_get()
+        bounds = []
+        for rig, meshes, label in actors:
+            pts = np.concatenate([_r11_points(o, deps) for o in meshes.values() if not o.hide_render])
+            world = pts @ np.array(rig.matrix_world.to_3x3()).T
+            bounds.append((world[:,0].min(), world[:,0].max(), world[:,2].max()))
+        span = max(max(hi-lo+.14, (top+.16)*cell/height) for lo,hi,top in bounds)
+        labels = ["-fill", "#f5b599", "-annotate", "+26+33", f"{name.upper()}    /    F{frame:03}"]
+        for col, ((rig, _, label), (lo, hi, _)) in enumerate(zip(actors, bounds)):
+            rig.location.x = (col-(len(cases)-1)/2)*span - (lo+hi)/2
+            inset = 320 if compare else 158
+            labels.extend(["-fill", "#cee1e9", "-annotate", f"+{(col+1)*cell-inset}+33", label])
+        cam.data.ortho_scale = span*len(cases)
+        # A shallow downward angle reveals ground contact and the cast shadows.
+        pitch = math.radians(4)
+        bpy.data.objects["Ground"].scale *= 2
+        cam.location = (0, -6, span*height/cell/2-.085+6*math.tan(pitch))
+        cam.rotation_euler = (math.pi/2-pitch, 0, 0)
+        file = tmp / (("old_" if compare else "new_")+name+".png")
+        scene.render.filepath = str(file)
+        bpy.ops.render.render(write_still=True)
+        run(["magick", str(file), "-background", "#19252f", "-splice", "0x50", "-font", "Arial-Bold",
+             "-pointsize", "22", *labels, str(file)], check=True)
+        return str(file)
+
+    rows = []
+    for a,b in (("idle","walk"), ("run","attack"), ("hit","die")):
+        row = tmp / (a+"_"+b+".png")
+        run(["magick", strip(a), strip(b), "+append", str(row)], check=True)
+        rows.append(str(row))
+    rows += [strip(k) for k in ("lie","crawl","bite")]
+    run(["magick", *rows, "-append", "-strip", str(opts.samples/"41_zombie_clips_keyframes.png")], check=True)
+    pairs = [strip(k, True) for k in ("walk","attack","crawl")]
+    run(["magick", *pairs, "-append", "-strip", str(opts.samples/"42_zombie_vs_old_zombie.png")], check=True)
+
+
+
+def _r11_contacts(meshes, points, gender):
+    """BVH overlap per posed pair. Split at rest, excluding the shoulder seam."""
+    trees = {}
+    for name, coords in points.items():
+        if not name.endswith("__"+gender) or name.startswith("shoes_"):
+            continue
+        mesh = meshes[name].data
+        faces = np.array([tuple(f.vertices) for f in mesh.polygons])
+        x = abs(np.array([v.co.x for v in mesh.vertices])[faces].mean(1))
+        def add(key, triangles):
+            trees[key] = BVHTree.FromPolygons(coords, triangles, all_triangles=True)
+        key = name[:-3]
+        if key == "body_head":
+            add("hands", faces[x > .685])
+            add("head", faces[x < .162])
+        elif key == "body_torso":
+            add(key, faces[x < .162])
+        else:
+            add(key, faces)
+            if key.startswith("top_"):
+                add(key+"_core", faces[x < .162])
+            if key == "body_forearm":
+                add("arms", faces[x > .219])
+
+    def hits(key, others):
+        return [other for other in others if trees[key].overlap(trees[other])]
+    body = ["head", "body_torso", "body_waist", "body_thigh", "body_shin"]
+    bottoms = ["bottom_shorts", "bottom_pants"]
+    return dict(hand_body=hits("hands", body), arm_body=hits("arms", body),
+                hand_cloth=hits("hands", ["top_tee", "top_jacket"]+bottoms),
+                arm_cloth=hits("arms", ["top_tee_core", "bottom_shorts"]),
+                tee=hits("top_tee", ["bottom_shorts"]), jacket=hits("top_jacket", ["bottom_pants"]))
+
+
+def _r11_motion(path, samples):
+    """Measure the imported result, including all integer frames for ground and slip."""
+    # Rounded m/s from retarget() for the modular rig, not the game's actor speeds.
+    strides = {"zombie_walk": .40, "zombie_run": 2.58, "zombie_crawl": .16}
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.render.fps = mixamo.FPS
+    bpy.ops.import_scene.gltf(filepath=str(path.resolve()))
+    rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    meshes = {o.name:o for o in rig.children if o.type=="MESH" and
+              o.name.startswith(("body_", "shoes_", "top_tee", "top_jacket", "bottom_"))
+              and not o.name.startswith(("body_headaged", "body_foot"))}
+    for name, keys in samples.items():
+        rig.animation_data.action = bpy.data.actions[name]
+        for case in _R11_SHAPES:
+            _r11_body(meshes.values(), case)
+            previous = {}
+            for frame in sorted(set(range(keys[-1]+1)).union(keys)):
+                bpy.context.scene.frame_set(int(frame), subframe=frame-int(frame))
+                deps = bpy.context.evaluated_depsgraph_get()
+                points = {k:_r11_points(o, deps) for k,o in meshes.items()}
+                for g in "mf":
+                    low = {k[:-3]:float(v[:,2].min()*1000) for k,v in points.items() if k.endswith("__"+g)}
+                    # In-place horizontal displacement of the same near-ground vertices.
+                    slip, planted = [], []
+                    for shoe in ("shoes_boots", "shoes_sneakers"):
+                        k = shoe+"__"+g
+                        now = points[k]
+                        if k in previous:
+                            prev = previous[k]
+                            height = np.maximum(prev[:,2], now[:,2])
+                            near = height <= mixamo.STANCE_HEIGHT
+                            if near.any():
+                                slip.append(float(np.linalg.norm(now[near,:2]-prev[near,:2],axis=1).max()*1000))
+                            # Narrower contact band, including nominal forward travel (-Y).
+                            contact = height <= .010
+                            if contact.any():
+                                step = now[contact,:2]-prev[contact,:2]
+                                step[:,1] -= strides.get(name, 0.)/mixamo.FPS
+                                planted.append(float(np.linalg.norm(step, axis=1).max()*1000))
+                        previous[k] = now
+                    row = dict(clip=name, case=case, gender=g, frame=frame,
+                               sole=min(v for k,v in low.items() if k.startswith("shoes_")),
+                               body=min(v for k,v in low.items() if k.startswith("body_")),
+                               floor=min(low.values()), slip=max(slip, default=None),
+                               planted=max(planted, default=None))
+                    if frame in keys:
+                        row.update(_r11_contacts(meshes, points, g))
+                    log("R11_POSE", json.dumps(row))
+
+
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser()
@@ -6587,8 +6995,30 @@ def main():
     parser.add_argument("--portraits-only", action="store_true")
     parser.add_argument("--skip-renders", action="store_true")
     parser.add_argument("--round-ten", action="store_true")
+    zombie_mode = parser.add_mutually_exclusive_group()
+    zombie_mode.add_argument("--add-zombie-clips", type=Path, help="Append nine Mixamo actions to a distinct R10 GLB")
+    zombie_mode.add_argument("--zombie-samples", action="store_true", help="Render only sheets 41 and 42")
+    zombie_mode.add_argument("--measure-zombie-clips", action="store_true")
     parser.add_argument("--round-ten-backup", type=Path, help="Read R10d textures for comparison sheet 40")
     opts = parser.parse_args(args)
+    if opts.measure_zombie_clips:
+        samples = _r11_samples(opts.out)
+        _r11_motion(opts.out, samples)
+        _r11_pokes(opts.out, load_cover_table(opts.cover_json), samples)
+        return
+    if opts.zombie_samples:
+        _r11_samples(opts.out)
+        _r11_render(opts)
+        return
+    if opts.add_zombie_clips:
+        if (not opts.mixamo or opts.add_zombie_clips.resolve() == opts.out.resolve() or
+                opts.verify_only or opts.round_ten or opts.round_posture or opts.refine_posture or
+                opts.test_body_deltas or opts.export_body_deltas or opts.body_deltas or opts.refine_from or
+                opts.round_four or opts.round_five or opts.round_six or opts.round_seven or
+                opts.round_eight or opts.round_nine):
+            parser.error("Use a separate R10 input and --mixamo with --add-zombie-clips")
+        add_zombie_clips(opts.add_zombie_clips, opts.out, opts.mixamo)
+        opts.verify_only = True
     if opts.round_ten:
         info = _zombie_bake(opts.out)
         if not opts.skip_renders:
@@ -6661,7 +7091,7 @@ def main():
     report = verify_glb(opts.out, opts.cover_json, legacy=not (opts.verify_only or opts.round_five or opts.round_six or opts.round_seven or opts.round_eight or opts.round_nine or opts.round_posture or opts.refine_posture))
     if (opts.round_nine or opts.round_posture or opts.refine_posture) and report["penetration"]["total_cases"] != len(BODY_CASES)*72:
         raise ValueError("Body verification did not run")
-    if not opts.skip_renders:
+    if not opts.skip_renders and not opts.add_zombie_clips:
         if report["penetration"]["total_cases"] > 72:
             render_body_samples(opts.out, opts.samples, opts.cover_json, opts.previous_body,
                                 before=opts.before_posture, before_refine=opts.refine_posture or opts.before_refine)
@@ -6670,6 +7100,8 @@ def main():
             render_all_samples(opts.out, opts.samples, opts.cover_json)
     if not report["passed"]:
         raise SystemExit("Verification failed: " + "; ".join(report["errors"]))
+    if opts.add_zombie_clips and not opts.skip_renders:
+        _r11_render(opts)
     log("ALL DONE")
 
 
