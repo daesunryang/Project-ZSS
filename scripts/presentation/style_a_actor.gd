@@ -18,6 +18,8 @@ const PRONE: StringName = &"prone"
 const SWING: StringName = &"swing"
 const ATTACK: StringName = &"attack"
 # Optional clips. Only the motion-capture pilot models carry them.
+const DIE: StringName = &"die"
+const BITE: StringName = &"bite"
 const HIT: StringName = &"hit"
 const CRAWL: StringName = &"crawl"
 const PACE_MIN: float = 0.6
@@ -66,6 +68,14 @@ const RUNNER_LEAN_RAD: float = 0.21
 ## Source material -> its runner-tinted copy, shared by all runners.
 static var _runner_materials: Dictionary[Material, Material] = {}
 
+## Only selected surfaces get overrides. Cache keys never include an entity id.
+static var _zombie_materials: Dictionary[Array, StandardMaterial3D] = {}
+
+var _zombie_id: String
+var _pattern: String
+var _zombie_look: Dictionary = {}
+var _zombie_colors: Dictionary[String, Color] = {}
+var _zombie_dead: bool = false
 var _runner: bool = false
 var _animation: AnimationPlayer
 var _combat_model: Node3D
@@ -102,16 +112,22 @@ var _speed_mps: float = 0.0
 
 
 ## Select client art from an entity ID and retain the legacy GLB as a fallback.
-static func create(asset: String, entity_id: String = "", job_outfit: String = "") -> StyleAActor:
+static func create(asset: String, entity_id: String = "", job_outfit: String = "", defer_zombie_look: bool = false) -> StyleAActor:
 	var variant: String = asset
 	if asset == "zombie":
 		variant = ZOMBIE_VARIANTS[CharacterCapsuleLook.cosmetic_index(entity_id, "zombie", ZOMBIE_VARIANTS.size())]
 	var pilot: PackedScene = StyleAModels.pilot_actor_scene_for(asset)
-	var actor: StyleAActor = _instantiate_scene(pilot, asset == "zombie")
-	if actor != null and asset == "person":
+	var zombie: bool = asset == "zombie"
+	var actor: StyleAActor = _instantiate_scene(pilot, zombie, zombie)
+	if actor != null:
 		actor._modular_scene = pilot
-	if actor != null and actor._animation.has_animation(HIT):
-		actor._stride_mps = StyleAModels.pilot_stride_mps(StyleAModels.MODULAR_PERSON if actor._modular_scene != null else asset)
+		if zombie:
+			actor._zombie_id = entity_id
+			actor._pattern = ModularZombieLook.pattern_for(entity_id)
+			# Standalone viewers have no mirror. ClientView supplies the look after changed.
+			if not defer_zombie_look:
+				actor.apply_zombie_look(AppearanceCatalog.load_directory(), {}, MODEL_HEIGHT_M)
+		actor._stride_mps = StyleAModels.pilot_stride_mps(StyleAModels.MODULAR_ZOMBIE if zombie else StyleAModels.MODULAR_PERSON)
 		actor._run_from_mps = StyleAModels.pilot_run_from_mps(asset)
 	if actor == null:
 		actor = _instantiate("actors/" + variant, asset == "zombie")
@@ -133,7 +149,7 @@ static func _instantiate(asset: String, zombie: bool) -> StyleAActor:
 	return _instantiate_scene(StyleAModels.actor_scene_for(asset), zombie)
 
 
-static func _instantiate_scene(scene: PackedScene, zombie: bool) -> StyleAActor:
+static func _instantiate_scene(scene: PackedScene, zombie: bool, modular_zombie: bool = false) -> StyleAActor:
 	if scene == null:
 		return null
 	var actor: StyleAActor = StyleAActor.new()
@@ -150,11 +166,14 @@ static func _instantiate_scene(scene: PackedScene, zombie: bool) -> StyleAActor:
 		return null
 	actor._animation = players[0] as AnimationPlayer
 	var expected: Array = [IDLE, WALK, LIE, ATTACK] if zombie else [IDLE, WALK, RUN, LIE, PRONE, SWING]
+	if modular_zombie:
+		expected = ModularZombieLook.CLIPS.values()
 	for clip: StringName in expected:
 		if not actor._animation.has_animation(clip):
 			actor.free()
 			return null
-	for clip: StringName in [IDLE, WALK, RUN, CRAWL]:
+	for role: StringName in [IDLE, WALK, RUN, CRAWL]:
+		var clip: StringName = ModularZombieLook.clip_for(role) if modular_zombie else role
 		if actor._animation.has_animation(clip):
 			actor._animation.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	actor.set_process(false)
@@ -166,12 +185,12 @@ static func _instantiate_scene(scene: PackedScene, zombie: bool) -> StyleAActor:
 			if shape >= 0:
 				actor._prone_feet[part] = shape
 	actor._configure_lod()
-	if zombie:
+	if zombie and not modular_zombie:
 		for part: MeshInstance3D in actor._parts:
 			var palette: StandardMaterial3D = part.mesh.surface_get_material(0) as StandardMaterial3D
 			if palette != null:
 				palette.vertex_color_use_as_albedo = true
-	else:
+	elif not zombie:
 		var skeletons: Array[Node] = model.find_children("*", "Skeleton3D", true, false)
 		if not skeletons.is_empty():
 			actor._skeleton = skeletons[0] as Skeleton3D
@@ -204,6 +223,15 @@ func _configure_lod() -> void:
 		far.visibility_range_begin = distance_m
 
 
+## Keep roles unprefixed for pace, posture and combat state.
+func _clip(role: StringName) -> StringName:
+	return ModularZombieLook.clip_for(role) if is_modular_zombie() else role
+
+
+func is_modular_zombie() -> bool:
+	return not _pattern.is_empty()
+
+
 ## F-2: shows a zombie as a runner (tint and forward lean) or as a normal one.
 func set_runner(on: bool) -> void:
 	if on == _runner:
@@ -211,6 +239,9 @@ func set_runner(on: bool) -> void:
 	_runner = on
 	if _combat_model != null:
 		_combat_model.rotation.x = RUNNER_LEAN_RAD if on else 0.0
+	if is_modular_zombie():
+		_refresh_zombie_materials()
+		return
 	for part: MeshInstance3D in _parts:
 		for surface: int in part.mesh.get_surface_count():
 			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
@@ -242,7 +273,10 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 		var elapsed: float = float(maxi(1, tick - _last_tick)) / tick_rate
 		var speed: float = Vector2(offset.x, offset.z).length() / elapsed
 		if speed > MOVING_MIN_MPS and speed < TELEPORT_MIN_MPS:
-			_locomotion = RUN if speed >= minf(run_mps, _run_from_mps) and _animation.has_animation(RUN) else WALK
+			_locomotion = RUN if speed >= minf(run_mps, _run_from_mps) and _animation.has_animation(_clip(RUN)) else WALK
+			# A long bite must not slide along after the mirror resumes movement.
+			if _one_shot == BITE:
+				_one_shot = &""
 			_speed_mps = speed
 			_movement_left = MOVEMENT_HOLD_SEC
 			set_process(true)
@@ -271,18 +305,28 @@ func _process(delta: float) -> void:
 		_locomotion = IDLE
 		if _posture == &"" and _one_shot == &"" and not _combat_stopped:
 			_play(IDLE)
-		elif _posture == PRONE and not _combat_stopped and not _combat_falling and _animation.assigned_animation == CRAWL:
+		elif _posture == PRONE and not _combat_stopped and not _combat_falling and _animation.assigned_animation == _clip(CRAWL):
 			_play(PRONE)
+
+
+## The reliable event confirms contact, not the start of the windup.
+func play_zombie_attack(wound_type: String, yaw: float) -> void:
+	var role := ModularZombieLook.attack_role(wound_type) if is_modular_zombie() else ATTACK
+	play_attack(role, yaw)
+	if is_modular_zombie() and role == ATTACK and _one_shot == ATTACK:
+		_animation.stop(true)
+		_animation.play(_clip(ATTACK), 0.0)
+		_animation.seek(ModularZombieLook.ATTACK_CONTACT_SEC, true)
 
 
 ## Display a weapon only for a swing with a server-confirmed weapon ID.
 func play_attack(clip: StringName, yaw: float, weapon_id: String = "") -> void:
-	if _posture != &"" or not _animation.has_animation(clip):
+	if _posture != &"" or not _animation.has_animation(_clip(clip)):
 		return
 	_one_shot = clip
 	_show_weapon(weapon_id if clip == SWING else "")
 	rotation.y = yaw + PI
-	if _animation.current_animation == clip:
+	if _animation.current_animation == _clip(clip):
 		_animation.seek(0.0, true)
 	else:
 		_play(clip)
@@ -305,7 +349,7 @@ func set_combat_flash(material: Material) -> void:
 
 ## A model with a hit clip flinches once per flash. A swing or a pose is not interrupted.
 func _react_to_hit() -> void:
-	if _animation == null or not _animation.has_animation(HIT):
+	if _animation == null or not _animation.has_animation(_clip(HIT)):
 		return
 	if _posture != &"" or _combat_falling or _combat_stopped or _one_shot != &"":
 		return
@@ -315,7 +359,7 @@ func _react_to_hit() -> void:
 
 ## A prone actor that is moving crawls when the model has a crawl clip.
 func _posture_clip(posture: StringName) -> StringName:
-	if posture == PRONE and _movement_left > 0.0 and _animation.has_animation(CRAWL):
+	if posture == PRONE and _movement_left > 0.0 and _animation.has_animation(_clip(CRAWL)):
 		return CRAWL
 	return posture
 
@@ -363,7 +407,7 @@ func set_combat_hitstop(active: bool) -> void:
 
 ## Blend to the imported lying pose only for an actor that was already visible.
 func begin_combat_fall(duration: float) -> bool:
-	if _animation == null or _last_tick < 0 or _combat_falling or _animation.assigned_animation == LIE:
+	if _animation == null or _last_tick < 0 or _combat_falling or _animation.assigned_animation == _clip(LIE):
 		return false
 	_combat_falling = true
 	if not _stride_mps.is_empty():
@@ -374,6 +418,9 @@ func begin_combat_fall(duration: float) -> bool:
 	_clear_weapon()
 	_combat_process_mode = _animation.callback_mode_process
 	_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	if is_modular_zombie():
+		_animation.play(_clip(DIE), BLEND_SEC)
+		return true
 	# Keep the short pose clip at its first key while the cross-fade advances.
 	_animation.play(LIE, duration, 0.0)
 	return true
@@ -388,6 +435,11 @@ func advance_combat_fall(delta: float) -> void:
 func finish_combat_fall() -> void:
 	if not _combat_falling:
 		return
+	if is_modular_zombie():
+		# CombatFeel clocks the first 0.26s outside hitstop. Let the rest
+		# of the baked fall finish at normal speed before holding lie.
+		_animation.callback_mode_process = _combat_process_mode
+		return
 	_combat_falling = false
 	_animation.stop(true)
 	_animation.play(LIE, 0.0)
@@ -397,7 +449,12 @@ func finish_combat_fall() -> void:
 
 
 func _on_animation_finished(clip: StringName) -> void:
-	if clip == _one_shot:
+	if _combat_falling and is_modular_zombie() and clip == _clip(DIE):
+		_combat_falling = false
+		_animation.callback_mode_process = _combat_process_mode
+		_play(LIE)
+		return
+	if _one_shot != &"" and clip == _clip(_one_shot):
 		_one_shot = &""
 		_clear_weapon()
 		rotation.y = _yaw + PI
@@ -532,15 +589,16 @@ func _clear_weapon() -> void:
 func _play(clip: StringName) -> void:
 	if not _stride_mps.is_empty():
 		_set_pace(_pace_for(clip))
-	if _animation.assigned_animation == clip:
+	var animation := _clip(clip)
+	if _animation.assigned_animation == animation:
 		return
 	_set_prone_feet(clip == PRONE)
 	# The imported poses are one frame long. Apply the full pose before it stops.
 	if clip == LIE or clip == PRONE:
-		_animation.play(clip, 0.0)
+		_animation.play(animation, 0.0)
 		_animation.advance(0.0)
 	else:
-		_animation.play(clip, BLEND_SEC)
+		_animation.play(animation, BLEND_SEC)
 
 
 func _set_prone_feet(active: bool) -> void:
@@ -620,6 +678,65 @@ func _apply_modular_parts(selection: Dictionary) -> void:
 			var index: int = part.find_blend_shape_by_name(key)
 			if index >= 0:
 				part.set_blend_shape_value(index, weights.get(key, 0.0))
+
+
+## Remember the received value, including the empty generic marker. Movement
+## snapshots and equal replacement dictionaries do not rebuild the outfit.
+func apply_zombie_look(catalog: AppearanceCatalog, look: Dictionary, height_m: float, dead: bool = false) -> void:
+	if not is_modular_zombie():
+		return
+	var changed: bool = _zombie_colors.is_empty() or look != _zombie_look
+	if not changed and dead == _zombie_dead:
+		return
+	if changed:
+		_zombie_look = look.duplicate(true)
+		var resolved := ZombieLook.generic_for(_zombie_id, catalog) if look.is_empty() else look
+		_outfit.assign(resolved["outfit"])
+		var selection := catalog.restore_selection(resolved["appearance"])
+		_apply_modular_parts(selection)
+		var height := _option(catalog, selection, "height")
+		scale.y = height_m * (height.scale if height != null else 1.0) / MODEL_HEIGHT_M
+		_zombie_colors = ModularZombieLook.colors_for(catalog, selection, _outfit)
+	_zombie_dead = dead
+	_refresh_zombie_materials()
+
+
+## Recompute from the original GLB so removing runner tint restores the look.
+func _refresh_zombie_materials() -> void:
+	if _zombie_colors.is_empty():
+		return
+	for part: MeshInstance3D in _parts:
+		for surface: int in part.mesh.get_surface_count():
+			var source := part.mesh.surface_get_material(surface) as StandardMaterial3D
+			if source == null:
+				continue
+			var tint := ModularPersonLook.surface_color(source.resource_name, source.albedo_color, _zombie_colors, 1.0, _zombie_dead)
+			if _runner and not _zombie_dead:
+				tint *= RUNNER_TINT
+			part.set_surface_override_material(surface, _zombie_material(source, _pattern, tint))
+
+
+static func _zombie_material(source: StandardMaterial3D, pattern: String, tint: Color) -> StandardMaterial3D:
+	var id := source.resource_name
+	var detail := ModularZombieLook.detail_path(id, pattern)
+	# Eye, hair and accessories are shared across all three patterns.
+	var key: Array = [source, "" if detail.is_empty() else pattern, tint]
+	if _zombie_materials.has(key):
+		return _zombie_materials[key]
+	var material := source.duplicate() as StandardMaterial3D
+	material.albedo_color = tint
+	if id == "eye":
+		material.albedo_texture = load(ModularZombieLook.EYE_PATH) as Texture2D
+	elif not detail.is_empty():
+		material.detail_enabled = true
+		material.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+		material.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+		material.detail_albedo = load(detail) as Texture2D
+		var normal := ModularZombieLook.detail_path(id, pattern, true)
+		if not normal.is_empty():
+			material.detail_normal = load(normal) as Texture2D
+	_zombie_materials[key] = material
+	return material
 
 
 ## Appearance changes infrequently. Instance-only overrides preserve shared GLBs.

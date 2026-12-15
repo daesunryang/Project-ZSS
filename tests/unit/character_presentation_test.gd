@@ -662,16 +662,12 @@ func test_actor_model_set_defaults_to_style_a_and_rejects_unknown_names() -> voi
 
 
 ## Keep the original pilot's two-LOD asset budgets covered even though the
-## live person now uses the modular GLB (modular_character_presentation_test).
+## live actors use the modular GLB (modular character and zombie tests).
 func test_realpilot_set_runs_on_the_style_a_actor_code() -> void:
 	StyleAModels.use_actor_model_set(ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT)
 	for asset: String in ["person", "zombie"]:
-		var actor: StyleAActor
-		if asset == "person":
-			var original := load(StyleAModels.PILOT_DIRECTORY + "person.glb") as PackedScene
-			actor = StyleAActor._instantiate_scene(original, false)
-		else:
-			actor = StyleAActor.create(asset, "pilot_test")
+		var original := load(StyleAModels.PILOT_DIRECTORY + asset + ".glb") as PackedScene
+		var actor := StyleAActor._instantiate_scene(original, asset == "zombie")
 		assert_not_null(actor, asset)
 		if actor == null:
 			continue
@@ -743,11 +739,11 @@ func test_realpilot_motion_follows_speed_hits_and_prone_movement() -> void:
 	# Zombies are synced with an infinite run threshold: 0.8 m/s shambles, 3.2 m/s runs.
 	zombie.sync_pose(Vector3.ZERO, 0.0, 10, 30.0, INF)
 	zombie.sync_pose(Vector3(0.0, 0.0, -0.8), 0.0, 40, 30.0, INF)
-	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.WALK))
+	assert_eq(str(zombie_player.assigned_animation), "zombie_walk")
 	assert_true(is_equal_approx(zombie_player.speed_scale, StyleAActor.PACE_MAX), str(zombie_player.speed_scale))
 	zombie.sync_pose(Vector3(0.0, 0.0, -4.0), 0.0, 70, 30.0, INF)
-	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.RUN))
-	assert_true(is_equal_approx(zombie_player.speed_scale, 3.2 / 2.54), str(zombie_player.speed_scale))
+	assert_eq(str(zombie_player.assigned_animation), "zombie_run")
+	assert_true(is_equal_approx(zombie_player.speed_scale, 3.2 / 2.37), str(zombie_player.speed_scale))
 	plain.sync_pose(Vector3.ZERO, 0.0, 10, 30.0, INF)
 	plain.sync_pose(Vector3(0.0, 0.0, -3.2), 0.0, 40, 30.0, INF)
 	assert_eq(str(plain_player.assigned_animation), str(StyleAActor.WALK))
@@ -755,7 +751,7 @@ func test_realpilot_motion_follows_speed_hits_and_prone_movement() -> void:
 	# A flash starts the flinch once. Style A has no such clip.
 	var flash := StandardMaterial3D.new()
 	zombie.set_combat_flash(flash)
-	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.HIT))
+	assert_eq(str(zombie_player.assigned_animation), "zombie_hit")
 	assert_eq(zombie_player.speed_scale, 1.0)
 	zombie.set_combat_flash(null)
 	plain.set_combat_flash(flash)
@@ -765,7 +761,9 @@ func test_realpilot_motion_follows_speed_hits_and_prone_movement() -> void:
 	assert_true(zombie.begin_combat_fall(0.26))
 	zombie.advance_combat_fall(0.26)
 	zombie.finish_combat_fall()
-	assert_eq(str(zombie_player.assigned_animation), str(StyleAActor.LIE))
+	assert_eq(str(zombie_player.assigned_animation), "zombie_die")
+	zombie_player.advance(zombie_player.current_animation_length)
+	assert_eq(str(zombie_player.assigned_animation), "zombie_lie")
 	# Prone: crawl while the position changes, the prone pose once it stops.
 	person.sync_pose(Vector3.ZERO, 0.0, 10, 30.0, 4.0, StyleAActor.PRONE)
 	assert_eq(str(person_player.assigned_animation), str(StyleAActor.PRONE))

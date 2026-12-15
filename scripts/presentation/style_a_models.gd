@@ -4,9 +4,10 @@ extends RefCounted
 
 const DIRECTORY: String = "res://assets/models/style_a/"
 const ITEM_DIRECTORY: String = "items/"
-## The modular person and the original textured zombie.
+## Both realpilot roles share a single modular rig and scene cache.
 const PILOT_DIRECTORY: String = "res://assets/models/realpilot/"
 const MODULAR_PERSON: String = "person_modular"
+const MODULAR_ZOMBIE: String = "person_modular_zombie"
 ## CC0 photo-textured pieces, one GLB each with its own 1K textures (2026-12-12).
 const CC0_DIRECTORY: String = "res://assets/models/realpilot/cc0/"
 ## Contact speeds in m/s. Original pilots measured on the source FBX,
@@ -14,6 +15,7 @@ const CC0_DIRECTORY: String = "res://assets/models/realpilot/cc0/"
 const PILOT_STRIDE_MPS: Dictionary[String, Dictionary] = {
 	"person": {&"walk": 0.93, &"run": 2.32, &"crawl": 0.24},
 	MODULAR_PERSON: {&"walk": 0.92, &"run": 2.32, &"crawl": 0.22},
+	MODULAR_ZOMBIE: {&"walk": 0.39, &"run": 2.37, &"crawl": 0.16},
 	"zombie": {&"walk": 0.40, &"run": 2.54, &"crawl": 0.16},
 }
 ## From this ground speed the pilot shows its run clip instead of a sped-up walk.
@@ -80,7 +82,7 @@ static func environment_is_pilot() -> bool:
 static func pilot_actor_scene_for(asset: String) -> PackedScene:
 	if actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
 		return null
-	var model: String = "people/" + MODULAR_PERSON if asset == "person" else asset
+	var model: String = "people/" + MODULAR_PERSON if asset in ["person", "zombie"] else asset
 	var key: String = "pilot/" + model
 	if not _actors.has(key):
 		var path: String = PILOT_DIRECTORY + model + ".glb"

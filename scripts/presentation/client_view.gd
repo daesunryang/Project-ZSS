@@ -41,6 +41,7 @@ var _settings: CameraSettings = null
 var _presentation: ClientPresentationSettings = null
 var _network: NetworkService = null
 var _state: ClientWorldState = null
+var _zombie_module: ZombieNetModule
 var _zombie_state: ClientZombieState = null
 var _npc_state: ClientNpcState = null
 var _npc_visuals: NpcVisuals = null
@@ -471,17 +472,7 @@ func _bind_network() -> void:
 	_player_snapshot_hz = _network.get_settings().snapshot_rate_hz
 	if not _state.changed.is_connected(_on_world_state_changed):
 		_state.changed.connect(_on_world_state_changed)
-	var zombie_module: ZombieNetModule = _network.get_module(ZombieNetModule.MODULE_NAME) as ZombieNetModule
-	if zombie_module != null:
-		_zombie_state = zombie_module.client_state
-		if not _zombie_state.changed.is_connected(_on_zombie_state_changed):
-			_zombie_state.changed.connect(_on_zombie_state_changed)
-		if not _zombie_state.zombie_added.is_connected(_on_zombie_added):
-			_zombie_state.zombie_added.connect(_on_zombie_added)
-		if not _zombie_state.zombie_removed.is_connected(_on_zombie_removed):
-			_zombie_state.zombie_removed.connect(_on_zombie_removed)
-		if not _zombie_state.event_received.is_connected(_on_zombie_event):
-			_zombie_state.event_received.connect(_on_zombie_event)
+	_bind_zombies(_network.get_module(ZombieNetModule.MODULE_NAME) as ZombieNetModule)
 	var npc_module: NpcNetModule = _network.get_module(NpcNetModule.MODULE_NAME) as NpcNetModule
 	if npc_module != null:
 		_npc_state = npc_module.client_state
@@ -753,17 +744,35 @@ func _update_map_hud() -> void:
 	_map_label.visible = not lines.is_empty()
 
 
+func _bind_zombies(module: ZombieNetModule) -> void:
+	if module == null or module == _zombie_module:
+		return
+	_zombie_module = module
+	_zombie_state = module.client_state
+	_zombie_state.changed.connect(_on_zombie_state_changed)
+	_zombie_state.zombie_added.connect(_on_zombie_added)
+	_zombie_state.zombie_removed.connect(_on_zombie_removed)
+	_zombie_state.event_received.connect(_on_zombie_event)
+
+
 func _on_zombie_state_changed() -> void:
 	_sync_zombie_visuals()
 
 
-func _on_zombie_added(_zombie_id: String) -> void:
-	_sync_zombie_visuals()
+func _on_zombie_added(zombie_id: String) -> void:
+	# Keep a rig for combat events in this batch. The module hasn't received
+	# its look yet, so wait for changed before applying modular parts.
+	if StyleAModels.actor_model_set() == ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
+		_ensure_zombie_actor(zombie_id)
+	else:
+		_sync_zombie_visuals()
 
 
 func _on_zombie_removed(zombie_id: String) -> void:
 	_zombie_transforms.erase(zombie_id)
-	_sync_zombie_visuals()
+	_remove_zombie_actor(zombie_id)
+	if StyleAModels.actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
+		_sync_zombie_visuals()
 
 
 func _on_zombie_event(event: Dictionary) -> void:
@@ -772,7 +781,7 @@ func _on_zombie_event(event: Dictionary) -> void:
 		var id: String = str(event[ZombieNetProtocol.KEY_ZOMBIE_ID])
 		var actor: StyleAActor = _zombie_actors.get(id, null)
 		if actor != null:
-			actor.play_attack(StyleAActor.ATTACK, float(_zombie_state.get_zombie(id).get("yaw", 0.0)))
+			actor.play_zombie_attack(str(event.get("wound_type", "")), float(_zombie_state.get_zombie(id).get("yaw", 0.0)))
 	_combat_feel.on_zombie_event(event, local_player_id)
 	_append_event_line(ClientPresentationFormatter.format_zombie_event(event, local_player_id))
 
@@ -1015,6 +1024,24 @@ func _make_player_visual(player_id: String) -> Node3D:
 	return visual
 
 
+func _ensure_zombie_actor(zombie_id: String) -> StyleAActor:
+	if not _zombie_actors.has(zombie_id):
+		var actor := StyleAActor.create("zombie", zombie_id, "", true)
+		_zombie_actors[zombie_id] = actor
+		if actor != null:
+			actor.scale.y = _presentation.zombie_capsule_height_m / StyleAActor.MODEL_HEIGHT_M
+			actor.name = "ZombieBody_" + zombie_id
+			_zombies_root.add_child(actor)
+	return _zombie_actors[zombie_id]
+
+
+func _remove_zombie_actor(zombie_id: String) -> void:
+	var actor: StyleAActor = _zombie_actors.get(zombie_id)
+	if actor != null:
+		actor.free()
+	_zombie_actors.erase(zombie_id)
+
+
 func _sync_zombie_visuals() -> void:
 	if _zombie_state == null:
 		return
@@ -1039,14 +1066,7 @@ func _sync_zombie_visuals() -> void:
 			var basis := Basis.from_euler(Vector3(_presentation.dead_tilt_rad if dead else 0.0, float(entry.get("yaw", 0.0)), 0.0))
 			var transform := Transform3D(basis, GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3) + Vector3.UP * center_height)
 			_zombie_transforms[zombie_id] = transform
-			var actor: StyleAActor = _zombie_actors.get(zombie_id, null)
-			if not _zombie_actors.has(zombie_id):
-				actor = StyleAActor.create("zombie", zombie_id)
-				_zombie_actors[zombie_id] = actor
-				if actor != null:
-					actor.scale.y = _presentation.zombie_capsule_height_m / StyleAActor.MODEL_HEIGHT_M
-					actor.name = "ZombieBody_" + zombie_id
-					_zombies_root.add_child(actor)
+			var actor := _ensure_zombie_actor(zombie_id)
 			var shown: bool = _vision == null or _vision.shows(entry.get("position", Vector3.ZERO) as Vector3)
 			if actor == null:
 				if shown:
@@ -1054,6 +1074,11 @@ func _sync_zombie_visuals() -> void:
 				continue
 			actor.visible = shown
 			actor.set_runner(not dead and str(entry.get("type", "")) == ZombieTypeDefinition.RUNNER_ID)
+			if actor.is_modular_zombie():
+				if _appearance_catalog.size() == 0:
+					_appearance_catalog = AppearanceCatalog.load_directory()
+				var look: Dictionary = _zombie_module.client_look(zombie_id) if _zombie_module != null else {}
+				actor.apply_zombie_look(_appearance_catalog, look, _presentation.zombie_capsule_height_m, dead)
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
 				_combat_feel.show_fall(actor)
@@ -1063,9 +1088,7 @@ func _sync_zombie_visuals() -> void:
 			batch.multimesh = StyleAModels.make_batch(_zombie_capsule_mesh, fallback)
 	for zombie_id: String in _zombie_actors.keys():
 		if not _zombie_transforms.has(zombie_id):
-			if _zombie_actors[zombie_id] != null:
-				_zombie_actors[zombie_id].free()
-			_zombie_actors.erase(zombie_id)
+			_remove_zombie_actor(zombie_id)
 
 
 func _sync_npc_visuals() -> void:

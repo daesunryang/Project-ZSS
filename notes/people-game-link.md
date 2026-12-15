@@ -127,3 +127,33 @@ export ZSS_CAPTURE_PATH="$(pwd -W)/.tmp_s3/creation-$(date +%s).png"
 - 2026-12-16 최종 검사. Godot 4.7.2 Stable로 .tmp_s4a/test에서 run_tests.sh를 순차 실행했다. zombie 180, save 156, migration 3, npc_health 35, protocol 7, character 152, presentation 118, client_view 3, realpilot 18, style_a 22건 통과. 필터와 일치하는 파일·메서드 전부를 대조했다. 별도 zombie_scope 8, extra 65, zombie_look 7, 최종 보강 검사 25건 포함 총 799회, 중복 제외 614건 통과·0건 실패다.
 - 2026-12-16 14회 모두 Failed to read the root certificate store. 오류로 스크립트 종료 1. 다른 엔진 오류·경고와 resources still in use 없음. 검사한 scripts·tests 변경 및 추가 19개 파일 해시 일치, assets·art 기존 변경 목록 동일. 전체 check.sh·별도 프로세스 스모크·실제 화면은 미확인. 로그는 .tmp_s4a/*.log에 있다.
 - 2026-12-16 조정자 4a 확인: 코드 검토(클라이언트 미러가 좀비를 먼저 넣은 뒤 event_received 로 look 을 보관하는 순서, 생성 이벤트·join·재진입 경로의 통합 테스트) 후 check.sh 1979/0 통과. 위험: look 하나 604B, look 을 실은 zombie_entered 900B 라서 많은 좀비가 한꺼번에 시야에 들어오면 신뢰 채널로 수십 KB가 간다. 대규모 좀비 측정 때 실제 전송량을 보고, 필요하면 옵션 순번(정수)으로 줄인다.
+
+## 게임 연결 4b단계 — 실사 좀비 표시
+
+- 2026-12-16 b0da808 확인. 사용자 “그 캐릭터가 죽으면 그 얼굴 그대로 좀비가 될 예정이야”, “텍스처만”, “중간 (추천)”, “3가지 (추천)”, “실사 모드에서만 (추천)”. 기존 변경을 보존하고 .tmp_s4b/test 복사본에서 검사한다.
+- 2026-12-16 보폭·import 단계. .tmp_s4b/stride.cjs로 GLB 30Hz 키에서 루트·골반부터 양 Foot까지 부모 변환을 합성했다. 각 발의 최저 Y + 0.03m 이하인 연속 두 키의 |ΔZ|/Δt 양발 평균은 zombie_walk 207구간 0.39062, zombie_run 16구간 2.36570, zombie_crawl 245구간 0.16022m/s. 사람 0.91917/2.31919/0.22293 재현. 사람 원본 .import는 밉맵만 켜져 있어 좀비 16장에는 지시대로 VRAM, 피부 노멀 3장에는 normal_map=1도 지정한다.
+- 2026-12-16 외모·동작 단계. 10e 무늬는 wound 시드로 고르고 피부·상의·하의·신발에 적용한다. 기존 zombie_attacked의 wound_type으로 물기를 구분한다. 구형 실사 좀비의 두 거리 예산 검사는 사람과 같이 원본 GLB를 직접 읽어 유지한다.
+- 2026-12-16 클라이언트 단계. added에서는 같은 묶음의 피격·공격을 받을 뼈대만 준비하고 changed에서 client_look을 읽는다. 사망 시 기존 연출 시계가 첫 구간을 진행하고 이후 zombie_die 끝에서 zombie_lie로 바꾼다. 16장 모두 Godot 4.7.2의 s3tc 출력과 UID를 확인했다.
+- 2026-12-16 검사 단계. realpilot_motion 변경 전 1건과 변경 후 1건 통과(인증서 오류 종료 1). 같은 외모의 부품·키, 피부·눈·옷 재질, 늦은 진입·제거와 사망, 9클립, 50명 비용을 실제 GLB로 검사한다.
+- 2026-12-16 캡처 단계. 신규 5건 통과·인증서 오류 종료 1. 요청의 “세 쌍”과 “일반 좀비 2명도 함께”에 맞춰 플레이어 1쌍·NPC 2쌍·일반 2명, 총 8명으로 배치한다. 각 쌍은 무늬 a/b/c 순이다.
+- 2026-12-16 문서·회귀 단계. 단독 zombie_batch_cost 1건 통과, 인증서 오류 종료 1. GLB 로드 후 일반 좀비 sample_0~49 생성·트리 추가·외형 추첨·텍스처 적용 첫 140.714ms, 같은 ID 재생성 83.904ms. 7메시 2명·8메시 9명·9메시 27명·10메시 10명·11메시 2명, 합계 451메시·501표면(평균 9.02·10.02), 서로 다른 override 102개가 두 회 동일 객체. 집계와 해제는 시간에서 제외했다. docs/11·15·17 갱신과 필터 검사를 진행한다.
+
+### 2026-12-16 조정자용 실사 좀비 비교 캡처
+
+이 작업 폴더에서 Windows Git Bash로 실행한다. Godot 4.7.2로 import한 `.tmp_s4b/test`를 쓴다. 정지와 긁힘 접촉 자세가 각각 `-idle.png`, `-attack.png`로 저장된다. 기존 파일은 덮어쓰지 않는다.
+
+```bash
+export GODOT='D:/LAST-HAVEN/godot/Godot_v4.7.2-stable_win64.exe'
+export ZSS_CAPTURE_PATH="$(pwd -W)/.tmp_s4b/zombies-$(date +%s).png"
+"$GODOT" --path .tmp_s4b/test --windowed --resolution 1920x1080 --script res://tests/capture_modular_zombies.gd
+```
+
+왼쪽부터 노년 플레이어, 한서윤, 류도현을 각자 생전 모습과 좀비 순으로 놓고 오른쪽 두 명은 일반 좀비다. 1920×1080 헤드리스 투영에서 8명 각각 중심 좌우 0.45m·높이 0~2m, 3쌍의 같은 부품·키·크기, 좀비 5명의 공격 11/30초 정지를 확인했다. 실제 PNG와 미술 품질은 미확인이다. 긁힘은 명중 즉시 접촉 키로 가므로 앞 동작을 건너뛴다. 물기는 별도 접촉 키 정보가 없어 클립 처음부터 시작한다.
+
+- 2026-12-16 기준 높이는 화면에서 각각 플레이어 1.80m, NPC 1.65m, 좀비 1.70m다. 모두 같은 키 배율을 쓴다. 4a에 생전 역할이 없어서 좀비는 기존 기준을 유지한다. 비교 캡처에서만 기준 1.75m를 공통으로 쓴다. 5단계 문서 정리 때 이전 좀비 모델·외형 설명과 ADR-009를 대조하고 6단계에서 실제 사망→좀비 키 차이와 옷, 무늬·눈, 배회 미끄러짐(0.39×1.8 < 0.8), 기울기, 쓰러짐→눕기, 다수 진입과 FPS를 확인한다.
+
+### 2026-12-16 4b 최종 검사
+
+- Godot 4.7.2 Stable, .tmp_s4b/test에서 bash tools/run_tests.sh를 순차 실행했다. 필터별로 일치하는 소스 파일을 --files로 좁히고 실제 통과 목록과 파일·메서드를 대조했다. presentation 125, zombie 187, client_view 4, realpilot 23, style_a 23건(362회, 중복 제외 319건) 전부 통과. 별도 project_scripts_compile·test_tiers·combat_feel_test 15건을 더해 377회, 중복 제외 334건 통과·실패 0건이다. 신규 7건과 50명 측정은 중복 합산하지 않았다.
+- 각 실행은 Failed to read the root certificate store. 오류로 스크립트 종료 1이다. 다른 엔진 오류·경고·resources still in use 없음. 로그는 .tmp_s4b/*.log, 대조는 .tmp_s4b/report.cjs다. 코드·테스트·UID·설정·좀비 import 28개 해시 일치. 기존 assets·art 변경 경로는 동일하다. 전체 check.sh, 실제 창과 FPS, 실제 화면의 사망→좀비 전환은 미확인이다.
+- 2026-12-16 조정자 4b 확인: check.sh 1986/0 통과. 실제 창 캡처 2장(정지·긁힘 접촉)에서 세 쌍의 얼굴·머리·옷이 같고 좀비 피부·피·눈이 적용됨을 확인했다. 산 사람의 검은 신발이 좀비에서 갈색으로 보인다. 코드 문제가 아니라 좀비 신발 덧칠 텍스처(무늬 a 알파 평균 0.19)가 신발 면 대부분을 흙빛으로 덮기 때문이다. 그림 판단은 사용자에게 넘겼다.
