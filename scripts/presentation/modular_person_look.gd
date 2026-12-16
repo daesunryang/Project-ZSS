@@ -37,6 +37,10 @@ const DARK_UNIFORM_BLEND: float = 0.48
 const DEAD_DARKEN: float = 0.35
 const BROW_TINT: Color = Color("826451")
 const BROW_BLEND: float = 0.23
+## Light hair makes brows vanish on aged skin, so brows darken with hair luminance.
+const BROW_DARKEN: float = 0.45
+## Beards share the brow atlas but read darker than hair under the chin.
+const BEARD_LIGHTEN: float = 0.25
 
 
 ## A partial selection before the first character row uses the catalog defaults.
@@ -97,6 +101,20 @@ static func colors_for(catalog: AppearanceCatalog, selection: Dictionary, outfit
 	return colors
 
 
+## Thin brow strands fall below the default 0.5 cutoff at mip levels and vanish.
+const BROW_ALPHA_SCISSOR: float = 0.3
+
+
+static func apply_cutout(material: BaseMaterial3D, name_key: String) -> void:
+	if name_key == "brow":
+		material.alpha_scissor_threshold = BROW_ALPHA_SCISSOR
+
+
+## Beard parts use the brow material but follow the hair colour.
+static func material_key(part_name: String, material_name: String) -> String:
+	return "beard" if material_name == "brow" and part_name.begins_with("beard_") else material_name
+
+
 ## A surface starts from the shared source colour on every application.
 static func surface_color(material_name: String, base: Color, colors: Dictionary[String, Color], alpha: float, dead: bool) -> Color:
 	var result: Color = _tint(material_name, base, colors)
@@ -118,7 +136,12 @@ static func _tint(material_name: String, base: Color, colors: Dictionary[String,
 			return colors.get("hair_color", base)
 		"brow":
 			if colors.has("hair_color"):
-				return colors["hair_color"].lerp(BROW_TINT, BROW_BLEND)
+				var hair: Color = colors["hair_color"]
+				return hair.lerp(BROW_TINT, BROW_BLEND).darkened(BROW_DARKEN * hair.get_luminance())
+		"beard":
+			if colors.has("hair_color"):
+				return colors["hair_color"].lightened(BEARD_LIGHTEN)
+			return base
 		"eyelid", "lip_upper", "lip_lower":
 			if colors.has("skin_tone"):
 				return colors["skin_tone"].lerp(base, 0.40)

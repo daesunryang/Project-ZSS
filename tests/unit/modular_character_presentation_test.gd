@@ -109,7 +109,9 @@ func test_realpilot_character_keeps_only_selected_parts_and_tints_all_surfaces()
 	for pair: Array in [["skin", "skin_tone"], ["skin_aged", "skin_tone"], ["hair", "hair_color"],
 			["pants", "bottom_color"], ["jacket", "top_color"]]:
 		colors[pair[0]] = catalog.get_slot(pair[1]).get_option(ELDER[pair[1]]).color
-	colors["brow"] = colors["hair"].lerp(Color("826451"), 0.23)
+	var hair: Color = colors["hair"]
+	colors["brow"] = hair.lerp(Color("826451"), 0.23).darkened(0.45 * hair.get_luminance())
+	colors["beard"] = hair.lightened(0.25)
 	var seen: Dictionary = {}
 	for dead: bool in [false, true, false]:
 		var alpha: float = 0.6 if dead else 1.0
@@ -121,12 +123,15 @@ func test_realpilot_character_keeps_only_selected_parts_and_tints_all_surfaces()
 				var source := part.mesh.surface_get_material(surface) as StandardMaterial3D
 				var id: String = source.resource_name
 				seen[id] = true
-				var expected: Color = colors.get(id, source.albedo_color)
+				var key: String = ModularPersonLook.material_key(str(part.name), id)
+				var expected: Color = colors.get(key, source.albedo_color)
 				if dead:
 					expected = expected.darkened(0.35)
 				expected.a *= alpha
 				var active := part.get_active_material(surface) as StandardMaterial3D
-				assert_true(active.albedo_color.is_equal_approx(expected), id)
+				assert_true(active.albedo_color.is_equal_approx(expected), key)
+				if id == "brow":
+					assert_true(is_equal_approx(active.alpha_scissor_threshold, ModularPersonLook.BROW_ALPHA_SCISSOR if key == "brow" else source.alpha_scissor_threshold), key)
 				assert_not_null(source.albedo_texture, id)
 				assert_eq(source.albedo_color.a, 1.0)
 	assert_eq(seen.size(), 9)

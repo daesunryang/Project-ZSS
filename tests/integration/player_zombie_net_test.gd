@@ -212,7 +212,7 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	assert_eq(_zombie_mirror(a).zombie_count() + _zombie_mirror(b).zombie_count(), 0, "no zombie anywhere yet")
 
 	var profile: CharacterProfile = _world.get_player(alice_id).character
-	var expected: Dictionary = {"appearance": profile.appearance.duplicate(), "outfit": PersonOutfit.pick(alice_id, "")}
+	var expected: Dictionary = {"appearance": profile.appearance.duplicate(), "outfit": PersonOutfit.pick(alice_id, ""), "origin": "player"}
 	# --- alice is infected and turns ---
 	_infect(alice_id)
 	assert_true(await _wait(func() -> bool: return not _survival().is_alive(alice_id)), "alice died of the infection")

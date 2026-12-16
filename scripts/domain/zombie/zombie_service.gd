@@ -543,7 +543,7 @@ func on_player_died(world: ServerWorld, player_id: String, cause: String, infect
 		GameLogger.warning("zombie", "player zombie not spawned", {"player_id": player_id, "reason": ServerWorld.REASON_UNKNOWN_PLAYER, "operation": "on_player_died"})
 		skipped_player_zombie_count += 1
 		return
-	var look: Dictionary = ZombieLook.inherited(player.character.appearance, player_id, "") if player.has_character() else {}
+	var look: Dictionary = ZombieLook.inherited(player.character.appearance, player_id, "", ZombieLook.ORIGIN_PLAYER) if player.has_character() else {}
 	var request: Dictionary = {"player_id": player_id, "position": player.position, "yaw": player.yaw, "look": look}
 	if _stepping:
 		_pending_player_zombies.append(request)

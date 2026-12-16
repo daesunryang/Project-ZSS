@@ -4,13 +4,21 @@ extends RefCounted
 const MAX_SLOTS: int = 16
 const MAX_ID_LENGTH: int = 16
 const OUTFIT_KEYS: PackedStringArray = ["top", "bottom", "shoes", "hat"]
+## Optional. Clients draw the living reference height of this kind of person.
+const KEY_ORIGIN: String = "origin"
+const ORIGIN_PLAYER: String = "player"
+const ORIGIN_NPC: String = "npc"
+const ORIGINS: PackedStringArray = [ORIGIN_PLAYER, ORIGIN_NPC]
 
 
 ## Freeze this generation's appearance and the result of the clothing draw.
-static func inherited(appearance: Dictionary, entity_id: String, job: String) -> Dictionary:
+static func inherited(appearance: Dictionary, entity_id: String, job: String, origin: String = "") -> Dictionary:
 	if appearance.is_empty():
 		return {}
-	return {"appearance": appearance.duplicate(), "outfit": PersonOutfit.pick(entity_id, job)}
+	var look: Dictionary = {"appearance": appearance.duplicate(), "outfit": PersonOutfit.pick(entity_id, job)}
+	if ORIGINS.has(origin):
+		look[KEY_ORIGIN] = origin
+	return look
 
 
 ## Isolated from gameplay RNG. All clients use the catalog's stable slot order.
@@ -25,7 +33,9 @@ static func valid_shape(raw: Variant) -> bool:
 	if typeof(raw) != TYPE_DICTIONARY:
 		return false
 	var look: Dictionary = raw
-	if look.size() != 2 or typeof(look.get("appearance")) != TYPE_DICTIONARY or typeof(look.get("outfit")) != TYPE_DICTIONARY:
+	if look.size() != (3 if look.has(KEY_ORIGIN) else 2) or typeof(look.get("appearance")) != TYPE_DICTIONARY or typeof(look.get("outfit")) != TYPE_DICTIONARY:
+		return false
+	if look.has(KEY_ORIGIN) and (typeof(look[KEY_ORIGIN]) != TYPE_STRING or not ORIGINS.has(look[KEY_ORIGIN])):
 		return false
 	for key: Variant in look:
 		if typeof(key) != TYPE_STRING:
@@ -66,4 +76,7 @@ static func restore(raw: Variant, zombie_id: String, catalog: AppearanceCatalog)
 	var appearance: Dictionary = catalog.restore_selection(raw["appearance"])
 	if AppearanceCatalog.has_disallowed_beard(appearance):
 		appearance["beard"] = AppearanceCatalog.NO_BEARD
-	return {"appearance": appearance, "outfit": (raw["outfit"] as Dictionary).duplicate()}
+	var look: Dictionary = {"appearance": appearance, "outfit": (raw["outfit"] as Dictionary).duplicate()}
+	if (raw as Dictionary).has(KEY_ORIGIN):
+		look[KEY_ORIGIN] = raw[KEY_ORIGIN]
+	return look

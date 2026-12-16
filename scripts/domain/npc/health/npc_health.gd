@@ -570,7 +570,7 @@ func _rise(world: ServerWorld, npcs: NpcService, npc: NpcState, vitals: NpcVital
 	var definition: NpcDefinition = npcs.definition_of(npc.npc_id)
 	var look: Dictionary = {}
 	if definition != null:
-		look = ZombieLook.inherited(definition.appearance, npc.npc_id, PersonOutfit.job_for(definition))
+		look = ZombieLook.inherited(definition.appearance, npc.npc_id, PersonOutfit.job_for(definition), ZombieLook.ORIGIN_NPC)
 	var spawned: ActionResult = zombies.spawn_zombie(world, npc.position, npc.yaw, look)
 	if not spawned.ok:
 		refused_rise_count += 1

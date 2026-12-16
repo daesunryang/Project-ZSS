@@ -157,3 +157,13 @@ export ZSS_CAPTURE_PATH="$(pwd -W)/.tmp_s4b/zombies-$(date +%s).png"
 - Godot 4.7.2 Stable, .tmp_s4b/test에서 bash tools/run_tests.sh를 순차 실행했다. 필터별로 일치하는 소스 파일을 --files로 좁히고 실제 통과 목록과 파일·메서드를 대조했다. presentation 125, zombie 187, client_view 4, realpilot 23, style_a 23건(362회, 중복 제외 319건) 전부 통과. 별도 project_scripts_compile·test_tiers·combat_feel_test 15건을 더해 377회, 중복 제외 334건 통과·실패 0건이다. 신규 7건과 50명 측정은 중복 합산하지 않았다.
 - 각 실행은 Failed to read the root certificate store. 오류로 스크립트 종료 1이다. 다른 엔진 오류·경고·resources still in use 없음. 로그는 .tmp_s4b/*.log, 대조는 .tmp_s4b/report.cjs다. 코드·테스트·UID·설정·좀비 import 28개 해시 일치. 기존 assets·art 변경 경로는 동일하다. 전체 check.sh, 실제 창과 FPS, 실제 화면의 사망→좀비 전환은 미확인이다.
 - 2026-12-16 조정자 4b 확인: check.sh 1986/0 통과. 실제 창 캡처 2장(정지·긁힘 접촉)에서 세 쌍의 얼굴·머리·옷이 같고 좀비 피부·피·눈이 적용됨을 확인했다. 산 사람의 검은 신발이 좀비에서 갈색으로 보인다. 코드 문제가 아니라 좀비 신발 덧칠 텍스처(무늬 a 알파 평균 0.19)가 신발 면 대부분을 흙빛으로 덮기 때문이다. 그림 판단은 사용자에게 넘겼다.
+
+### 2026-12-16 4c 그림 수정 3건
+
+사용자 지시: "1,2,3 다 고쳐줘" (1 좀비 신발 갈색, 2 노인 눈썹·수염 색, 3 좀비가 되면 키가 1.70m로 바뀜).
+
+- 1 신발: 좀비 신발 덧칠 PNG 3장(무늬 a·b·c)의 알파를 `magick 원본 -channel A -evaluate multiply 0.4 +channel PNG32:결과`로 0.4배(평균 0.19 → 0.074). 원본은 zss-checks/people_fix123/shoes_orig에 보관. 원본 생성 스크립트는 저장소에 없어 PNG를 직접 고쳤다.
+- 2 눈썹: 빨간색 진단 캡처로 눈썹 부품이 노화 머리에 묻히지 않음을 확인했다. 원인은 얇은 털이 밉맵에서 알파 0.5 아래로 떨어져 잘리는 것과 밝은 머리색. 눈썹만 잘라내기 기준 0.3, 색은 머리 휘도 × 0.45만큼 어둡게. 0.15는 너무 굵어 0.3을 골랐다.
+- 2 수염: 수염 메시가 눈썹 재질을 같이 써서 따로 키 `beard`로 나눠 hair_color를 25% 밝게 한다. 턱 아래 그늘 때문에 같은 색이면 머리보다 진해 보였다.
+- 3 키: 좀비 외형에 선택 키 `origin`(player·npc)을 더했다. 클라이언트가 플레이어 1.80m·NPC 1.65m·일반 1.70m 기준을 고른다. 2키 옛 데이터도 유효하다. 이 표시로 "원래 플레이어였다"는 것은 알 수 있으나 이름·ID는 여전히 없다. look 크기는 약 20바이트 늘어난다(미측정).
+- 확인: 부분 테스트 zombie_look 7/0, modular_character_presentation 7/0, modular_zombie_presentation 7/0. 캡처 zss-checks/people_fix123/(people_lineup.png, zombies-idle-idle.png, feet_cmp.png, cut_cmp.png).

@@ -364,7 +364,7 @@ func test_a_player_killed_by_a_zombie_can_turn_inside_the_zombie_step() -> void:
 	var turned_id: String = zombies.zombie_ids()[1]
 	assert_ne(turned_id, attacker_id)
 	assert_eq(zombies.get_zombie(attacker_id).look, {})
-	assert_eq(zombies.get_zombie(turned_id).look, {"appearance": alice.character.appearance, "outfit": PersonOutfit.pick(alice.player_id, "")})
+	assert_eq(zombies.get_zombie(turned_id).look, {"appearance": alice.character.appearance, "outfit": PersonOutfit.pick(alice.player_id, ""), "origin": "player"})
 	assert_eq(zombies.get_zombie(turned_id).position, DEATH_AT)
 	assert_true(zombies.get_zombie(attacker_id).is_alive(), "the attacker is unaffected")
 	_run(world, 2.0)
@@ -408,7 +408,7 @@ func test_the_player_zombie_survives_a_save_and_restart() -> void:
 	assert_eq(zombies.zombie_count(), 1)
 	var zombie_id: String = zombies.zombie_ids()[0]
 	var saved: Dictionary = zombies.get_zombie(zombie_id).to_dict()
-	var expected: Dictionary = {"appearance": alice.character.appearance.duplicate(), "outfit": PersonOutfit.pick(alice.player_id, "")}
+	var expected: Dictionary = {"appearance": alice.character.appearance.duplicate(), "outfit": PersonOutfit.pick(alice.player_id, ""), "origin": "player"}
 	assert_eq(saved["look"], expected)
 	assert_eq(expected["appearance"].size(), 13)
 	for forbidden: String in ["player_id", "npc_id", "name", alice.character.name, alice.player_id]:

@@ -710,21 +710,23 @@ func _refresh_zombie_materials() -> void:
 			var source := part.mesh.surface_get_material(surface) as StandardMaterial3D
 			if source == null:
 				continue
-			var tint := ModularPersonLook.surface_color(source.resource_name, source.albedo_color, _zombie_colors, 1.0, _zombie_dead)
+			var name_key := ModularPersonLook.material_key(part.name, source.resource_name)
+			var tint := ModularPersonLook.surface_color(name_key, source.albedo_color, _zombie_colors, 1.0, _zombie_dead)
 			if _runner and not _zombie_dead:
 				tint *= RUNNER_TINT
-			part.set_surface_override_material(surface, _zombie_material(source, _pattern, tint))
+			part.set_surface_override_material(surface, _zombie_material(source, _pattern, tint, name_key))
 
 
-static func _zombie_material(source: StandardMaterial3D, pattern: String, tint: Color) -> StandardMaterial3D:
+static func _zombie_material(source: StandardMaterial3D, pattern: String, tint: Color, name_key: String) -> StandardMaterial3D:
 	var id := source.resource_name
 	var detail := ModularZombieLook.detail_path(id, pattern)
 	# Eye, hair and accessories are shared across all three patterns.
-	var key: Array = [source, "" if detail.is_empty() else pattern, tint]
+	var key: Array = [source, "" if detail.is_empty() else pattern, tint, name_key]
 	if _zombie_materials.has(key):
 		return _zombie_materials[key]
 	var material := source.duplicate() as StandardMaterial3D
 	material.albedo_color = tint
+	ModularPersonLook.apply_cutout(material, name_key)
 	if id == "eye":
 		material.albedo_texture = load(ModularZombieLook.EYE_PATH) as Texture2D
 	elif not detail.is_empty():
@@ -752,25 +754,29 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 		_show_parts(hair.option_id if hair != null else "short")
 	scale = Vector3(width, height_m * (height.scale if height != null else 1.0) / MODEL_HEIGHT_M, width)
 	var colors: Dictionary[String, Color] = ModularPersonLook.colors_for(catalog, selection, _outfit)
-	var materials: Dictionary[Material, Material] = {}
+	var materials: Dictionary[String, Material] = {}
 	for part: MeshInstance3D in _parts:
 		for surface: int in range(part.mesh.get_surface_count()):
 			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
 			if source == null:
 				continue
-			if materials.has(source):
-				part.set_surface_override_material(surface, materials[source])
+			# Several sources may share a name (Style A), and beards split one source.
+			var name_key: String = ModularPersonLook.material_key(part.name, source.resource_name)
+			var key: String = "%d:%s" % [source.get_instance_id(), name_key]
+			if materials.has(key):
+				part.set_surface_override_material(surface, materials[key])
 				continue
-			var tint: Color = ModularPersonLook.surface_color(source.resource_name, source.albedo_color, colors, alpha, dead)
+			var tint: Color = ModularPersonLook.surface_color(name_key, source.albedo_color, colors, alpha, dead)
 			if tint.is_equal_approx(source.albedo_color):
-				materials[source] = null
+				materials[key] = null
 				part.set_surface_override_material(surface, null)
 				continue
 			var material: StandardMaterial3D = source.duplicate() as StandardMaterial3D
 			material.albedo_color = tint
+			ModularPersonLook.apply_cutout(material, name_key)
 			if tint.a < 1.0:
 				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
-			materials[source] = material
+			materials[key] = material
 			part.set_surface_override_material(surface, material)
 
 

@@ -1035,6 +1035,16 @@ func _ensure_zombie_actor(zombie_id: String) -> StyleAActor:
 	return _zombie_actors[zombie_id]
 
 
+## A turned person keeps the living reference height; generic zombies use their own.
+func _zombie_reference_height(look: Dictionary) -> float:
+	match look.get(ZombieLook.KEY_ORIGIN, ""):
+		ZombieLook.ORIGIN_PLAYER:
+			return _settings.capsule_height_m
+		ZombieLook.ORIGIN_NPC:
+			return _presentation.npc_capsule_height_m
+	return _presentation.zombie_capsule_height_m
+
+
 func _remove_zombie_actor(zombie_id: String) -> void:
 	var actor: StyleAActor = _zombie_actors.get(zombie_id)
 	if actor != null:
@@ -1078,7 +1088,7 @@ func _sync_zombie_visuals() -> void:
 				if _appearance_catalog.size() == 0:
 					_appearance_catalog = AppearanceCatalog.load_directory()
 				var look: Dictionary = _zombie_module.client_look(zombie_id) if _zombie_module != null else {}
-				actor.apply_zombie_look(_appearance_catalog, look, _presentation.zombie_capsule_height_m, dead)
+				actor.apply_zombie_look(_appearance_catalog, look, _zombie_reference_height(look), dead)
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
 				_combat_feel.show_fall(actor)

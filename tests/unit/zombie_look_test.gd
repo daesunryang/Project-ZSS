@@ -58,6 +58,10 @@ func _invalid_looks() -> Array:
 		var extra: Dictionary = _look.duplicate(true)
 		extra[key] = "한서윤"
 		invalid.append(extra)
+	for origin: Variant in ["boss", 2, ""]:
+		var bad_origin: Dictionary = _look.duplicate(true)
+		bad_origin["origin"] = origin
+		invalid.append(bad_origin)
 	for change: Array in [
 		["appearance", 2, "long"], ["appearance", "age", 2],
 		["appearance", "age", "x".repeat(17)], ["appearance", "x".repeat(17), "male"],

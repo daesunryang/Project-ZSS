@@ -792,7 +792,7 @@ func test_zombie_inherits_only_the_dead_npcs_appearance_and_job_clothes() -> voi
 	definition.appearance = world.character_rules.catalog.default_selection()
 	definition.appearance["sex"] = "female"
 	definition.job_role = "medical"
-	var expected: Dictionary = {"appearance": definition.appearance.duplicate(), "outfit": PersonOutfit.pick(npc_id, "scrubs")}
+	var expected: Dictionary = {"appearance": definition.appearance.duplicate(), "outfit": PersonOutfit.pick(npc_id, "scrubs"), "origin": "npc"}
 	assert_true(_hit(world, npc_id, 200.0, Wound.Type.BITE, "zombie_7").ok)
 	_run(world, 1.5)
 	assert_false(_npcs(world).has_npc(npc_id))

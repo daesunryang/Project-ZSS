@@ -201,14 +201,18 @@ func test_realpilot_client_view_modular_zombie_join_late_look_and_removal() -> v
 	assert_eq(state.apply_snapshot(2, [ZombieNetProtocol.encode_row(row)]), "")
 	assert_eq(head.get_blend_shape_value(index), 0.5, "movement must not reapply shapes")
 	var npc := NpcCatalog.load_directory().get_definition("dev_npc_seoyun")
-	var nurse := ZombieLook.inherited(npc.appearance, "npc_1", PersonOutfit.job_for(npc))
+	var nurse := ZombieLook.inherited(npc.appearance, "npc_1", PersonOutfit.job_for(npc), ZombieLook.ORIGIN_NPC)
 	assert_eq(state.apply_events(3, 2, [ZombieNetProtocol.entered_event(row, 2.0, nurse)]), "")
 	assert_false(is_instance_valid(head))
 	assert_eq(actor, view._zombie_actors[id])
 	var living := StyleAActor.create("person", "npc_1", "scrubs")
 	tree.root.add_child(living)
-	living.apply_appearance(_catalog, npc.appearance, view._presentation.zombie_capsule_height_m)
+	living.apply_appearance(_catalog, npc.appearance, view._presentation.npc_capsule_height_m)
 	_same_parts(living, actor)
+	# A turned NPC keeps the living NPC height instead of the generic zombie height.
+	assert_true(is_equal_approx(actor.scale.y, living.scale.y), "turned npc height")
+	assert_eq(view._zombie_reference_height({"origin": "player"}), view._settings.capsule_height_m)
+	assert_eq(view._zombie_reference_height({}), view._presentation.zombie_capsule_height_m)
 	living.free()
 	var attack := {"event_type": ZombieService.EVENT_ATTACKED, "zombie_id": id, "world_time": 3.0,
 		"target_id": "player_1", "wound_type": "bite", "body_part": "torso", "damage": 1.0, "target_died": false}
