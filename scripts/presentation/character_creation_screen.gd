@@ -20,8 +20,9 @@ extends Control
 ## Client only. Never loaded by a server.
 
 ## The player confirmed: the cleaned name, a copy of the selection
-## {slot_id: option_id} for every slot and the chosen trait ids (sorted).
-signal create_requested(character_name: String, appearance: Dictionary, traits: PackedStringArray)
+## {slot_id: option_id} for every slot, the chosen trait ids (sorted) and
+## the checked detailed look ({} when the 13-slot path is used; C plan 3D).
+signal create_requested(character_name: String, appearance: Dictionary, traits: PackedStringArray, look: Dictionary)
 
 const SCENE_PATH: String = "res://scenes/ui/character_creation_screen.tscn"
 ## Child names of a slot row (tests and tools find widgets by these).
@@ -57,6 +58,20 @@ const RANDOM_SEED: int = -1
 ## Leave room at 720p for confirmation and credits. Taller windows show more rows.
 const PANEL_HEIGHT_LIMIT: float = 800.0
 const PANEL_VERTICAL_GAP: float = 32.0
+## Narrow windows: the smallest panel scale (1024 px wide still fits).
+const PANEL_MIN_SCALE: float = 0.6
+## Detailed look (C plan 3D): node names (tests and tools find widgets by
+## these). A choice row has SlotName / Previous / Value / Next like a slot
+## row; a slider row has SlotName / Slider / Value.
+const LOOK_ROW_PREFIX: String = "Look_"
+const LOOK_SEX_PREFIX: String = "LookSex_"
+const LOOK_TAB_PREFIX: String = "LookTab_"
+const NODE_SLIDER: String = "Slider"
+const LOOK_HEADING_FONT_SIZE: int = 15
+const LOOK_HEADING_COLOR: Color = Color("f2bd76")
+const LOOK_NOTE_COLOR: Color = Color(1.0, 1.0, 1.0, 0.65)
+const LOOK_NUMBER_MIN_WIDTH: float = 40.0
+const LOOK_TAB_MIN_WIDTH: float = 64.0
 
 @onready var _hint_label: Label = %HintLabel
 @onready var _preview: CharacterCreationPreview = %CharacterPreview
@@ -71,8 +86,16 @@ const PANEL_VERTICAL_GAP: float = 32.0
 @onready var _trait_points_label: Label = %TraitPointsLabel
 @onready var _trait_hint_label: Label = %TraitHintLabel
 @onready var _trait_rows: VBoxContainer = %TraitRows
+@onready var _mode_survivor: Button = %ModeSurvivor
+@onready var _mode_simple: Button = %ModeSimple
+@onready var _look_scroll: ScrollContainer = %LookScroll
+@onready var _look_rows: VBoxContainer = %LookRows
+@onready var _slot_scroll: ScrollContainer = %SlotScroll
+@onready var _reset_button: Button = %ResetButton
 
 var _model: CharacterCreationModel = null
+## The tab of the detailed look whose rows exist (only that tab is built).
+var _look_tab: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## Waiting for the server's answer to a request.
 var _busy: bool = false
@@ -94,14 +117,32 @@ func _ready() -> void:
 	resized.connect(_resize_panel)
 	_resize_panel()
 	_random_button.pressed.connect(_on_random_pressed)
+	_reset_button.pressed.connect(_on_reset_pressed)
+	_mode_survivor.pressed.connect(set_detail_mode.bind(true))
+	_mode_simple.pressed.connect(set_detail_mode.bind(false))
 	_confirm_button.pressed.connect(_on_confirm_pressed)
 	_name_edit.text_submitted.connect(_on_name_submitted)
 	_donate_button.pressed.connect(_on_donate_pressed)
 	set_donation(DonationSettings.load_or_default())
 
 
+## A window narrower than the three columns shrinks the whole panel evenly
+## (down to PANEL_MIN_SCALE) instead of cutting off the confirm button or
+## the traits; scaled controls still take clicks and drags.
 func _resize_panel() -> void:
-	_panel.custom_minimum_size.y = clampf(size.y - PANEL_VERTICAL_GAP, 0.0, PANEL_HEIGHT_LIMIT)
+	var center: Control = _panel.get_parent() as Control
+	var needed: float = _panel.get_combined_minimum_size().x + PANEL_VERTICAL_GAP
+	var factor: float = clampf(size.x / needed, PANEL_MIN_SCALE, 1.0) if needed > 0.0 and size.x > 0.0 else 1.0
+	center.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	center.scale = Vector2.ONE * factor
+	center.position = Vector2.ZERO
+	center.size = size / factor
+	_panel.custom_minimum_size.y = clampf(size.y / factor - PANEL_VERTICAL_GAP, 0.0, PANEL_HEIGHT_LIMIT)
+
+
+## How much a narrow window shrinks the panel (1.0 = not at all).
+func panel_scale() -> float:
+	return (_panel.get_parent() as Control).scale.x
 
 
 ## Uses `settings` for the donate button (shown only for a valid page).
@@ -143,7 +184,7 @@ func setup(rules: CharacterRules, rng_seed: int = RANDOM_SEED) -> void:
 		child.queue_free()
 	for slot: AppearanceSlot in rules.catalog.slots():
 		_slot_rows.add_child(_build_row(slot))
-	_refresh_rows()
+	set_detail_mode(_model.is_detail_enabled())
 	for child: Node in _trait_rows.get_children():
 		_trait_rows.remove_child(child)
 		child.queue_free()
@@ -165,7 +206,7 @@ func open(first_character: bool) -> void:
 	_set_busy(false)
 	visible = true
 	if _model != null:
-		_preview.open(_model.rules.catalog, _model.selection())
+		_preview.open(_model.rules.catalog, _model.selection(), _model.look_document())
 	if is_inside_tree():
 		_name_edit.grab_focus()
 
@@ -370,7 +411,12 @@ func _refresh_rows() -> void:
 		row.visible = _model.is_slot_visible(slot_id)
 		(row.get_node(NODE_VALUE) as Label).text = option.display_name
 		(row.get_node(NODE_SWATCH) as ColorRect).color = option.color
-	_preview.update_selection(_model.rules.catalog, _model.selection())
+	_refresh_preview()
+
+
+## The preview shows exactly what confirming would send.
+func _refresh_preview() -> void:
+	_preview.show_choice(_model.rules.catalog, _model.selection(), _model.look_document())
 
 
 func _set_busy(busy: bool) -> void:
@@ -388,8 +434,212 @@ func _on_cycle_pressed(slot_id: String, step: int) -> void:
 func _on_random_pressed() -> void:
 	if _model == null:
 		return
-	_model.randomize_selection(_rng)
+	if _model.is_detail_enabled():
+		_model.randomize_look(_rng)
+		_build_look_rows()
+	else:
+		_model.randomize_selection(_rng)
 	_refresh_rows()
+
+
+## Back to the scanned survivor of the current sex (detailed look) or to the
+## default of every slot (13 slots). The name and the traits stay.
+func _on_reset_pressed() -> void:
+	if _model == null:
+		return
+	if _model.is_detail_enabled():
+		_model.reset_look()
+		_build_look_rows()
+	else:
+		_model.reset_selection()
+	_refresh_rows()
+
+
+# ------------------------------------------------------------ detailed look (C plan 3D)
+
+## True while the detailed survivor look is chosen (the default).
+func is_detail_mode() -> bool:
+	return _model != null and _model.is_detail_enabled()
+
+
+## The detailed look (true) or the 13 slots (false). Both keep their choices.
+func set_detail_mode(enabled: bool) -> void:
+	if _model == null:
+		return
+	_model.set_detail_enabled(enabled)
+	_mode_survivor.set_pressed_no_signal(enabled)
+	_mode_simple.set_pressed_no_signal(not enabled)
+	_look_scroll.visible = enabled
+	_slot_scroll.visible = not enabled
+	if enabled:
+		_build_look_rows()
+	_refresh_rows()
+
+
+## The tab of the detailed look (0 face, 1 body, 2 hair, 3 clothes, 4 accessories).
+func select_look_tab(index: int) -> void:
+	if index < 0 or index >= SurvivorLookLabels.TABS.size():
+		return
+	_look_tab = index
+	_build_look_rows()
+
+
+func look_tab() -> int:
+	return _look_tab
+
+
+## Male / female preset of the detailed look.
+func select_look_sex(sex: String) -> void:
+	if _model == null or not _model.select_look_sex(sex):
+		return
+	_build_look_rows()
+	_refresh_rows()
+
+
+## The row of a detailed key in the shown tab, or null.
+func look_row(key: String) -> Control:
+	return _look_rows.get_node_or_null(LOOK_ROW_PREFIX + key) as Control
+
+
+## The detailed look that confirming would send ({} on the 13-slot path).
+func look_document() -> Dictionary:
+	return _model.look_document() if _model != null else {}
+
+
+## Rebuilds the rows of the shown tab (the preset row and the tabs stay on
+## top). Called on a tab, sex, random or reset change, never per frame.
+func _build_look_rows() -> void:
+	for child: Node in _look_rows.get_children():
+		_look_rows.remove_child(child)
+		child.queue_free()
+	var sexes: HBoxContainer = HBoxContainer.new()
+	sexes.name = "LookSexes"
+	sexes.alignment = BoxContainer.ALIGNMENT_CENTER
+	_look_rows.add_child(sexes)
+	for sex: String in SurvivorLook.SEXES:
+		var preset: Button = _toggle(sexes, LOOK_SEX_PREFIX + sex, str(SurvivorLookLabels.SEX[sex]), sex == _model.look_sex())
+		preset.pressed.connect(select_look_sex.bind(sex))
+	var tabs: HBoxContainer = HBoxContainer.new()
+	tabs.name = "LookTabs"
+	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
+	_look_rows.add_child(tabs)
+	for index: int in SurvivorLookLabels.TABS.size():
+		var tab: Button = _toggle(tabs, LOOK_TAB_PREFIX + str(index), SurvivorLookLabels.TABS[index], index == _look_tab)
+		tab.custom_minimum_size.x = LOOK_TAB_MIN_WIDTH
+		tab.pressed.connect(select_look_tab.bind(index))
+	var groups: Dictionary = SurvivorLookLabels.GROUPS[_look_tab]
+	for title: String in groups:
+		if title == SurvivorLookLabels.MALE_ONLY_GROUP and _model.look_sex() != "male":
+			continue
+		var heading: Label = Label.new()
+		heading.text = title
+		heading.add_theme_font_size_override("font_size", LOOK_HEADING_FONT_SIZE)
+		heading.add_theme_color_override("font_color", LOOK_HEADING_COLOR)
+		_look_rows.add_child(heading)
+		for key: String in groups[title]:
+			_look_rows.add_child(_build_look_slider(key) if SurvivorLook.SLIDERS.has(key) else _build_look_choice(key))
+	if _look_tab == SurvivorLookLabels.CLOTHING_TAB:
+		var note: Label = Label.new()
+		note.text = SurvivorLookLabels.CLOTHING_NOTE
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note.add_theme_color_override("font_color", LOOK_NOTE_COLOR)
+		_look_rows.add_child(note)
+	_refresh_look_rows()
+
+
+func _toggle(parent: Control, node_name: String, text: String, pressed: bool) -> Button:
+	var button: Button = Button.new()
+	button.name = node_name
+	button.text = text
+	button.toggle_mode = true
+	button.button_pressed = pressed
+	parent.add_child(button)
+	return button
+
+
+func _build_look_slider(key: String) -> HBoxContainer:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.name = LOOK_ROW_PREFIX + key
+	var title: Label = Label.new()
+	title.name = NODE_SLOT_NAME
+	title.text = str(SurvivorLookLabels.LABELS.get(key, key))
+	title.custom_minimum_size.x = SLOT_NAME_MIN_WIDTH
+	row.add_child(title)
+	var slider: HSlider = HSlider.new()
+	slider.name = NODE_SLIDER
+	slider.min_value = SurvivorLook.SLIDERS[key]
+	slider.max_value = 1.0
+	slider.step = 1.0 / SurvivorLook.SLIDER_STEPS
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.value_changed.connect(_on_look_slider_changed.bind(key))
+	row.add_child(slider)
+	var number: Label = Label.new()
+	number.name = NODE_VALUE
+	number.custom_minimum_size.x = LOOK_NUMBER_MIN_WIDTH
+	number.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	row.add_child(number)
+	return row
+
+
+func _build_look_choice(key: String) -> HBoxContainer:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.name = LOOK_ROW_PREFIX + key
+	var title: Label = Label.new()
+	title.name = NODE_SLOT_NAME
+	title.text = str(SurvivorLookLabels.LABELS.get(key, key))
+	title.custom_minimum_size.x = SLOT_NAME_MIN_WIDTH
+	row.add_child(title)
+	var previous: Button = Button.new()
+	previous.name = NODE_PREVIOUS
+	previous.text = PREVIOUS_TEXT
+	previous.pressed.connect(_on_look_cycle_pressed.bind(key, -1))
+	row.add_child(previous)
+	var value: Label = Label.new()
+	value.name = NODE_VALUE
+	value.custom_minimum_size.x = VALUE_MIN_WIDTH
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	row.add_child(value)
+	var next: Button = Button.new()
+	next.name = NODE_NEXT
+	next.text = NEXT_TEXT
+	next.pressed.connect(_on_look_cycle_pressed.bind(key, 1))
+	row.add_child(next)
+	return row
+
+
+## Makes the rows of the shown tab show the model's values (a top change
+## also moves the jacket row).
+func _refresh_look_rows() -> void:
+	for row: Node in _look_rows.get_children():
+		var row_name: String = str(row.name)
+		if not row_name.begins_with(LOOK_ROW_PREFIX) or row.is_queued_for_deletion():
+			continue
+		var key: String = row_name.trim_prefix(LOOK_ROW_PREFIX)
+		var value: Variant = _model.look_value(key)
+		if SurvivorLook.SLIDERS.has(key):
+			(row.get_node(NODE_SLIDER) as HSlider).set_value_no_signal(float(value))
+			(row.get_node(NODE_VALUE) as Label).text = str(roundi(float(value) * SurvivorLook.SLIDER_STEPS))
+		else:
+			(row.get_node(NODE_VALUE) as Label).text = SurvivorLookLabels.option_text(key, str(value))
+
+
+func _on_look_slider_changed(value: float, key: String) -> void:
+	if _model == null or not _model.set_look_value(key, snappedf(value, 1.0 / SurvivorLook.SLIDER_STEPS)):
+		return
+	_refresh_look_rows()
+	_refresh_preview()
+
+
+func _on_look_cycle_pressed(key: String, step: int) -> void:
+	if _model == null:
+		return
+	var options: PackedStringArray = SurvivorLook.options_of(key)
+	var index: int = posmod(options.find(str(_model.look_value(key))) + step, options.size())
+	if not _model.set_look_value(key, options[index]):
+		return
+	_refresh_look_rows()
+	_refresh_preview()
 
 
 func _on_name_submitted(_text: String) -> void:
@@ -405,4 +655,4 @@ func _on_confirm_pressed() -> void:
 		return
 	_error_label.text = ""
 	_set_busy(true)
-	create_requested.emit(str(checked.event[CharacterProfile.KEY_NAME]), (checked.event[CharacterProfile.KEY_APPEARANCE] as Dictionary).duplicate(), PackedStringArray(checked.event[CharacterProfile.KEY_TRAITS]))
+	create_requested.emit(str(checked.event[CharacterProfile.KEY_NAME]), (checked.event[CharacterProfile.KEY_APPEARANCE] as Dictionary).duplicate(), PackedStringArray(checked.event[CharacterProfile.KEY_TRAITS]), (checked.event.get(CharacterProfile.KEY_LOOK, {}) as Dictionary).duplicate(true))

@@ -239,6 +239,11 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## over, so the step never changes the zombie set it is working on.
 var _stepping: bool = false
 var _pending_player_zombies: Array[Dictionary] = []
+## Optional (ServerComposition, C plan step 5): player_id -> {"detail":
+## the SurvivorLook document the dead body shows, "wear": its visible
+## SurvivorGrooming document}; {} for a character with the 13 slots only.
+## Read in on_player_died; the zombie keeps a deep copy (ZombieLook).
+var detail_look_source: Callable = Callable()
 ## Who else than players can be sensed and attacked (F-25), in the order
 ## they were added.
 var _target_sources: Array[ZombieTargetSource] = []
@@ -543,7 +548,11 @@ func on_player_died(world: ServerWorld, player_id: String, cause: String, infect
 		GameLogger.warning("zombie", "player zombie not spawned", {"player_id": player_id, "reason": ServerWorld.REASON_UNKNOWN_PLAYER, "operation": "on_player_died"})
 		skipped_player_zombie_count += 1
 		return
-	var look: Dictionary = ZombieLook.inherited(player.character.appearance, player_id, "", ZombieLook.ORIGIN_PLAYER) if player.has_character() else {}
+	var look: Dictionary = {}
+	if player.has_character():
+		var shown: Dictionary = detail_look_source.call(player_id) if detail_look_source.is_valid() else {}
+		look = ZombieLook.inherited(player.character.appearance, player_id, "", ZombieLook.ORIGIN_PLAYER,
+				shown.get(ZombieLook.KEY_DETAIL, {}), shown.get(ZombieLook.KEY_WEAR, {}))
 	var request: Dictionary = {"player_id": player_id, "position": player.position, "yaw": player.yaw, "look": look}
 	if _stepping:
 		_pending_player_zombies.append(request)

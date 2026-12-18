@@ -92,6 +92,14 @@ layout_mode = 2
 tooltip_text = "오른쪽으로 회전"
 text = "▶"
 
+[node name="FaceButton" type="Button" parent="Center/Panel/Margin/Columns/CharacterPreview"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 32)
+layout_mode = 2
+size_flags_horizontal = 4
+tooltip_text = "얼굴을 크게 보거나 전신으로 돌아갑니다"
+text = "얼굴 확대"
+
 [node name="Rows" type="VBoxContainer" parent="Center/Panel/Margin/Columns"]
 custom_minimum_size = Vector2(416, 0)
 layout_mode = 2
@@ -129,7 +137,44 @@ unique_name_in_owner = true
 modulate = Color(1, 1, 1, 0.7)
 layout_mode = 2
 
+[node name="ModeRow" type="HBoxContainer" parent="Center/Panel/Margin/Columns/Rows"]
+layout_mode = 2
+theme_override_constants/separation = 8
+alignment = 1
+
+[node name="ModeSurvivor" type="Button" parent="Center/Panel/Margin/Columns/Rows/ModeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 0)
+layout_mode = 2
+tooltip_text = "얼굴·체형·머리·옷을 세세하게 고릅니다"
+toggle_mode = true
+button_pressed = true
+text = "생존자 외형"
+
+[node name="ModeSimple" type="Button" parent="Center/Panel/Margin/Columns/Rows/ModeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(150, 0)
+layout_mode = 2
+tooltip_text = "예전의 13가지 항목으로 고릅니다"
+toggle_mode = true
+text = "간단 외형"
+
+[node name="LookScroll" type="ScrollContainer" parent="Center/Panel/Margin/Columns/Rows"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="LookRows" type="VBoxContainer" parent="Center/Panel/Margin/Columns/Rows/LookScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 4
+
 [node name="SlotScroll" type="ScrollContainer" parent="Center/Panel/Margin/Columns/Rows"]
+unique_name_in_owner = true
+visible = false
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
@@ -156,9 +201,16 @@ alignment = 1
 
 [node name="RandomButton" type="Button" parent="Center/Panel/Margin/Columns/Rows/Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(120, 0)
+custom_minimum_size = Vector2(96, 0)
 layout_mode = 2
 text = "무작위"
+
+[node name="ResetButton" type="Button" parent="Center/Panel/Margin/Columns/Rows/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+tooltip_text = "고른 외형을 처음 모습으로 되돌립니다 (이름과 특성은 그대로)"
+text = "초기화"
 
 [node name="ConfirmButton" type="Button" parent="Center/Panel/Margin/Columns/Rows/Buttons"]
 unique_name_in_owner = true

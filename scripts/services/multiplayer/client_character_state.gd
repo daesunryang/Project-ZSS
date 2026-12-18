@@ -7,8 +7,9 @@ extends RefCounted
 ## before anything changes.
 ##
 ## Presentation reads: has_character(), character_name(), appearance(),
-## character_generation(), own_traits(), player_ids(), can_create_character(),
-## creation_block_reason(); and listens to the signals below.
+## character_generation(), look(), own_traits(), own_worn(), player_ids(),
+## can_create_character(), creation_block_reason(); and listens to the
+## signals below.
 
 signal changed
 ## A character of `player_id` is known now or its name / appearance changed.
@@ -27,6 +28,15 @@ const KEY_APPEARANCE: String = "appearance"
 const KEY_GENERATION: String = "character_generation"
 ## Only in the row of the local player's own character (owner-only data).
 const KEY_TRAITS: String = "traits"
+## In any row whose character has a detailed look (C plan 3C, protocol 30).
+const KEY_LOOK: String = "look"
+## Only in the local player's own row, only while something is worn and the
+## row has a look (C plan 3E-2, protocol 31): {outfit slot: item_instance_id}.
+const KEY_WORN: String = "worn"
+## In any row with a look whose survivor shows wear (C plan step 4,
+## protocol 32): the visible steps of SurvivorGrooming, never the server's
+## times or wounds. A row without it shows a clean survivor.
+const KEY_GROOMING: String = "grooming"
 const KEY_CAN_CREATE: String = "can_create"
 const KEY_REASON: String = "reason"
 const ROW_KEYS: PackedStringArray = [KEY_PLAYER_ID, KEY_NAME, KEY_APPEARANCE, KEY_GENERATION]
@@ -77,6 +87,13 @@ func appearance(player_id: String) -> Dictionary:
 	return selection.duplicate()
 
 
+## A copy of the detailed look (a complete SurvivorLook document), or {}
+## when that character has none (show the 13 slots) or is unknown.
+func look(player_id: String) -> Dictionary:
+	var document: Dictionary = _characters.get(player_id, {}).get(KEY_LOOK, {})
+	return document.duplicate(true)
+
+
 ## Which character of that player this is (1 = the first one), or
 ## GENERATION_NOT_SHARED (0) when unknown or not disclosed. The server always
 ## tells a player its own; others only by configuration (docs/00 ADR-009).
@@ -88,6 +105,21 @@ func character_generation(player_id: String) -> int:
 ## none or no character is known). Other players' traits are never told.
 func own_traits() -> PackedStringArray:
 	return PackedStringArray(_characters.get(local_player_id, {}).get(KEY_TRAITS, PackedStringArray()))
+
+
+## What the local player's own character wears over its starting outfit:
+## {outfit slot: item_instance_id} (a copy; {} when nothing). Nobody is
+## told what another player wears, only the look that shows it.
+func own_worn() -> Dictionary:
+	var worn: Dictionary = _characters.get(local_player_id, {}).get(KEY_WORN, {})
+	return worn.duplicate()
+
+
+## The visible wear of that player's character (a SurvivorGrooming
+## document, {} when clean or unknown).
+func grooming(player_id: String) -> Dictionary:
+	var document: Dictionary = _characters.get(player_id, {}).get(KEY_GROOMING, {})
+	return document.duplicate(true)
 
 
 ## Players whose character is known, sorted.
@@ -197,6 +229,12 @@ func _stored(row: Dictionary) -> Dictionary:
 		KEY_APPEARANCE: (row[KEY_APPEARANCE] as Dictionary).duplicate(),
 		KEY_GENERATION: int(row[KEY_GENERATION]),
 		KEY_TRAITS: _traits_of(row),
+		# A row without "look" clears an earlier one (next character).
+		KEY_LOOK: (row.get(KEY_LOOK, {}) as Dictionary).duplicate(true),
+		# A row without "worn" means nothing is worn (3E-2).
+		KEY_WORN: (row.get(KEY_WORN, {}) as Dictionary).duplicate(),
+		# A row without "grooming" shows a clean survivor (step 4).
+		KEY_GROOMING: (row.get(KEY_GROOMING, {}) as Dictionary).duplicate(true),
 	}
 
 
@@ -224,18 +262,57 @@ func _valid_row(value: Variant, own_id: String) -> bool:
 	if typeof(value) != TYPE_DICTIONARY:
 		return false
 	var row: Dictionary = value
-	if row.has(KEY_TRAITS):
-		if not _has_exact_keys(row, OWN_ROW_KEYS) or typeof(row[KEY_PLAYER_ID]) != TYPE_STRING or str(row[KEY_PLAYER_ID]) != own_id or not _valid_traits(row[KEY_TRAITS]):
-			return false
-	elif not _has_exact_keys(row, ROW_KEYS):
+	var expected: PackedStringArray = OWN_ROW_KEYS if row.has(KEY_TRAITS) else ROW_KEYS
+	if row.has(KEY_LOOK):
+		expected = expected + PackedStringArray([KEY_LOOK])
+	if row.has(KEY_WORN):
+		expected = expected + PackedStringArray([KEY_WORN])
+	if row.has(KEY_GROOMING):
+		expected = expected + PackedStringArray([KEY_GROOMING])
+	if not _has_exact_keys(row, expected):
 		return false
+	# Worn item ids are owner-only and need a look to be worn over.
+	if row.has(KEY_WORN):
+		if not row.has(KEY_LOOK) or not row.has(KEY_TRAITS) or not _valid_worn(row[KEY_WORN]):
+			return false
+	# Wear shows on a detailed look only; an empty document is never sent.
+	if row.has(KEY_GROOMING):
+		if not row.has(KEY_LOOK) or not SurvivorGrooming.is_valid(row[KEY_GROOMING]) or (row[KEY_GROOMING] as Dictionary).is_empty():
+			return false
+	if row.has(KEY_TRAITS):
+		if typeof(row[KEY_PLAYER_ID]) != TYPE_STRING or str(row[KEY_PLAYER_ID]) != own_id or not _valid_traits(row[KEY_TRAITS]):
+			return false
 	if typeof(row[KEY_PLAYER_ID]) != TYPE_STRING or not _valid_player_id(str(row[KEY_PLAYER_ID])):
 		return false
 	if typeof(row[KEY_NAME]) != TYPE_STRING or not _displayable_name(row[KEY_NAME] as String):
 		return false
 	if not _catalog.is_complete_selection(row[KEY_APPEARANCE]):
 		return false
+	if row.has(KEY_LOOK) and not _valid_look(row[KEY_LOOK], (row[KEY_APPEARANCE] as Dictionary).get("sex", "")):
+		return false
 	return typeof(row[KEY_GENERATION]) == TYPE_INT and int(row[KEY_GENERATION]) >= GENERATION_NOT_SHARED
+
+
+## The complete document SurvivorLook accepts (what the server sends: no
+## missing key, integer sliders) with the appearance's sex.
+func _valid_look(value: Variant, sex: Variant) -> bool:
+	var checked: ActionResult = SurvivorLook.check_document(value)
+	return checked.ok and checked.event["look"] == value and (value as Dictionary)[SurvivorLook.KEY_SEX] == sex
+
+
+## {outfit slot: item id}: known slots, non-empty ids of a possible length,
+## at least one entry (an empty map is never sent). Whether the items exist
+## is the server's business.
+func _valid_worn(value: Variant) -> bool:
+	if typeof(value) != TYPE_DICTIONARY or (value as Dictionary).is_empty() or (value as Dictionary).size() > WearableDefinition.SLOTS.size():
+		return false
+	for slot: Variant in (value as Dictionary):
+		var item_id: Variant = (value as Dictionary)[slot]
+		if typeof(slot) != TYPE_STRING or not WearableDefinition.SLOTS.has(slot as String):
+			return false
+		if typeof(item_id) != TYPE_STRING or (item_id as String).is_empty() or (item_id as String).length() > WardrobeService.ITEM_ID_MAX_LENGTH:
+			return false
+	return true
 
 
 ## A list of at most the protocol's number of ids of a possible length.

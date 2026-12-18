@@ -136,7 +136,9 @@ func _start_network(config: LaunchConfig, settings: AppSettings, world_id: Strin
 	if not config.character_name.is_empty():
 		var character_net: CharacterNetModule = _network.get_module(CharacterNetModule.MODULE_NAME) as CharacterNetModule
 		if character_net != null:
-			character_net.set_auto_create(config.character_name)
+			# The 13 slots name the sex the look names (the server refuses a mismatch).
+			var slots: Dictionary = {"sex": config.character_look["sex"]} if config.character_look.get("sex") is String else {}
+			character_net.set_auto_create(config.character_name, slots, config.character_look)
 	var port: int = config.connect_port if config.connect_port > 0 else (config.port_override if config.port_override > 0 else network_settings.port)
 	return _network.start_client(config.connect_address, port, config.player_key, network_settings)
 

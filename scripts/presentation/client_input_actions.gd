@@ -33,6 +33,13 @@ const SELECT_NEXT: StringName = &"select_next_item"
 const DROP: StringName = &"drop_item"
 ## Held with the drop key: put the whole selected stack down (P2-T15).
 const DROP_STACK: StringName = &"drop_stack"
+## Wardrobe (C plan 3E-2): wear / take off the selected stack; take
+## everything off.
+const WEAR_TOGGLE: StringName = &"wear_toggle"
+const WEAR_RESTORE: StringName = &"wear_restore"
+## Grooming (C plan step 4): trim hair and beard; wash the soil off.
+const TRIM: StringName = &"groom_trim"
+const WASH: StringName = &"groom_wash"
 ## Trade (P2-T16): ask the player the camera looks at; accept a request /
 ## confirm the offers; decline / cancel; put more / fewer units of the
 ## selected stack into the own offer.
@@ -105,6 +112,10 @@ static func register(settings: CameraSettings, presentation: ClientPresentationS
 		_add_key_action(SELECT_NEXT, presentation.select_next_key, settings.input_deadzone)
 		_add_key_action(DROP, presentation.drop_key, settings.input_deadzone)
 		_add_key_action(DROP_STACK, presentation.drop_stack_modifier_key, settings.input_deadzone)
+		_add_key_action(WEAR_TOGGLE, presentation.wear_toggle_key, settings.input_deadzone)
+		_add_key_action(WEAR_RESTORE, presentation.wear_restore_key, settings.input_deadzone)
+		_add_key_action(TRIM, presentation.trim_key, settings.input_deadzone)
+		_add_key_action(WASH, presentation.wash_key, settings.input_deadzone)
 		_add_key_action(TRADE_REQUEST, presentation.trade_request_key, settings.input_deadzone)
 		_add_key_action(TRADE_ACCEPT, presentation.trade_accept_key, settings.input_deadzone)
 		_add_key_action(TRADE_DECLINE, presentation.trade_decline_key, settings.input_deadzone)

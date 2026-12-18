@@ -80,6 +80,27 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# is created (and which empty themselves for a new character first).
 	if world.register_system(TraitService.new(config.traits, config.gameplay.inventory_slot_capacity)) != OK:
 		return null
+	# C plan 3E-1 (docs/09 §14.24 "추가 착용"): items worn over the starting
+	# outfit, by reference. A worn item that leaves its wearer's inventory in
+	# any transaction is taken off at once.
+	var wardrobe: WardrobeService = WardrobeService.new(config.wearables)
+	if world.register_system(wardrobe) != OK:
+		return null
+	world.inventory.transaction_committed.connect(wardrobe.on_inventory_transaction)
+	# C plan step 4 (docs/09 §14.24 "자라는 머리와 오염"): growing hair, dirt
+	# and drying blood of detailed survivors. After survival, whose wounds
+	# of this tick it only reads; a stopped bleeding starts drying at the
+	# stop itself (bleeding_stopped), so a save right after keeps it.
+	var grooming: GroomingService = GroomingService.new(config.character)
+	if world.register_system(grooming) != OK:
+		return null
+	survival.bleeding_stopped.connect(grooming.on_bleeding_stopped)
+	# C plan step 5: the dead body keeps what it wore (frozen before the death
+	# drop), and the zombie of a detailed survivor is a photograph of it: the
+	# frozen look and the wear it showed, no item.
+	survival.player_dying.connect(wardrobe.on_player_dying)
+	zombies.detail_look_source = func(player_id: String) -> Dictionary:
+		return {ZombieLook.KEY_DETAIL: wardrobe.display_look(player_id), ZombieLook.KEY_WEAR: grooming.visible_document(player_id)}
 	# P3-4a (docs/09 §15.4): grid structures. After the zombies, whose
 	# positions a placement looks at. It constrains the movement of players
 	# and zombies. P3-5 (docs/09 §15.5): its step() advances the work on

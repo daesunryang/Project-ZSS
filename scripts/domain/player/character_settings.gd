@@ -57,6 +57,24 @@ const LAST_C1_CONTROL: int = 0x9F
 ## Save the world as soon as a character was created (a name the player
 ## typed is not lost when the server stops unexpectedly).
 @export var save_after_create: bool = true
+## Wardrobe requests (C plan 3E-2: wear, take off, back to the starting
+## outfit) accepted per second per peer (token bucket rate / burst).
+## PROVISIONAL (docs/15 L3E-09).
+@export_range(0.01, 240.0) var wardrobe_intent_rate_per_sec: float = 4.0
+@export_range(1, 240) var wardrobe_intent_burst: int = 6
+## Save the world after an accepted wardrobe request.
+@export var save_after_wardrobe: bool = true
+## Grooming (C plan step 4, GroomingService): calendar seconds a living,
+## online detailed survivor needs to reach the longest hair / beard and the
+## dirtiest look from trimmed and washed, and for the blood of a wound to
+## dry away after the bleeding stopped. Growth and soil stop at the end.
+## PROVISIONAL (docs/15 L4-01): 30, 14 and 3 game days, 6 game hours.
+@export_range(1.0, 1.0e9) var grooming_hair_full_world_sec: float = 2592000.0
+@export_range(1.0, 1.0e9) var grooming_beard_full_world_sec: float = 1209600.0
+@export_range(1.0, 1.0e9) var grooming_soil_full_world_sec: float = 259200.0
+@export_range(1.0, 1.0e9) var grooming_blood_fade_world_sec: float = 21600.0
+## Action seconds between two accepted grooming requests of one player.
+@export_range(0.0, 600.0) var grooming_cooldown_sec: float = 1.0
 ## Defensive DTO bound for server-generated player ids (client mirror).
 @export_range(1, 10000) var max_player_id_length: int = 128
 
@@ -91,6 +109,14 @@ func validate() -> PackedStringArray:
 			break
 	if not is_finite(create_intent_rate_per_sec) or create_intent_rate_per_sec <= 0.0 or create_intent_burst < 1:
 		errors.append("character create intent rate must be > 0 and burst >= 1")
+	if not is_finite(wardrobe_intent_rate_per_sec) or wardrobe_intent_rate_per_sec <= 0.0 or wardrobe_intent_burst < 1:
+		errors.append("character wardrobe intent rate must be > 0 and burst >= 1")
+	for value: float in [grooming_hair_full_world_sec, grooming_beard_full_world_sec, grooming_soil_full_world_sec, grooming_blood_fade_world_sec]:
+		if not is_finite(value) or value <= 0.0:
+			errors.append("character grooming durations must be finite and > 0")
+			break
+	if not is_finite(grooming_cooldown_sec) or grooming_cooldown_sec < 0.0:
+		errors.append("character grooming_cooldown_sec must be >= 0")
 	if max_player_id_length < 1:
 		errors.append("character max_player_id_length must be >= 1")
 	# Checked last: it needs the ranges above to be usable.

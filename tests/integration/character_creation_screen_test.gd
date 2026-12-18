@@ -64,7 +64,10 @@ func _open_screen(rules: CharacterRules) -> CharacterCreationScreen:
 		return null
 	tree.root.add_child(_screen)
 	_screen.setup(rules, 20261115)
-	_screen.create_requested.connect(func(character_name: String, appearance: Dictionary, traits: PackedStringArray) -> void: _requests.append([character_name, appearance, traits]))
+	# These tests cover the 13-slot path; survivor_creation_test covers the
+	# detailed look the screen opens with (C plan 3D).
+	_screen.set_detail_mode(false)
+	_screen.create_requested.connect(func(character_name: String, appearance: Dictionary, traits: PackedStringArray, look: Dictionary) -> void: _requests.append([character_name, appearance, traits, look]))
 	return _screen
 
 
@@ -559,6 +562,8 @@ func test_the_client_view_opens_the_screen_and_shows_the_created_character() -> 
 	assert_null(_visual(view, viewer_id), "no capsule without a character")
 	assert_false(_world.is_online(viewer_id))
 	assert_eq(Array(screen.slot_ids()), Array(_config.appearance.slot_ids()))
+	# The 13-slot path (the screen opens on the detailed look, survivor_creation_test).
+	screen.set_detail_mode(false)
 
 	# Another player with a character is shown with its name and look.
 	var b: NetworkService = await _cluster.join_client("bob")

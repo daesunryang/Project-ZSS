@@ -286,7 +286,9 @@ static func item_display_name(definition_id: String, catalog: ItemCatalog) -> St
 ## window that always contains the cursor; the stacks above and below it are
 ## counted. Names come from the static item catalog (the definition id when
 ## a definition or its name is missing). Malformed entries are skipped.
-static func build_inventory_lines(inventory: Array[Dictionary], catalog: ItemCatalog, selected_id: String, settings: ClientPresentationSettings) -> PackedStringArray:
+## `worn_ids` (C plan 3E-2): carried items the local character wears; their
+## line ends in " [착용 중]".
+static func build_inventory_lines(inventory: Array[Dictionary], catalog: ItemCatalog, selected_id: String, settings: ClientPresentationSettings, worn_ids: PackedStringArray = PackedStringArray()) -> PackedStringArray:
 	var ids: PackedStringArray = InventorySelectionPolicy.ordered_item_ids(inventory)
 	if ids.is_empty():
 		return PackedStringArray(["소지품: 없음"])
@@ -309,10 +311,75 @@ static func build_inventory_lines(inventory: Array[Dictionary], catalog: ItemCat
 		var entry: Dictionary = rows[ids[index]]
 		var definition_id: Variant = entry.get("definition_id", null)
 		var item_name: String = item_display_name(str(definition_id), catalog) if typeof(definition_id) == TYPE_STRING else "?"
-		lines.append("%s %s x%d" % [">" if ids[index] == selected_id else " ", item_name, InventorySelectionPolicy.quantity_of_row(entry)])
+		lines.append("%s %s x%d%s" % [">" if ids[index] == selected_id else " ", item_name, InventorySelectionPolicy.quantity_of_row(entry), WORN_MARK if worn_ids.has(ids[index]) else ""])
 	if first + listed < ids.size():
 		lines.append("  ... 아래 %d개" % (ids.size() - first - listed))
 	return lines
+
+
+## The wardrobe key line (C plan 3E-2) under the inventory list: shown only
+## when a carried item is wearable or something is worn ("" otherwise).
+static func wardrobe_hint_line(inventory: Array[Dictionary], wearables: WearableCatalog, worn: Dictionary, settings: ClientPresentationSettings) -> String:
+	var any_wearable: bool = not worn.is_empty()
+	for entry: Dictionary in inventory:
+		if any_wearable or wearables == null:
+			break
+		any_wearable = typeof(entry.get("definition_id", null)) == TYPE_STRING and wearables.for_item(str(entry["definition_id"])) != null
+	if not any_wearable:
+		return ""
+	# The settings screen's short names ("[" rather than "BracketLeft"), not
+	# wrapped in brackets: the default keys are brackets themselves.
+	return "옷: 입기·벗기 %s 키 / 기본 복장 %s 키" % [KeyBindingCatalog.key_label(settings.wear_toggle_key), KeyBindingCatalog.key_label(settings.wear_restore_key)]
+
+
+## Grooming hint (C plan step 4): shown while the own survivor has grown
+## hair or beard or is dirty (`wear` is its SurvivorGrooming document).
+static func grooming_hint_line(wear: Dictionary, settings: ClientPresentationSettings) -> String:
+	var grown: bool = int(wear.get(SurvivorGrooming.KEY_HAIR, 0)) > 0 or int(wear.get(SurvivorGrooming.KEY_BEARD, 0)) > 0
+	var dirty: bool = int(wear.get(SurvivorGrooming.KEY_SOIL, 0)) > 0
+	if not grown and not dirty:
+		return ""
+	return "몸단장: 다듬기 %s 키 / 씻기 %s 키" % [KeyBindingCatalog.key_label(settings.trim_key), KeyBindingCatalog.key_label(settings.wash_key)]
+
+
+## Server answer to a wardrobe request (C plan 3E-2). `action` is
+## CharacterNetModule.ACTION_* ("" when unknown). Trim and wash (step 4)
+## answer on the same intent.
+static func format_wardrobe_result(action: String, ok: bool, reason: String) -> String:
+	if action == CharacterNetModule.ACTION_TRIM or action == CharacterNetModule.ACTION_WASH:
+		var trim: bool = action == CharacterNetModule.ACTION_TRIM
+		if ok:
+			return "원래 길이로 다듬었습니다" if trim else "먼지와 흙을 씻어 냈습니다"
+		return "%s 거부: %s" % ["다듬기" if trim else "씻기", GROOMING_REASON_TEXTS.get(reason, WARDROBE_REASON_TEXTS.get(reason, reason))]
+	var verb: String = "입기"
+	if action == CharacterNetModule.ACTION_TAKE_OFF:
+		verb = "벗기"
+	elif action == CharacterNetModule.ACTION_RESTORE_START:
+		verb = "기본 복장"
+	if ok:
+		match action:
+			CharacterNetModule.ACTION_TAKE_OFF:
+				return "옷을 벗었습니다"
+			CharacterNetModule.ACTION_RESTORE_START:
+				return "기본 복장으로 되돌렸습니다"
+		return "옷을 입었습니다"
+	var why: String = WARDROBE_REASON_TEXTS.get(reason, reason)
+	return "%s 거부: %s" % [verb, why]
+
+
+## Local notice: the wear key was pressed on a stack that is not clothing.
+static func not_wearable_text() -> String:
+	return "입을 수 있는 옷이 아닙니다"
+
+
+## Local notice: the wear key was pressed with nothing carried.
+static func nothing_to_wear_text() -> String:
+	return "고른 물건이 없습니다"
+
+
+## Local notice: the restore key was pressed while nothing extra is worn.
+static func nothing_worn_text() -> String:
+	return "이미 기본 복장입니다"
 
 
 ## Label of an item lying in the world (a mirror row of
@@ -336,6 +403,31 @@ static func build_pickup_lines(candidate: Dictionary, catalog: ItemCatalog, pick
 
 ## Server answer to a drop request (P2-T15). What the player can do
 ## something about is told as a sentence; everything else keeps its code.
+const WORN_MARK: String = " [착용 중]"
+## Korean reasons of a refused wardrobe request (C plan 3E-2).
+const WARDROBE_REASON_TEXTS: Dictionary[String, String] = {
+	"not_wearable": "입을 수 없는 물건입니다",
+	"already_worn": "이미 입고 있습니다",
+	"jacket_needs_tee": "재킷은 티셔츠 위에만 입을 수 있습니다",
+	"nothing_worn": "입고 있는 옷이 없습니다",
+	"unknown_slot": "알 수 없는 부위입니다",
+	"item_not_in_inventory": "가지고 있지 않은 물건입니다",
+	"unknown_item": "이미 없는 물건입니다",
+	"no_detailed_look": "이 캐릭터는 옷을 갈아입을 수 없습니다",
+	"player_dead": "쓰러진 상태에서는 할 수 없습니다",
+	"rate_limited": "너무 자주 눌렀습니다",
+	"unknown_player": "캐릭터가 없습니다",
+}
+## Trim and wash refusals (step 4); the rest share the wardrobe texts.
+const GROOMING_REASON_TEXTS: Dictionary[String, String] = {
+	"no_detailed_look": "이 캐릭터는 몸단장을 할 수 없습니다",
+	"nothing_to_trim": "다듬을 만큼 자라지 않았습니다",
+	"nothing_to_wash": "씻을 먼지나 흙이 없습니다",
+	"too_soon": "잠시 뒤에 다시 하세요",
+	"player_resting": "누운 채로는 할 수 없습니다",
+}
+
+
 static func format_drop_result(ok: bool, reason: String) -> String:
 	if ok:
 		return "내려놓기 승인"

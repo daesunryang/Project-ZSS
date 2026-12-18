@@ -175,7 +175,23 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    snapshot has a "FirearmNet" fragment (the newest event sequence). An
 ##    inventory item may carry "loaded_rounds".
 ## 29: CharacterNet and NpcNet share six new appearance slots and revised hair style ids, zombie look on entered/spawned/join.
-const PROTOCOL_VERSION: int = 29
+## 30: C plan 3C. _rpc_request_create_character got a 5th argument, the
+##    optional detailed look (null or a SurvivorLook document), and a
+##    character row may carry "look" (the checked SurvivorLook document).
+##    A client of protocol 29 would send 4 arguments and refuse such rows.
+## 31: C plan 3E-2. CharacterNet got the wardrobe intent
+##    (_rpc_request_wardrobe / _rpc_wardrobe_result); a row's "look" is the
+##    look to show (starting look plus what is worn) and the owner's own row
+##    may carry "worn" {slot: item_instance_id}, which a protocol 30 client
+##    refuses.
+## 32: C plan step 4. The wardrobe intent also takes "trim" and "wash"
+##    (target ""), and a row with a look may carry "grooming" (visible
+##    SurvivorGrooming steps), which a protocol 31 client refuses.
+## 33: C plan step 5. A zombie look on spawned/entered/join may carry
+##    "detail" (the complete SurvivorLook document of the dead survivor)
+##    and "wear" (its visible SurvivorGrooming steps), which a protocol 32
+##    client refuses.
+const PROTOCOL_VERSION: int = 33
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

@@ -38,7 +38,7 @@ func _open_screen(rules: CharacterRules) -> CharacterCreationScreen:
 		return null
 	tree.root.add_child(_screen)
 	_screen.setup(rules, 20261130)
-	_screen.create_requested.connect(func(character_name: String, appearance: Dictionary, traits: PackedStringArray) -> void: _requests.append([character_name, appearance, traits]))
+	_screen.create_requested.connect(func(character_name: String, appearance: Dictionary, traits: PackedStringArray, look: Dictionary) -> void: _requests.append([character_name, appearance, traits, look]))
 	_screen.open(true)
 	return _screen
 

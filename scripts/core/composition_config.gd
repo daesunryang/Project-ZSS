@@ -21,6 +21,9 @@ var zombie: ZombieSettings
 ## Phase 2-C (melee combat).
 var combat: CombatSettings
 var melee_weapons: MeleeWeaponCatalog
+## C plan 3E-1 (docs/09 §14.24 "추가 착용"): items a character can wear over
+## its starting outfit. Null = nothing is wearable.
+var wearables: WearableCatalog
 ## F-17 (firearms, docs/09 §14.31): the rules, the models and the network
 ## module (request rate; servers and clients).
 var firearm: FirearmSettings
@@ -180,6 +183,7 @@ static func from_defaults() -> CompositionConfig:
 	config.zombie = ZombieSettings.load_or_default()
 	config.combat = CombatSettings.load_or_default()
 	config.melee_weapons = MeleeWeaponCatalog.load_directory()
+	config.wearables = WearableCatalog.load_directory()
 	config.firearm = FirearmSettings.load_or_default()
 	config.firearms = FirearmCatalog.load_directory()
 	config.firearm_net = FirearmNetSettings.load_or_default()
@@ -350,6 +354,8 @@ func validate() -> PackedStringArray:
 	errors.append_array(zombie.validate())
 	errors.append_array(combat.validate())
 	errors.append_array(melee_weapons.validate_against(combat.unarmed_weapon_id, catalog, noise))
+	if wearables != null:
+		errors.append_array(wearables.validate_against(catalog))
 	errors.append_array(firearm.validate())
 	errors.append_array(firearms.validate_against(catalog, noise, melee_weapons, firearm.noise_frequency_profile))
 	errors.append_array(firearm_net.validate())

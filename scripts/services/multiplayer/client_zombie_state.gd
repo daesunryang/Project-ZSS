@@ -43,6 +43,10 @@ signal zombie_added(zombie_id: String)
 signal zombie_removed(zombie_id: String)
 ## One validated server event, in server order, after the mirror was updated.
 signal event_received(event: Dictionary)
+## The same event just before the mirror is updated (and before the
+## zombie_added it may cause): for data that must be in place when a new
+## zombie is announced (ZombieNetModule's looks, C plan step 5).
+signal event_arriving(event: Dictionary)
 
 const REASON_BAD_TYPE: String = "bad_type"
 const REASON_BAD_TICK: String = "bad_tick"
@@ -215,6 +219,7 @@ func apply_events(tick: Variant, first_sequence: Variant, events: Variant) -> St
 			continue
 		var event: Dictionary = (entries[index] as Dictionary).duplicate(true)
 		event[KEY_SEQUENCE] = sequence
+		event_arriving.emit(event)
 		if _apply_event(event, int(tick)):
 			dirty = true
 		_recent_events.append(event)

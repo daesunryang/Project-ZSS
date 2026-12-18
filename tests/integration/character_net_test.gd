@@ -402,10 +402,10 @@ func test_manipulated_creation_requests_are_rejected_and_change_nothing() -> voi
 	assert_true(_knows_nothing_about(b, alice_id))
 
 	# A request cannot name the player to create a character for: the handler
-	# takes four arguments (the last one the trait list) and the engine refuses a call with more (reported
+	# takes five arguments (the trait list, then the detailed look, protocol 30) and the engine refuses a call with more (reported
 	# as an engine error, the expected outcome, so printing is off).
 	Engine.print_error_messages = false
-	module._rpc_request_create_character.rpc_id(NetworkService.SERVER_PEER_ID, FORGED_REQUEST_ID, "Mallory", {}, [], bob_id)
+	module._rpc_request_create_character.rpc_id(NetworkService.SERVER_PEER_ID, FORGED_REQUEST_ID, "Mallory", {}, [], null, bob_id)
 	await _settle()
 	Engine.print_error_messages = true
 	assert_false(_world.has_character(bob_id), "bob got no character from alice's request")
@@ -446,7 +446,7 @@ func test_manipulated_creation_requests_are_rejected_and_change_nothing() -> voi
 	_module(b)._rpc_character_rows([forged_row])
 	_module(b)._rpc_creation_state(false, SurvivalService.REASON_CHARACTER_ALIVE)
 	_module(b)._rpc_create_result(FORGED_REQUEST_ID, true, "")
-	_module(b)._rpc_request_create_character(FORGED_REQUEST_ID, "Forged", {}, [])
+	_module(b)._rpc_request_create_character(FORGED_REQUEST_ID, "Forged", {}, [], null)
 	await _settle()
 	assert_eq(b_results.size() + server_results.size(), 0, "nothing forged was delivered")
 	assert_eq(_mirror(b).character_name(alice_id), ALICE_NAME, "bob's mirror was not changed")
@@ -735,7 +735,7 @@ func test_a_client_without_a_screen_creates_its_character_by_itself() -> void:
 # ------------------------------------------------------------ 6. contract
 
 func test_default_settings_protocol_and_request_validation() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 29, "protocol 29 changes appearance slots and hair ids; the creation intent and the character rows changed the protocol (7); 8 since P2-T10..T12, 9 since the hand-over RPCs (P2-T14), 10 since they were withdrawn and the drop intent got a quantity (P2-T15), 11 since the trade RPCs (P2-T16), 12 since the structure RPCs (P3-4a), 13 since the replication scope by cell (P3-2), 14 since the construction RPCs (P3-5), 15 since the container RPCs (P3-3)")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 33, "protocol 31 adds the wardrobe intent and the owner-only worn row key (C plan 3E-2); 30 adds the detailed look (C plan 3C); 29 changes appearance slots and hair ids; the creation intent and the character rows changed the protocol (7); 8 since P2-T10..T12, 9 since the hand-over RPCs (P2-T14), 10 since they were withdrawn and the drop intent got a quantity (P2-T15), 11 since the trade RPCs (P2-T16), 12 since the structure RPCs (P3-4a), 13 since the replication scope by cell (P3-2), 14 since the construction RPCs (P3-5), 15 since the container RPCs (P3-3)")
 	assert_eq(CharacterNetModule.MODULE_NAME, "CharacterNet")
 	var service: NetworkService = NetworkService.new()
 	assert_eq(ServerComposition.install_net_modules(service, CompositionConfig.from_defaults()), OK)
@@ -762,6 +762,8 @@ func test_default_settings_protocol_and_request_validation() -> void:
 		"_rpc_create_result": MultiplayerAPI.RPC_MODE_AUTHORITY,
 		"_rpc_character_rows": MultiplayerAPI.RPC_MODE_AUTHORITY,
 		"_rpc_creation_state": MultiplayerAPI.RPC_MODE_AUTHORITY,
+		"_rpc_request_wardrobe": MultiplayerAPI.RPC_MODE_ANY_PEER,
+		"_rpc_wardrobe_result": MultiplayerAPI.RPC_MODE_AUTHORITY,
 	}
 	assert_eq(rpc_config.size(), expected_modes.size(), "no other RPC exists")
 	for method: String in expected_modes:

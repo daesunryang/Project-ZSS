@@ -430,9 +430,9 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 
 - 행: `[zombie_id: String, position: Vector3, yaw: float, state: int, health_fraction: float, type: String]`. `state`는 `ZombieState.STATE_NAMES`의 번호(0 idle, 1 investigate, 2 chase, 3 attack, 4 search, 5 dormant, 6 dead), `health_fraction`은 0~1(그 종류의 최대 체력에 대한 비율), `type`은 좀비 종류 ID(F-2, docs/02 §6.5. `normal`, `runner`). 순서는 서버 스폰 순서. F-2부터 `zombie_spawned`와 `zombie_entered`에도 `type`이 있다(프로토콜 27).
 - 이벤트: §14.9의 좀비 이벤트 Dictionary 그대로(`event_type`, `zombie_id`, `world_time` + 종류별 필드). 서버는 `ZombieNetProtocol`의 필수·선택·비공개 필드 표에 적힌 필드만 복사해 보내므로 좀비 서비스에 필드가 늘어도 표에 올리기 전에는 전송되지 않는다. 정수는 실수로 바꿔 보낸다.
-- **외모(프로토콜 29, 2026-12-16)**. 서버만 `look = {appearance: {슬롯 ID: 선택 ID}, outfit: {top, bottom, shoes, hat}, origin?: player|npc}`을 정한다. `origin`은 되살아난 좀비의 화면 기준 키를 고르는 선택 키다(2026-12-16). 생전 이름과 플레이어·NPC ID는 넣지 않는다. 채널 0에서 처음 알릴 때만 보낸다. 접속 조각은 행에 속하는 좀비의 `looks[zombie_id]`, 생성과 관심 영역 진입은 `zombie_spawned.look`과 `zombie_entered.look`을 쓴다. 일반 좀비는 생략하며 채널 2의 6칸 행은 유지한다.
+- **외모(프로토콜 29, 2026-12-16)**. 서버만 `look = {appearance: {슬롯 ID: 선택 ID}, outfit: {top, bottom, shoes, hat}, origin?: player|npc}`을 정한다. `origin`은 되살아난 좀비의 화면 기준 키를 고르는 선택 키다(2026-12-16). 생전 이름과 플레이어·NPC ID는 넣지 않는다. 채널 0에서 처음 알릴 때만 보낸다. 접속 조각은 행에 속하는 좀비의 `looks[zombie_id]`, 생성과 관심 영역 진입은 `zombie_spawned.look`과 `zombie_entered.look`을 쓴다. 일반 좀비는 생략하며 채널 2의 6칸 행은 유지한다. 상세 외형 생존자가 변한 좀비는 `detail`(그 순간 `WardrobeService.display_look`, 46항목 정수 문서)과 `wear`(`GroomingService.visible_document`)를 함께 싣는다(프로토콜 33, C안 5단계, 아래 "감염 사망자의 상세 외형 좀비").
 - `Kind.LOOK`은 두 사전 외 필드를 거부한다. 외형은 현행 카탈로그 전체(현재 13칸, 상한 16), 키와 값은 각 16자 이하 문자열이다. 옷은 지정한 네 칸의 유효한 ID만 받으며 빈 모자도 허용한다. 잘못된 이벤트는 그 순번만 소비하고 경고를 남긴다. 접속 조각의 잘못된 외모는 해당 항목만 버린다.
-- `ZombieNetModule.client_look(zombie_id)`는 읽기 전용 외모를 반환한다. 없으면 `{}`다. 스냅샷 갱신과 독립이며 `zombie_left`·`zombie_removed`에서 지우고 재접속 시 교체한다. 4b에서 미러의 `changed` 이후 읽는다. `zombie_added` 시점에는 아직 이벤트의 외모가 없을 수 있다.
+- `ZombieNetModule.client_look(zombie_id)`는 읽기 전용 외모를 반환한다. 없으면 `{}`다. 스냅샷 갱신과 독립이며 `zombie_left`·`zombie_removed`에서 지우고 재접속 시 교체한다. 4b에서 미러의 `changed` 이후 읽는다. `zombie_added` 시점에도 그 이벤트의 외모를 이미 안다(C안 5단계, `ClientZombieState.event_arriving`이 검증을 통과한 이벤트를 적용하기 직전에 알린다).
 - 정보 공개(docs/15 P2-9, P2-85): `zombie_attacked`의 `infection`(감염 판정 결과)과 `target_health_after`(정확한 체력)는 `target_id` 플레이어에게 보내는 사본에만 들어 있다. 다른 클라이언트는 그 두 필드가 없는 같은 이벤트(대상, `wound_type`, `body_part`, `damage`, `target_died`)를 같은 순번으로 받는다.
 - tick: 이 모듈의 서버 physics 틱 번호. 한 틱 안에서 이벤트를 먼저 보내고 스냅샷을 나중에 만들므로 tick T 스냅샷은 tick T 이하 이벤트를 모두 반영한다.
 - 순번: 서버 시작 후 1부터 증가(저장하지 않음). join 조각을 만들 때 좀비 서비스에 남아 있던 이벤트도 먼저 비워 순번을 매기고 다음 틱에 보내며, 새로 접속한 클라이언트는 `event_sequence` 이하 순번을 건너뛴다. 그래서 join 조각과 이후 이벤트 사이에 빠지거나 두 번 적용되는 이벤트가 없다.
@@ -1062,7 +1062,7 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 
 구성: 외형 정의 `AppearanceOption`·`AppearanceSlot`(정적 Resource)과 `AppearanceCatalog`, `CharacterSettings`(이름 규칙 등), `CharacterNameRules`, `CharacterProfile`(런타임 상태), `CharacterRules`(모두 `scripts/domain/player/`), `PlayerState.character`(플레이어 파일 스키마 v5), `ServerWorld`(접속과 월드 진입의 분리, `create_character`), `ServerSystem` 훅 2개, `SurvivalService`(생성 필수일 때 자동 시작하지 않음), NetModule `CharacterNetModule`과 미러 `ClientCharacterState`, `SurvivalNetModule`·`ClientSurvivalState`(캐릭터 없는 접속자의 접속 조각), 클라이언트 생성 화면·캡슐 외형·이름표, 실행 인자 `--character-name=`.
 
-**프로토콜 변경 있음**: 새 모듈 `CharacterNet`(RPC 4개와 접속 조각), 캐릭터가 없는 접속자라는 새 상태(누구의 스냅샷에도 없고, `_rpc_player_joined`는 첫 캐릭터가 생길 때 나간다), `SurvivalNet` 접속 조각의 `self` 생략 형식. P2-T9에서 `BuildInfo.PROTOCOL_VERSION`을 7로 올렸다. 게임 연결 1단계는 CharacterNet·NpcNet의 외형 칸과 머리 ID가 달라져 28에서 29로 올린다. 서버와 클라이언트 모두 29여야 한다.
+**프로토콜 변경 있음**: 새 모듈 `CharacterNet`(RPC 4개와 접속 조각), 캐릭터가 없는 접속자라는 새 상태(누구의 스냅샷에도 없고, `_rpc_player_joined`는 첫 캐릭터가 생길 때 나간다), `SurvivalNet` 접속 조각의 `self` 생략 형식. P2-T9에서 `BuildInfo.PROTOCOL_VERSION`을 7로 올렸다. 게임 연결 1단계는 CharacterNet·NpcNet의 외형 칸과 머리 ID가 달라져 28에서 29로 올렸다. C안 3C는 생성 요청의 세부 외형 인자와 행의 `look` 키 때문에 30으로 올린다. 서버와 클라이언트 모두 30이어야 한다.
 
 **`network_service.gd`를 수정했다**(P2-0 동결 이후 처음, 아래 "접속과 월드 진입" 참조). 접속 핸드셰이크의 인자와 응답 형식은 그대로이고, "캐릭터 없는 접속자를 다른 peer에게 알리지 않는다"는 조건과 공개 헬퍼 `announce_player_entered(player_id)` 하나가 추가됐다.
 
@@ -1267,7 +1267,7 @@ row = {
 
 #### 저장
 
-- `players/<id>.json`의 현재 스키마는 v5다. v4에서 추가한 `character`는 `null` 또는 `{name: String, appearance: {slot_id: option_id}, traits: [trait_id]}`다. 특성이 없던 저장은 `traits`가 빠져도 된다. 현재 스키마 문서에 `character` 키가 없거나 형식이 틀리면(이름이 비었거나 64자 초과, 외형이 문자열 → 문자열 맵이 아님, 64개 초과) 그 플레이어 문서는 거부된다. 세대가 2 이상인데 `character`가 null이어도 거부된다.
+- `players/<id>.json`의 현재 스키마는 v5다. v4에서 추가한 `character`는 `null` 또는 `{name: String, appearance: {slot_id: option_id}, traits: [trait_id]}`다. 특성이 없던 저장은 `traits`가 빠져도 된다. 세부 외형으로 만든 캐릭터는 선택 키 `look`(SurvivorLook 정수 문서)도 갖는다(아래 "세부 외형 저장", C안 3B). 현재 스키마 문서에 `character` 키가 없거나 형식이 틀리면(이름이 비었거나 64자 초과, 외형이 문자열 → 문자열 맵이 아님, 64개 초과) 그 플레이어 문서는 거부된다. 세대가 2 이상인데 `character`가 null이어도 거부된다.
 - v3 → v4 마이그레이션(`SaveMigrations.player_v3_to_v4`): P2-T9 이전에 저장된 플레이어는 모두 월드에 캐릭터가 있었으므로 `{name: "생존자", appearance: {}}`를 넣는다. 빈 외형은 월드를 읽을 때 `CharacterRules.restore_profile`이 항목별 기본값으로 채운다. 그래서 이전 저장의 플레이어는 생성 화면 없이 바로 월드에 들어온다.
 - v4 → v5에서 `SaveMigrations.player_v4_to_v5`는 `character.appearance.hair_style`만 이전한다. bob·ponytail·bun → long, medium → parted, curly → afro, bald → buzz. 캐릭터가 없으면 null을 유지한다. 키 ID는 그대로 두고 새 칸은 복구할 때 기본값으로 채운다.
 - 저장된 이름은 이름 규칙이 나중에 바뀌어도 그대로 읽는다(저장을 못 읽게 만들지 않는다). 저장된 외형은 위 `restore_selection` 규칙으로 고친다. 이후 `restore_profile`에서 여성 캐릭터의 수염을 `none`으로 고칠 때 캐릭터 이름과 작업명을 경고에 남긴다.
@@ -1287,6 +1287,205 @@ row = {
 #### 테스트
 
 `tests/unit/character_rules_test.gd`(이름 정리·검증: 길이 경계, 글자 수 단위, 허용·금지 문자, 한글, 앞뒤·연속 공백, 이름 안의 제어 문자, 빈 이름, 거대한 이름, 허용 범위 설정, 금칙어 seam / 외형 정의 검증: 중복 ID, 기본값이 선택지에 없음, 종류·역할, 카탈로그의 중복·순서 / 선택 검증: 없는 항목·선택지, 빠진 항목, 타입 오류, 과도한 크기, 무작위 선택, 저장 복구 / 프로필 문서 / 기본 데이터와 설정 파일), `tests/unit/character_creation_test.gd`(서버 상태 모델: 호환 기본값과 생성 필수의 접속, 캐릭터 없는 플레이어의 이동·줍기·내려놓기·공격·소비·휴식 거부, 욕구, 월드 시계, 좀비, 발소리, 첫 캐릭터, 살아 있는 캐릭터의 거부, 거부된 요청 15종의 상태 불변, 사망 → 대기 전 거부 → 대기 뒤에도 자동 시작 없음 → 생성과 세대 증가, 사망 중 퇴장·재접속, 호환 기본값의 자동 시작과 프로필 유지, 이름 중복 설정, 캐릭터 없는 퇴장·재접속, 저장 → 재시작(`WorldPersistence`), 죽은 채 저장, 플레이어 파일 v5와 마이그레이션, 데이터가 바뀐 저장의 복구, 훅 기본값과 조립 없는 월드), `tests/integration/character_net_test.gd`(서버 1 + 클라이언트 2~3, 실제 ENet: 만들기 전에는 서로 보이지 않음 → 생성 뒤 서버·본인·상대가 같은 이름·외형, 늦게 접속한 클라이언트와 캐릭터 없는 퇴장·재접속, 사망 → 대기 → 다른 이름·외형으로 생성 → 모두에게 반영, 조작된 요청 21종과 인자를 더 붙인 호출·살아 있는 캐릭터·클라이언트가 보낸 서버 메시지, join 전 요청, 빈도 초과, 캐릭터 없는 플레이어의 이동·줍기·공격·휴식·내려놓기·소비, 저장 → 서버 재시작 → 재접속, 호환 기본값, 세대 공개 설정, 이름 중복 거부, 화면 없는 자동 생성과 거부 시 중단, RPC 구성, 미러의 페이로드 검증), `tests/unit/character_presentation_test.gd`(외형 → 캡슐, 생성 화면의 선택 모델, 거부 사유 문구, 화면이 뜨는 조건, HUD 이름 줄, 이름표 설정, `--character-name=` 인자), `tests/integration/character_creation_screen_test.gd`(headless: 생성 화면 씬 인스턴스화, 데이터에서 만든 항목 줄, 데이터에 추가한 항목의 줄, 이전·다음·무작위, 확인 시 페이로드, 틀린 이름은 나가지 않음, 서버 사유 표시 / 실제 클라이언트 세션(`GameBootstrap` + `ClientView`)과 실제 서버: 접속 뒤 화면이 뜨고 입력이 꺼짐 → 화면의 위젯으로 생성 → 캡슐 색·크기와 이름표 → 사망 뒤 화면이 다시 뜸 → 두 번째 캐릭터, `--character-name=` 세션), `tools/smoke_test.sh`(서버 1 + 클라이언트 2 프로세스: 두 플레이어가 캐릭터 없이 접속하고 `--character-name=`으로 만든다. 한 이름은 한글).
+
+#### 세부 외형 정의(C안 3A, 2026-12-16, PROVISIONAL)
+
+`SurvivorLook`(`scripts/domain/player/survivor_look.gd`)은 2단계 검토 창과 다음 단계의 생성 화면·서버가 함께 쓰는 세부 외형 정의다. 노드와 모델에 의존하지 않는다. 수치 26개(`SLIDERS`, 최솟값 −1 또는 0, 최댓값 1, 0.01 단위)와 선택 20개를 정의한다. 선택은 외모 기반 6개(`FEATURES`: 머리·눈썹·수염의 모양과 색)와 의상·장신구 14개(`OUTFIT`)로 나뉜다. 각 선택의 첫 선택지가 기본값이며 `SurvivorParts`가 키가 없을 때 보여 주는 값과 같다.
+
+| 형태 | 모양 | 함수 |
+|---|---|---|
+| 문서(저장·요청용) | `{"sex": "male"\|"female", "base": {수치 키: 정수 −100..100(나이·주근깨·체지방·근육은 0..100), 외모 선택 키: 선택지 ID}, "outfit": {의상 키: 선택지 ID}}` | `default_document(sex)`, `check_document(raw)` |
+| 값(모델 적용용) | `{수치 키: float, 선택 키: 선택지 ID}` (`SurvivorParts.apply`) | `from_values(sex, values)`, `to_values(document)`, `is_valid_value(key, value)` |
+
+`check_document`는 엄격하다. 빠진 키는 기본값으로 채운다(P2-162). 모르는 키, 문자열이 아닌 키·선택지, 숫자가 아닌 수치, NaN·무한대, 범위 밖 값, 정수가 아닌 저장 수치는 거부한다. 잘못된 성별, 재킷(`outer` `original`)에 티셔츠가 아닌 상의, 여성의 수염도 거부한다. 거부 사유는 `bad_type`, `look_too_large`, `unknown_look_key`, `unknown_sex`, `unknown_look_option`, `look_value_out_of_range`, `jacket_needs_tee`, `beard_not_allowed`다. 마스크를 쓴 남성의 수염은 유효하다(마스크는 가리기만 한다). 수치는 정수로 저장해 JSON을 거쳐도 그대로 돌아온다. 의상 선택은 아이템을 지급하지 않는다.
+
+3A에서는 저장 파일, RPC, `BuildInfo.PROTOCOL_VERSION`, 본편 생성 화면을 바꾸지 않았다. 저장과 복제는 여전히 위 13칸 `AppearanceCatalog`를 쓴다. 검토 창 `tests/capture_survivor_parts.gd`는 값 하나를 검사할 때(`_valid_value`)와 시작 설정을 정규화한 뒤(`apply_config`) 이 정의로 검증한다. 테스트는 `tests/unit/survivor_look_test.gd`다. 13칸과의 대응, 저장 버전, 전송 형식, 소유권 검증은 3B에서 정한다(docs/15 §41).
+
+#### 세부 외형 저장(C안 3B, 2026-12-16, PROVISIONAL)
+
+서버 도메인이 캐릭터를 만들고, 복사하고, 저장했다가 다시 불러올 때 `SurvivorLook` 문서를 그대로 지킨다. RPC, `BuildInfo.PROTOCOL_VERSION`, 본편 생성 화면, 복제 행은 바꾸지 않았다(3C).
+
+- `CharacterProfile.look`: 검증을 마친 완전한 정수 문서이며, 세부 외형이 없는 캐릭터는 `{}`이다. 13칸 `appearance`와 따로 보존한다. `has_look()`. `create(name, appearance, traits, look)`와 `copy()`는 중첩 사전까지 깊이 복사한다. `to_dict()`는 세부 외형이 있을 때만 `"look"` 키를 쓰므로, 세부 외형이 없는 캐릭터의 문서는 예전 모양과 같다.
+- 저장 버전: 플레이어 파일은 v5 그대로이고 새 마이그레이션은 없다. 특성(`traits`)을 추가했을 때와 같이 선택 키로 둔다. 예전 파일에는 키가 없을 뿐이다. 13칸에서 세부 외형을 만들어 내지 않는다. 표현할 수 없는 13칸 선택(예: 수염 `goatee`)도 13칸에 그대로 남는다.
+- `CharacterProfile.validate_dict`는 `"look"`의 형태를 검사한다. 비어 있지 않은 객체로 항목이 3개 이하여야 하고, `sex`는 문자열, `base`와 `outfit`은 ID→ID 또는 숫자의 객체로 각각 64개 이하여야 하며, 모르는 최상위 키는 허용하지 않는다. 13칸의 `sex`와 다르면 플레이어 문서 전체를 거부한다(이중 필드 모순). 키와 선택지가 실제로 있는지는 여기서 보지 않는다. 데이터가 바뀌어도 파일을 읽을 수 있어야 하기 때문이다.
+- `CharacterRules.check_request(name, appearance, traits, look = null)`: `null`이면 예전 요청과 같다(성공 이벤트 `"look": {}`). 검사 순서는 이름 → 13칸(수염 규칙 포함) → `SurvivorLook.check_document` → 성별 일치(`look_sex_mismatch`) → 특성이다. 성별을 생략한 세부 외형은 남성으로 읽으며, 13칸이 여성이면 거부한다(조용히 바꾸지 않는다). 거부하면 아무것도 만들지 않는다.
+- `CharacterRules.restore_profile`: 저장된 세부 외형을 `check_document`로 다시 읽어 정수 문서로 돌려놓는다(JSON의 float → int). 지금 데이터로 받아들일 수 없는 세부 외형은 **저장된 그대로 두고** 경고를 남긴다. 기본값으로 바꾸지 않으며, 표시는 3C 이후에 정한다. 13칸에 `sex`가 없는 저장은 세부 외형의 성별을 받는다. `without_traits`(생성이 필요 없는 서버의 다음 캐릭터)는 세부 외형을 이어받는다.
+- `ServerWorld.create_character(player_id, name, appearance, traits = [], look = null)`: 성공 이벤트에 `"look"`(사본)을 더했다. 이 이벤트는 네트워크로 보내지 않는다. 사망 뒤 다음 캐릭터는 새 요청의 세부 외형을 갖고, 요청에 없으면 `{}`이다. 의상 선택은 아이템을 만들지 않으며 지급·판정·사망 처리는 그대로다.
+
+테스트: `tests/unit/survivor_look_persistence_test.gd`. 요청 호환, 완전한 정수 문서, 잘못된 세부 외형 16종과 검사 순서, 거부 시 파일 불변, 사본 독립성, 실제 `WorldPersistence` 저장 → 새 서버 → 로드(양 끝 수치, 두 성별, 전체 의상, 마스크 아래 수염, 13칸만 있는 캐릭터, 소지품 동일), v5·v4 기존 파일, 저장된 세부 외형의 형태 검사와 보존, 다음 캐릭터를 다룬다.
+
+#### 세부 외형 전송(C안 3C, 2026-12-16, PROVISIONAL)
+
+`BuildInfo.PROTOCOL_VERSION`을 29에서 30으로 올렸다. 서버와 클라이언트가 모두 30이어야 하며, 29인 클라이언트는 접속할 때 `protocol_mismatch`로 거부된다. 이름, 특성, 인벤토리 정책은 바꾸지 않았다.
+
+- 요청: `_rpc_request_create_character(request_id, name, appearance, traits, look)`. 다섯 번째 인자는 `null`(13칸만 있는 예전 요청)이거나 SurvivorLook 문서다. `CharacterNetModule.validate_create_request(..., look)`가 서버에서 먼저 형태만 본다.
+  - `bad_type`: 객체가 아니거나, 키가 문자열이 아니거나, `base`·`outfit`이 객체가 아니거나, 값이 문자열·숫자가 아닐 때.
+  - `payload_too_large`: 최상위 항목이 3개를 넘거나, `base`·`outfit`이 각각 64개를 넘거나, ID가 64자를 넘을 때.
+
+  내용은 3B의 `ServerWorld.create_character`가 검사한다. 호출자 소유권(보낸 접속자의 플레이어), 요청 빈도 제한, 결과 회신 순서는 그대로다. 클라이언트 API는 `request_create_character(name, appearance, traits = [], look = {})`이며, `{}`는 `null`로 보낸다.
+- 행: 캐릭터에게 세부 외형이 있으면 행에 `"look"`(완전한 정수 문서)을 넣는다. 외형처럼 공개 정보이며, 특성은 여전히 본인 행에만 들어간다. `CharacterNetModule.sendable_look(profile)`은 지금 데이터로 `check_document`를 통과하고 13칸 성별과 같은 세부 외형만 돌려준다. 저장돼 있지만 오늘 검증을 통과하지 못하는 세부 외형은 저장 파일에 그대로 두고 행에서만 뺀다. 이 경우 클라이언트는 13칸 행을 받으므로 접속은 정상이다. 행은 예전처럼 접속 조각, 입장, 생성, 다음 캐릭터 시작 때만 보낸다(매 틱 보내지 않음).
+- `ClientCharacterState`: `look(player_id)`는 깊은 사본이며, 세부 외형이 없거나 모르는 캐릭터는 `{}`이다. 행의 `look`은 `SurvivorLook.check_document` 결과와 똑같은 완전한 문서여야 하고, 성별이 그 행의 13칸 성별과 같아야 한다. 아니면 그 행 전체를 버린다. `look`이 없는 행은 이전 세부 외형을 지운다(다음 캐릭터에 남지 않음). 접속 조각 스키마는 1 그대로다(새 키는 프로토콜 30으로 구분한다).
+- 화면 없는 클라이언트: `--character-look=<JSON 객체>`는 `--character-name=`과 함께만 쓴다. 이 경우 13칸 요청의 `sex`를 세부 외형의 성별로 채운다. 채우지 않으면 서버가 `look_sex_mismatch`로 거부하는데, 별도 프로세스 스모크에서 이 문제를 발견해 고쳤다.
+- 본편 생성 화면(`client_view.gd`의 요청)과 렌더·모델은 바꾸지 않았다(3D).
+
+테스트: `tests/integration/survivor_look_net_test.gd`(실제 ENet, 같은 프로세스의 서버 + 클라이언트 2~3개).
+- 생성과 13칸 요청의 공존, 특성 비공개, 소지품 동일, 사본 독립성, 매 틱 전송 없음.
+- 늦은 접속자의 접속 조각, 늦은 접속자와 본인의 재접속.
+- 다음 캐릭터에 이전 세부 외형이 남지 않음.
+- 잘못된 요청 11종이 아무것도 만들지 않음.
+- 29 클라이언트 거부.
+- 서버 재시작 후 일치, 오늘 받지 않는 저장 세부 외형은 전송하지 않고 저장은 유지.
+- 미러 행 검증과 실행 인자.
+
+#### 세부 외형 본편 연결(C안 3D, 2026-12-16, PROVISIONAL)
+
+서버 규칙, 프로토콜(30), GLB, 셰이더는 바꾸지 않았다. 생성 화면과 월드 표시가 3C의 요청과 행을 쓴다.
+
+- 생성 화면(`character_creation_screen.tscn/.gd`): 기본은 "생존자 외형"이다. "간단 외형"을 누르면 예전 13칸 줄과 13칸 모델로 돌아가며, 두 모드에서 성별을 공유한다.
+  - 생존자 외형의 구성: 남성·여성 프리셋, 다섯 분류(얼굴·체형·머리·옷·장신구, `SurvivorLookLabels`), 26개 수치 슬라이더(−100~100 또는 0~100), 성별에 맞는 선택지(여성은 수염 줄이 없다).
+  - "무작위"와 "초기화"는 지금 모드의 지금 성별에만 적용된다.
+  - 옷 분류의 규칙과 안내: 상의를 고르면 겉옷을 벗는다. "고른 옷은 아이템으로 주어지지 않습니다."
+  - 미리보기(`character_creation_preview.gd`)의 동작:
+    - 같은 문서로 `SurvivorParts`를 만들어 정면 대기(호흡) 동작을 재생한다. 끌기와 버튼으로 돌리고, "얼굴 확대"와 "전신 보기"를 오간다.
+    - 성별이나 모드가 바뀌면 각도를 유지한 채 이전 모델을 해제한다. 화면을 닫으면 뷰포트째 해제한다.
+  - 창 폭이 패널의 최소 폭보다 좁으면 패널을 0.6배까지 줄인다(1024×600에서 클릭 확인).
+  - 모델(`character_creation_model.gd`)의 동작:
+    - 성별별 편집값을 따로 보관하고 13칸 `sex`를 세부 외형의 성별에 맞춘다.
+    - 확정하면 `SurvivorLook.from_values(...).event.look`을 `check_request`와 `create_requested(name, appearance, traits, look)`에 넘긴다. 간단 외형이면 `{}`를 넘긴다.
+    - 거부되면 이름, 특성, 세부 외형을 그대로 두고 다시 보낼 수 있다. 다음 캐릭터를 만들 때는 마지막 선택으로 열린다.
+- 월드 표시(`client_view.gd`):
+  - `ClientCharacterState.look(id)`가 있으면 `SurvivorParts`(`follow_clips()`)로, 없으면 예전 13칸 사람 모델로 그린다. 세부 외형은 캐릭터 변경 신호 때 한 번만 복사해 해시와 함께 보관하고, 행의 키(외형, 세대, 세부 외형 해시)가 바뀔 때만 다시 적용한다. 위치 갱신마다 다시 적용하지 않는다.
+  - 모델 종류(13칸, 남성, 여성)가 바뀔 때만 actor를 바꾼다. 이전 actor는 떼어 해제하고 들고 있던 총 표시를 옮긴다. 플레이어가 나가면 캐시를 모두 지운다.
+  - yaw, 동작(`sync_pose`), 이름표 높이(`height_m()`), 건축 모드의 본인 반투명, 사망 시 어둡게 하기(`set_shade`, 피격 섬광과 공존), 대기(팔 간격)·웅크림 보정(`_on_clip_changed`)을 유지한다.
+- 옷과 아이템: 외형에서 고른 옷은 표시 전용이다. 아이템, 장비 칸, 소유권을 만들지 않는다(L3A-08, L3B-06 유지). 입장 뒤 옷 교체와 소유권은 3E로 넘긴다.
+
+테스트:
+- `tests/unit/survivor_creation_model_test.gd`: 성별 연동, 성별별 편집, 잘못된 값과 수염·겉옷 규칙, 무작위 60회가 유효한지, 보내는 문서, 한글 라벨.
+- `tests/integration/survivor_creation_test.gd`:
+  - 화면 조작이 미리보기에 반영된다.
+  - 확정과 거부 뒤의 재시도, 13칸 경로, 좁은 창.
+  - 실제 ENet 세션의 흐름: 다른 플레이어와 본인이 생성한 모습이 미리보기와 같다. 매 틱 재적용하지 않는다. yaw, 건축 반투명, 사망, 13칸 다음 캐릭터, 남성 다음 캐릭터 순서로 이전 모델이 해제되고, 퇴장하면 캐시가 지워진다.
+- 창 캡처 도구: `tests/capture_survivor_creation.gd`(생성 화면), `tests/capture_survivor_ingame.gd`(접속 후 앞뒤).
+  - 2026-12-16 보완: `capture_survivor_ingame.gd`는 실행 인자 없이 실제 생성 화면 위젯으로 만들고, 만들기 버튼을 실제로 클릭한다. 이후 월드 표시, 서버 재시작, 재접속까지 같은 입력으로 확인한다(`ZSS_CAPTURE_MODE=ui|reconnect`).
+  - 미리보기의 46개 값, 받은 세부 외형, 월드 모델 값, 보이는 부품을 단계마다 JSON 줄로 남긴다. 근접 사진은 같은 월드를 별도 SubViewport로 찍으며, 게임 카메라와 규칙은 바꾸지 않는다.
+- 미리보기 조명(2026-12-16 보완):
+  - 그림자 범위를 6 m로 줄이고 직교 방식으로 바꿨다. 큰 그림자 텍셀 때문에 생기던 격자를 없앴다.
+  - 주광을 −20°로 낮췄다. 모자 챙 그림자의 경계가 눈 밑을 지나가며 생기던 거친 띠를 이마 쪽으로 올렸다.
+  - 그림자 없는 정면 보조광(0.45)으로 눈과 얼굴을 밝혔다.
+  - 얼굴 확대는 폭 기준(KEEP_WIDTH, 수평 8.5°, 약 0.38 m)으로 맞춰 등산 모자 챙까지 들어오게 했다.
+
+#### 추가 착용(C안 3E-1, 2026-12-16, 서버 도메인과 저장)
+
+사용자 결정(2026-12-16): “시작 복장은 기본으로 보관하고, 추가로 획득한 옷만 아이템으로 교체”. docs/15 L3A-08·L3B-06·L3D-07을 이 결정으로 닫는다. 임시 가정은 docs/15 §45 L3E-01~L3E-08.
+
+- 기본 복장: 생성 때의 `CharacterProfile.look`이다. 이 값은 바뀌지 않는다. 시작 의상과 장신구는 아이템을 만들지 않고 인벤토리 칸도 쓰지 않는다. 시작 인벤토리는 그대로다.
+- 정의:
+  - `WearableDefinition`(`resources/definitions/wearables/*.tres`)은 `item_definition_id`, `slot`, `option` 세 값을 가진다.
+    - `slot`은 `SurvivorLook.OUTFIT`에서 색 키를 뺀 12개 중 하나다.
+    - `option`은 그 키의 선택지다. `none`·`base`는 쓸 수 없다.
+  - `WearableCatalog`는 `MeleeWeaponCatalog`처럼 아이템 정의 id로 찾는다.
+    - `CompositionConfig.wearables`에 들어간다.
+    - `validate_against(items)`는 아이템이 있는지와 `max_stack` 1인지를 확인한다.
+  - 아이템 정의 25개(`wear_*`)는 12개 부위의 모든 의류 선택지에 하나씩 대응한다. 보너스·무게·칸 변화는 없다. 루트 표에 넣지 않아 맵 배치는 바뀌지 않는다.
+- `WardrobeService`(시스템 id `wardrobe`, `TraitService` 다음에 등록):
+  - 착용은 부위별로 그 캐릭터가 지금 자기 인벤토리에 든 실제 `item_instance_id`를 참조하는 것이다. 아이템은 원래 칸에 그대로 있다.
+  - API:
+    - `try_wear(player_id, item_instance_id)`: 같은 부위를 입고 있으면 참조만 교체한다.
+    - `try_take_off(player_id, slot)`
+    - `try_restore_start(player_id)`
+    - `worn_items(player_id)`
+    - `display_look(player_id)`
+    - 정적 함수 `compose_look(base, worn_options)`
+  - 성공 이벤트: `wearable_worn` {player_id, slot, item_instance_id, replaced_item_instance_id, also_removed, look}, `wearables_removed` {player_id, removed, look}.
+  - 거부 사유: `unknown_player`, `no_detailed_look`(13칸만 있는 캐릭터), `player_action_block_reason`의 사유(`player_dead` 등), `unknown_item`, `item_not_in_inventory`(다른 사람의 것, 땅에 있는 것), `not_wearable`, `already_worn`, `jacket_needs_tee`, `unknown_slot`, `nothing_worn`. 거부하면 아무것도 바뀌지 않는다.
+  - 표시 외형은 기본 외형 위에 입은 선택지만 덮은 것이다. 색·몸·다른 부위는 기본 그대로다.
+  - 재킷 규칙(L3A-05와 같다):
+    - 재킷은 보이는 상의가 티셔츠일 때만 입을 수 있다.
+    - 티셔츠가 아닌 상의를 입으면, 입고 있던 재킷 참조는 같이 벗고 기본 재킷은 표시만 가린다.
+    - 그 상의를 벗으면 원래대로 돌아온다.
+    - 입은 티셔츠를 벗어 기본 상의가 티셔츠가 아니게 되면, 입은 재킷도 함께 벗는다.
+- 인벤토리 연동:
+  - `ServerComposition`이 `InventoryService.transaction_committed`를 `on_inventory_transaction`에 잇는다.
+  - 버리기·거래(`exchange_items`)·보관(`transfer_item`)·제거·사망 시 내려놓기 등 어떤 거래로든 착용 아이템이 착용자의 인벤토리를 떠나면, 그 참조를 즉시 지우고 기본으로 돌아간다.
+  - 다시 주워도 저절로 입지 않는다. 받은 사람도 저절로 입지 않는다.
+  - 사망하면 기존 규칙대로 소지품이 한 번만 떨어진다(입던 것 포함). 새 캐릭터는 `on_character_started`에서 참조를 지운다.
+- 저장: `players/<id>.json`의 `systems.wardrobe` = {schema_version 1, character_generation, worn: {slot: item_instance_id}}.
+  - 입은 것이 없으면 조각이 없다. 그래서 이전 파일은 그대로이고, 플레이어 파일 v5와 13칸 전용 경로도 바뀌지 않는다.
+  - 불러올 때 조각 모양이 틀리면 오류다.
+  - 다른 세대의 조각이나, 그 캐릭터가 들고 있지 않은 아이템(다른 사람 소유, 없음, 땅에 있음)·의류가 아닌 것·부위가 틀린 것·재킷 규칙 위반을 가리키는 참조는 경고만 남기고 버린다. 아이템을 만들거나 복제하지 않는다.
+- 3E-2로 넘긴 것: 네트워크 요청과 복제(표시 외형을 다른 클라이언트에 보내는 것, 프로토콜 30 유지), UI, 실제 획득 경로(루트 표·상점). 지금 클라이언트는 기본 외형만 그린다. → 아래 "추가 착용(C안 3E-2)"에서 구현했다.
+- 테스트: `tests/unit/wardrobe_test.gd`가 다음을 확인한다.
+  - 정의 전수와 기본 조립 검증
+  - 남녀, 시작 인벤토리 불변
+  - 다른 사람·땅·비의류·잘못된 요청, 같은 종류 다른 ID 교체
+  - 재킷 규칙
+  - 사망한 캐릭터의 착용 거부
+  - 버리기·다시 줍기·거래·보관·제거
+  - 사망 한 번 낙하와 세대교체
+  - 실제 WorldPersistence 저장·재시작·재접속
+  - 잘못된 저장 참조와 깨진 조각
+
+#### 추가 착용(C안 3E-2, 2026-12-16, 요청·복제·UI·획득)
+
+같은 사용자 결정(“시작 복장은 기본으로 보관하고, 추가로 획득한 옷만 아이템으로 교체”)을 실제 클라이언트에 잇는다. 임시 가정은 docs/15 §45 L3E-09~L3E-12. `BuildInfo.PROTOCOL_VERSION` 31(이 브랜치의 30에서 한 번 올림).
+
+- RPC(`CharacterNetModule`, 채널 0, reliable):
+
+  | RPC | 방향 | 인자 | 뜻 |
+  |---|---|---|---|
+  | `_rpc_request_wardrobe` | 클라이언트 → 서버(any_peer) | request_id:int, action:String, target | "wear"(target = item_instance_id), "take_off"(target = 부위), "restore_start"(target = "") |
+  | `_rpc_wardrobe_result` | 서버 → 요청자(authority) | request_id:int, ok:bool, reason:String | 요청 하나에 답 하나. ok이면 reason은 "" |
+
+- 서버 확인 순서: 입장한 peer인지(`not_joined`) → 모양(`validate_wardrobe_request`: 타입 `bad_type`, request_id ≥ 0 `bad_sequence`, 알려진 action `bad_action`, target 64자 이하 `payload_too_large`, restore_start의 빈 target·나머지의 비지 않은 target `bad_action`) → 빈도(`CharacterSettings.wardrobe_intent_rate_per_sec`/`_burst`, `rate_limited`) → `WardrobeService`의 규칙(소유권·부위·상태·재킷·사망은 3E-1 그대로). 행위자는 언제나 보낸 peer의 플레이어다. 다른 사람이나 효과를 인자로 고를 수 없다. 사용할 수 없는 request_id(음수·정수 아님)에는 답하지 않는다. 거부는 모두 `count_rejection`에 센다.
+- 저장: 받아들인 요청 뒤에 `network.persist("wardrobe_changed")`(`CharacterSettings.save_after_wardrobe`, 기본 켬). 버리기·거래·보관·사망은 원래 저장 경로를 따른다.
+- 복제(`ClientCharacterState` 행):
+  - "look"은 상세 외형 캐릭터에서만 보내며 값은 `WardrobeService.display_look`(기본 외형 위에 입은 선택지만 덮은 것)이다. 13칸 캐릭터의 행은 예전 그대로 look이 없다.
+  - "worn" {부위: item_instance_id}는 본인 행(traits가 있는 행)에만, 입은 것이 있을 때만 붙는다. 다른 플레이어는 어떤 인스턴스를 입었는지 모른다. 클라이언트는 남의 행이나 look 없는 행의 worn, 모르는 부위, 빈 맵, 64자 넘는 id를 거부한다.
+  - 다시 보내는 때: `WardrobeService.worn_changed`(입기·벗기·복원, 그리고 버리기·거래·보관·제거·사망으로 인한 자동 해제)마다 접속 중인 플레이어의 행만. 매 틱 보내지 않는다. 늦은 입장·재접속은 입장 묶음에 현재 행이 들어 있다. 다음 세대 캐릭터는 아무것도 입지 않은 행으로 시작한다.
+- 클라이언트 API: `request_wear(item_id)`, `request_take_off(slot)`, `request_restore_start()`(각각 request id 또는 `NO_REQUEST`), 신호 `wardrobe_result(request_id, action, ok, reason)`, `ClientCharacterState.own_worn()`.
+- UI(`ClientView`, 게임 입력이 열려 있을 때만):
+  - 키: 입기·벗기 `[`(`wear_toggle_key`), 기본 복장으로 `]`(`wear_restore_key`), 항목 묶음. 모든 글자 키가 이미 쓰여 있어 기호 키를 골랐다(L3E-11). 설정 화면에서 바꿀 수 있고 다른 키와 겹치면 거부된다. 연속 누름은 `wear_min_interval_sec`(0.25초)로 거른다.
+  - `[`는 인벤토리 커서가 가리킨 묶음을 입는다. 이미 입은 것이면 그 부위를 벗는다. 옷이 아니거나 고른 것이 없으면 요청을 보내지 않고 알림만 띄운다. `]`는 입은 것이 없으면 알림만 띄운다.
+  - 소지품 목록에서 입은 아이템 뒤에 " [착용 중]"이 붙는다. 옷을 들고 있거나 입고 있을 때만 "옷: 입기·벗기 [ 키 / 기본 복장 ] 키" 한 줄이 보인다(2026-12-17: 기본 키가 대괄호라 괄호로 감싸지 않는다. 설정에서 키를 바꾸면 바뀐 키 이름이 바로 나온다). 서버 답은 결과 줄에 한국어로 나온다(예: "옷을 입었습니다", "입기 거부: 재킷은 티셔츠 위에만 입을 수 있습니다").
+  - 시작 복장은 장비칸이나 아이템을 만들지 않는다. 화면은 서버가 보낸 look만 그린다.
+- 획득 경로(L3E-10): 새 하위 표 `wear_household`(25개, 가중치 각 1, 수량 1, 빈칸 0)를 실제 맵 원형이 쓰는 `dev_house`(주거지: cottage·family_house·large_house·farmhouse·starter_house)와 `dev_store`(corner_store, 슈퍼마켓 특별 표) 하위 표에 가중치 1로 더했다. 기존 항목·가중치·수량과 다른 표는 그대로이며, 이미 만든 보관함은 다시 만들지 않는다. 시작 지급은 없다.
+- 테스트:
+  - `tests/integration/wardrobe_net_test.gd`(ENet 서버+클라이언트 2~3): 보관함 `wear_household`에서 찾아 꺼내기 → 입기 → 같은 부위 교체 → 벗기 → 기본 복원, 상대에게는 look만·worn 없음, 무변화 시 재전송 없음, 늦은 입장·재접속, 버리기·보관·사망 자동 해제와 다음 캐릭터, 규칙 거부 6종·잘못된 모양 7종·남의 모자 벗기기 시도, 입장 전 요청·빈도 제한, 착용한 채 저장 → 서버 재시작 → 재접속, 순수 모양 검사와 미러 거부.
+  - `tests/integration/wardrobe_view_test.gd`(실제 GameBootstrap 세션): 키로 입기·교체·벗기·복원, HUD 표시, 결과·알림 문구, 비의류에는 요청 없음, 설정 화면이 열려 있으면 입력 차단.
+  - `tests/unit/wardrobe_presentation_test.gd`: 루트 표 경로와 기존 가중치 보존, 25종 모두 나옴, 키·문구.
+- 실제 창 촬영: `build/parts/wardrobe3e2/run_wardrobe.sh`(Git Bash, `GODOT` 지정)가 `tests/capture_wardrobe_seed.gd`로 저장을 준비하고(서버 규칙으로 캐릭터와 옷 5개), 실제 헤드리스 서버와 실제 창(`tests/capture_wardrobe_ingame.gd`, InputMap 키 이벤트)을 띄운다. 결과는 `build/parts/wardrobe3e2/<시각>/wardrobe-<단계>-window.png`·`-close.png`와 `wardrobe.jsonl`이다.
+
+#### 자라는 머리와 오염(C안 4단계, 2026-12-17, 서버 상태·저장·복제·표시)
+
+사용자 결정(2026-12-17): “게임 속 생존 시간에 따라 조금씩 자라고, 다듬으면 원래 길이로 복원”, “먼지와 흙은 씻으면 사라지고 혈흔은 지혈 후 점차 옅어짐”. 임시 가정은 docs/15 §46 L4-01~L4-09. `BuildInfo.PROTOCOL_VERSION` 32(31에서 한 번 올림).
+
+- 서버 도메인 `GroomingService`(시스템 id "grooming", 생존 시스템과 옷 시스템 뒤에 등록):
+  - 상세 외형이 있고 살아 있으며 접속 중인 캐릭터만 달력 시간(`world_delta`)을 센다. 머리·남성 수염·먼지가 `CharacterSettings.grooming_hair/beard/soil_full_world_sec`까지 자라고 멈춘다. 죽은 동안과 미접속 중에는 진행하지 않는다. 다음 캐릭터(`on_character_started`)는 다듬고 씻은 상태로 시작한다. 큰 틱과 작은 틱의 결과가 같도록 밀리초 정수로 누적한다.
+  - 혈흔은 생존 시스템의 상처(`PlayerVitals.injuries`)를 읽기만 한다. 부위의 마지막 출혈이 멎는 순간(`SurvivalService.stop_bleeding` 성공 때 내부 신호 `bleeding_stopped(player_id, body_part)`, 상처 세부는 싣지 않음) 그 부위에 신선한 혈흔(0 ms)이 생기고, 다음 틱부터 `grooming_blood_fade_world_sec` 동안 같은 생존 시간으로 4단계 옅어진다. 그래서 지혈 직후 다음 틱 전에 저장·퇴장·재시작해도, 부상과 지혈이 한 틱 안에 일어나거나 접속 직후 첫 틱 전에 지혈해도 혈흔이 남는다(2026-12-17 조정자 검토 후속). 같은 부위에 다른 출혈 상처가 남아 있으면 아직 마르지 않는다. 다시 피가 나면 진한 피로 돌아가고 멎은 뒤 처음부터 다시 옅어진다. 상처·출혈·체력·감염·판정은 바꾸지 않는다.
+  - `try_trim`(머리와 수염을 시작 길이로), `try_wash`(먼지·흙만). 실패 사유: `unknown_player`, `no_detailed_look`, `player_action_block_reason`(사망·휴식), `too_soon`(`grooming_cooldown_sec`), `nothing_to_trim`, `nothing_to_wash`(보이는 단계가 0이면 "없음": 안내 줄의 표시 조건과 같다). 시작 외형(`CharacterProfile.look`)과 입은 옷은 건드리지 않으므로 옷 교체·기본 복원이 상태를 지우지 않는다.
+  - 저장: 플레이어별 선택 조각 `{schema_version: 1, character_generation, hair_ms, beard_ms, soil_ms, blood: {부위 이름: 지혈 뒤 경과 ms}}`. 깨끗하면 조각이 없다(예전 파일과 같다). 모양이 틀린 조각은 오류, 다른 세대의 조각은 경고 후 버린다. 상한보다 긴 값은 상한으로 줄인다.
+- 보이는 값 `SurvivorGrooming`(서버·클라이언트 공용): `{hair 0~20, beard 0~20, soil 0~10, marks: 부위 10개(BodyPart 순서)}`, 깨끗하면 `{}`. mark는 -2 닫힌 상처, -1 멍, 0 없음, 1~4 마르는 혈흔(4가 가장 진함), 5 출혈 중. 시간·상처 id·원인·심각도·감염·생존 수치·장비 id는 들어가지 않는다.
+- 네트워크(`CharacterNetModule`): 옷 요청 RPC `_rpc_request_wardrobe`가 action "trim"·"wash"(target "")도 받는다. 확인 순서와 빈도 제한·결과 RPC·거부 집계는 옷 요청과 같고, 규칙은 `GroomingService`가 정한다. 받아들이면 `network.persist("groomed")`. 행에는 look이 있을 때만, 보일 것이 있을 때만 "grooming"이 붙고 모든 시청자에게 같은 값이 간다. `GroomingService.visible_changed`(보이는 단계가 바뀔 때만)마다 접속 중인 플레이어의 행을 다시 보낸다. 매 틱 보내지 않는다. 늦은 입장·재접속은 입장 묶음에 있다. 클라이언트는 look 없는 행의 grooming, 빈 문서, 범위 밖 값을 거부한다(`ClientCharacterState.grooming(player_id)`).
+- 표시(`SurvivorParts.set_look(values, wear)`, `ClientView`는 look과 wear의 해시가 바뀔 때만 적용):
+  - `hair_growth`: 원래 머리(original)는 모자가 없을 때만 `hair_original`에, 긴 머리(long)는 `hair_long`에만(모자를 써도 끝은 자람). 짧은 머리(crop)는 `hair_original`의 성장 키를 쓰지 않고 `trim`이 1에서 0.35까지 줄어든다.
+  - `beard_growth`: 고른 수염의 키에 0~1. 수염 없는 남성은 자라면 `beard_stubble`을 보이고 키를 -1(길이 0)에서 1까지 올린다. 마스크를 쓰면 숨긴다. 여성은 없다.
+  - 셰이더(`survivor_detail.gdshader`, 조정자 제작): `wear_surface` 1 피부(face, arm_original, hands, wrist_bridge, body_forearm, neck_liner, body_shin), 2 천·신발·장갑(outer_original, top_tee, top_hoodie, top_base, top_hood, bottom_original, bottom_shorts, bottom_base, ankle_bridge, waist_bridge, hem_bridge, shoes_original, shoes_sneakers, gloves_half, gloves_work), 그 밖 0. `soil`, `marks_upper`(머리·몸통·왼팔·오른팔), `marks_limbs`(왼손·오른손·왼다리·오른다리), `marks_feet`(왼발·오른발)에 -2·-1·0·(0,1]·2를 넣는다. 먼지도 상처도 없으면 예전처럼 재질을 바꾸지 않고(null 또는 예전 셰이더 재질), 캐시된 재질은 매번 이 값들을 0으로 되돌린다.
+- UI: 다듬기 `;`(`trim_key`), 씻기 `'`(`wash_key`), 항목 묶음, 설정 화면에서 변경 가능. 자랐거나 더러울 때만 소지품 목록에 "몸단장: 다듬기 ; 키 / 씻기 ' 키"가 보이고, 서버 답은 결과 줄에 한국어로 나온다(예: "원래 길이로 다듬었습니다", "씻기 거부: 씻을 먼지나 흙이 없습니다").
+- 테스트: `tests/unit/grooming_service_test.gd`(시간 경계·큰 틱과 작은 틱·사망과 미접속 정지·다음 캐릭터·다듬기와 씻기·중복 상처와 혈흔 단계·재출혈·비공개 값·저장 재시작·잘못된 조각·단계 없이 지혈 직후 저장·퇴장·재시작·재접속·접속 직후 지혈·같은 부위 복수 상처와 즉시 재출혈), `tests/unit/survivor_grooming_parts_test.gd`(실제 GLB의 성장 키·셰이더 값과 초기화·한국어 문구와 키), `tests/integration/grooming_net_test.gd`(ENet 2~3인: 복제·늦은 입장·다듬기와 씻기·잘못된 요청·쿨다운·변경 때만 전송·저장 재시작 재접속·다음 캐릭터). `tests/unit/survivor_parts_test.gd`의 모든 키 검사는 성장 없음이면 두 성장 키가 0인지 확인한다.
+
+#### 감염 사망자의 상세 외형 좀비(C안 5단계, 2026-12-18, 서버·저장·복제·표시)
+
+사용자 결정: “그 캐릭터가 죽으면 그 얼굴 그대로 좀비가 될 예정이야”, “텍스처만”, 신원은 “알아봐도 된다”. 임시 가정은 docs/15 §47 L5-01~L5-06. `BuildInfo.PROTOCOL_VERSION` 33(32에서 올림).
+
+- 사망 직전 신호: `SurvivalService.player_dying(world, player_id, cause, infection_stage)`(서버 내부, 네트워크로 보내지 않음). `_mark_dead`가 휴식을 끝낸 뒤, 소지품을 내려놓기(`_leave_belongings`) 전에 보낸다. 그다음 순서(소지품, `player_died`, 좀비 생성)는 그대로다.
+- `WardrobeService.on_player_dying`: 그 순간의 `display_look`을 메모리에만 얼려 둔다. 죽어 있는 동안 `display_look`은 이 사본을 돌려주므로, 입은 옷이 바닥으로 떨어져도 시체가 기본 옷으로 바뀌어 보이지 않는다. `on_character_started`(다음 캐릭터)에서 지운다. 저장하지 않는다(재시작 뒤 죽은 플레이어는 접속하지 않은 상태라 보이지 않는다).
+- `ZombieService.detail_look_source: Callable`(조립에서 주입): 감염으로 죽은 플레이어의 좀비를 만들 때 `{detail: wardrobe.display_look(id), wear: grooming.visible_document(id)}`를 읽어 `ZombieLook.inherited(..., origin player, detail, wear)`에 넘긴다. 사본을 깊이 복사해 좀비가 따로 갖는다. 늦은 생성(좀비 단계 안의 사망)도 그 사본을 쓴다. 이후 다음 캐릭터, 옷 줍기·입기, 머리 자람과 무관하다. 생성 조건, 상처, 시체, 소지품과 소유는 바뀌지 않으며 아이템은 복사하지 않는다.
+- `ZombieLook`: 선택 키 `detail`과 `wear`는 항상 함께 있고 `origin`이 player일 때만 있다. `valid_detail`은 `SurvivorLook.check_document`를 통과한 같은 정수 문서인지, `SurvivorGrooming.is_valid`인지, 13칸 성별과 같은지, 여성의 수염 단계가 0인지 본다. 생성 때 틀리면 오류 로그를 남기고 13칸 외형만 쓴다. 이름, ID, 특성, 수치, 상처 원본, 감염 단계, 시간은 들어가지 않는다. 보이는 혈흔 단계(`marks`)는 살아 있을 때도 모두에게 보이던 공개 값이라 그대로 담긴다(치명상 부위가 출혈 5로 보인다).
+- 저장: 좀비 문서의 `look`에 그대로 들어간다. `ZombieLook.restore`는 JSON의 정수 꼴 실수를 정수로 되돌린다. 틀린 `detail`이나 player가 아닌 출처는 둘 다 버리고(경고), 13칸과 성별이 다르면 둘 다 버리고, 틀린 `wear`만 `{}`로 바꾼다. 예전 저장과 13칸·NPC·일반 좀비는 그대로 읽는다.
+- 네트워크(`ZombieNetModule`): 접속 조각 `looks`, `zombie_spawned.look`, `zombie_entered.look`에만 싣는다(매 틱 보내지 않음). 보낼 때 `look.duplicate(true)`. 클라이언트 `ZombieNetProtocol.valid_look`이 위 규칙(정수만, 크기, 성별, 여성 수염, 단계 범위)을 다시 보고 틀린 이벤트 전체를 거부한다.
+- 표시(`ClientView`): `detail`이 있는 좀비는 `SurvivorParts.create(sex)` 후 `turn_into_zombie(zombie_id)`로 같은 남녀 모델을 쓴다(키·체형·옷·모자·마스크·수염 보정·단계는 `set_look(SurvivorLook.to_values(detail), wear)`). 좀비 동작 9개, 공격 시점, 쓰러짐, 죽음 음영, 러너, 보임, 이름 없음은 기존 좀비와 같고 사람 대기 보정은 쓰지 않는다. 적용은 `[look, runner, dead]`의 해시가 바뀔 때만 한다. 모델이 없거나 동작이 빠지면 오류 로그 뒤 기존 모듈형 좀비로 그린다. 제거할 때 캐시 두 개(`_zombie_parts`, `_zombie_detail_keys`)도 지운다.
+- 셰이더(`survivor_detail.gdshader`, 조정자 제작): 변한 몸은 `turned_pattern` = `ModularZombieLook.pattern_for(zombie_id)`의 a/b/c → 1/2/3(살아 있으면 0). 피부·천 부위는 더러움이 없어도 `wear_surface` 1/2를 채운다. `eyes`는 `turned_eyes`, `hair_original`은 `turned_scalp`와 얼굴과 같은 `skin_gain`을 받는다. `turned_runner`는 죽지 않은 러너만. 살아 있는 모델의 이른 반환과 캐시는 그대로다.
+- 테스트: `tests/unit/player_zombie_detail_test.gd`(문서와 깊은 복사, 잘못된 문서 17종, JSON 복원과 손상 복구, 서버 감염 사망·아이템 1개 낙하·시체 외형, 다음 캐릭터·모자 줍기·성장 무관, 비감염 사망과 13칸, 여성·늦은 생성·상한 거부, 저장 재시작), `tests/integration/player_zombie_detail_net_test.gd`(ENet 3인: 생성·늦은 입장·재접속, zombie_added 시점, 비공개 값, 위조 거부, ClientView 모델·키·부위·셰이더·재적용 없음·러너·죽음 음영·일반 좀비·제거). `wardrobe_net_test`의 사망 검사는 “죽은 몸은 입은 모습을 유지”로 바뀌었다.
 
 ### 14.25 수면 조정(P2-T10, docs/00 ADR-016)
 

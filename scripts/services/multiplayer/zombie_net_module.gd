@@ -111,6 +111,7 @@ func _init(settings: ZombieNetSettings = null) -> void:
 	_settings = settings if settings != null else ZombieNetSettings.new()
 	client_state = ClientZombieState.new(_settings)
 	client_state.changed.connect(_load_join_looks)
+	client_state.event_arriving.connect(_remember_arriving_look)
 	client_state.event_received.connect(_remember_look)
 	client_state.zombie_removed.connect(_forget_look)
 
@@ -238,7 +239,7 @@ func _collect_events() -> void:
 			var zombie: ZombieState = _zombies.get_zombie(event["zombie_id"])
 			if zombie != null and not zombie.look.is_empty():
 				source = event.duplicate()
-				source[ZombieNetProtocol.KEY_LOOK] = zombie.look
+				source[ZombieNetProtocol.KEY_LOOK] = zombie.look.duplicate(true)
 		var wire: Dictionary = ZombieNetProtocol.encode_event(source)
 		if wire.is_empty():
 			unsendable_event_count += 1
@@ -296,7 +297,7 @@ func _force_known(stream: PeerStream, zombie_id: String) -> bool:
 
 
 func _queue_entered(stream: PeerStream, row: Dictionary) -> bool:
-	var look: Dictionary = _zombies.get_zombie(row["id"]).look
+	var look: Dictionary = _zombies.get_zombie(row["id"]).look.duplicate(true)
 	var wire: Dictionary = ZombieNetProtocol.entered_event(row, _world.clock.world_time_sec, look)
 	if wire.is_empty():
 		unsendable_event_count += 1
@@ -407,6 +408,18 @@ func client_look(zombie_id: String) -> Dictionary:
 
 func _forget_look(zombie_id: String) -> void:
 	_client_looks.erase(zombie_id)
+
+
+## Before the mirror announces a new zombie (zombie_added), so the view can
+## build the right body at once. _remember_look below drops it again when
+## the mirror refused the zombie (full).
+func _remember_arriving_look(event: Dictionary) -> void:
+	if event["event_type"] not in [ZombieService.EVENT_SPAWNED, ZombieNetProtocol.EVENT_ENTERED]:
+		return
+	if event.has(ZombieNetProtocol.KEY_LOOK):
+		_client_looks[event["zombie_id"] as String] = event[ZombieNetProtocol.KEY_LOOK]
+	else:
+		_forget_look(event["zombie_id"] as String)
 
 
 ## Only validated reliable events reach this signal, in sequence order.

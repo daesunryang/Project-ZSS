@@ -152,6 +152,18 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 @export var drop_stack_modifier_key: Key = KEY_CTRL
 ## Local flood guard between two drop requests (the server has its own).
 @export_range(0.01, 5.0) var drop_min_interval_sec: float = 0.25
+## Wardrobe (C plan 3E-2): puts on the wearable stack under the inventory
+## cursor, or takes it off when it is worn; the other key takes everything
+## off (the starting outfit shows again). Only ids are sent; the server
+## decides. Every letter is taken, so these are the bracket keys.
+@export var wear_toggle_key: Key = KEY_BRACKETLEFT
+@export var wear_restore_key: Key = KEY_BRACKETRIGHT
+## Local flood guard between two wardrobe requests (the server has its own).
+@export_range(0.01, 5.0) var wear_min_interval_sec: float = 0.25
+## Grooming (C plan step 4): trim hair and beard back, wash the soil off.
+## Intent only; the server decides (and limits). Free keys next to Enter.
+@export var trim_key: Key = KEY_SEMICOLON
+@export var wash_key: Key = KEY_APOSTROPHE
 
 ## Trade (P2-T16, docs/00 ADR-022, docs/15 P2-243..P2-245). The request key
 ## asks the player the camera looks at (the candidate of
@@ -372,7 +384,7 @@ func validate() -> PackedStringArray:
 		errors.append("treat_target_range_m must be > 0")
 	if treat_target_half_angle_deg <= 0.0 or treat_target_half_angle_deg > 180.0:
 		errors.append("treat_target_half_angle_deg must be within (0, 180]")
-	var item_keys: Dictionary[String, Key] = {"select_previous_key": select_previous_key, "select_next_key": select_next_key, "drop_key": drop_key, "drop_stack_modifier_key": drop_stack_modifier_key}
+	var item_keys: Dictionary[String, Key] = {"select_previous_key": select_previous_key, "select_next_key": select_next_key, "drop_key": drop_key, "drop_stack_modifier_key": drop_stack_modifier_key, "wear_toggle_key": wear_toggle_key, "wear_restore_key": wear_restore_key, "trim_key": trim_key, "wash_key": wash_key}
 	for key_name: String in item_keys:
 		if item_keys[key_name] == KEY_NONE:
 			errors.append("%s must not be KEY_NONE" % key_name)
@@ -380,6 +392,8 @@ func validate() -> PackedStringArray:
 		errors.append("drop_quantity must be >= 1")
 	if drop_min_interval_sec <= 0.0:
 		errors.append("drop_min_interval_sec must be > 0")
+	if wear_min_interval_sec <= 0.0:
+		errors.append("wear_min_interval_sec must be > 0")
 	if world_item_marker_size_m <= 0.0 or world_item_label_margin_m < 0.0 or world_item_label_pixel_size <= 0.0 or world_item_label_font_size < 1:
 		errors.append("world item marker size and label pixel size must be > 0, label margin >= 0 and font size >= 1")
 	if world_item_label_distance_m < 0.0:
@@ -467,6 +481,10 @@ func assigned_keys() -> Dictionary[String, Key]:
 		"select_next_key": select_next_key,
 		"drop_key": drop_key,
 		"drop_stack_modifier_key": drop_stack_modifier_key,
+		"wear_toggle_key": wear_toggle_key,
+		"wear_restore_key": wear_restore_key,
+		"trim_key": trim_key,
+		"wash_key": wash_key,
 		"trade_request_key": trade_request_key,
 		"trade_accept_key": trade_accept_key,
 		"trade_decline_key": trade_decline_key,

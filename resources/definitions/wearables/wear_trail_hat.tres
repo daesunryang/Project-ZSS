@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="WearableDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/player/wardrobe/wearable_definition.gd" id="1_wearable"]
+
+[resource]
+script = ExtResource("1_wearable")
+item_definition_id = "wear_trail_hat"
+slot = "hat"
+option = "trail"

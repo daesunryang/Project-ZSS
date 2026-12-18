@@ -107,6 +107,14 @@ extends ServerSystem
 ## not registered in a world.
 signal player_died(world: ServerWorld, player_id: String, cause: String, infection_stage: InfectionState.Stage)
 
+## The same death as player_died, emitted just before it: the health is 0
+## and the death is decided, but the belongings are still carried and no
+## event of the death is queued yet (C plan step 5). Server-side hook for
+## systems that must see what the character still wears (the wardrobe
+## freezes the look of the dead body). Listeners must not change the
+## inventory or the vitals. Same arguments and conditions as player_died.
+signal player_dying(world: ServerWorld, player_id: String, cause: String, infection_stage: InfectionState.Stage)
+
 ## A player lay down (true) or its rest ended with an event (false): it got
 ## up, was woken or died (P2-T11). Server-side hook for other systems,
 ## connected by ServerComposition (the posture system). Emitted synchronously
@@ -126,6 +134,13 @@ signal player_damaged(player_id: String)
 ## connected by ServerComposition (the skill system: running experience and
 ## fitness). Emitted synchronously from try_sprint.
 signal player_sprinted(player_id: String, action_sec: float)
+
+## One wound of the player stopped bleeding (stop_bleeding succeeded):
+## `body_part` is its BodyPart.Part. Server-side hook for other systems,
+## connected by ServerComposition (the grooming system starts the drying
+## blood of that part at the stop itself, C plan step 4). Emitted
+## synchronously after the event was queued; carries no wound details.
+signal bleeding_stopped(player_id: String, body_part: int)
 
 const SYSTEM_ID: String = "survival"
 const ENTITY_KIND_WOUND: String = "wound"
@@ -459,6 +474,7 @@ func stop_bleeding(player_id: String, wound_id: String) -> ActionResult:
 	}
 	_push_event(event)
 	GameLogger.info("survival", "player bleeding stopped", event)
+	bleeding_stopped.emit(player_id, int(target.body_part))
 	return ActionResult.success(event)
 
 
@@ -1320,6 +1336,9 @@ func _mark_dead(player_id: String, vitals: PlayerVitals, world_time: float, acti
 	# A dead character does not rest (P2-T8).
 	if _resting.has(player_id):
 		_end_rest(player_id, REST_END_DIED, world_time)
+	var dying_world: ServerWorld = _registered_world()
+	if dying_world != null:
+		player_dying.emit(dying_world, player_id, cause, vitals.infection.stage)
 	_leave_belongings(player_id)
 	var event: Dictionary = {
 		"event_type": EVENT_PLAYER_DIED,

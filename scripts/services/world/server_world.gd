@@ -299,13 +299,17 @@ func character_creation_block_reason(player_id: String) -> String:
 ##   {event_type: "character_created", player_id, character_generation,
 ##    name, appearance: {slot_id: option_id}, traits: Array of String,
 ##    position: [x, y, z], first_character: bool,
-##    dropped_item_instance_ids: Array of String}
+##    dropped_item_instance_ids: Array of String,
+##    look: the SurvivorLook document, {} without one}
+## `raw_look` (C plan 3B, PROVISIONAL): optional detailed look (see
+## CharacterRules.check_request); null keeps the 13-slot-only request.
+## The look's outfit is presentation only: it grants no item.
 ## A refused request changes nothing.
-func create_character(player_id: String, raw_name: Variant, raw_appearance: Variant, raw_traits: Variant = []) -> ActionResult:
+func create_character(player_id: String, raw_name: Variant, raw_appearance: Variant, raw_traits: Variant = [], raw_look: Variant = null) -> ActionResult:
 	var blocked: String = character_creation_block_reason(player_id)
 	if not blocked.is_empty():
 		return ActionResult.failure(blocked)
-	var checked: ActionResult = character_rules.check_request(raw_name, raw_appearance, raw_traits)
+	var checked: ActionResult = character_rules.check_request(raw_name, raw_appearance, raw_traits, raw_look)
 	if not checked.ok:
 		return checked
 	var profile: CharacterProfile = CharacterRules.profile_of(checked)
@@ -339,6 +343,7 @@ func create_character(player_id: String, raw_name: Variant, raw_appearance: Vari
 		"position": [state.position.x, state.position.y, state.position.z],
 		"first_character": first_character,
 		"dropped_item_instance_ids": dropped_ids,
+		"look": state.character.look.duplicate(true),
 	})
 
 

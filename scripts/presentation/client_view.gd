@@ -67,6 +67,17 @@ var _player_visuals: Dictionary[String, Node3D] = {}
 ## (the mirrors change many times a second; meshes are rebuilt on change).
 var _player_look_keys: Dictionary[String, String] = {}
 var _player_actors: Dictionary[String, StyleAActor] = {}
+## C plan 3D: player_id -> the detailed model of a player with a detailed
+## look (its actor is the one in _player_actors). It must stay referenced
+## while its actor lives: the actor's signals call into it.
+var _player_parts: Dictionary[String, SurvivorParts] = {}
+## player_id -> the detailed look and its hash, copied once per character
+## change (not per position update) and dropped when the rows change.
+var _player_looks: Dictionary[String, Dictionary] = {}
+var _player_look_hashes: Dictionary[String, int] = {}
+## player_id -> the visible wear (C plan step 4), cached with the look; its
+## hash is part of _player_look_hashes, so the model changes only with it.
+var _player_wear: Dictionary[String, Dictionary] = {}
 var _player_run_threshold_mps: float = 0.0
 var _player_snapshot_hz: float = 20.0
 ## One MultiMesh per zombie state/material; ids map to their last transform
@@ -74,6 +85,11 @@ var _player_snapshot_hz: float = 20.0
 var _zombie_batches: Dictionary[String, MultiMeshInstance3D] = {}
 var _zombie_transforms: Dictionary[String, Transform3D] = {}
 var _zombie_actors: Dictionary[String, StyleAActor] = {}
+## C plan step 5: zombies of detailed survivors show the survivor's own
+## model (SurvivorParts, turned). The key is what the model shows now, so
+## a snapshot never applies the look again.
+var _zombie_parts: Dictionary[String, SurvivorParts] = {}
+var _zombie_detail_keys: Dictionary[String, int] = {}
 var _zombie_capsule_mesh: CapsuleMesh = null
 var _dead_player_material: StandardMaterial3D = null
 var _zombie_materials: Dictionary[String, StandardMaterial3D] = {}
@@ -118,6 +134,9 @@ var _trade_module: TradeNetModule = null
 var _trade_state: ClientTradeState = null
 ## Flood guard of the trade keys (same rule as the attack guard).
 var _trade_policy: AttackIntentPolicy = null
+## Wardrobe (C plan 3E-2): flood guard and which items are clothing.
+var _wear_policy: AttackIntentPolicy = null
+var _wearables: WearableCatalog = null
 ## Character names and appearance, and the creation request (P2-T9).
 var _character_module: CharacterNetModule = null
 var _character_state: ClientCharacterState = null
@@ -228,7 +247,9 @@ func _ready() -> void:
 	_posture_policy = AttackIntentPolicy.new(_presentation.rest_min_interval_sec)
 	_drop_policy = AttackIntentPolicy.new(_presentation.drop_min_interval_sec)
 	_trade_policy = AttackIntentPolicy.new(_presentation.trade_min_interval_sec)
+	_wear_policy = AttackIntentPolicy.new(_presentation.wear_min_interval_sec)
 	_item_catalog = ItemCatalog.load_directory()
+	_wearables = WearableCatalog.load_directory()
 	var movement: GameplaySettings = GameplaySettings.load_or_default()
 	_player_run_threshold_mps = (movement.move_speed_mps + movement.run_speed_mps) * 0.5
 	_world_item_markers = WorldItemMarkers.new(_world_items_root, _item_catalog, _presentation)
@@ -418,6 +439,16 @@ func _physics_process(delta: float) -> void:
 		move_selection(1)
 	if Input.is_action_just_pressed(ClientInputActions.DROP):
 		_request_drop_selected()
+	# C plan 3E-2: the wardrobe keys. Only ids are sent; the server decides.
+	if Input.is_action_just_pressed(ClientInputActions.WEAR_TOGGLE):
+		press_wear_toggle()
+	if Input.is_action_just_pressed(ClientInputActions.WEAR_RESTORE):
+		press_wear_restore()
+	# C plan step 4: grooming intents; the server decides.
+	if Input.is_action_just_pressed(ClientInputActions.TRIM):
+		press_trim()
+	if Input.is_action_just_pressed(ClientInputActions.WASH):
+		press_wash()
 	# P2-T16: the trade keys. What each means depends on the mirrored session.
 	if Input.is_action_just_pressed(ClientInputActions.TRADE_REQUEST):
 		_request_trade()
@@ -542,6 +573,8 @@ func _bind_network() -> void:
 			_character_state.changed.connect(_on_character_state_changed)
 		if not _character_module.create_result.is_connected(_on_create_result):
 			_character_module.create_result.connect(_on_create_result)
+		if not _character_module.wardrobe_result.is_connected(_on_wardrobe_result):
+			_character_module.wardrobe_result.connect(_on_wardrobe_result)
 	var cell_module: WorldCellNetModule = _network.get_module(WorldCellNetModule.MODULE_NAME) as WorldCellNetModule
 	if cell_module != null:
 		_map = cell_module.client_map
@@ -760,8 +793,9 @@ func _on_zombie_state_changed() -> void:
 
 
 func _on_zombie_added(zombie_id: String) -> void:
-	# Keep a rig for combat events in this batch. The module hasn't received
-	# its look yet, so wait for changed before applying modular parts.
+	# Keep a rig for combat events in this batch. The module already holds
+	# its look (event_arriving), so a detailed survivor gets its own model
+	# now; the look itself is applied on changed.
 	if StyleAModels.actor_model_set() == ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
 		_ensure_zombie_actor(zombie_id)
 	else:
@@ -931,6 +965,10 @@ func _sync_player_visuals() -> void:
 			_player_visuals.erase(existing_id)
 			_player_look_keys.erase(existing_id)
 			_player_actors.erase(existing_id)
+			_player_parts.erase(existing_id)
+			_player_looks.erase(existing_id)
+			_player_look_hashes.erase(existing_id)
+			_player_wear.erase(existing_id)
 	for player_id: String in _state.players:
 		var visual: Node3D = _player_visuals.get(player_id, null)
 		if visual == null:
@@ -957,10 +995,11 @@ func _sync_player_visuals() -> void:
 		# capsule in the local / remote colour is shown and no name.
 		var character_name: String = _character_state.character_name(player_id) if _character_state != null else ""
 		var selection: Dictionary = _character_state.appearance(player_id) if _character_state != null else {}
+		var detail: Dictionary = _cached_look(player_id)
 		var mesh: CapsuleMesh = body.mesh as CapsuleMesh
 		# The mirrors change many times a second (positions): the capsule and
 		# the name are rebuilt only when what they show changed.
-		var look_key: String = "%s|%d|%s|%s|%.3f" % [character_name, selection.hash(), str(alive), str(is_local), presentation_alpha]
+		var look_key: String = "%s|%d|%d|%s|%s|%.3f" % [character_name, selection.hash(), _player_look_hashes.get(player_id, 0), str(alive), str(is_local), presentation_alpha]
 		if _player_look_keys.get(player_id, "") != look_key:
 			_player_look_keys[player_id] = look_key
 			var look: Dictionary = CharacterCapsuleLook.build(_appearance_catalog, selection, _settings.capsule_radius_m, _settings.capsule_height_m, _settings.local_player_color if is_local else _settings.remote_player_color)
@@ -980,7 +1019,14 @@ func _sync_player_visuals() -> void:
 			var tag_color: Color = _presentation.name_tag_dead_color if not alive else (_presentation.name_tag_local_color if is_local else _presentation.name_tag_remote_color)
 			tag_color.a *= presentation_alpha
 			tag.modulate = tag_color
-			if actor != null:
+			actor = _fit_player_actor(player_id, visual, detail)
+			var parts: SurvivorParts = _player_parts.get(player_id, null)
+			if parts != null:
+				parts.set_look(SurvivorLook.to_values(detail), _player_wear.get(player_id, {}))
+				parts.set_shade(presentation_alpha, not alive)
+				# The name tag sits above the detailed model's own height.
+				mesh.height = parts.height_m()
+			elif actor != null:
 				actor.apply_appearance(_appearance_catalog, selection, _settings.capsule_height_m, presentation_alpha, not alive)
 		var radius: float = mesh.radius
 		var height: float = mesh.height
@@ -1009,11 +1055,8 @@ func _make_player_visual(player_id: String) -> Node3D:
 	mesh.height = _settings.capsule_height_m
 	body.mesh = mesh
 	visual.add_child(body)
-	var actor: StyleAActor = StyleAActor.create("person", player_id)
-	_player_actors[player_id] = actor
-	if actor != null:
-		visual.add_child(actor)
-		body.hide()
+	# The actor comes with the first look (_fit_player_actor), so a player
+	# with a detailed look never builds a 13-slot model first.
 	var tag: Label3D = Label3D.new()
 	tag.name = PLAYER_TAG_NODE
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1024,15 +1067,104 @@ func _make_player_visual(player_id: String) -> Node3D:
 	return visual
 
 
+## The detailed look of a player as the mirror has it ({} = 13 slots only),
+## copied once per character change.
+func _cached_look(player_id: String) -> Dictionary:
+	if not _player_looks.has(player_id):
+		var look: Dictionary = _character_state.look(player_id) if _character_state != null else {}
+		var wear: Dictionary = _character_state.grooming(player_id) if _character_state != null else {}
+		_player_looks[player_id] = look
+		_player_wear[player_id] = wear
+		_player_look_hashes[player_id] = [look, wear].hash()
+	return _player_looks[player_id]
+
+
+## The actor that shows `look`: the detailed model of its sex, or the
+## 13-slot model when there is none. Swaps (and frees the old actor) only
+## when that changes: a late row, the other sex, a next character without
+## a detailed look. A gun in the hand moves to the new actor.
+func _fit_player_actor(player_id: String, visual: Node3D, look: Dictionary) -> StyleAActor:
+	var model: String = str(look.get(SurvivorLook.KEY_SEX, ""))
+	var actor: StyleAActor = _player_actors.get(player_id, null)
+	var parts: SurvivorParts = _player_parts.get(player_id, null)
+	if actor != null and (parts.sex if parts != null else "") == model:
+		return actor
+	var firearm: String = actor.shown_firearm_id() if actor != null else ""
+	if actor != null:
+		visual.remove_child(actor)
+		actor.queue_free()
+	_player_parts.erase(player_id)
+	var next: StyleAActor = null
+	if not model.is_empty():
+		parts = SurvivorParts.create(model)
+		if parts != null:
+			parts.follow_clips()
+			_player_parts[player_id] = parts
+			next = parts.actor
+		else:
+			GameLogger.error("character", "detailed model unavailable", {"entity_id": player_id, "operation": "fit_player_actor", "model": model})
+	if next == null:
+		next = StyleAActor.create("person", player_id)
+	_player_actors[player_id] = next
+	(visual.get_node(PLAYER_BODY_NODE) as Node3D).visible = next == null
+	if next != null:
+		visual.add_child(next)
+		if not firearm.is_empty():
+			next.show_firearm(firearm)
+	return next
+
+
+## The body of a zombie, built once with the look the module already holds
+## (it arrives before zombie_added): a detailed survivor's own model, or
+## the modular zombie. A body of the other kind (a look that changed on
+## re-entry) is replaced.
 func _ensure_zombie_actor(zombie_id: String) -> StyleAActor:
-	if not _zombie_actors.has(zombie_id):
-		var actor := StyleAActor.create("zombie", zombie_id, "", true)
-		_zombie_actors[zombie_id] = actor
+	var sex: String = str(_zombie_detail(zombie_id).get(SurvivorLook.KEY_SEX, ""))
+	if _zombie_actors.has(zombie_id):
+		var parts: SurvivorParts = _zombie_parts.get(zombie_id, null)
+		if (parts.sex if parts != null else "") == sex:
+			return _zombie_actors[zombie_id]
+		_remove_zombie_actor(zombie_id)
+	var actor: StyleAActor = null
+	if not sex.is_empty():
+		var turned: SurvivorParts = SurvivorParts.create(sex)
+		if turned != null and turned.turn_into_zombie(zombie_id):
+			_zombie_parts[zombie_id] = turned
+			actor = turned.actor
+		else:
+			GameLogger.error("zombie", "detailed zombie model unavailable, using the modular zombie", {"entity_id": zombie_id, "operation": "ensure_zombie_actor", "model": sex})
+			if turned != null:
+				turned.actor.free()
+	if actor == null:
+		actor = StyleAActor.create("zombie", zombie_id, "", true)
 		if actor != null:
 			actor.scale.y = _presentation.zombie_capsule_height_m / StyleAActor.MODEL_HEIGHT_M
-			actor.name = "ZombieBody_" + zombie_id
-			_zombies_root.add_child(actor)
-	return _zombie_actors[zombie_id]
+	_zombie_actors[zombie_id] = actor
+	if actor != null:
+		actor.name = "ZombieBody_" + zombie_id
+		_zombies_root.add_child(actor)
+	return actor
+
+
+func _zombie_look(zombie_id: String) -> Dictionary:
+	return _zombie_module.client_look(zombie_id) if _zombie_module != null else {}
+
+
+func _zombie_detail(zombie_id: String) -> Dictionary:
+	return _zombie_look(zombie_id).get(ZombieLook.KEY_DETAIL, {})
+
+
+## A turned survivor shows its frozen look, wear, runner tint and death
+## shade; only a change of one of them applies anything.
+func _show_turned_zombie(zombie_id: String, parts: SurvivorParts, runner: bool, dead: bool) -> void:
+	var look: Dictionary = _zombie_look(zombie_id)
+	var key: int = [look, runner, dead].hash()
+	if _zombie_detail_keys.get(zombie_id, 0) == key:
+		return
+	_zombie_detail_keys[zombie_id] = key
+	parts.set_turned_runner(runner)
+	parts.set_look(SurvivorLook.to_values(look[ZombieLook.KEY_DETAIL]), look.get(ZombieLook.KEY_WEAR, {}))
+	parts.set_shade(1.0, dead)
 
 
 ## A turned person keeps the living reference height; generic zombies use their own.
@@ -1050,6 +1182,8 @@ func _remove_zombie_actor(zombie_id: String) -> void:
 	if actor != null:
 		actor.free()
 	_zombie_actors.erase(zombie_id)
+	_zombie_parts.erase(zombie_id)
+	_zombie_detail_keys.erase(zombie_id)
 
 
 func _sync_zombie_visuals() -> void:
@@ -1083,11 +1217,15 @@ func _sync_zombie_visuals() -> void:
 					fallback.append(transform)
 				continue
 			actor.visible = shown
-			actor.set_runner(not dead and str(entry.get("type", "")) == ZombieTypeDefinition.RUNNER_ID)
-			if actor.is_modular_zombie():
+			var runner: bool = not dead and str(entry.get("type", "")) == ZombieTypeDefinition.RUNNER_ID
+			actor.set_runner(runner)
+			var turned: SurvivorParts = _zombie_parts.get(zombie_id, null)
+			if turned != null:
+				_show_turned_zombie(zombie_id, turned, runner, dead)
+			elif actor.is_modular_zombie():
 				if _appearance_catalog.size() == 0:
 					_appearance_catalog = AppearanceCatalog.load_directory()
-				var look: Dictionary = _zombie_module.client_look(zombie_id) if _zombie_module != null else {}
+				var look: Dictionary = _zombie_look(zombie_id)
 				actor.apply_zombie_look(_appearance_catalog, look, _zombie_reference_height(look), dead)
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
@@ -1222,11 +1360,20 @@ func _refresh_inventory_hud() -> void:
 	_selected_index = maxi(InventorySelectionPolicy.index_of(_state.inventory, _selected_item_id), 0)
 	var candidate: Dictionary = _state.world_items.get(_pickup_candidate, {})
 	var gun_text: String = FirearmView.hud_text(_state.inventory, _selected_item_id, _firearm_catalog, _item_catalog, _firearm_view.is_reloading())
-	var signature: int = [_state.inventory.hash(), _selected_item_id, _pickup_candidate, candidate.hash(), gun_text].hash()
+	var worn: Dictionary = _character_state.own_worn() if _character_state != null else {}
+	# The wardrobe keys: a rebind in the settings screen shows at once.
+	var wear: Dictionary = _character_state.grooming(_state.local_player_id) if _character_state != null else {}
+	var signature: int = [_state.inventory.hash(), _selected_item_id, _pickup_candidate, candidate.hash(), gun_text, worn.hash(), _presentation.wear_toggle_key, _presentation.wear_restore_key, wear.hash(), _presentation.trim_key, _presentation.wash_key].hash()
 	if _inventory_label.visible and signature == _inventory_signature:
 		return
 	_inventory_signature = signature
-	var lines: PackedStringArray = ClientPresentationFormatter.build_inventory_lines(_state.inventory, _item_catalog, _selected_item_id, _presentation)
+	var lines: PackedStringArray = ClientPresentationFormatter.build_inventory_lines(_state.inventory, _item_catalog, _selected_item_id, _presentation, PackedStringArray(worn.values()))
+	var wardrobe_line: String = ClientPresentationFormatter.wardrobe_hint_line(_state.inventory, _wearables, worn, _presentation)
+	if not wardrobe_line.is_empty():
+		lines.append(wardrobe_line)
+	var grooming_line: String = ClientPresentationFormatter.grooming_hint_line(wear, _presentation)
+	if not grooming_line.is_empty():
+		lines.append(grooming_line)
 	if not gun_text.is_empty():
 		lines.append(gun_text)
 	lines.append_array(ClientPresentationFormatter.build_pickup_lines(candidate, _item_catalog, _settings.pickup_key))
@@ -1275,6 +1422,60 @@ func _request_drop_selected() -> void:
 		_show_consume_text(ClientPresentationFormatter.nothing_selected_text())
 		return
 	_inventory_module.request_drop(_selected_item_id, quantity)
+
+
+## Wear key (C plan 3E-2): the stack under the inventory cursor is taken off
+## when the local character wears it, put on when it is clothing; anything
+## else is a local notice and nothing is sent. The server decides.
+func press_wear_toggle() -> void:
+	if not _wardrobe_connected() or not _wear_policy.should_send(true, _now_sec()):
+		return
+	var worn: Dictionary = _character_state.own_worn()
+	if _selected_item_id.is_empty():
+		_show_consume_text(ClientPresentationFormatter.nothing_to_wear_text())
+		return
+	for slot: String in worn:
+		if str(worn[slot]) == _selected_item_id:
+			_character_module.request_take_off(slot)
+			return
+	var row: Dictionary = {}
+	for entry: Dictionary in _state.inventory:
+		if str(entry.get("item_instance_id", "")) == _selected_item_id:
+			row = entry
+	if _wearables.for_item(str(row.get("definition_id", ""))) == null:
+		_show_consume_text(ClientPresentationFormatter.not_wearable_text())
+		return
+	_character_module.request_wear(_selected_item_id)
+
+
+## Restore key (C plan 3E-2): everything extra comes off.
+func press_wear_restore() -> void:
+	if not _wardrobe_connected() or not _wear_policy.should_send(true, _now_sec()):
+		return
+	if _character_state.own_worn().is_empty():
+		_show_consume_text(ClientPresentationFormatter.nothing_worn_text())
+		return
+	_character_module.request_restore_start()
+
+
+## Trim and wash keys (C plan step 4): intents only. The server answers
+## nothing_to_trim / nothing_to_wash itself (the client shows only steps).
+func press_trim() -> void:
+	if _wardrobe_connected() and _wear_policy.should_send(true, _now_sec()):
+		_character_module.request_trim()
+
+
+func press_wash() -> void:
+	if _wardrobe_connected() and _wear_policy.should_send(true, _now_sec()):
+		_character_module.request_wash()
+
+
+func _wardrobe_connected() -> bool:
+	return _character_module != null and _character_state != null and _network != null and _network.is_client() and _state != null and not _state.local_player_id.is_empty()
+
+
+func _on_wardrobe_result(_request_id: int, action: String, ok: bool, reason: String) -> void:
+	_show_consume_text(ClientPresentationFormatter.format_wardrobe_result(action, ok, reason))
 
 
 ## The answer to a drop request is shown where the use results are shown.
@@ -1958,8 +2159,11 @@ func is_game_input_enabled() -> bool:
 
 
 func _on_character_state_changed() -> void:
+	_player_looks.clear()
 	_sync_player_visuals()
 	_refresh_survival_hud()
+	# The worn marks of the inventory list (C plan 3E-2).
+	_refresh_inventory_hud()
 	_sync_creation_screen()
 
 
@@ -1981,8 +2185,8 @@ func _sync_creation_screen() -> void:
 
 
 ## The screen's confirm button: only the intent is sent; the server decides.
-func _on_create_requested(character_name: String, appearance: Dictionary, traits: PackedStringArray) -> void:
-	if _character_module == null or _character_module.request_create_character(character_name, appearance, traits) == CharacterNetModule.NO_REQUEST:
+func _on_create_requested(character_name: String, appearance: Dictionary, traits: PackedStringArray, look: Dictionary) -> void:
+	if _character_module == null or _character_module.request_create_character(character_name, appearance, traits, look) == CharacterNetModule.NO_REQUEST:
 		_creation_screen.show_server_reason(NetworkService.NOT_JOINED)
 
 
@@ -2026,6 +2230,8 @@ func user_settings() -> UserSettingsController:
 func _setup_settings_menu() -> void:
 	_user_settings.attach(_camera, %Sun, %WorldEnvironment, get_window())
 	_user_settings.camera_distance_changed.connect(_on_default_camera_distance_changed)
+	# A rebound wardrobe key shows in the inventory hint without waiting for a state change.
+	_user_settings.changed.connect(func(_section: UserSettings.Section) -> void: _refresh_inventory_hud())
 	_settings_menu = SettingsMenu.instantiate()
 	if _settings_menu == null:
 		return

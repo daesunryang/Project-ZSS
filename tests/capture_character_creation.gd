@@ -24,6 +24,8 @@ func _initialize() -> void:
 func _start() -> void:
 	var traits := TraitRules.new(TraitSettings.load_or_default(), TraitCatalog.load_directory())
 	_screen.setup(CharacterRules.new(CharacterSettings.load_or_default(), AppearanceCatalog.load_directory(), traits))
+	# The 13-slot path; tests/capture_survivor_creation.gd shoots the detailed look.
+	_screen.set_detail_mode(false)
 	_screen.open(true)
 	_prepare_shot()
 

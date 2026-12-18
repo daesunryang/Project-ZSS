@@ -683,7 +683,9 @@ func _apply_modular_parts(selection: Dictionary) -> void:
 ## Remember the received value, including the empty generic marker. Movement
 ## snapshots and equal replacement dictionaries do not rebuild the outfit.
 func apply_zombie_look(catalog: AppearanceCatalog, look: Dictionary, height_m: float, dead: bool = false) -> void:
-	if not is_modular_zombie():
+	# A turned detailed survivor (SurvivorParts.turn_into_zombie) has no
+	# modular parts to swap: SurvivorParts shows its look.
+	if not is_modular_zombie() or _modular_scene == null:
 		return
 	var changed: bool = _zombie_colors.is_empty() or look != _zombie_look
 	if not changed and dead == _zombie_dead:

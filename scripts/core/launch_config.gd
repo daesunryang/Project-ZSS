@@ -27,6 +27,10 @@ const ARG_SAVE_ROOT: String = "--save-root="
 ## appearance without showing the creation screen (headless clients, quick
 ## starts). The server still checks the name.
 const ARG_CHARACTER_NAME: String = "--character-name="
+## Client (C plan 3C, with --character-name=): the detailed look of that
+## character as a JSON object (a SurvivorLook document). Only its being an
+## object is checked here; the server checks the look.
+const ARG_CHARACTER_LOOK: String = "--character-look="
 ## Server (busan-phase0): what a NEW world is made as, "procedural" or
 ## "busan_namgu" (BusanMapSettings.MAP_IDS), and the Busan regions it uses
 ## besides the default ones ("a,b"). A saved world keeps the kind it was
@@ -67,6 +71,8 @@ var save_root_override: String = ""
 ## Client: name of the character to create without a creation screen
 ## ("" = show the screen).
 var character_name: String = ""
+## Client: detailed look of that character ({} = a 13-slot request).
+var character_look: Dictionary = {}
 ## Server: the map of a new world ("" = what BusanMapSettings.enabled says)
 ## and extra Busan regions.
 var map_id: String = ""
@@ -134,6 +140,12 @@ static func parse(user_args: PackedStringArray, is_dedicated_build: bool) -> Lau
 				config.errors.append("character name must have 1..%d characters" % CharacterNameRules.HARD_MAX_LENGTH)
 			else:
 				config.character_name = given_name
+		elif arg.begins_with(ARG_CHARACTER_LOOK):
+			var parsed: Variant = JSON.parse_string(arg.substr(ARG_CHARACTER_LOOK.length()))
+			if typeof(parsed) != TYPE_DICTIONARY or (parsed as Dictionary).is_empty():
+				config.errors.append("--character-look must be a JSON object")
+			else:
+				config.character_look = parsed
 		elif arg.begins_with(ARG_MAP):
 			var wanted_map: String = arg.substr(ARG_MAP.length())
 			if BusanMapSettings.is_map_id(wanted_map):
@@ -168,6 +180,8 @@ static func parse(user_args: PackedStringArray, is_dedicated_build: bool) -> Lau
 		config.errors.append("--connect is only valid for clients")
 	if config.role == Role.SERVER and not config.character_name.is_empty():
 		config.errors.append("--character-name is only valid for clients")
+	if not config.character_look.is_empty() and config.character_name.is_empty():
+		config.errors.append("--character-look needs --character-name")
 	if config.role != Role.SERVER and (not config.map_id.is_empty() or not config.map_region_ids.is_empty()):
 		config.errors.append("--map and --map-regions are only valid for servers")
 	if config.map_id == BusanMapSettings.MAP_ID_PROCEDURAL and not config.map_region_ids.is_empty():
