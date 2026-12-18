@@ -1015,7 +1015,8 @@ func _sync_player_visuals() -> void:
 			else:
 				body.material_override = _dead_player_material
 			tag.text = character_name
-			tag.visible = not character_name.is_empty()
+			# The name goes with the death (user decision 2026-12-18).
+			tag.visible = alive and not character_name.is_empty()
 			var tag_color: Color = _presentation.name_tag_dead_color if not alive else (_presentation.name_tag_local_color if is_local else _presentation.name_tag_remote_color)
 			tag_color.a *= presentation_alpha
 			tag.modulate = tag_color
@@ -1030,6 +1031,7 @@ func _sync_player_visuals() -> void:
 				actor.apply_appearance(_appearance_catalog, selection, _settings.capsule_height_m, presentation_alpha, not alive)
 		var radius: float = mesh.radius
 		var height: float = mesh.height
+		visual.visible = _player_shown(player_id)
 		visual.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 		var yaw: float = float(entry.get("yaw", 0.0))
 		if actor != null:
@@ -1041,6 +1043,14 @@ func _sync_player_visuals() -> void:
 		body.rotation = Vector3(tilt, yaw, 0.0)
 		# The name stays upright above whatever the capsule does.
 		tag.position = Vector3.UP * ((radius * 2.0 if lying else (center_height * 2.0 if prone else height)) + _presentation.name_tag_margin_m)
+
+
+## Whether a player is drawn: not once its dead body got up as its zombie
+## (C plan step 5b, "시체가 일어나게"), else everybody the vision shows.
+func _player_shown(player_id: String) -> bool:
+	if _survival_state != null and _survival_state.is_body_risen(player_id):
+		return false
+	return _vision == null or not _vision.is_on() or player_id == _state.local_player_id or _vision.shows(_state.position_of(player_id))
 
 
 ## A player's placeholder: a root that follows position and facing, the
@@ -1552,7 +1562,7 @@ func _update_vision(in_world: bool) -> void:
 			actor.visible = _vision.shows(_zombie_state.get_zombie(zombie_id).get("position", Vector3.ZERO) as Vector3)
 	if _state != null:
 		for player_id: String in _player_visuals:
-			_player_visuals[player_id].visible = player_id == _state.local_player_id or _vision.shows(_state.position_of(player_id))
+			_player_visuals[player_id].visible = _player_shown(player_id)
 		if _vision.take_changed():
 			# Items and NPCs are drawn in batches: they are laid out again only when another one is hidden or shown.
 			var hidden: PackedStringArray = []

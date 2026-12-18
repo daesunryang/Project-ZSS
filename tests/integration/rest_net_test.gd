@@ -480,14 +480,14 @@ func test_manipulated_rest_requests_are_rejected_and_change_nothing() -> void:
 	Engine.print_error_messages = false
 	for target: int in [NetworkService.SERVER_PEER_ID, b.multiplayer.get_unique_id()]:
 		module._rpc_rest_result.rpc_id(target, FORGED_REQUEST_ID, true, "")
-		module._rpc_survival_status.rpc_id(target, {"player_id": bob_id, "alive": true, "resting": true})
+		module._rpc_survival_status.rpc_id(target, {"player_id": bob_id, "alive": true, "resting": true, "body_risen": false})
 		module._rpc_survival_events.rpc_id(target, [{"scope": "public", "event_type": SurvivalService.EVENT_PLAYER_REST_STARTED, "player_id": bob_id, "world_time": 1.0}])
 	await _settle()
 	Engine.print_error_messages = true
 	# Script-level guard, independent of the engine (sender id 0 here), and a
 	# client never acts on a request addressed to it.
 	_module(b)._rpc_rest_result(FORGED_REQUEST_ID, true, "")
-	_module(b)._rpc_survival_status({"player_id": bob_id, "alive": true, "resting": true})
+	_module(b)._rpc_survival_status({"player_id": bob_id, "alive": true, "resting": true, "body_risen": false})
 	_module(b)._rpc_survival_events([{"scope": "public", "event_type": SurvivalService.EVENT_PLAYER_REST_STARTED, "player_id": bob_id, "world_time": 1.0}])
 	_module(b)._rpc_request_rest(FORGED_REQUEST_ID, true)
 	await _settle()
@@ -660,8 +660,8 @@ func test_default_settings_protocol_and_request_validation() -> void:
 	var broken: SurvivalNetSettings = SurvivalNetSettings.new()
 	broken.rest_intent_rate_per_sec = 0.0
 	assert_eq(broken.validate().size(), 1, "; ".join(broken.validate()))
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 33, "the rest RPCs and the new survival snapshot format were a protocol change (6); 7 since the character RPCs (P2-T9), 8 since the new wake causes (P2-T10), 9 since the hand-over RPCs (P2-T14), 10 since they were withdrawn and the drop intent got a quantity (P2-T15), 11 since the trade RPCs (P2-T16), 12 since the structure RPCs (P3-4a), 13 since the replication scope by cell (P3-2), 14 since the construction RPCs (P3-5), 15 since the container RPCs (P3-3)")
-	assert_eq(SurvivalNetModule.SCHEMA_VERSION, 3, "the owner snapshot and the status rows carry `resting`")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 34, "the rest RPCs and the new survival snapshot format were a protocol change (6); 7 since the character RPCs (P2-T9), 8 since the new wake causes (P2-T10), 9 since the hand-over RPCs (P2-T14), 10 since they were withdrawn and the drop intent got a quantity (P2-T15), 11 since the trade RPCs (P2-T16), 12 since the structure RPCs (P3-4a), 13 since the replication scope by cell (P3-2), 14 since the construction RPCs (P3-5), 15 since the container RPCs (P3-3)")
+	assert_eq(SurvivalNetModule.SCHEMA_VERSION, 4, "the owner snapshot and the status rows carry `resting`, the rows `body_risen` too (step 5b)")
 	assert_eq(SurvivalNetModule.SCHEMA_VERSION, ClientSurvivalState.SCHEMA_VERSION, "server and client agree on the format")
 	assert_eq(SurvivalNetModule.validate_rest_request(1, true), "")
 	assert_eq(SurvivalNetModule.validate_rest_request(0, false), "")
@@ -704,8 +704,8 @@ func test_the_client_mirror_validates_rest_payloads() -> void:
 		"wounds": [], "infection_stage": "none", "character_generation": 1, "resting": false,
 	}
 	var fragment: Dictionary = {"schema_version": ClientSurvivalState.SCHEMA_VERSION, "self": own, "players": [
-		{"player_id": ME, "alive": true, "resting": false},
-		{"player_id": OTHER, "alive": true, "resting": true},
+		{"player_id": ME, "alive": true, "resting": false, "body_risen": false},
+		{"player_id": OTHER, "alive": true, "resting": true, "body_risen": false},
 	]}
 	assert_true(mirror.apply_join(ME, fragment))
 	assert_false(mirror.is_resting(ME))
@@ -728,7 +728,7 @@ func test_the_client_mirror_validates_rest_payloads() -> void:
 	assert_false(mirror.is_resting(ME))
 	assert_eq(changes, [[ME, true], [OTHER, false], [OTHER, true], [ME, false]], "one notification per change")
 	# A status row (somebody joined) and a death.
-	assert_true(mirror.apply_player_status({"player_id": "player_000003", "alive": true, "resting": false}))
+	assert_true(mirror.apply_player_status({"player_id": "player_000003", "alive": true, "resting": false, "body_risen": false}))
 	assert_eq(mirror.apply_event_batch([{"scope": "public", "event_type": SurvivalService.EVENT_PLAYER_DIED, "player_id": OTHER, "world_time": 8.0}]), 1)
 	assert_false(mirror.is_resting(OTHER), "a dead player does not rest")
 	mirror.remove_player(OTHER)
@@ -749,7 +749,7 @@ func test_the_client_mirror_validates_rest_payloads() -> void:
 	for bad_status: Dictionary in [
 		{"player_id": ME, "alive": true},
 		{"player_id": ME, "alive": true, "resting": 1},
-		{"player_id": ME, "alive": false, "resting": true},
+		{"player_id": ME, "alive": false, "resting": true, "body_risen": false},
 		{"player_id": ME, "alive": true, "resting": true, "fatigue": 3.0},
 	]:
 		assert_false(mirror.apply_player_status(bad_status), "rejected: %s" % str(bad_status))

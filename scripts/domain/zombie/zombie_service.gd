@@ -133,6 +133,11 @@ extends ServerSystem
 const SYSTEM_ID: String = "zombie"
 const SCHEMA_VERSION: int = 1
 ## Version of this system's part of a cell document (P3-1).
+## Server-side: the zombie of a dead player stands where the body lay (C
+## plan step 5b; ServerComposition marks the body risen). Emitted
+## synchronously after a successful spawn only.
+signal player_zombie_spawned(player_id: String)
+
 const CELL_SCHEMA_VERSION: int = 1
 const ENTITY_KIND_ZOMBIE: String = "zombie"
 
@@ -590,8 +595,10 @@ func _spawn_player_zombie(world: ServerWorld, request: Dictionary) -> void:
 		GameLogger.warning("zombie", "player zombie not spawned", {"player_id": player_id, "reason": result.reason, "operation": "spawn_player_zombie"})
 		return
 	player_zombie_count += 1
-	# Server log only: clients are never told which player a zombie was.
+	# The zombie id stays in the server log; clients only learn that the
+	# body of the player got up (SurvivalService.EVENT_PLAYER_BODY_ROSE).
 	GameLogger.info("zombie", "player zombie spawned", {"entity_id": str(result.event.get("zombie_id", "")), "player_id": player_id})
+	player_zombie_spawned.emit(player_id)
 
 
 ## One tick of movement and AI decisions for the zombies in ACTIVE cells

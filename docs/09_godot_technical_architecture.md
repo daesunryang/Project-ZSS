@@ -1487,6 +1487,16 @@ row = {
 - 셰이더(`survivor_detail.gdshader`, 조정자 제작): 변한 몸은 `turned_pattern` = `ModularZombieLook.pattern_for(zombie_id)`의 a/b/c → 1/2/3(살아 있으면 0). 피부·천 부위는 더러움이 없어도 `wear_surface` 1/2를 채운다. `eyes`는 `turned_eyes`, `hair_original`은 `turned_scalp`와 얼굴과 같은 `skin_gain`을 받는다. `turned_runner`는 죽지 않은 러너만. 살아 있는 모델의 이른 반환과 캐시는 그대로다.
 - 테스트: `tests/unit/player_zombie_detail_test.gd`(문서와 깊은 복사, 잘못된 문서 17종, JSON 복원과 손상 복구, 서버 감염 사망·아이템 1개 낙하·시체 외형, 다음 캐릭터·모자 줍기·성장 무관, 비감염 사망과 13칸, 여성·늦은 생성·상한 거부, 저장 재시작), `tests/integration/player_zombie_detail_net_test.gd`(ENet 3인: 생성·늦은 입장·재접속, zombie_added 시점, 비공개 값, 위조 거부, ClientView 모델·키·부위·셰이더·재적용 없음·러너·죽음 음영·일반 좀비·제거). `wardrobe_net_test`의 사망 검사는 “죽은 몸은 입은 모습을 유지”로 바뀌었다.
 
+#### 시체가 일어남과 이름표(C안 5b, 2026-12-18)
+
+사용자 결정: “시체가 일어나게하고 죽으면 이름표는 얎더지게”(없어지게)(docs/15 §47 L5-02 확정). `BuildInfo.PROTOCOL_VERSION` 34, `SurvivalNetModule`/`ClientSurvivalState.SCHEMA_VERSION` 4, `PlayerVitals.SCHEMA_VERSION` 5.
+
+- 서버: `ZombieService.player_zombie_spawned(player_id)`는 플레이어 좀비 생성이 **성공한 뒤에만** 나온다(생성 실패면 시체가 남는다). 조립에서 `SurvivalService.mark_body_risen`에 연결한다. 이 함수는 죽어 있고 아직 일어나지 않은 플레이어만 `PlayerVitals.body_risen = true`로 바꾸고 `player_body_rose {player_id, world_time}`을 쌓는다. 다음 캐릭터(`on_character_started`)에서 false로 돌린다. `is_body_risen(player_id)`는 죽어 있을 때만 참이다.
+- 저장: 생존 조각 v5에 `body_risen`(bool). v4 이하와 키가 없는 v5는 false. 살아 있는데 true이거나 bool이 아니면 조각을 거부한다.
+- 네트워크(`SurvivalNetModule`): 공개 상태 행(접속 조각·입장 알림)에 `body_risen`. `player_body_rose`는 본인 이벤트와 공개 이벤트 모두 `{scope, event_type, player_id, world_time}`으로 보낸다(채널 0, 사망 이벤트 다음). 클라이언트는 행의 키가 정확한지, 살아 있는데 true가 아닌지 검사하고, 이벤트는 그 플레이어가 죽어 있을 때만 적용한다. 살아나면 지운다. 좀비 ID와 플레이어의 연결은 여전히 서버 로그에만 있다.
+- 표시(`ClientView._player_shown`): 일어난 몸은 시야와 관계없이 그리지 않는다(본인 포함). 이름표는 `alive`일 때만 보인다. 좀비 없이 죽은 몸은 이름표 없이 그대로 눕는다.
+- 테스트: `player_zombie_detail_net_test`의 `test_the_body_gets_up_as_its_zombie_for_every_client`(ENet 3인: 서버 표시·저장·이벤트 순서·늦은 입장·JSON 복원·v4·살아 있는 위조 거부·중복 무시·다음 캐릭터·일반 사망)와 화면 검사(이름표 사망 즉시 숨김, 일반 사망은 몸 유지, 좀비가 되면 몸 숨김). 연결을 빼면 두 검사가 실패한다.
+
 ### 14.25 수면 조정(P2-T10, docs/00 ADR-016)
 
 사용자 결정(2026-11-15): "수면시간 좀 줄이자 피로도 높으면 작업도 능력치가 떨어지고", "자는 중 사망은 빼고 위험지수일 때 깨도록, 공격받으면 데미지 입지만, 즉사는 아니에". 이 절이 §14.23(수면)과 §14.6(생존 계약)의 해당 부분보다 우선한다. 임시 가정은 docs/15 §14.1 P2-180~P2-186.

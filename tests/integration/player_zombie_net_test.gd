@@ -249,10 +249,10 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	assert_eq(_zombie_mirror(b).get_zombie(zombie_id).keys().size(), 5, "position, yaw, state, health_fraction, type only")
 	# Bob learns that alice died, not why (ADR-009); alice herself knows.
 	var b_saw: Array = _event_types(b_survival_events, alice_id)
-	assert_eq(b_saw.slice(0, 1), [SurvivalService.EVENT_PLAYER_DIED], "bob is told that alice died")
+	assert_eq(b_saw.slice(0, 2), [SurvivalService.EVENT_PLAYER_DIED, SurvivalService.EVENT_PLAYER_BODY_ROSE], "bob is told that alice died and her body got up (C plan step 5b)")
 	for event_type: String in b_saw:
 		# (The new character may already have started on a slow machine.)
-		assert_true(event_type in [SurvivalService.EVENT_PLAYER_DIED, SurvivalService.EVENT_PLAYER_RESPAWNED], "bob received %s about alice" % event_type)
+		assert_true(event_type in [SurvivalService.EVENT_PLAYER_DIED, SurvivalService.EVENT_PLAYER_BODY_ROSE, SurvivalService.EVENT_PLAYER_RESPAWNED], "bob received %s about alice" % event_type)
 	for event: Dictionary in b_survival_events:
 		assert_false(event.has("cause") or event.has("infection_stage") or event.has("exposure"), "infection data was sent to another player: %s" % str(event))
 	var own_deaths: Array[Dictionary] = _events_of(a_survival_events, SurvivalService.EVENT_PLAYER_DIED)

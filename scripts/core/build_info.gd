@@ -191,7 +191,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    "detail" (the complete SurvivorLook document of the dead survivor)
 ##    and "wear" (its visible SurvivorGrooming steps), which a protocol 32
 ##    client refuses.
-const PROTOCOL_VERSION: int = 33
+## 34: C plan step 5b. SurvivalNet status rows carry "body_risen" and the
+##    owner and public events include "player_body_rose" (the dead body got
+##    up as its zombie), which a protocol 33 client refuses.
+const PROTOCOL_VERSION: int = 34
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

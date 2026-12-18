@@ -248,12 +248,80 @@ func test_every_client_gets_the_frozen_look_once_and_it_never_changes() -> void:
 	assert_eq(_zombie_module(c).client_look("zombie_999999"), {})
 
 
+func _survival_mirror(service: NetworkService) -> ClientSurvivalState:
+	return (service.get_module(SurvivalNetModule.MODULE_NAME) as SurvivalNetModule).client_state
+
+
+## C plan step 5b (user 2026-12-18 "시체가 일어나게"): the zombie is the body
+## getting up. The server marks the body risen after the spawn, saves it,
+## tells every client (event, join row) and forgets it with the next
+## character; a death without a zombie leaves the body.
+func test_the_body_gets_up_as_its_zombie_for_every_client() -> void:
+	assert_true(_start_server(), "server started")
+	var alice_id: String = _prepare("alice", MALE_LOOK)[0]
+	_prepare("bob", null)
+	_prepare("carol", null)
+	var a: NetworkService = await _cluster.join_client("alice")
+	var b: NetworkService = await _cluster.join_client("bob")
+	if a == null or b == null:
+		fail("clients did not join")
+		return
+	var order: PackedStringArray = []
+	_survival_mirror(b).event_received.connect(func(event: Dictionary) -> void:
+		if str(event.get("player_id", "")) == alice_id:
+			order.append(str(event["event_type"])))
+	assert_false(_survival().is_body_risen(alice_id), "a living body")
+	_turn(alice_id)
+	assert_eq(_zombies().zombie_count(), 1)
+	assert_true(_survival().is_body_risen(alice_id), "risen with its zombie")
+	assert_true(bool(_survival().to_player_fragment(alice_id)["body_risen"]), "saved")
+	for client: NetworkService in [a, b]:
+		assert_true(await _wait(func() -> bool: return _survival_mirror(client).is_body_risen(alice_id)), "%s sees the body get up" % client.client_state.local_player_id)
+	assert_true(order.find(SurvivalService.EVENT_PLAYER_DIED) >= 0 and order.find(SurvivalService.EVENT_PLAYER_DIED) < order.find(SurvivalService.EVENT_PLAYER_BODY_ROSE), "died, then rose: %s" % str(order))
+	var c: NetworkService = await _cluster.join_client("carol")
+	assert_not_null(c)
+	if c == null:
+		return
+	assert_true(_survival_mirror(c).is_body_risen(alice_id), "carol (late join) from the status row")
+	# A restart keeps it; a living fragment cannot claim it.
+	var fragment: Dictionary = _survival().to_player_fragment(alice_id)
+	var restored: Array = PlayerVitals.from_dict(JSON.parse_string(JSON.stringify(fragment)) as Dictionary, _config.survival)
+	assert_true((restored[1] as PackedStringArray).is_empty() and (restored[0] as PlayerVitals).body_risen, "read back: %s" % str(restored[1]))
+	var living: Dictionary = fragment.duplicate(true)
+	living["health"] = 10.0
+	living["died_at_world_time"] = PlayerVitals.NOT_DEAD_TIME
+	living["died_at_action_time"] = PlayerVitals.NOT_DEAD_TIME
+	assert_false((PlayerVitals.from_dict(living, _config.survival)[1] as PackedStringArray).is_empty(), "a living body that rose is refused")
+	var older: Dictionary = fragment.duplicate(true)
+	older["schema_version"] = PlayerVitals.ACTION_TIME_SCHEMA_VERSION
+	assert_false((PlayerVitals.from_dict(older, _config.survival)[0] as PlayerVitals).body_risen, "a v4 fragment has no risen body")
+	# A second mark changes nothing.
+	_survival().drain_events()
+	_survival().mark_body_risen(alice_id)
+	assert_eq(_survival().drain_events().size(), 0, "already risen")
+	# The next character forgets it everywhere; its plain death leaves a body.
+	assert_true(await _wait(func() -> bool: return _characters(a).can_create_character()), "alice may create the next character")
+	assert_eq(_world.create_character(alice_id, "Second", {"sex": "female"}, [], FEMALE_LOOK).reason, "")
+	assert_false(_survival().is_body_risen(alice_id))
+	for client: NetworkService in [a, b, c]:
+		assert_true(await _wait(func() -> bool: return _survival_mirror(client).is_alive(alice_id) and not _survival_mirror(client).is_body_risen(alice_id)), "%s: a living second character" % client.client_state.local_player_id)
+	assert_true(_survival().apply_damage(alice_id, DamageInput.create("zombie_000001", BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok)
+	await _settle()
+	assert_eq(_zombies().zombie_count(), 1, "no second zombie")
+	assert_false(_survival().is_body_risen(alice_id), "the body stays")
+	assert_true(await _wait(func() -> bool: return not _survival_mirror(b).is_alive(alice_id)), "bob sees the death")
+	assert_false(_survival_mirror(b).is_body_risen(alice_id))
+	# A forged row claiming a living risen body is refused.
+	assert_false(_survival_mirror(b).apply_player_status({"player_id": alice_id, "alive": true, "resting": false, "body_risen": true}))
+
+
 # ------------------------------------------------------------ 2. the view
 
 func test_the_view_shows_the_survivor_model_as_the_zombie_without_reapplying() -> void:
 	assert_true(_start_server(2.0), "server started")
 	var prepared: Array = _prepare("jisu", FEMALE_LOOK, true)
 	var jisu: String = prepared[0]
+	var minho: String = _prepare("minho", null, true)[0]
 	_prepare("watcher", null)
 	var bootstrap: GameBootstrap = _start_session("watcher")
 	if bootstrap == null:
@@ -268,7 +336,24 @@ func test_the_view_shows_the_survivor_model_as_the_zombie_without_reapplying() -
 	var face_gain: float = float(living_face.get_shader_parameter("skin_gain")) if living_face != null else 1.0
 	assert_true(living_names.has("hat_cap"), "alive with the cap: %s" % str(living_names))
 	assert_eq(int(living_face.get_shader_parameter("turned_pattern")) if living_face != null else 0, 0, "the living stay untouched")
+	var jisu_visual: Node3D = view._player_visuals[jisu]
+	var jisu_tag: Label3D = jisu_visual.get_node(ClientView.PLAYER_TAG_NODE) as Label3D
+	assert_true(jisu_visual.visible and jisu_tag.visible and jisu_tag.text == "Jisu", "alive: shown with the name")
+	# User 2026-12-18 "죽으면 이름표는 없어지게": a death that leaves no zombie
+	# keeps the body on the ground, without the name.
+	assert_true(await _wait(func() -> bool: return view._player_visuals.has(minho)), "the watcher shows minho")
+	var minho_visual: Node3D = view._player_visuals[minho]
+	var minho_tag: Label3D = minho_visual.get_node(ClientView.PLAYER_TAG_NODE) as Label3D
+	assert_true(minho_tag.visible, "minho alive with the name")
+	assert_true(_survival().apply_damage(minho, DamageInput.create("zombie_000001", BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok)
+	assert_true(await _wait(func() -> bool: return not minho_tag.visible), "the name goes with the death")
+	await _settle()
+	assert_eq(_zombies().zombie_count(), 0, "a plain death leaves no zombie")
+	assert_true(minho_visual.visible, "so the body stays")
 	_turn(jisu)
+	# User 2026-12-18 "시체가 일어나게": the body is the zombie now.
+	assert_true(await _wait(func() -> bool: return not jisu_visual.visible), "the body got up")
+	assert_false(jisu_tag.visible, "and no name is left behind")
 	var zombie_id: String = _zombies().zombie_ids()[0] if _zombies().zombie_count() == 1 else ""
 	assert_true(await _wait(func() -> bool: return view._zombie_parts.has(zombie_id)), "a turned survivor body")
 	if not view._zombie_parts.has(zombie_id):
@@ -298,7 +383,7 @@ func test_the_view_shows_the_survivor_model_as_the_zombie_without_reapplying() -
 	assert_true(str(turned.actor._animation.assigned_animation).begins_with("zombie_"), "zombie clips: %s" % turned.actor._animation.assigned_animation)
 	assert_eq(turned.actor.find_children("*", "Label3D", true, false).size(), 0, "no name over a zombie")
 	assert_eq(living.actor.scale, living_scale, "the dead body is not touched by its zombie")
-	assert_true(_visible_names(view._player_parts[jisu].actor).has("hat_cap"), "the dead body keeps the cap")
+	assert_true(_visible_names(view._player_parts[jisu].actor).has("hat_cap"), "the hidden dead body still has the cap (no flash if shown again)")
 	# Snapshots do not apply the look again.
 	var applied: int = turned.apply_count
 	var face_before: ShaderMaterial = face

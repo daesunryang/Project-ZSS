@@ -246,7 +246,9 @@ func test_survival_fragment_v4_stores_and_validates_the_action_death_time() -> v
 	for _tick_index: int in 40:
 		world.step_systems(TICK)
 	var alive: Dictionary = survival.to_player_fragment(alice.player_id)
-	assert_eq(int(alive["schema_version"]), 4)
+	# v4 brought the action death time; v5 (C plan step 5b) keeps it.
+	assert_eq(int(alive["schema_version"]), PlayerVitals.SCHEMA_VERSION)
+	assert_true(PlayerVitals.SCHEMA_VERSION >= PlayerVitals.ACTION_TIME_SCHEMA_VERSION)
 	assert_eq(alive["died_at_action_time"], PlayerVitals.NOT_DEAD_TIME)
 	assert_true(survival.apply_damage(alice.player_id, DamageInput.create("z", BodyPart.Part.TORSO, Wound.Type.BRUISE, 1000.0)).ok)
 	var dead: Dictionary = survival.to_player_fragment(alice.player_id)

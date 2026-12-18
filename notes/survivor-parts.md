@@ -417,6 +417,11 @@ bash tools/run_tests.sh --files=survivor_parts_test,survivor_rig_test,modular_ch
 - 조정자 Codex가 scripts/presentation/survivor_detail.gdshader에서 기존 남녀 GLB의 피부, 눈, 입가, 옷깃과 소매의 재질을 만들었다. 기존 몸과 모발의 형태, 기존 좀비 동작 9개를 쓴다. turned_pattern 0은 생존자, 1~3은 기존 a~c 선택을 따른다. turned_eyes는 눈, turned_scalp는 원래 머리 메시 속 이마만 보정한다. 신체 앞뒤는 4단계 기준 깊이를 쓴다.
 - 검증본 Godot 4.7.2에서 build/parts/stage5/portrait.gd로 재질과 동작을 미리 보았다. 첫 렌더에서 이마가 원래 살색으로 남고 피부 얼룩 경계가 격자처럼 보여 색 추출과 무늬를 수정했다. 여자 긴 머리·후드·배낭과 남자 짧은 머리·수염·재킷의 생전 얼굴 PNG는 각각 변경 전후 SHA-256이 같다. 결과는 build/parts/stage5/{female,male}-{before,after,turned}.png 및 female-ash.png, attack-final.png, run-final.png에 있다. 임시 촬영용으로 직접 무늬와 동작을 적용한 재질 확인이다. 첫 단계에서 실제 사망과 외형 인계, 멀티플레이와 저장은 확인하지 않았다.
 
+## 2026-12-18 C안 5b: 시체가 일어남과 이름표(Claude, 조정자)
+
+- 사용자 “1. 시체가 일어나게하고 죽으면 이름표는 얎더지게 2. 그렇게 해”(2는 1~5단계 커밋과 main 병합).
+- 좀비 생성이 성공하면 서버가 그 플레이어의 몸을 `body_risen`으로 표시·저장하고 모두에게 알린다. 클라이언트는 그 몸을 그리지 않는다. 이름표는 사망 즉시 숨긴다. 프로토콜 34. docs/15 §47 L5-02 확정, docs/09 “시체가 일어남과 이름표(C안 5b)”.
+
 ## 2026-12-18 C안 5단계 본편 연결: 사망 순간의 사진 같은 좀비 외형(Claude)
 
 - 사용자 “계속 작업해”, “모델은 너가 만들고 작업은 cloude 시켜”, “그 캐릭터가 죽으면 그 얼굴 그대로 좀비가 될 예정이야”, “텍스처만”, 신원은 “알아봐도 된다”.

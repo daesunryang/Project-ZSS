@@ -425,7 +425,8 @@ func test_death_and_leaving_end_a_rest() -> void:
 		types.append(str(event.get("event_type", "")))
 		if str(event.get("event_type", "")) == SurvivalService.EVENT_PLAYER_REST_ENDED:
 			ended.append(event)
-	assert_eq(types, [SurvivalService.EVENT_PLAYER_INFECTION_STAGE_CHANGED, SurvivalService.EVENT_PLAYER_REST_ENDED, SurvivalService.EVENT_PLAYER_DIED])
+	# The infection death leaves a zombie, so the body gets up (C plan step 5b).
+	assert_eq(types, [SurvivalService.EVENT_PLAYER_INFECTION_STAGE_CHANGED, SurvivalService.EVENT_PLAYER_REST_ENDED, SurvivalService.EVENT_PLAYER_DIED, SurvivalService.EVENT_PLAYER_BODY_ROSE])
 	assert_eq(ended[0].get("cause", ""), SurvivalService.REST_END_DIED)
 	# The next character starts standing.
 	world.step_systems(2.0)

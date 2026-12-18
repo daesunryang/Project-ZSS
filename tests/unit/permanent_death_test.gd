@@ -535,7 +535,7 @@ func test_the_owner_mirror_carries_the_character_generation() -> void:
 	const PLAYER: String = "player_000001"
 	var mirror: ClientSurvivalState = ClientSurvivalState.new(SurvivalNetSettings.new(), SurvivalSettings.new())
 	assert_eq(mirror.character_generation(), 0, "unknown before anything arrived")
-	var fragment: Dictionary = {"schema_version": ClientSurvivalState.SCHEMA_VERSION, "self": _owner_snapshot(PLAYER, 1), "players": [{"player_id": PLAYER, "alive": true, "resting": false}]}
+	var fragment: Dictionary = {"schema_version": ClientSurvivalState.SCHEMA_VERSION, "self": _owner_snapshot(PLAYER, 1), "players": [{"player_id": PLAYER, "alive": true, "resting": false, "body_risen": false}]}
 	assert_true(mirror.apply_join(PLAYER, fragment))
 	assert_eq(mirror.character_generation(), 1)
 	assert_true(mirror.apply_owner_snapshot(_owner_snapshot(PLAYER, 2)))

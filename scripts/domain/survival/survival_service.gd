@@ -153,6 +153,9 @@ const EVENT_PLAYER_BLEEDING_TREATED: String = "player_bleeding_treated"
 const EVENT_PLAYER_SURVIVAL_DAMAGE: String = "player_survival_damage"
 const EVENT_PLAYER_DIED: String = "player_died"
 const EVENT_PLAYER_RESPAWNED: String = "player_respawned"
+## The dead body got up as its zombie (C plan step 5b, user decision
+## 2026-12-18 "시체가 일어나게"): it is no longer drawn. Public.
+const EVENT_PLAYER_BODY_ROSE: String = "player_body_rose"
 const EVENT_PLAYER_INFECTED: String = "player_infected"
 const EVENT_INFECTION_RESISTED: String = "infection_exposure_resisted"
 const EVENT_PLAYER_INFECTION_STAGE_CHANGED: String = "player_infection_stage_changed"
@@ -306,6 +309,28 @@ func drain_events() -> Array[Dictionary]:
 func is_alive(player_id: String) -> bool:
 	var vitals: PlayerVitals = _vitals.get(player_id, null)
 	return vitals != null and vitals.is_alive()
+
+
+## True while the dead body of `player_id` is gone because it got up as its
+## zombie (mark_body_risen). False for the living and unknown players.
+func is_body_risen(player_id: String) -> bool:
+	var vitals: PlayerVitals = _vitals.get(player_id, null)
+	return vitals != null and not vitals.is_alive() and vitals.body_risen
+
+
+## ZombieService.player_zombie_spawned (wired by ServerComposition): the
+## zombie stands where the body lay, so the body is gone until the next
+## character. Queues "player_body_rose". Ignored (logged) for a living,
+## unknown or already risen player.
+func mark_body_risen(player_id: String) -> void:
+	var vitals: PlayerVitals = _vitals.get(player_id, null)
+	if vitals == null or vitals.is_alive() or vitals.body_risen:
+		GameLogger.warning("survival", "body not marked risen", {"player_id": player_id, "operation": "mark_body_risen"})
+		return
+	vitals.body_risen = true
+	var event: Dictionary = {"event_type": EVENT_PLAYER_BODY_ROSE, "player_id": player_id, "world_time": _clock.world_time_sec}
+	_push_event(event)
+	GameLogger.info("survival", "player body rose", event)
 
 
 ## True when `cause` (the cause of a "player_died" event) says the infection
@@ -834,6 +859,7 @@ func on_character_started(world: ServerWorld, player_id: String) -> void:
 	vitals.infection = InfectionState.new()
 	vitals.died_at_world_time = PlayerVitals.NOT_DEAD_TIME
 	vitals.died_at_action_time = PlayerVitals.NOT_DEAD_TIME
+	vitals.body_risen = false
 	_pending_damage.erase(player_id)
 	_resting.erase(player_id)
 	var state: PlayerState = world.get_player(player_id)

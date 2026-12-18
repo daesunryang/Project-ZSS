@@ -6,11 +6,12 @@ extends RefCounted
 ## injuries, infection, per-player RNG. Not yet: body_temperature, stress,
 ## hygiene (later phases).
 
-## v4 (P2-T1) adds died_at_action_time.
-const SCHEMA_VERSION: int = 4
+## v4 (P2-T1) adds died_at_action_time, v5 (C plan step 5b) body_risen.
+const SCHEMA_VERSION: int = 5
 const LEGACY_SCHEMA_VERSION: int = 1
 const B3_SCHEMA_VERSION: int = 2
 const B4_SCHEMA_VERSION: int = 3
+const ACTION_TIME_SCHEMA_VERSION: int = 4
 const NOT_DEAD_TIME: float = -1.0
 
 var health: float = 0.0
@@ -29,6 +30,9 @@ var died_at_world_time: float = NOT_DEAD_TIME
 ## player loaded from a pre-v4 fragment until that player is online again
 ## (the delay then starts over). Added in schema v4.
 var died_at_action_time: float = NOT_DEAD_TIME
+## The dead body got up as its zombie (C plan step 5b): nobody draws it any
+## more. Only while dead; false in fragments before v5.
+var body_risen: bool = false
 ## Deterministic per-player RNG (infection rolls). State is saved.
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
@@ -61,6 +65,7 @@ func to_dict() -> Dictionary:
 		"infection": infection.to_dict(),
 		"died_at_world_time": died_at_world_time,
 		"died_at_action_time": died_at_action_time,
+		"body_risen": body_risen,
 		# 64-bit values are stored as strings: JSON numbers would lose precision.
 		"rng_seed": str(rng.seed),
 		"rng_state": str(rng.state),
@@ -70,7 +75,7 @@ func to_dict() -> Dictionary:
 ## Returns [vitals, errors]. `vitals` is null when errors is non-empty.
 static func from_dict(data: Dictionary, settings: SurvivalSettings) -> Array:
 	var errors: PackedStringArray = []
-	if not ItemInstance.is_integer_value(data.get("schema_version", null)) or int(data["schema_version"]) not in [LEGACY_SCHEMA_VERSION, B3_SCHEMA_VERSION, B4_SCHEMA_VERSION, SCHEMA_VERSION]:
+	if not ItemInstance.is_integer_value(data.get("schema_version", null)) or int(data["schema_version"]) not in [LEGACY_SCHEMA_VERSION, B3_SCHEMA_VERSION, B4_SCHEMA_VERSION, ACTION_TIME_SCHEMA_VERSION, SCHEMA_VERSION]:
 		errors.append("survival: unsupported schema_version")
 		return [null, errors]
 	var schema_version: int = int(data["schema_version"])
@@ -113,6 +118,14 @@ static func from_dict(data: Dictionary, settings: SurvivalSettings) -> Array:
 			errors.append("survival: health/death timestamp mismatch")
 	# Older fragments have no action death time (the key is ignored there).
 	if schema_version >= SCHEMA_VERSION:
+		var risen: Variant = data.get("body_risen", false)
+		if typeof(risen) != TYPE_BOOL:
+			errors.append("survival: body_risen must be a bool")
+		elif health_valid and bool(risen) and vitals.health > 0.0:
+			errors.append("survival: a living character has no risen body")
+		else:
+			vitals.body_risen = bool(risen)
+	if schema_version >= ACTION_TIME_SCHEMA_VERSION:
 		var died_at_action: Variant = data.get("died_at_action_time", NOT_DEAD_TIME)
 		if not (typeof(died_at_action) == TYPE_FLOAT or typeof(died_at_action) == TYPE_INT) or not is_finite(float(died_at_action)) or (float(died_at_action) != NOT_DEAD_TIME and float(died_at_action) < 0.0):
 			errors.append("survival: died_at_action_time out of range")

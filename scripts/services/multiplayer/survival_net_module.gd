@@ -37,8 +37,9 @@ signal rest_result(request_id: int, ok: bool, reason: String)
 const MODULE_NAME: String = "SurvivalNet"
 ## Join fragment / owner snapshot format. 2 (P2-T4): the owner snapshot
 ## carries "character_generation". 3 (P2-T8): the owner snapshot and every
-## status row carry "resting".
-const SCHEMA_VERSION: int = 3
+## status row carry "resting". 4 (C plan step 5b): every status row carries
+## "body_risen" (the dead body got up as its zombie).
+const SCHEMA_VERSION: int = 4
 ## Intent name in rejection logs.
 const INTENT_REST: String = "rest"
 ## Returned by request_rest() when nothing was sent.
@@ -251,10 +252,11 @@ func _make_owner_snapshot(player_id: String) -> Dictionary:
 	}
 
 
-## Public row of one player: alive / dead and standing / lying down. Both
-## are facts anybody near the player can see (docs/00 ADR-009).
+## Public row of one player: alive / dead, standing / lying down and whether
+## the dead body got up as its zombie. All are facts anybody near the
+## player can see (docs/00 ADR-009).
 func _make_status(player_id: String) -> Dictionary:
-	return {"player_id": player_id, "alive": _survival.is_alive(player_id), "resting": _survival.is_resting(player_id)}
+	return {"player_id": player_id, "alive": _survival.is_alive(player_id), "resting": _survival.is_resting(player_id), "body_risen": _survival.is_body_risen(player_id)}
 
 
 func _owner_event(source: Dictionary) -> Dictionary:
@@ -282,7 +284,7 @@ func _owner_event(source: Dictionary) -> Dictionary:
 			common.merge({"source_id": source["source_id"], "from": source["from"], "world_time": source["world_time"]})
 		SurvivalService.EVENT_NEED_CATEGORY_CHANGED:
 			common.merge({"need": source["need"], "category": source["category"], "world_time": source["world_time"]})
-		SurvivalService.EVENT_PLAYER_REST_STARTED:
+		SurvivalService.EVENT_PLAYER_REST_STARTED, SurvivalService.EVENT_PLAYER_BODY_ROSE:
 			common["world_time"] = source["world_time"]
 		SurvivalService.EVENT_PLAYER_REST_ENDED:
 			common.merge({"cause": source["cause"], "world_time": source["world_time"]})
@@ -308,6 +310,9 @@ func _public_event(source: Dictionary) -> Dictionary:
 		# Lying down and getting up are visible to anybody (P2-T8). The cause
 		# of getting up stays with the owner.
 		SurvivalService.EVENT_PLAYER_REST_STARTED, SurvivalService.EVENT_PLAYER_REST_ENDED:
+			common["world_time"] = source["world_time"]
+		# The body getting up as the zombie is seen by anybody (step 5b).
+		SurvivalService.EVENT_PLAYER_BODY_ROSE:
 			common["world_time"] = source["world_time"]
 		_:
 			return {}

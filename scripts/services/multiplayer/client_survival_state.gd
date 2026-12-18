@@ -13,7 +13,8 @@ signal player_resting_changed(player_id: String, resting: bool)
 
 ## Join fragment / owner snapshot format (same value as SurvivalNetModule).
 ## 3 (P2-T8): the owner snapshot and the status rows carry "resting".
-const SCHEMA_VERSION: int = 3
+## 4 (C plan step 5b): the status rows carry "body_risen".
+const SCHEMA_VERSION: int = 4
 const SCOPE_OWNER: String = "owner"
 const SCOPE_PUBLIC: String = "public"
 
@@ -23,6 +24,9 @@ var alive_by_player: Dictionary[String, bool] = {}
 ## player_id -> bool: lying down to rest (P2-T8). Visible to everybody, so
 ## it is kept for every known player. Observation state, never authority.
 var resting_by_player: Dictionary[String, bool] = {}
+## player_id -> true while that dead body got up as its zombie (C plan step
+## 5b): it is not drawn. Only dead players. Observation state.
+var risen_by_player: Dictionary[String, bool] = {}
 
 var _own_vitals: Dictionary = {}
 var _recent_events: Array[Dictionary] = []
@@ -56,6 +60,7 @@ func apply_join(player_id: String, fragment: Dictionary) -> bool:
 		return _reject("join_self")
 	var statuses: Dictionary[String, bool] = {}
 	var resting: Dictionary[String, bool] = {}
+	var risen: Dictionary[String, bool] = {}
 	for value: Variant in fragment["players"] as Array:
 		if typeof(value) != TYPE_DICTIONARY:
 			return _reject("join_player_type")
@@ -64,11 +69,14 @@ func apply_join(player_id: String, fragment: Dictionary) -> bool:
 			return _reject("join_player")
 		statuses[str(row["player_id"])] = bool(row["alive"])
 		resting[str(row["player_id"])] = bool(row["resting"])
+		if bool(row["body_risen"]):
+			risen[str(row["player_id"])] = true
 	if not statuses.has(player_id) or statuses[player_id] != bool(own["alive"]) or resting[player_id] != bool(own["resting"]):
 		return _reject("join_local_status")
 	local_player_id = player_id
 	alive_by_player = statuses
 	resting_by_player = resting
+	risen_by_player = risen
 	_own_vitals = own.duplicate(true)
 	_recent_events.clear()
 	_respawn_positions.clear()
@@ -89,6 +97,7 @@ func _apply_join_without_character(player_id: String, fragment: Dictionary) -> b
 		return _reject("join_types")
 	var statuses: Dictionary[String, bool] = {}
 	var resting: Dictionary[String, bool] = {}
+	var risen: Dictionary[String, bool] = {}
 	for value: Variant in fragment["players"] as Array:
 		if typeof(value) != TYPE_DICTIONARY:
 			return _reject("join_player_type")
@@ -97,9 +106,12 @@ func _apply_join_without_character(player_id: String, fragment: Dictionary) -> b
 			return _reject("join_player")
 		statuses[str(row["player_id"])] = bool(row["alive"])
 		resting[str(row["player_id"])] = bool(row["resting"])
+		if bool(row["body_risen"]):
+			risen[str(row["player_id"])] = true
 	local_player_id = player_id
 	alive_by_player = statuses
 	resting_by_player = resting
+	risen_by_player = risen
 	_own_vitals = {}
 	_recent_events.clear()
 	_respawn_positions.clear()
@@ -133,6 +145,7 @@ func apply_player_status(status: Dictionary) -> bool:
 		return _reject("player_status")
 	_set_alive(str(status["player_id"]), bool(status["alive"]))
 	_set_resting(str(status["player_id"]), bool(status["resting"]))
+	_set_risen(str(status["player_id"]), bool(status["body_risen"]))
 	return true
 
 
@@ -140,6 +153,7 @@ func remove_player(player_id: String) -> void:
 	if alive_by_player.erase(player_id):
 		_respawn_positions.erase(player_id)
 		resting_by_player.erase(player_id)
+		risen_by_player.erase(player_id)
 		changed.emit()
 
 
@@ -169,6 +183,12 @@ func has_player(player_id: String) -> bool:
 
 func is_alive(player_id: String) -> bool:
 	return alive_by_player.get(player_id, false)
+
+
+## True while the dead body of `player_id` got up as its zombie: nothing of
+## it is drawn (C plan step 5b).
+func is_body_risen(player_id: String) -> bool:
+	return risen_by_player.get(player_id, false)
 
 
 ## True while `player_id` (the local player or anybody else) is lying down
@@ -273,6 +293,10 @@ func _apply_event(event: Dictionary) -> void:
 			_apply_resting(player_id, true)
 		SurvivalService.EVENT_PLAYER_REST_ENDED:
 			_apply_resting(player_id, false)
+		SurvivalService.EVENT_PLAYER_BODY_ROSE:
+			# Only a body that is dead here: an out-of-order event changes nothing.
+			if not is_alive(player_id):
+				_set_risen(player_id, true)
 	_recent_events.append(event.duplicate(true))
 	while _recent_events.size() > _net_settings.max_recent_events:
 		_recent_events.pop_front()
@@ -300,9 +324,21 @@ func _set_resting(player_id: String, resting: bool) -> void:
 func _set_alive(player_id: String, alive: bool) -> void:
 	var previous: Variant = alive_by_player.get(player_id, null)
 	alive_by_player[player_id] = alive
+	if alive:
+		_set_risen(player_id, false)
 	if previous == null or bool(previous) != alive:
 		player_alive_changed.emit(player_id, alive)
 		changed.emit()
+
+
+func _set_risen(player_id: String, risen: bool) -> void:
+	if risen == risen_by_player.get(player_id, false):
+		return
+	if risen:
+		risen_by_player[player_id] = true
+	else:
+		risen_by_player.erase(player_id)
+	changed.emit()
 
 
 func _validate_owner_snapshot(data: Dictionary, expected_player_id: String) -> bool:
@@ -360,13 +396,16 @@ func _validate_wound(wound: Dictionary) -> bool:
 
 func _validate_status(status: Dictionary) -> bool:
 	return (
-		_has_exact_keys(status, ["player_id", "alive", "resting"])
+		_has_exact_keys(status, ["player_id", "alive", "resting", "body_risen"])
 		and typeof(status["player_id"]) == TYPE_STRING
 		and _valid_player_id(str(status["player_id"]))
 		and typeof(status["alive"]) == TYPE_BOOL
 		and typeof(status["resting"]) == TYPE_BOOL
+		and typeof(status["body_risen"]) == TYPE_BOOL
 		# A dead character does not rest.
 		and not (bool(status["resting"]) and not bool(status["alive"]))
+		# Only a dead body can have got up.
+		and not (bool(status["body_risen"]) and bool(status["alive"]))
 	)
 
 
@@ -404,7 +443,7 @@ func _validate_owner_event(event: Dictionary) -> bool:
 			return _has_exact_keys(event, ["scope", "event_type", "player_id", "from", "to", "world_time"]) and typeof(event["from"]) == TYPE_STRING and typeof(event["to"]) == TYPE_STRING and InfectionState.STAGE_NAMES.has(str(event["from"])) and InfectionState.STAGE_NAMES.has(str(event["to"])) and _world_time(event["world_time"])
 		SurvivalService.EVENT_PLAYER_INFECTION_CURED:
 			return _has_exact_keys(event, ["scope", "event_type", "player_id", "source_id", "from", "world_time"]) and typeof(event["source_id"]) == TYPE_STRING and typeof(event["from"]) == TYPE_STRING and InfectionState.STAGE_NAMES.has(str(event["from"])) and _world_time(event["world_time"])
-		SurvivalService.EVENT_PLAYER_REST_STARTED:
+		SurvivalService.EVENT_PLAYER_REST_STARTED, SurvivalService.EVENT_PLAYER_BODY_ROSE:
 			return _validate_rest_event(event)
 		SurvivalService.EVENT_PLAYER_REST_ENDED:
 			return _has_exact_keys(event, ["scope", "event_type", "player_id", "cause", "world_time"]) and typeof(event["cause"]) == TYPE_STRING and SurvivalService.REST_END_CAUSES.has(str(event["cause"])) and _world_time(event["world_time"])
@@ -422,7 +461,7 @@ func _validate_public_event(event: Dictionary) -> bool:
 		SurvivalService.EVENT_PLAYER_RESPAWNED:
 			return _validate_respawn_event(event)
 		# Lying down / getting up of another player: no cause, no numbers.
-		SurvivalService.EVENT_PLAYER_REST_STARTED, SurvivalService.EVENT_PLAYER_REST_ENDED:
+		SurvivalService.EVENT_PLAYER_REST_STARTED, SurvivalService.EVENT_PLAYER_REST_ENDED, SurvivalService.EVENT_PLAYER_BODY_ROSE:
 			return _validate_rest_event(event)
 	return false
 

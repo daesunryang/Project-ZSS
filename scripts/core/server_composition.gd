@@ -54,6 +54,8 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# Survival only announces deaths; the zombie system decides. The world
 	# owns both systems, and the connection holds no reference to either.
 	survival.player_died.connect(zombies.on_player_died)
+	# C plan step 5b: that zombie is the body getting up, so the body goes.
+	zombies.player_zombie_spawned.connect(survival.mark_body_risen)
 	# F-9: player skill levels. Before building, which reads the levels for
 	# material costs and gives building experience. Its step only looks at
 	# hunger once per calendar hour (fitness and strength). Running and
