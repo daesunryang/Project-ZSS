@@ -278,6 +278,39 @@ func test_a_late_joiner_sees_the_body_with_its_public_look_and_not_what_is_insid
 	assert_eq(_mirror(bob).contents().size(), 0, "bob did not open it: he sees nothing inside")
 
 
+## Regression (coordinator review, real-window capture 2026-12-19): the row
+## was announced when the body was made, before the belongings moved in, so
+## whoever was near at the death saw the body without its worn cap (a late
+## joiner got a fresh row and saw it right).
+func test_who_is_near_at_the_death_sees_the_body_wearing_what_it_wore() -> void:
+	assert_true(_start_server(), "server started")
+	var bob: NetworkService = await _join("bob")
+	if bob == null:
+		return
+	var dana: PlayerState = _world.join("dana")
+	var look: Dictionary = {"sex": "female", "base": {"hair": "long"}, "outfit": {"outer": "none", "top": "tee", "hat": "none"}}
+	# Joining gave dana a 13-slot character: give it the detailed look.
+	var checked: ActionResult = SurvivorLook.check_document(look)
+	assert_true(checked.ok, "test setup: the look is valid")
+	dana.character.look = checked.event["look"]
+	var cap: String = _world.inventory.spawn_world_item("wear_cap", 1, CELL, dana.position)
+	assert_true(_world.try_pickup(dana.player_id, cap).ok, "test setup: dana picks up the cap")
+	var wardrobe: WardrobeService = _world.get_system(WardrobeService.SYSTEM_ID) as WardrobeService
+	assert_true(wardrobe.try_wear(dana.player_id, cap).ok, "test setup: dana wears the cap")
+	dana.position = DEATH_AT
+	_kill(dana.player_id)
+	var body_id: String = _body_id(dana.player_id)
+	if body_id.is_empty():
+		fail("server: dana left no body")
+		return
+	var public: Dictionary = _containers().public_body(_containers().get_container(body_id))
+	assert_ne(str(public["look"]["outfit"]["hat"]), "none", "server: the body wears the cap")
+	assert_true(await _wait(func() -> bool: return not _seen_body(bob, body_id).is_empty()), "bob sees the body arrive")
+	await _settle()
+	assert_eq(_seen_body(bob, body_id), public, "bob, near at the death, sees the body with its cap")
+	assert_eq(_mirror(bob).rejected_payload_count, 0)
+
+
 func test_nothing_goes_into_a_body_and_forged_requests_change_nothing() -> void:
 	assert_true(_start_server(), "server started")
 	var bob_items: Array[String] = _prepare("bob", [[SINGLE, 1]])

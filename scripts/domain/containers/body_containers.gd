@@ -170,6 +170,9 @@ func _make_body(world: ServerWorld, position: Vector3, body: Dictionary, source_
 	var into: String = _containers.get_container(container_id).inventory_id
 	if _move_all(world, from_inventory_id, into, source_key) > 0:
 		world.inventory.drop_all_items(from_inventory_id, world.cell_id_at(at), at)
+	# Its look shows the worn items only now that they are inside.
+	if body[ContainerInstance.BODY_KIND] == ContainerInstance.BODY_KIND_PLAYER and not held.is_empty():
+		_containers.refresh_body_row(container_id)
 	return container_id
 
 

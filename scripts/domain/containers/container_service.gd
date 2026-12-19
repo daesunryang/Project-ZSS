@@ -302,6 +302,15 @@ func remove_body(world: ServerWorld, container_id: String, cause: String) -> Act
 	return ActionResult.success(event)
 
 
+## Sends a body's row again (server rule): a player body's look depends on
+## what is inside, so BodyContainers calls it once the belongings moved in
+## (the row of container_added was made before). Ignored for anything else.
+func refresh_body_row(container_id: String) -> void:
+	var container: ContainerInstance = _containers.get(container_id, null)
+	if container != null and container.is_body():
+		_push_row_event(EVENT_CHANGED, container)
+
+
 func _create(world: ServerWorld, definition_id: String, position: Vector3, loot_table_id: String, source_key: String, structure_id: String, slot_count: int, body: Dictionary, remove_at: float) -> ActionResult:
 	if world == null:
 		return ActionResult.failure(REASON_UNAVAILABLE)
