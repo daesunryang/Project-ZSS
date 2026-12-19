@@ -227,6 +227,10 @@ const DAMAGE_REPORT_EPSILON_SEC: float = 0.000001
 const FULL_MULTIPLIER: float = 1.0
 const DEAD_MULTIPLIER: float = 0.0
 
+## Optional (ServerComposition, corpse-loot): Callable(player_id: String) ->
+## bool that puts everything the dying character carries into its body.
+## true = done; false or none = the belongings go on the ground as before.
+var belongings_sink: Callable = Callable()
 var _settings: SurvivalSettings
 var _ids: EntityIdGenerator
 var _clock: WorldClock
@@ -1351,8 +1355,9 @@ func _flush_survival_damage(player_id: String, vitals: PlayerVitals, world_time:
 
 
 ## `world_time` (calendar) stamps the death and its events; `action_time`
-## starts the new-character delay. The character's belongings are put down
-## where it died before the death is reported (docs/00 ADR-007).
+## starts the new-character delay. The character's belongings stay with its
+## body (corpse-loot; on the ground without one) before the death is
+## reported (docs/00 ADR-007).
 func _mark_dead(player_id: String, vitals: PlayerVitals, world_time: float, action_time: float, cause: String) -> void:
 	vitals.health = 0.0
 	vitals.died_at_world_time = world_time
@@ -1386,13 +1391,18 @@ func _registered_world() -> ServerWorld:
 	return (_world_ref.get_ref() as ServerWorld) if _world_ref != null else null
 
 
-## Everything the (dead) player carries goes to the world where it is. A
+## Everything the (dead) player carries goes into its body (belongings_sink,
+## corpse-loot), or to the world where it is when no body is made. A
 ## failure is logged and left to ServerWorld.start_new_character, which
 ## drops again before the new character starts, so nothing is carried over.
 func _leave_belongings(player_id: String) -> void:
 	var world: ServerWorld = _registered_world()
 	if world == null:
 		GameLogger.error("survival", "dead player's items not dropped: system is not registered in a world", {"player_id": player_id, "operation": "leave_belongings"})
+		return
+	# corpse-loot (user: "전부 시체 안"): the body keeps everything. Only a
+	# body that cannot be made leaves the belongings on the ground.
+	if belongings_sink.is_valid() and bool(belongings_sink.call(player_id)):
 		return
 	var dropped: ActionResult = world.drop_all_player_items(player_id)
 	if not dropped.ok:

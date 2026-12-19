@@ -46,8 +46,9 @@ extends NpcStage
 ##
 ## Death (health 0, or the infection reached its end):
 ##   1. the vitals record when, of what and by whom;
-##   2. everything it carries is put on the ground where it stands
-##      (InventoryService.drop_all_items, like a dead player: ADR-012);
+##   2. everything it carries goes into its body (belongings_sink,
+##      corpse-loot: a ContainerService body that goes with this body), or
+##      on the ground where it stands when none is made (ADR-012);
 ##   3. whether the body rises is decided (settings; docs/15 F25-001);
 ##   4. the NPC stops being simulated for good
 ##      (NpcService.refresh_simulation): it decides and moves no more;
@@ -106,6 +107,10 @@ var last_hurt_count: int = 0
 ## F-29: true = the stage's own self treatment rule is off (the decision
 ## layer has the action "treat"). Set by ServerComposition.
 var self_treat_by_action: bool = false
+## Optional (ServerComposition, corpse-loot): Callable(npc_id: String) ->
+## bool that puts everything the dying NPC carries into its body.
+## true = done; false or none = the belongings go on the ground as before.
+var belongings_sink: Callable = Callable()
 
 var _survival: SurvivalSettings
 var _settings: NpcHealthSettings
@@ -489,9 +494,12 @@ func _die(world: ServerWorld, npcs: NpcService, npc: NpcState, vitals: NpcVitals
 	npc_died.emit(npc.npc_id, cause, killer_id)
 
 
-## Everything the NPC carries is put on the ground where it died (ADR-012:
-## it does not disappear, anyone can pick it up).
+## Everything the NPC carries goes into its body (belongings_sink,
+## corpse-loot), or on the ground where it died when no body is made
+## (ADR-012: it does not disappear, anyone can take it).
 func _leave_belongings(world: ServerWorld, npc: NpcState) -> void:
+	if belongings_sink.is_valid() and bool(belongings_sink.call(npc.npc_id)):
+		return
 	var carried: NpcBehaviourState = npc.component(NpcBehaviourState.COMPONENT_ID) as NpcBehaviourState
 	if carried == null or carried.inventory_id.is_empty():
 		return

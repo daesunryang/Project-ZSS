@@ -583,8 +583,10 @@ func test_a_session_is_cancelled_for_every_cause_and_nothing_moves() -> void:
 	world.step_systems(TICK)
 	_assert_cancelled(world, alice, bob, TradeService.CAUSE_PLAYER_DEAD, bob.player_id, "died")
 	assert_eq(_rows(world, alice), [[FOOD, 3]], "alice kept what she had offered")
-	assert_eq(_rows(world, bob), [], "the dead character's belongings lie on the ground")
-	assert_eq(world.inventory.get_item(bulk).location_type, ItemInstance.LOCATION_WORLD)
+	assert_eq(_rows(world, bob), [], "the dead character's belongings went into its body (corpse-loot)")
+	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body: ContainerInstance = containers.get_container(containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, bob.player_id, bob.character_generation)))
+	assert_true(body != null and world.inventory.get_item(bulk).location_id == body.inventory_id, "not to alice")
 	assert_eq(world.inventory.get_item(bulk).quantity, 6, "all of it")
 
 

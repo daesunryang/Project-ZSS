@@ -1,6 +1,8 @@
 extends TestCase
 ## P2-T4 (docs/00 ADR-007): permanent death on the server, no network.
-## A character that dies leaves everything it carried where it died; after
+## A character that dies leaves everything it carried where it died (the
+## fallback when no body can be made: this file runs without the "body"
+## container definition; bodies: tests/unit/body_owner_test.gd); after
 ## the configured delay (action time) the player starts a new character at
 ## the spawn point with an empty inventory, initial vitals and the next
 ## character generation. Also: saving while dead, leaving while dead, saves
@@ -61,7 +63,19 @@ func _config() -> CompositionConfig:
 	config.dev_seed = DevWorldSeed.new()
 	config.zombie = ZombieSettings.new()
 	config.zombie.dev_spawn_count = 0
+	config.container_definitions = _without_bodies(config.container_definitions)
 	return config
+
+
+## corpse-loot: with the "body" definition a dead character's belongings go
+## into its body (tests/unit/body_owner_test.gd). Without it no body can be
+## made and they go on the ground: the fallback this file tests (ADR-012).
+static func _without_bodies(source: ContainerCatalog) -> ContainerCatalog:
+	var catalog: ContainerCatalog = ContainerCatalog.new()
+	for definition_id: String in source.definition_ids():
+		if definition_id != ContainerService.BODY_DEFINITION_ID:
+			catalog.add(source.get_definition(definition_id))
+	return catalog
 
 
 func _world() -> ServerWorld:

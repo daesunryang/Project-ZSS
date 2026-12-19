@@ -10,3 +10,5 @@ search_interrupted_by_damage = true
 loot_seed = 0
 max_containers_per_cell = 500
 max_pending_events = 4096
+player_body_remove_delay_sec = 600.0
+zombie_body_loot_table_id = "zombie_body"

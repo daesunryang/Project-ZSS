@@ -59,6 +59,10 @@ var died_at: float = NO_TIME
 var alerted_by: String = ""
 ## Deterministic per-zombie RNG (wander, search, attack rolls). State saved.
 var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+## corpse-loot: the detached inventory (InventoryService) of what a person
+## who turned still carries ("" = nothing). ZombieService saves its items
+## with the zombie; when it dies they go into its body.
+var inventory_id: String = ""
 
 
 func is_alive() -> bool:
@@ -69,7 +73,16 @@ static func state_name(value: State) -> String:
 	return STATE_NAMES[value]
 
 
+## `inventory_id` is written only when the zombie carries something (a save
+## before corpse-loot has no such key).
 func to_dict() -> Dictionary:
+	var data: Dictionary = _fields()
+	if not inventory_id.is_empty():
+		data["inventory_id"] = inventory_id
+	return data
+
+
+func _fields() -> Dictionary:
 	return {
 		"zombie_id": zombie_id,
 		"type_id": type_id,
@@ -139,6 +152,10 @@ static func from_dict(data: Dictionary, max_health: float, catalog: AppearanceCa
 		return null
 	zombie.rng.seed = seed_text.to_int()
 	zombie.rng.state = state_text.to_int()
+	var carried: Variant = data.get("inventory_id", "")
+	if typeof(carried) != TYPE_STRING or str(carried).length() > 64:
+		return null
+	zombie.inventory_id = str(carried)
 	zombie.look = ZombieLook.restore(data.get("look", {}), zombie.zombie_id, catalog)
 	return zombie
 

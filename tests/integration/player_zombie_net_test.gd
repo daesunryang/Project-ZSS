@@ -259,9 +259,11 @@ func test_an_infection_death_puts_one_zombie_where_the_player_died_on_every_clie
 	assert_eq(own_deaths.size(), 1)
 	if not own_deaths.is_empty():
 		assert_eq(own_deaths[0].get("cause", ""), SurvivalService.CAUSE_INFECTION)
-	# Her belongings lie at the same spot (P2-T4).
+	# Her belongings went into her body and got up with it (corpse-loot):
+	# the zombie carries them, nothing lies on the ground.
+	assert_eq(_world.inventory.get_item(item_id).location_id, _zombies().carried_inventory_id(zombie_id), "the zombie carries her item")
 	for client: NetworkService in clients:
-		assert_eq(client.client_state.world_items.get(item_id, {}).get("position", null), DEATH_AT)
+		assert_false(client.client_state.world_items.has(item_id), "nothing on the ground")
 
 	# --- the new character brings no second zombie ---
 	assert_true(await _wait(func() -> bool: return _vitals_mirror(a).is_alive(alice_id) and _vitals_mirror(a).character_generation() == 2), "alice started her next character")

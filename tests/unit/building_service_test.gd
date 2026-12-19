@@ -279,7 +279,7 @@ func test_every_placement_refusal_has_its_own_reason_and_changes_nothing() -> vo
 	assert_eq(service.try_place(world, alice.player_id, WALL, SPAWN_TILE, 3).reason, BuildingService.REASON_BLOCKED_BY_ENTITY, "a zombie 0.1 m from the edge x = 5, on the other side of it")
 	assert_true(_zombies(world).apply_damage_to_zombie(zombie_id, LETHAL_DAMAGE, "test_source").ok)
 	assert_true(service.try_place(world, alice.player_id, WALL, SPAWN_TILE, 3).ok, "a corpse is not in the way")
-	assert_eq(world.ids.get_next_sequence(), ids_before + 4 + 1, "four structures and the zombie: a refused request uses no id")
+	assert_eq(world.ids.get_next_sequence(), ids_before + 4 + 1 + 2, "four structures, the zombie and its body (corpse-loot: the container and its inventory): a refused request uses no id")
 	# The state of the player.
 	assert_true(_survival(world).start_rest(alice.player_id).ok)
 	assert_eq(service.try_place(world, alice.player_id, FLOOR, Vector2i(4, 5), 0).reason, SurvivalService.REASON_PLAYER_RESTING)

@@ -302,11 +302,12 @@ func test_an_infected_survivor_turns_with_what_it_wore_and_drops_only_the_item()
 	assert_eq(zombie.look[ZombieLook.KEY_WEAR]["beard"], wear_alive["beard"])
 	assert_true(ZombieLook.valid_shape(zombie.look))
 	assert_eq(zombie.look["origin"], ZombieLook.ORIGIN_PLAYER)
-	# The cap was dropped once, as the one item it is, where he died.
+	# The cap went into the body, as the one item it is, and up with it
+	# (corpse-loot): the zombie carries it, nothing lies on the ground.
 	assert_eq(_held(world, him).size(), 0)
 	assert_eq(carried_before, 1)
-	assert_true(world.inventory.world_item_ids().has(cap))
-	assert_eq(world.inventory.world_position_of(cap), DEATH_AT)
+	assert_eq(world.inventory.get_item(cap).location_id, _zombies(world).carried_inventory_id(zombie.zombie_id))
+	assert_eq(world.inventory.world_item_ids().size(), 0)
 	assert_eq(_wardrobe(world).worn_items(him), {})
 	# The dead body keeps the cap on until the next character.
 	assert_eq(_wardrobe(world).display_look(him)["outfit"]["hat"], "cap")
@@ -328,9 +329,9 @@ func test_the_zombie_does_not_change_with_the_next_character_the_cap_or_growth()
 	if zombie == null:
 		return
 	var photo: Dictionary = zombie.look.duplicate(true)
-	# Another survivor picks the cap up and wears it, then the world runs on.
-	world.get_player(her).position = DEATH_AT
-	assert_eq(world.try_pickup(her, cap).reason, "")
+	# Another survivor gets the cap (the zombie carried it: test setup moves
+	# it straight across) and wears it, then the world runs on.
+	assert_true(world.inventory.transfer_item(_zombies(world).carried_inventory_id(zombie.zombie_id), cap, world.get_player(her).inventory_id, 1).ok)
 	assert_true(_wardrobe(world).try_wear(her, cap).ok)
 	_run(world, DELAY_SEC + 1.0)
 	# The next character is someone else with another look.

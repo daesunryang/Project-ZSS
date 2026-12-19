@@ -21,7 +21,7 @@ const KEY_SOURCE_KEY: String = "source_key"
 const KEY_CREATED_AT: String = "created_at"
 const KEY_LOOT_SEED: String = "loot_seed"
 const KEY_STRUCTURE_ID: String = "structure_id"
-## Body containers (corpse-loot, docs/09 §15.3.5). Optional keys: a save
+## Body containers (corpse-loot, docs/09 §15.3.6). Optional keys: a save
 ## written before them has neither (an ordinary container).
 const KEY_BODY: String = "body"
 const KEY_REMOVE_AT: String = "remove_at"

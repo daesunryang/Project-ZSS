@@ -122,7 +122,7 @@ func test_zombie_look_cell_round_trip_and_damaged_sibling() -> void:
 	assert_eq(loaded.get_zombie(ids[0]).look, _look)
 	assert_eq(loaded.get_zombie(ids[2]).look, {})
 	var document: Dictionary = JSON.parse_string(JSON.stringify(service.to_cell_document(cell)))
-	assert_eq(int(document["schema_version"]), 1)
+	assert_eq(int(document["schema_version"]), ZombieService.CELL_SCHEMA_VERSION, "corpse-loot: 2 (carried items)")
 	document["zombies"][1]["look"] = "broken"
 	document["zombies"][2].erase("look")
 	var fresh: ServerWorld = ServerComposition.create_world("look_world", config)

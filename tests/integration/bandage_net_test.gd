@@ -450,8 +450,8 @@ func test_a_dead_player_cannot_use_a_bandage() -> void:
 	var a_consumes: Array[Array] = _consume_results_of(a)
 	assert_true(_survival().apply_damage(alice_id, DamageInput.create("test", BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok, "test setup: kill alice")
 	assert_false(_survival().is_alive(alice_id))
-	# The death put her bandages down where she died (P2-T4).
-	assert_true(await _wait(func() -> bool: return a.client_state.world_items.has(bandage_id) and a.client_state.inventory.is_empty()), "the death's drop reached alice")
+	# The death put her bandages into her body (corpse-loot).
+	assert_true(await _wait(func() -> bool: return a.client_state.inventory.is_empty()), "the death's move reached alice")
 	var a_signals: Array[Array] = _mirror_signals_of(a)
 	var before: Dictionary = _world.inventory.to_snapshot()
 	var request_id: int = _module(a).request_consume(bandage_id)
@@ -460,6 +460,7 @@ func test_a_dead_player_cannot_use_a_bandage() -> void:
 	assert_eq(a_consumes, [[request_id, false, SurvivalService.REASON_PLAYER_DEAD]])
 	assert_eq(_cluster.server.rejected_intent_count(SurvivalService.REASON_PLAYER_DEAD), 1, "rejection counter")
 	assert_eq(_world.inventory.to_snapshot(), before, "the bandage is not used up")
+	assert_eq(_world.inventory.get_item(bandage_id).quantity, 2, "the bandages in the body are whole")
 	assert_eq(_survival().bleeding_wound_ids(alice_id).size(), 0, "a dead character has no treatable wound")
 	assert_true(_survival().get_vitals(alice_id).injuries[0].is_bleeding, "the dead character's wound was not treated")
 	assert_eq(a_signals.size(), 0)

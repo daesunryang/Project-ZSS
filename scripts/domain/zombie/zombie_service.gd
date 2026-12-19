@@ -123,22 +123,41 @@ extends ServerSystem
 ##     to_cell_document / restore_cell_document / release_cell. No event is
 ##     recorded for that (ZombieNetModule tells clients).
 ##
+## Carried items (corpse-loot, docs/09 §15.3.6): a person who turned keeps
+## what its body held, in a detached inventory of the world's
+## InventoryService (ZombieState.inventory_id; give_carried_inventory /
+## take_carried_inventory, called by BodyContainers). The items leave memory
+## and come back with the zombie and are saved with it. When it dies,
+## `zombie_killed` lets BodyContainers move them into its body; when its
+## corpse is removed, `corpse_removed` takes the body with it.
+##
 ## Save: world_state.json `systems.zombie` =
-##   {schema_version, rng_seed, rng_state, zombies: [ZombieState.to_dict()]}
+##   {schema_version, rng_seed, rng_state, zombies: [zombie entry]}
 ## and, per cell document, `systems.zombie` =
-##   {schema_version, zombies: [ZombieState.to_dict()]}.
+##   {schema_version, zombies: [zombie entry]}, where a zombie entry is
+##   ZombieState.to_dict() + {carried: InventoryService.detached_snapshot()}
+##   when it carries something. Schema 1 (before corpse-loot, nobody
+##   carries anything) loads as well.
 ## Not saved: the AI queue and scheduler phase (after a load every zombie
 ## decides again within one AI period) and undrained events.
 
 const SYSTEM_ID: String = "zombie"
-const SCHEMA_VERSION: int = 1
+## 2: zombie entries may carry items (corpse-loot).
+const SCHEMA_VERSION: int = 2
+const KEY_CARRIED: String = "carried"
 ## Version of this system's part of a cell document (P3-1).
 ## Server-side: the zombie of a dead player stands where the body lay (C
 ## plan step 5b; ServerComposition marks the body risen). Emitted
 ## synchronously after a successful spawn only.
-signal player_zombie_spawned(player_id: String)
+signal player_zombie_spawned(player_id: String, zombie_id: String)
+## Server-side (corpse-loot): a zombie died; its corpse stays as `zombie_id`
+## until corpse_removed. Emitted synchronously after zombie_died is queued.
+signal zombie_killed(zombie_id: String)
+## Server-side (corpse-loot): a corpse was removed (its id is retired).
+signal corpse_removed(zombie_id: String)
 
-const CELL_SCHEMA_VERSION: int = 1
+## 2: zombie entries may carry items (corpse-loot).
+const CELL_SCHEMA_VERSION: int = 2
 const ENTITY_KIND_ZOMBIE: String = "zombie"
 
 const EVENT_SPAWNED: String = "zombie_spawned"
@@ -373,6 +392,41 @@ func apply_damage_to_zombie(zombie_id: String, amount: float, source_id: String)
 	return ActionResult.success(event)
 
 
+## Server rule (BodyContainers): the living zombie `zombie_id` carries the
+## detached inventory `inventory_id` from now on. False (nothing changes)
+## for an unknown or dead zombie, one that carries something already, or an
+## inventory that is no detached one.
+func give_carried_inventory(zombie_id: String, inventory_id: String) -> bool:
+	var zombie: ZombieState = _zombies.get(zombie_id, null)
+	var world: ServerWorld = _world()
+	if zombie == null or not zombie.is_alive() or not zombie.inventory_id.is_empty() or world == null or not world.inventory.is_detached_inventory(inventory_id):
+		return false
+	zombie.inventory_id = inventory_id
+	mark_cell_save_dirty(world.cell_index.cell_of(zombie_id))
+	return true
+
+
+## Server rule (BodyContainers): the zombie stops carrying its inventory and
+## the caller gets its id ("" = it carried nothing). The inventory stays in
+## memory: the caller moves its items and destroys it.
+func take_carried_inventory(zombie_id: String) -> String:
+	var zombie: ZombieState = _zombies.get(zombie_id, null)
+	if zombie == null or zombie.inventory_id.is_empty():
+		return ""
+	var inventory_id: String = zombie.inventory_id
+	zombie.inventory_id = ""
+	var world: ServerWorld = _world()
+	if world != null:
+		mark_cell_save_dirty(world.cell_index.cell_of(zombie_id))
+	return inventory_id
+
+
+## The detached inventory the zombie carries ("" = none, or unknown).
+func carried_inventory_id(zombie_id: String) -> String:
+	var zombie: ZombieState = _zombies.get(zombie_id, null)
+	return zombie.inventory_id if zombie != null else ""
+
+
 ## True while a spawn somewhere could still succeed: with one area the
 ## zombies in memory are under `max_active_zombies`, with several they are
 ## under the ceiling (F-38). Whether a spawn at one place succeeds is
@@ -598,7 +652,7 @@ func _spawn_player_zombie(world: ServerWorld, request: Dictionary) -> void:
 	# The zombie id stays in the server log; clients only learn that the
 	# body of the player got up (SurvivalService.EVENT_PLAYER_BODY_ROSE).
 	GameLogger.info("zombie", "player zombie spawned", {"entity_id": str(result.event.get("zombie_id", "")), "player_id": player_id})
-	player_zombie_spawned.emit(player_id)
+	player_zombie_spawned.emit(player_id, str(result.event.get("zombie_id", "")))
 
 
 ## One tick of movement and AI decisions for the zombies in ACTIVE cells
@@ -657,7 +711,7 @@ func to_world_document() -> Dictionary:
 		for zombie_id: String in _zombies:
 			if world != null and world.saves_cell_document(world.cell_index.cell_of(zombie_id)):
 				continue
-			zombies.append(_zombies[zombie_id].to_dict())
+			zombies.append(_document_of(world, _zombies[zombie_id]))
 	return {
 		"schema_version": SCHEMA_VERSION,
 		# 64-bit values are stored as strings: JSON numbers would lose precision.
@@ -686,7 +740,7 @@ func _restored_zombie(entry: Variant) -> ZombieState:
 
 func restore_world_document(document: Dictionary) -> PackedStringArray:
 	var errors: PackedStringArray = []
-	if not ItemInstance.is_integer_value(document.get("schema_version", null)) or int(document["schema_version"]) != SCHEMA_VERSION:
+	if not _is_known_version(document.get("schema_version", null), SCHEMA_VERSION):
 		errors.append("zombie: unsupported schema_version")
 		return errors
 	var seed_text: String = str(document.get("rng_seed", ""))
@@ -699,6 +753,7 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 		return errors
 	var restored: Array[ZombieState] = []
 	var seen: Dictionary[String, bool] = {}
+	var carried: Dictionary[String, Variant] = {}
 	for entry: Variant in (entries as Array):
 		var zombie: ZombieState = _restored_zombie(entry)
 		if zombie == null:
@@ -707,18 +762,20 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 		if seen.has(zombie.zombie_id) or _registry.has(zombie.zombie_id) or _registry.is_tombstoned(zombie.zombie_id):
 			errors.append("zombie: duplicate or removed id " + zombie.zombie_id)
 			continue
+		var carried_errors: PackedStringArray = _carried_errors(entry as Dictionary, zombie)
+		if not carried_errors.is_empty():
+			errors.append_array(carried_errors)
+			continue
 		seen[zombie.zombie_id] = true
 		restored.append(zombie)
+		carried[zombie.zombie_id] = (entry as Dictionary).get(KEY_CARRIED, {})
 	if not errors.is_empty():
 		return errors
 	_rng.seed = seed_text.to_int()
 	_rng.state = state_text.to_int()
 	var world: ServerWorld = _world()
 	for zombie: ZombieState in restored:
-		_registry.register(zombie.zombie_id, ENTITY_KIND_ZOMBIE)
-		_ids.reserve_existing_id(zombie.zombie_id)
-		_zombies[zombie.zombie_id] = zombie
-		_place(world, zombie)
+		_adopt(world, zombie, carried[zombie.zombie_id])
 	return errors
 
 
@@ -753,7 +810,7 @@ func to_cell_document(cell_id: String) -> Dictionary:
 	var zombies: Array[Dictionary] = []
 	for zombie_id: String in world.cell_index.entities_in_cell(cell_id, ENTITY_KIND_ZOMBIE):
 		if _zombies.has(zombie_id):
-			zombies.append(_zombies[zombie_id].to_dict())
+			zombies.append(_document_of(world, _zombies[zombie_id]))
 	if zombies.is_empty():
 		return {}
 	return {"schema_version": CELL_SCHEMA_VERSION, "zombies": zombies}
@@ -767,7 +824,7 @@ func to_cell_document(cell_id: String) -> Dictionary:
 ## save).
 func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictionary) -> PackedStringArray:
 	var errors: PackedStringArray = []
-	if not ItemInstance.is_integer_value(document.get("schema_version", null)) or int(document["schema_version"]) != CELL_SCHEMA_VERSION:
+	if not _is_known_version(document.get("schema_version", null), CELL_SCHEMA_VERSION):
 		errors.append("zombie: cell %s: unsupported schema_version" % cell_id)
 		return errors
 	var entries: Variant = document.get("zombies", null)
@@ -776,6 +833,7 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 		return errors
 	var restored: Array[ZombieState] = []
 	var seen: Dictionary[String, bool] = {}
+	var carried: Dictionary[String, Variant] = {}
 	var skipped: PackedStringArray = []
 	for entry: Variant in (entries as Array):
 		var zombie: ZombieState = _restored_zombie(entry)
@@ -789,16 +847,18 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 		if _zombies.has(zombie.zombie_id) or _registry.has(zombie.zombie_id) or _registry.is_tombstoned(zombie.zombie_id):
 			skipped.append(zombie.zombie_id)
 			continue
+		var carried_errors: PackedStringArray = _carried_errors(entry as Dictionary, zombie)
+		if not carried_errors.is_empty():
+			errors.append_array(carried_errors)
+			continue
 		restored.append(zombie)
+		carried[zombie.zombie_id] = (entry as Dictionary).get(KEY_CARRIED, {})
 	if not errors.is_empty():
 		return errors
 	if not skipped.is_empty():
 		GameLogger.warning("zombie", "saved zombies skipped: already in memory or removed", {"cell_id": cell_id, "zombies": ", ".join(skipped), "operation": "restore_cell"})
 	for zombie: ZombieState in restored:
-		_registry.register(zombie.zombie_id, ENTITY_KIND_ZOMBIE)
-		_ids.reserve_existing_id(zombie.zombie_id)
-		_zombies[zombie.zombie_id] = zombie
-		_place(world, zombie)
+		_adopt(world, zombie, carried[zombie.zombie_id])
 	return errors
 
 
@@ -806,6 +866,10 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 ## not retired: they still exist.
 func release_cell(world: ServerWorld, cell_id: String) -> void:
 	for zombie_id: String in world.cell_index.entities_in_cell(cell_id, ENTITY_KIND_ZOMBIE):
+		var zombie: ZombieState = _zombies.get(zombie_id, null)
+		if zombie != null and not zombie.inventory_id.is_empty():
+			# Saved with the zombie: it comes back with the cell.
+			world.inventory.release_detached_inventory(zombie.inventory_id)
 		_sleep(zombie_id)
 		_zombies.erase(zombie_id)
 		_navigation_states.erase(zombie_id)
@@ -816,6 +880,48 @@ func release_cell(world: ServerWorld, cell_id: String) -> void:
 
 func _world() -> ServerWorld:
 	return _world_ref.get_ref() as ServerWorld if _world_ref != null else null
+
+
+## Save data of one zombie: its own fields and, when it carries something,
+## its carried inventory.
+func _document_of(world: ServerWorld, zombie: ZombieState) -> Dictionary:
+	var document: Dictionary = zombie.to_dict()
+	if not zombie.inventory_id.is_empty() and world != null:
+		document[KEY_CARRIED] = world.inventory.detached_snapshot(zombie.inventory_id)
+	return document
+
+
+## Errors of the carried inventory of a saved zombie entry (none when it
+## carries nothing). Changes nothing.
+func _carried_errors(entry: Dictionary, zombie: ZombieState) -> PackedStringArray:
+	if zombie.inventory_id.is_empty():
+		return PackedStringArray()
+	var world: ServerWorld = _world()
+	var snapshot: Variant = entry.get(KEY_CARRIED, null)
+	if world == null or typeof(snapshot) != TYPE_DICTIONARY:
+		return PackedStringArray(["zombie: %s carries an inventory without its items" % zombie.zombie_id])
+	var errors: PackedStringArray = world.inventory.check_detached_snapshot(zombie.inventory_id, snapshot as Dictionary)
+	for index: int in range(errors.size()):
+		errors[index] = "zombie: %s: %s" % [zombie.zombie_id, errors[index]]
+	return errors
+
+
+## Registers a restored zombie, brings its carried items back and places it.
+func _adopt(world: ServerWorld, zombie: ZombieState, carried: Variant) -> void:
+	_registry.register(zombie.zombie_id, ENTITY_KIND_ZOMBIE)
+	_ids.reserve_existing_id(zombie.zombie_id)
+	if not zombie.inventory_id.is_empty() and world != null:
+		var errors: PackedStringArray = world.inventory.restore_detached_snapshot(zombie.inventory_id, carried as Dictionary)
+		if not errors.is_empty():
+			GameLogger.error("zombie", "carried items not restored", {"entity_id": zombie.zombie_id, "errors": "; ".join(errors), "operation": "restore"})
+			zombie.inventory_id = ""
+	_zombies[zombie.zombie_id] = zombie
+	_place(world, zombie)
+
+
+## Schema 1 (before corpse-loot) reads like `current`: carrying is optional.
+static func _is_known_version(value: Variant, current: int) -> bool:
+	return ItemInstance.is_integer_value(value) and int(value) >= 1 and int(value) <= current
 
 
 ## Records which cell a zombie that just came into memory is in and wakes
@@ -1550,6 +1656,7 @@ func _kill(zombie: ZombieState, source_id: String) -> void:
 	_scheduler.remove(zombie.zombie_id)
 	_navigation_states.erase(zombie.zombie_id)
 	_push_event(EVENT_DIED, zombie.zombie_id, {"source_id": source_id})
+	zombie_killed.emit(zombie.zombie_id)
 
 
 ## Removes corpses older than corpse_remove_delay_sec and tombstones
@@ -1563,6 +1670,11 @@ func _remove_old_corpses(now: float) -> void:
 			expired.append(zombie_id)
 	var world: ServerWorld = _world()
 	for zombie_id: String in expired:
+		var carried: String = _zombies[zombie_id].inventory_id
+		if world != null and not carried.is_empty():
+			# Only without a body system: the body took the items at death.
+			var destroyed: PackedStringArray = world.inventory.destroy_detached_inventory(carried)
+			GameLogger.info("zombie", "carried items left the game with the corpse", {"entity_id": zombie_id, "item_instance_ids": ", ".join(destroyed)})
 		_sleep(zombie_id)
 		_zombies.erase(zombie_id)
 		_untrack_cell(zombie_id)
@@ -1571,6 +1683,7 @@ func _remove_old_corpses(now: float) -> void:
 		_registry.remove(zombie_id)
 		_push_event(EVENT_REMOVED, zombie_id, {})
 		GameLogger.debug("zombie", "corpse removed", {"entity_id": zombie_id})
+		corpse_removed.emit(zombie_id)
 
 
 ## Queues one AI decision (once per zombie). `urgent` = decide first.

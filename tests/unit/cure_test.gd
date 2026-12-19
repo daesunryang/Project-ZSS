@@ -279,7 +279,7 @@ func test_a_cure_is_refused_and_kept_by_a_healthy_player_and_other_refusals() ->
 	assert_eq(transactions.size(), 0, "no inventory transaction was committed")
 	assert_eq(survival.drain_events().size(), 0, "no survival event was queued")
 
-	# A dead player's cure is not used up (its items lie where it died, P2-T4).
+	# A dead player's cure is not used up (its items are in its body, corpse-loot).
 	_infect(survival, alice.player_id)
 	assert_true(survival.apply_damage(alice.player_id, DamageInput.create(ZOMBIE, BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok)
 	survival.drain_events()

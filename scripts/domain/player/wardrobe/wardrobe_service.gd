@@ -180,6 +180,19 @@ func worn_items(player_id: String) -> Dictionary:
 	return (_worn.get(player_id, {}) as Dictionary).duplicate()
 
 
+## {slot: [item_instance_id, option]} of what the player wears now
+## (corpse-loot: the body keeps which carried item shows which option, so
+## its look loses a piece when that item is taken out).
+func worn_pairs(player_id: String) -> Dictionary:
+	var world: ServerWorld = _world()
+	var worn: Dictionary = _worn.get(player_id, {})
+	var options: Dictionary = _options_of(world, worn) if world != null else {}
+	var pairs: Dictionary = {}
+	for slot: String in options:
+		pairs[slot] = [str(worn[slot]), str(options[slot])]
+	return pairs
+
+
 ## The look to show for the player: the starting look with what is worn.
 ## {} for a player without a detailed look; the stored look unchanged when
 ## today's data does not accept it.

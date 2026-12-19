@@ -28,6 +28,14 @@ const DEFAULT_PATH: String = "res://data/tuning/container_settings.tres"
 @export_range(1, 100000) var max_containers_per_cell: int = 500
 ## Events kept between two drains (ContainerNetModule drains every tick).
 @export_range(1, 1000000) var max_pending_events: int = 4096
+## corpse-loot (docs/15 §48 CL-01): how long a player's body that does not
+## get up stays, action time (real seconds); then it goes with whatever is
+## left inside. PROVISIONAL: 10 minutes, the zombie corpses' time.
+@export_range(0.0, 1000000.0) var player_body_remove_delay_sec: float = 600.0
+## corpse-loot (docs/15 §48 CL-03): the loot table of an ordinary zombie's
+## body, rolled at its first search ("" or a table the world does not have
+## = nothing). People who turned carry what they had instead.
+@export var zombie_body_loot_table_id: String = "zombie_body"
 
 
 func validate() -> PackedStringArray:
@@ -42,6 +50,10 @@ func validate() -> PackedStringArray:
 		errors.append("max_containers_per_cell must be >= 1")
 	if max_pending_events < 1:
 		errors.append("container max_pending_events must be >= 1")
+	if not is_finite(player_body_remove_delay_sec) or player_body_remove_delay_sec < 0.0:
+		errors.append("player_body_remove_delay_sec must be >= 0")
+	if not zombie_body_loot_table_id.is_empty() and not ItemInstance.is_valid_definition_id(zombie_body_loot_table_id):
+		errors.append("zombie_body_loot_table_id must be snake_case or empty")
 	return errors
 
 

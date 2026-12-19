@@ -544,7 +544,7 @@ func test_a_dead_player_cannot_drop() -> void:
 	var b_drops: Array[Array] = _drop_results_of(b)
 	assert_true(_survival().apply_damage(bob_id, DamageInput.create("test", BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok, "test setup: kill bob")
 	assert_false(_survival().is_alive(bob_id))
-	# Since P2-T4 the death itself put bob's item down where he died. Let
+	# The death itself put bob's item into his body (corpse-loot). Let
 	# that reach the mirrors first, then watch that the refused request of
 	# the dead player changes nothing more.
 	await _assert_mirrors_match(clients, "after bob's death")

@@ -1187,16 +1187,21 @@ func test_an_npc_that_dies_on_the_way_leaves_what_it_carried_on_the_road_and_the
 		_health(world).apply_damage(npc_id, DamageInput.create("test_source", BodyPart.Part.TORSO, Wound.Type.LACERATION, 60.0))
 	assert_false(NpcVitals.of(npc).is_alive(), "test setup: it died")
 	run.run_ticks(5)
-	# What it carried lies where it died: on the road, not in a house.
+	# What it carried is in its body where it died: on the road, not in a
+	# house (corpse-loot: nothing lies on the ground).
+	assert_eq(world.inventory.world_item_ids_in_cell(world.cell_id_at(place)), items_before, "nothing new on the ground")
+	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body: ContainerInstance = containers.get_container(containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_NPC, npc_id)))
+	assert_not_null(body, "it left a body")
+	if body == null:
+		return
+	assert_true(body.position.distance_to(place) < 0.001, "where it died")
 	var dropped_food: int = 0
 	var dropped_bandages: int = 0
-	for item_id: String in world.inventory.world_item_ids_in_cell(world.cell_id_at(place)):
-		if items_before.has(item_id):
-			continue
-		var item: ItemInstance = world.inventory.get_item(item_id)
+	for item: ItemInstance in world.inventory.items_in_inventory(body.inventory_id):
 		dropped_food += item.quantity if item.definition_id == FOOD else 0
 		dropped_bandages += item.quantity if item.definition_id == BANDAGE else 0
-	assert_eq(dropped_food, food_carried, "its food lies on the road")
+	assert_eq(dropped_food, food_carried, "its food is in its body on the road")
 	assert_eq(dropped_bandages, 1)
 	assert_true(_flat(place, scene["home_position"]) > 10.0 and _flat(place, _center(run, target)) > 5.0, "between the two houses")
 	assert_eq(_units(world, carried, FOOD), 0)

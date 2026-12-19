@@ -375,7 +375,9 @@ func test_after_a_death_the_next_character_waits_for_the_player() -> void:
 	var survival: SurvivalService = _survival(world)
 	_kill(world, alice.player_id)
 	survival.drain_events()
-	assert_eq(world.inventory.get_item(item_id).location_type, ItemInstance.LOCATION_WORLD, "the belongings were left at once")
+	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body_id: String = containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, alice.player_id, PlayerState.FIRST_CHARACTER_GENERATION))
+	assert_true(containers.has_container(body_id) and world.inventory.get_item(item_id).location_id == containers.get_container(body_id).inventory_id, "the belongings went into the body at once (corpse-loot)")
 
 	# Too early.
 	_run(world, DELAY_SEC - 1.0)
@@ -406,7 +408,7 @@ func test_after_a_death_the_next_character_waits_for_the_player() -> void:
 	assert_eq(alice.character.appearance["hair_style"], "buzz")
 	assert_eq(alice.position, SPAWN_AT)
 	assert_eq(world.inventory.items_in_inventory(alice.inventory_id).size(), 0, "the new character starts empty")
-	assert_eq(world.inventory.get_item(item_id).location_type, ItemInstance.LOCATION_WORLD)
+	assert_eq(world.inventory.get_item(item_id).location_id, containers.get_container(body_id).inventory_id, "the old body still holds it")
 	var vitals: PlayerVitals = survival.get_vitals(alice.player_id)
 	assert_eq(vitals.health, _survival_settings.max_health)
 	assert_eq(vitals.injuries.size(), 0)

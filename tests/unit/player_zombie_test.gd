@@ -152,8 +152,10 @@ func test_a_player_who_dies_of_infection_leaves_one_zombie_where_it_died() -> vo
 	assert_eq(spawned[0].keys().size(), 6, "event_type, zombie_id, world_time, position, yaw, type: %s" % str(spawned[0].keys()))
 	for value: Variant in spawned[0].values():
 		assert_ne(value, alice.player_id, "the zombie event does not say who it was")
-	# The belongings lie at the same spot (P2-T4); the dead player stays dead.
-	assert_eq(world.inventory.world_position_of(item_id), DEATH_AT)
+	# The belongings went into the body and got up with it (corpse-loot):
+	# the zombie carries them; the dead player stays dead.
+	assert_eq(world.inventory.get_item(item_id).location_id, zombies.carried_inventory_id(zombie_id))
+	assert_eq(world.inventory.world_item_ids().size(), 0, "nothing on the ground")
 	assert_eq(alice.position, DEATH_AT)
 	# Nothing more appears while the world runs on, and bob was never touched.
 	_run(world, 3.0)

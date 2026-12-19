@@ -613,12 +613,15 @@ func test_a_session_is_cancelled_by_distance_sleep_idleness_death_and_disconnect
 	assert_eq(_world.inventory.get_item(carols).location_id, _world.get_player(carol_id).inventory_id, "carol's offered item stayed hers")
 	assert_eq(_server_rows(alice_id), [[FOOD, 3]])
 
-	# One dies: its belongings go to the ground, not to the other side.
+	# One dies: its belongings go into its body (corpse-loot), not to the
+	# other side.
 	session_id = await prepare.call()
 	assert_true(_survival().apply_damage(bob_id, DamageInput.create("test", BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok)
 	await _assert_cancelled(a, b, session_id, TradeService.CAUSE_PLAYER_DEAD, bob_id, "died")
 	assert_eq(_server_rows(alice_id), [[FOOD, 3]], "alice kept what she had offered and got nothing")
-	assert_eq(_world.inventory.get_item(bulk).location_type, ItemInstance.LOCATION_WORLD, "the dead character's stack lies on the ground")
+	var containers: ContainerService = _world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body: ContainerInstance = containers.get_container(containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, bob_id, PlayerState.FIRST_CHARACTER_GENERATION)))
+	assert_true(body != null and _world.inventory.get_item(bulk).location_id == body.inventory_id, "the dead character's stack is in its body")
 	assert_eq(_world.inventory.get_item(bulk).quantity, 5, "all of it")
 	assert_eq(await _ask(a, bob_id), [false, TradeService.REASON_TARGET_DEAD], "the dead are not asked")
 	assert_eq(await _ask(b, alice_id), [false, SurvivalService.REASON_PLAYER_DEAD], "and do not ask")

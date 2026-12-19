@@ -476,9 +476,9 @@ func test_a_dead_player_cannot_consume() -> void:
 	var a_consumes: Array[Array] = _consume_results_of(a)
 	assert_true(_survival().apply_damage(alice_id, DamageInput.create("test", BodyPart.Part.TORSO, Wound.Type.BRUISE, LETHAL_DAMAGE)).ok, "test setup: kill alice")
 	assert_false(_survival().is_alive(alice_id))
-	# Since P2-T4 the death put her food down where she died. Wait for that
-	# to reach her mirror, then watch that the refused request changes nothing.
-	assert_true(await _wait(func() -> bool: return a.client_state.world_items.has(food_id) and a.client_state.inventory.is_empty()), "the death's drop reached alice")
+	# The death put her food into her body (corpse-loot). Wait for that to
+	# reach her mirror, then watch that the refused request changes nothing.
+	assert_true(await _wait(func() -> bool: return a.client_state.inventory.is_empty()), "the death's move reached alice")
 	var a_signals: Array[Array] = _mirror_signals_of(a)
 	var before: Dictionary = _world.inventory.to_snapshot()
 	var request_id: int = _module(a).request_consume(food_id)
@@ -488,6 +488,7 @@ func test_a_dead_player_cannot_consume() -> void:
 	assert_eq(_cluster.server.rejected_intent_count(SurvivalService.REASON_PLAYER_DEAD), 1, "rejection counter")
 	assert_eq(_cluster.server.rejected_intent_count(), 1)
 	assert_eq(_world.inventory.to_snapshot(), before, "the item is not used up")
+	assert_eq(_world.inventory.get_item(food_id).quantity, 2, "the food in the body is whole")
 	assert_eq(_vitals(alice_id).hunger, 90.0, "a dead player's needs do not change")
 	assert_eq(a_signals.size(), 0)
 

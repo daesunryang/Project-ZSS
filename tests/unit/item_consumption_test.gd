@@ -267,8 +267,8 @@ func test_a_refused_consumption_changes_neither_the_item_nor_the_needs() -> void
 	assert_eq(transactions.size(), 0, "no inventory transaction was committed")
 	assert_eq(survival.drain_events().size(), 0, "no survival event was queued")
 
-	# A dead player eats nothing. (Since P2-T4 a death puts the character's
-	# items down where it died; the refused request must not touch them.)
+	# A dead player eats nothing. (A death puts the character's
+	# items into its body (corpse-loot); the refused request must not touch them.)
 	assert_true(survival.apply_damage(alice.player_id, DamageInput.create("zombie_000001", BodyPart.Part.TORSO, Wound.Type.LACERATION, LETHAL_DAMAGE)).ok)
 	survival.drain_events()
 	transactions.clear()

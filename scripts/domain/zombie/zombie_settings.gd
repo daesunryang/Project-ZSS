@@ -62,8 +62,10 @@ enum PlayerDeathZombieRule { NEVER = 0, INFECTION_DEATH = 1, INFECTED_AT_DEATH =
 @export_group("Health")
 ## Health of a normal zombie; a kind multiplies it (max_health_of).
 @export_range(1.0, 100000.0) var max_health: float = 100.0
-## A dead zombie stays as a corpse this long, then is removed.
-@export_range(0.0, 1000000.0) var corpse_remove_delay_sec: float = 30.0
+## A dead zombie stays as a corpse this long (its body container with it),
+## then is removed. 600 = PROVISIONAL (corpse-loot, docs/15 §48 CL-02,
+## user: "더 오래 남김"; was 30).
+@export_range(0.0, 1000000.0) var corpse_remove_delay_sec: float = 600.0
 
 @export_group("Senses")
 @export_range(0.0, 10000.0) var sight_range_m: float = 25.0

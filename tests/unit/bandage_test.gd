@@ -340,7 +340,7 @@ func test_a_dead_player_cannot_use_a_bandage() -> void:
 	assert_false(survival.is_alive(alice.player_id))
 	survival.drain_events()
 	var transactions: Array[Dictionary] = _transactions_of(world)
-	# Since P2-T4 the death put the bandages down where she died.
+	# The death put the bandages into her body (corpse-loot; P2-T4 put them down).
 	var after_death: Dictionary = world.inventory.to_snapshot()
 	var dead: ActionResult = ItemConsumption.try_consume(world, alice.player_id, bandage_id)
 	assert_false(dead.ok)

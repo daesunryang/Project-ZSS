@@ -1,8 +1,9 @@
 extends TestCase
 ## P2-T4 (docs/00 ADR-007): permanent death over real ENet (server + 2
-## clients). When a character dies, everything it carried appears in the
-## world for every client where it died, anybody alive can pick it up, and
-## the player starts a new character at the spawn point with an empty
+## clients). When a character dies, everything it carried goes into its body
+## (corpse-loot, docs/09 §15.3.6; user: "전부 시체 안"), a container every
+## client sees where it died; anybody alive can open it and take from it,
+## and the player starts a new character at the spawn point with an empty
 ## inventory and the next character generation (told to the owner only).
 ## Also: leaving and rejoining while dead, and a server restart while dead.
 
@@ -56,6 +57,9 @@ func before_each() -> void:
 	# No zombies.
 	_config.zombie = ZombieSettings.new()
 	_config.zombie.dev_spawn_count = 0
+	# Bodies open at once (no search time) and stay for the whole test.
+	_config.containers = ContainerSettings.new()
+	_config.containers.search_duration_sec = 0.0
 	_cluster = NetTestCluster.new(tree, _net_settings, _config)
 	_world = null
 
@@ -220,6 +224,62 @@ func _assert_mirrors_match(clients: Array[NetworkService], label: String) -> voi
 		assert_eq(_mismatch(client), "", "%s (%s)" % [label, client.client_state.local_player_id])
 
 
+func _containers() -> ContainerService:
+	return _world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+
+
+func _container_module(service: NetworkService) -> ContainerNetModule:
+	return service.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule
+
+
+## The container id of the body of `player_id`'s first character ("" = none).
+func _body_id(player_id: String) -> String:
+	return _containers().container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, player_id, PlayerState.FIRST_CHARACTER_GENERATION))
+
+
+func _body_items(body_id: String) -> Array:
+	var ids: Array = []
+	var body: ContainerInstance = _containers().get_container(body_id)
+	if body != null:
+		for item: ItemInstance in _world.inventory.items_in_inventory(body.inventory_id):
+			ids.append(item.item_instance_id)
+	return ids
+
+
+## True when the client knows the body as a container where alice died.
+func _sees_body(client: NetworkService, body_id: String) -> bool:
+	var row: Dictionary = _container_module(client).client_state.get_container(body_id)
+	return not row.is_empty() and (row[ClientContainerState.KEY_POSITION] as Vector3).distance_to(DEATH_AT) < 0.01
+
+
+## Sends one container request and waits for its answer: [ok, reason].
+func _answer(client: NetworkService, send: Callable) -> Array:
+	var rows: Array[Array] = []
+	var module: ContainerNetModule = _container_module(client)
+	var listener: Callable = func(request_id: int, ok: bool, reason: String) -> void: rows.append([request_id, ok, reason])
+	module.container_result.connect(listener)
+	send.call()
+	await _wait(func() -> bool: return not rows.is_empty())
+	module.container_result.disconnect(listener)
+	if rows.is_empty():
+		fail("no answer to a container request")
+		return [false, "no_answer"]
+	return [rows[0][1], rows[0][2]]
+
+
+## Opens the body and takes `item_id` through the real container RPCs.
+func _take_from_body(client: NetworkService, body_id: String, item_id: String) -> bool:
+	var opened: Array = await _answer(client, func() -> int: return _container_module(client).request_open(body_id))
+	if not opened[0]:
+		fail("test setup: the body did not open: " + str(opened))
+		return false
+	var taken: Array = await _answer(client, func() -> int: return _container_module(client).request_take(body_id, item_id, InventoryService.WHOLE_STACK))
+	if not taken[0]:
+		fail("test setup: %s was not taken: %s" % [item_id, str(taken)])
+		return false
+	return await _wait(func() -> bool: return client.client_state.has_inventory_item(item_id))
+
+
 func _event_types(events: Array[Dictionary], player_id: String) -> Array:
 	var types: Array = []
 	for event: Dictionary in events:
@@ -230,7 +290,7 @@ func _event_types(events: Array[Dictionary], player_id: String) -> Array:
 
 # ------------------------------------------------------------ 1. die, loot, start over
 
-func test_a_dead_characters_belongings_lie_in_the_world_for_everyone_and_the_player_starts_over() -> void:
+func test_a_dead_characters_belongings_stay_in_its_body_for_everyone_and_the_player_starts_over() -> void:
 	assert_true(_start_server(), "server started")
 	var single_id: String = _spawn()
 	var stack_id: String = _spawn(STACK, 4, OTHER_ITEM_AT)
@@ -262,24 +322,27 @@ func test_a_dead_characters_belongings_lie_in_the_world_for_everyone_and_the_pla
 	# --- alice dies ---
 	_kill(alice_id)
 	assert_eq(_carried_ids(alice_id), [], "server: the dead character carries nothing")
+	var body_id: String = _body_id(alice_id)
+	assert_false(body_id.is_empty(), "server: alice left a body")
+	assert_eq(_body_items(body_id), carried, "server: everything she carried is in it")
+	assert_eq(_containers().get_container(body_id).position, DEATH_AT)
 	var seen_dead: bool = await _wait(func() -> bool:
-		return not _vitals_mirror(a).is_alive(alice_id) and not _vitals_mirror(b).is_alive(alice_id) and _mismatch(a).is_empty() and _mismatch(b).is_empty())
-	assert_true(seen_dead, "both clients see alice dead and her things in the world: %s / %s" % [_mismatch(a), _mismatch(b)])
+		return not _vitals_mirror(a).is_alive(alice_id) and not _vitals_mirror(b).is_alive(alice_id) and _mismatch(a).is_empty() and _mismatch(b).is_empty() and _sees_body(a, body_id) and _sees_body(b, body_id))
+	assert_true(seen_dead, "both clients see alice dead and her body where she died: %s / %s" % [_mismatch(a), _mismatch(b)])
 	assert_false(_survival().is_alive(alice_id), "alice is still dead on the server (the delay has not passed)")
-	for client: NetworkService in clients:
-		for item_id: String in carried:
-			assert_eq(client.client_state.world_items.get(item_id, {}).get("position", null), DEATH_AT, "%s sees %s where alice died" % [client.client_state.local_player_id, item_id])
-		assert_eq(client.client_state.world_items.get(stack_id, {}).get("quantity", 0), 4, "the stack is whole")
+	assert_eq(_world.inventory.world_item_ids().size(), 0, "nothing lies on the ground")
+	assert_eq(_world.inventory.get_item(stack_id).quantity, 4, "the stack is whole")
 	assert_eq(a.client_state.inventory.size(), 0, "alice's inventory mirror is empty")
-	assert_eq(a_signals, [["inventory_items_removed", carried], ["world_items_added", carried]], "the owner: inventory change, then the world items")
-	assert_eq(b_signals, [["world_items_added", carried]], "others: the world items only")
+	# One move (transaction) per stack into the body.
+	assert_eq(a_signals, [["inventory_items_removed", [single_id]], ["inventory_items_removed", [stack_id]]], "the owner: the inventory changes only")
+	assert_eq(b_signals, [], "others: no world items")
 	assert_eq(_module(b).owner_message_count, b_owner_messages, "bob is not sent anything about alice's inventory")
 	assert_eq(_world.inventory.item_count(), total, "nothing was created or lost")
-	# The dead character cannot take its things back.
-	var refused_request: int = a.request_pickup(single_id)
-	assert_true(await _wait(func() -> bool: return a_pickups.has(refused_request)), "dead alice got an answer")
-	assert_eq(a_pickups.get(refused_request, []), [false, SurvivalService.REASON_PLAYER_DEAD])
+	# The dead character cannot open its body.
+	var refused: Array = await _answer(a, func() -> int: return _container_module(a).request_open(body_id))
+	assert_eq(refused, [false, SurvivalService.REASON_PLAYER_DEAD])
 	assert_eq(_carried_ids(alice_id), [])
+	assert_eq(a_pickups.size(), 0)
 
 	# --- the new character ---
 	var started: bool = await _wait(func() -> bool:
@@ -299,9 +362,9 @@ func test_a_dead_characters_belongings_lie_in_the_world_for_everyone_and_the_pla
 	assert_eq(_vitals_mirror(a).need_category("hunger"), "good")
 	assert_eq(a.client_state.inventory.size(), 0, "alice's mirror: the new character has nothing")
 	await _assert_mirrors_match(clients, "after the new character started")
+	assert_eq(_body_items(body_id), carried, "the old body still holds her things")
 	for client: NetworkService in clients:
-		for item_id: String in carried:
-			assert_eq(client.client_state.world_items.get(item_id, {}).get("position", null), DEATH_AT, "%s still lies where the old character died" % item_id)
+		assert_true(_sees_body(client, body_id), "%s still sees the old body" % client.client_state.local_player_id)
 	# Others learn that alice died and came back, not which character she is.
 	assert_eq(_event_types(b_events, alice_id), [SurvivalService.EVENT_PLAYER_WOUNDED, SurvivalService.EVENT_PLAYER_DIED, SurvivalService.EVENT_PLAYER_RESPAWNED])
 	for event: Dictionary in b_events:
@@ -310,9 +373,9 @@ func test_a_dead_characters_belongings_lie_in_the_world_for_everyone_and_the_pla
 	assert_true(_event_types(a_events, alice_id).has(SurvivalService.EVENT_PLAYER_RESPAWNED))
 
 	# --- anybody alive can take what was left: bob one item, the new alice the other ---
-	if not await _pick_up(b, [single_id]):
+	if not await _take_from_body(b, body_id, single_id):
 		return
-	if not await _pick_up(a, [stack_id]):
+	if not await _take_from_body(a, body_id, stack_id):
 		return
 	await _assert_mirrors_match(clients, "after the pickups")
 	assert_eq(_carried_ids(bob_id), [bobs, single_id], "server: bob carries what he took")
@@ -341,7 +404,8 @@ func test_leaving_while_dead_and_rejoining_starts_the_new_character_with_nothing
 	var carried: Array = _carried_ids(alice_id)
 	_world.get_player(alice_id).position = DEATH_AT
 	_kill(alice_id)
-	assert_true(await _wait(func() -> bool: return _mismatch(b).is_empty() and b.client_state.world_items.size() == 2), "bob sees alice's things in the world")
+	var body_id: String = _body_id(alice_id)
+	assert_true(await _wait(func() -> bool: return _mismatch(b).is_empty() and _sees_body(b, body_id)), "bob sees alice's body")
 	# Alice quits while dead; the world runs on for bob, past her delay.
 	_cluster.remove_client(a)
 	assert_true(await _wait(func() -> bool: return not _world.is_online(alice_id)), "alice left")
@@ -349,7 +413,7 @@ func test_leaving_while_dead_and_rejoining_starts_the_new_character_with_nothing
 	assert_true(await _wait(func() -> bool: return _world.clock.action_time_sec - action_then > 1.5), "the world kept running")
 	assert_false(_survival().is_alive(alice_id), "nothing happens to an offline dead player")
 	assert_eq(_world.get_player(alice_id).character_generation, 1)
-	assert_eq(Array(_world.inventory.world_item_ids()), carried)
+	assert_eq(_body_items(body_id), carried)
 
 	var a2: NetworkService = await _cluster.join_client("alice")
 	if a2 == null:
@@ -364,9 +428,9 @@ func test_leaving_while_dead_and_rejoining_starts_the_new_character_with_nothing
 	assert_eq(a2.client_state.inventory.size(), 0, "the new character starts with nothing")
 	var both: Array[NetworkService] = [a2, b]
 	await _assert_mirrors_match(both, "after the rejoin")
-	assert_eq(Array(_world.inventory.world_item_ids()), carried, "her things lie where she died, once")
-	for item_id: String in carried:
-		assert_eq(_world.inventory.world_position_of(item_id), DEATH_AT)
+	assert_eq(_body_items(body_id), carried, "her things are in her body, once")
+	assert_eq(_world.inventory.world_item_ids().size(), 0, "nothing on the ground")
+	assert_true(_sees_body(a2, body_id), "the rejoined alice sees her old body")
 	assert_eq(_world.inventory.item_count(), total)
 	await _settle()
 	assert_eq(_world.get_player(alice_id).character_generation, 2, "one death, one new character")
@@ -400,7 +464,9 @@ func test_a_death_wait_survives_a_server_restart() -> void:
 	var save: SaveService = SaveService.new(_save_root)
 	var generation: int = save.current_generation(WORLD)
 	_kill(alice_id)
-	# The death (items in the world, dead character) is saved by the end of the tick.
+	var body_id: String = _body_id(alice_id)
+	assert_eq(_body_items(body_id), carried)
+	# The death (items in the body, dead character) is saved by the end of the tick.
 	assert_true(await _wait(func() -> bool: return save.current_generation(WORLD) > generation), "the death was saved")
 
 	# --- full restart: everything torn down, state comes only from disk ---
@@ -418,7 +484,9 @@ func test_a_death_wait_survives_a_server_restart() -> void:
 	assert_eq(_world.get_player(alice_id).character_generation, 1)
 	assert_eq(_world.get_player(alice_id).position, DEATH_AT)
 	assert_eq(_carried_ids(alice_id), [], "the dead character was saved without items")
-	assert_eq(Array(_world.inventory.world_item_ids()), carried, "her things lie in the world, once")
+	assert_eq(_body_id(alice_id), body_id, "her body was saved")
+	assert_eq(_body_items(body_id), carried, "with her things in it, once")
+	assert_eq(_world.inventory.world_item_ids().size(), 0)
 	assert_eq(_world.inventory.get_item(stack_id).quantity, 5)
 	assert_eq(_world.inventory.item_count(), total)
 	# From here on the (same settings object's) delay is short, so the wait
@@ -435,16 +503,16 @@ func test_a_death_wait_survives_a_server_restart() -> void:
 	assert_eq(a2.client_state.local_player_id, alice_id, "alice is the same player")
 	assert_eq(a2.client_state.inventory.size(), 0, "alice rejoins with an empty inventory")
 	for client: NetworkService in both:
-		for item_id: String in carried:
-			assert_eq(client.client_state.world_items.get(item_id, {}).get("position", null), DEATH_AT, "%s lies where alice died" % item_id)
+		assert_true(_sees_body(client, body_id), "%s sees alice's body after the restart" % client.client_state.local_player_id)
 	var started: bool = await _wait(func() -> bool: return _vitals_mirror(a2).is_alive(alice_id) and _vitals_mirror(a2).character_generation() == 2 and _vitals_mirror(b2).is_alive(alice_id))
 	assert_true(started, "the new character started after the restart")
 	assert_eq(_world.get_player(alice_id).character_generation, 2)
 	assert_eq(_carried_ids(alice_id), [])
 	await _assert_mirrors_match(both, "session 2")
-	assert_eq(Array(_world.inventory.world_item_ids()), carried, "nothing dropped twice, nothing lost")
+	assert_eq(_body_items(body_id), carried, "nothing dropped twice, nothing lost")
+	assert_eq(_world.inventory.world_item_ids().size(), 0)
 	assert_eq(_world.inventory.item_count(), total)
 	# What she left can be taken after the restart, too.
-	if not await _pick_up(b2, [single_id]):
+	if not await _take_from_body(b2, body_id, single_id):
 		return
 	await _assert_mirrors_match(both, "session 2 after bob's pickup")

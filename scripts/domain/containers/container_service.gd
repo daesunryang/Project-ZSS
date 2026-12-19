@@ -95,7 +95,7 @@ extends ServerSystem
 ##                        changed inside, and who had it open at that moment
 ## An entry is {item_instance_id, definition_id, quantity, slot}.
 ##
-## Bodies (corpse-loot, docs/09 §15.3.5; user: "옷은 시체가 가지고 있게",
+## Bodies (corpse-loot, docs/09 §15.3.6; user: "옷은 시체가 가지고 있게",
 ## "npc든 좀비든 죽으면 시체조사 가능 / 아이템 파밍가능"): the dead body of a
 ## player, an NPC or a zombie is a container of BODY_DEFINITION_ID
 ## (create_body) whose `body` names its owner (ContainerInstance.body).
@@ -535,6 +535,11 @@ func container_count() -> int:
 ## True when a container in memory was created with this source key.
 func has_source(source_key: String) -> bool:
 	return _sources.has(source_key)
+
+
+## True when this world has the loot table `table_id`.
+func has_loot_table(table_id: String) -> bool:
+	return not table_id.is_empty() and _loot_tables.has(table_id)
 
 
 ## The id of the container in memory that was created with this source key

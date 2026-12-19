@@ -270,7 +270,7 @@ func test_a_dead_character_cannot_dress() -> void:
 	var him: String = _player(world, "minho", "male")
 	var cap: String = _give(world, him, "wear_cap")
 	_kill(world, him)
-	assert_true(world.inventory.world_item_ids().has(cap), "the death drop took it")
+	assert_true(_in_body(world, him, cap), "the body took it")
 	assert_eq(_wardrobe(world).try_wear(him, cap).reason, "player_dead")
 	assert_eq(_wardrobe(world).try_restore_start(him).reason, "player_dead")
 
@@ -309,7 +309,15 @@ func test_a_worn_item_that_leaves_the_inventory_is_taken_off_and_not_put_back() 
 	assert_eq(_outfit(world, him)["hat"], "none")
 
 
-func test_death_drops_extra_items_once_and_the_next_character_wears_nothing() -> void:
+## True when `item_id` is in the body of `player_id`'s first character
+## (corpse-loot: worn items go into the body too).
+func _in_body(world: ServerWorld, player_id: String, item_id: String) -> bool:
+	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body: ContainerInstance = containers.get_container(containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, player_id, PlayerState.FIRST_CHARACTER_GENERATION)))
+	return body != null and world.inventory.get_item(item_id) != null and world.inventory.get_item(item_id).location_id == body.inventory_id
+
+
+func test_death_puts_worn_items_into_the_body_once_and_the_next_character_wears_nothing() -> void:
 	var world: ServerWorld = _world()
 	var wardrobe: WardrobeService = _wardrobe(world)
 	var her: String = _player(world, "jisu", "female")
@@ -319,10 +327,10 @@ func test_death_drops_extra_items_once_and_the_next_character_wears_nothing() ->
 	assert_eq(wardrobe.try_wear(her, scarf).reason, "")
 	var items_before: int = world.inventory.item_count()
 	_kill(world, her)
-	assert_eq(_held(world, her), PackedStringArray(), "everything carried dropped")
-	assert_eq(world.inventory.item_count(), items_before, "dropped once, nothing created or lost")
-	assert_true(world.inventory.world_item_ids().has(cap))
-	assert_true(world.inventory.world_item_ids().has(scarf))
+	assert_eq(_held(world, her), PackedStringArray(), "everything carried left")
+	assert_eq(world.inventory.item_count(), items_before, "moved once, nothing created or lost")
+	assert_true(_in_body(world, her, cap), "the worn cap is in the body (user: 옷은 시체가 가지고 있게)")
+	assert_true(_in_body(world, her, scarf))
 	assert_eq(wardrobe.worn_items(her), {})
 	_run(world, DELAY_SEC + 1.0)
 	var look: Dictionary = {"sex": "female", "outfit": {"hat": "beanie"}}

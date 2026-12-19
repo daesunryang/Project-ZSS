@@ -209,10 +209,12 @@ func test_every_client_gets_the_frozen_look_once_and_it_never_changes() -> void:
 	assert_eq(spawned_events.size(), 1)
 	for forbidden: String in [alice_id, cap, "Alice", "player_id", "trait", "infection", "item_instance_id"]:
 		assert_not_contains(JSON.stringify(spawned_events), forbidden)
-	# The dead body keeps the cap for everybody; the cap lies in the world once.
+	# The dead body keeps the cap for everybody; the cap went into the body
+	# and up with it (corpse-loot): the zombie carries it, not the ground.
 	await _settle()
 	assert_eq(_characters(b).look(alice_id).get("outfit", {}).get("hat", ""), "cap", "no flash of the start outfit on the body")
-	assert_true(await _wait(func() -> bool: return b.client_state.world_items.has(cap)), "bob sees the cap on the ground")
+	assert_eq(_world.inventory.get_item(cap).location_id, _zombies().carried_inventory_id(zombie_id), "the zombie carries the cap")
+	assert_false(b.client_state.world_items.has(cap), "nothing on the ground")
 	assert_eq(_wardrobe().worn_items(alice_id), {})
 	# A late joiner and a reconnect get it from the join snapshot.
 	var c: NetworkService = await _cluster.join_client("carol")

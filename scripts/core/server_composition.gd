@@ -55,7 +55,7 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# owns both systems, and the connection holds no reference to either.
 	survival.player_died.connect(zombies.on_player_died)
 	# C plan step 5b: that zombie is the body getting up, so the body goes.
-	zombies.player_zombie_spawned.connect(survival.mark_body_risen)
+	zombies.player_zombie_spawned.connect(survival.mark_body_risen.unbind(1))
 	# F-9: player skill levels. Before building, which reads the levels for
 	# material costs and gives building experience. Its step only looks at
 	# hunger once per calendar hour (fitness and strength). Running and
@@ -130,6 +130,15 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	if world.register_system(containers) != OK:
 		return null
 	survival.player_damaged.connect(containers.on_player_damaged)
+	# corpse-loot (docs/09 §15.3.6): the dead keep their belongings in their
+	# bodies, which are containers. The rules live in BodyContainers; the
+	# world keeps it alive. Survival, the zombies and the NPCs only announce.
+	var bodies: BodyContainers = BodyContainers.new(containers, zombies, config.containers, wardrobe, grooming)
+	BodyContainers.attach(world, bodies)
+	survival.belongings_sink = bodies.leave_player_body
+	zombies.player_zombie_spawned.connect(bodies.on_player_zombie_spawned)
+	zombies.zombie_killed.connect(bodies.on_zombie_killed)
+	zombies.corpse_removed.connect(bodies.on_zombie_corpse_removed)
 	# P3-3: the map content (buildings and the containers inside), placed once
 	# per world through the building and the container system, after both.
 	# Without content (config.map_content null: tests, tools) it places nothing.
@@ -261,6 +270,11 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 		var npc_health: NpcHealth = NpcHealth.install(npcs, config.survival, config.npc_health)
 		if npc_health == null:
 			return null
+		# corpse-loot: what a dead NPC carries goes into its body, which goes
+		# with the NPC's body (risen: into the zombie).
+		npc_health.belongings_sink = bodies.leave_npc_body
+		npc_health.npc_rose.connect(bodies.on_npc_rose)
+		npc_health.npc_body_removed.connect(bodies.on_npc_body_removed)
 		if npc_survival != null:
 			# F-29: a zombie's hit is remembered where it happened, and an NPC
 			# whose decision layer has an action that treats it uses that

@@ -1,5 +1,5 @@
 extends TestCase
-## corpse-loot ticket A (docs/09 §15.3.5): a body is a container of the
+## corpse-loot ticket A (docs/09 §15.3.6): a body is a container of the
 ## definition "body" (ContainerService.create_body). It is searched and taken
 ## from like any container, nobody can put into it, its public row carries
 ## what a client needs to draw it, and remove_body takes it out of the world

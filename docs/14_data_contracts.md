@@ -114,6 +114,15 @@ docs/00 ADR-026, docs/09 §15.3. 보관함 하나(셀 문서와 world_state의 `
 
 P3-3b의 `structure_id`는 기존 스키마 1 문서와 호환되는 선택 필드다. 없으면 `""`로 읽고 다음 저장부터 쓴다. 공개 보관함 행에는 넣지 않는다.
 
+corpse-loot(2026-12-19, docs/09 §15.3.6)의 시체는 정의 `body`의 보관함이고 선택 필드 둘이 늘었다. 셀 문서 `systems.containers`는 스키마 2, world_state의 것은 스키마 3이며, 이전 스키마(셀 1, world_state 1·2) 문서는 두 필드 없이 그대로 읽힌다(보통 보관함).
+
+| 필드 | 타입 | 뜻 |
+|---|---|---|
+| `body` | 객체, 보통 보관함은 없음 | `kind`(`player`·`npc`·`zombie`), `owner_id`(그 `player_id`·`npc_id`·`zombie_id`), `yaw`(라디안). 플레이어 시체만 `look`(시작 외형 문서, 없으면 `{}`), `worn`(`{칸: [item_instance_id, 선택지]}`: 죽을 때 입은 것), `wear`(보이는 머리 자람·오염 단계), `appearance`(13칸 선택) |
+| `remove_at` | 숫자, 없으면 -1 | 이 행동 시간이 되면 서버가 시체를 남은 것과 함께 지운다. 플레이어 시체만 쓴다(NPC·좀비 시체는 주인 몸과 함께 지워진다) |
+
+`source_key`는 시체마다 `"body/player/<player_id>/<세대>"`, `"body/npc/<npc_id>"`, `"body/zombie/<zombie_id>"`다. ZombieState에는 선택 필드 `inventory_id`(그 좀비가 지닌 아이템의 전용 인벤토리, 사람이었던 좀비만)가 늘었고, 좀비 셀·월드 문서(스키마 2)의 그 항목에 `carried`(`{capacity, items: [ItemInstance]}`)가 함께 저장된다. 스키마 1 좀비 문서는 지닌 것 없이 그대로 읽힌다.
+
 맵 시드 기록(world_state `systems.map_content`): `{schema_version: 1, maps: {<map_id>: {content_version: 정수, buildings: [놓은 building_id...], complete: bool}}}`. 시드한 적이 없으면 문서가 없다.
 
 ### ItemInstance

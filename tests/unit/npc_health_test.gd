@@ -584,7 +584,9 @@ func test_an_npc_uses_the_bandage_and_the_cure_it_carries() -> void:
 
 # ------------------------------------------------------------ death
 
-func test_a_dead_npc_drops_what_it_carries_and_stops_for_good() -> void:
+## corpse-loot (user: "npc든 좀비든 죽으면 시체조사 가능 / 아이템 파밍가능",
+## "전부 시체 안"): what it carried is in its body, nothing on the ground.
+func test_a_dead_npc_keeps_what_it_carries_in_its_body_and_stops_for_good() -> void:
 	_with_behaviours = true
 	var world: ServerWorld = _started()
 	var npc_id: String = _spawn(world, ASIDE)
@@ -595,11 +597,18 @@ func test_a_dead_npc_drops_what_it_carries_and_stops_for_good() -> void:
 	assert_true(_hit(world, npc_id, 500.0, Wound.Type.BRUISE, _alice(world).player_id).ok)
 	var place: Vector3 = _npcs(world).get_npc(npc_id).position
 	assert_eq(_carried(world, npc_id).carried_items().size(), 0, "it carries nothing any more")
+	var body: ContainerInstance = _npc_body(world, npc_id)
+	assert_not_null(body, "the dead NPC has a body")
+	if body == null:
+		return
+	assert_eq(body.body[ContainerInstance.BODY_KIND], ContainerInstance.BODY_KIND_NPC)
+	assert_true(body.position.distance_to(place) < 0.001, "where it died")
+	assert_eq(body.loot_table_id, "", "a person is never rolled for")
 	for item_id: String in [food_id, bandage_id]:
 		var item: ItemInstance = world.inventory.get_item(item_id)
 		assert_not_null(item, "the item still exists")
-		assert_eq(item.location_type, ItemInstance.LOCATION_WORLD)
-		assert_true(world.inventory.world_item_ids_in_cell(world.cell_id_at(place)).has(item_id), "it lies in the cell the NPC died in")
+		assert_eq(item.location_id, body.inventory_id, "it is in the body")
+	assert_eq(world.inventory.world_item_ids_in_cell(world.cell_id_at(place)).size(), 0, "nothing on the ground")
 	assert_false(_npcs(world).is_awake(npc_id))
 	assert_eq(_npcs(world).get_npc(npc_id).simulation_tier, NpcState.TIER_FROZEN)
 	_run(world, 3.0)
@@ -607,6 +616,40 @@ func test_a_dead_npc_drops_what_it_carries_and_stops_for_good() -> void:
 	assert_false(_npcs(world).is_awake(npc_id), "and never wakes")
 	assert_eq(_hit(world, npc_id, 5.0).reason, NpcHealth.REASON_NPC_DEAD)
 	assert_true(_npcs(world).population_ids().has(npc_id), "the world still counts the body")
+
+
+func test_an_npc_body_goes_with_it_risen_into_the_zombie_or_taken_out() -> void:
+	_with_behaviours = true
+	_survival.infection_chance_bite = 0.0
+	_health_settings.rise_delay_world_sec = 24.0
+	_health_settings.body_remove_delay_world_sec = 24.0
+	var world: ServerWorld = _started()
+	var bitten_id: String = _spawn(world, ASIDE)
+	var beaten_id: String = _spawn(world, NEAR)
+	var bitten_food: String = world.inventory.spawn_detached_item(_carried(world, bitten_id).inventory_id, FOOD, 1)
+	var beaten_food: String = world.inventory.spawn_detached_item(_carried(world, beaten_id).inventory_id, FOOD, 1)
+	assert_true(_hit(world, bitten_id, 200.0, Wound.Type.BITE, "zombie_7").ok)
+	assert_true(_hit(world, beaten_id, 200.0, Wound.Type.BRUISE, _alice(world).player_id).ok)
+	if _npc_body(world, bitten_id) == null or _npc_body(world, beaten_id) == null:
+		fail("both dead NPCs have a body")
+		return
+	var bitten_body: String = _npc_body(world, bitten_id).container_id
+	var beaten_body: String = _npc_body(world, beaten_id).container_id
+	_run(world, 1.5)
+	assert_eq(_zombies(world).zombie_count(), 1)
+	var zombie_id: String = _zombies(world).zombie_ids()[0]
+	var carried: String = _zombies(world).carried_inventory_id(zombie_id)
+	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	assert_false(containers.has_container(bitten_body), "the risen body's container went")
+	assert_false(carried.is_empty(), "the zombie carries what the NPC had")
+	assert_eq(world.inventory.get_item(bitten_food).location_id, carried)
+	assert_false(containers.has_container(beaten_body), "the taken-out body's container went with it")
+	assert_true(world.registry.is_tombstoned(beaten_food), "with what was left inside")
+
+
+func _npc_body(world: ServerWorld, npc_id: String) -> ContainerInstance:
+	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	return containers.get_container(containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_NPC, npc_id)))
 
 
 func test_npcs_that_see_a_death_remember_it_and_feel_it() -> void:

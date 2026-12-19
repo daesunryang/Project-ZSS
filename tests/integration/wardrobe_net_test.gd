@@ -5,7 +5,7 @@ extends TestCase
 ##   - an item found in a container is worn, swapped, taken off and the
 ##     starting outfit restored by requests; every client sees the look to
 ##     show, only the owner learns which item instance is worn;
-##   - dropping, storing and the death drop take a worn item off at once and
+##   - dropping, storing and dying (into the body) take a worn item off at once and
 ##     everybody sees it; picking it up again does not wear it; the next
 ##     character starts with nothing worn;
 ##   - what is worn survives a save, a restart and a reconnect;
@@ -366,12 +366,17 @@ func test_drop_container_and_death_take_worn_items_off_and_the_dead_body_keeps_i
 	assert_true(await _wait(func() -> bool: return _outfit_seen(b, alice_id).get("wrist", "") == "none"), "bob sees the watch gone")
 	assert_eq(_wardrobe().worn_items(alice_id), {"neck": scarf})
 	_container_module(a).request_close(crate_id)
-	# Died: the death drop takes the scarf off and puts it down, but the dead
-	# body keeps what it wore (C plan step 5) until the next character.
+	# Died: the scarf goes into the body (corpse-loot, user: "옷은 시체가
+	# 가지고 있게") and the dead body keeps what it wore (C plan step 5).
 	_kill(alice_id)
-	assert_true(await _wait(func() -> bool: return not _carried_by_client(a, scarf)), "the scarf left with the death drop")
+	assert_true(await _wait(func() -> bool: return not _carried_by_client(a, scarf)), "the scarf left the inventory")
 	assert_eq(_wardrobe().worn_items(alice_id), {})
-	assert_true(_world.inventory.world_item_ids().has(scarf), "the scarf lies in the world")
+	assert_false(_world.inventory.world_item_ids().has(scarf), "nothing lies on the ground")
+	var containers: ContainerService = _world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body_id: String = containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, alice_id, PlayerState.FIRST_CHARACTER_GENERATION))
+	assert_false(body_id.is_empty(), "alice left a body")
+	if not body_id.is_empty():
+		assert_eq(_world.inventory.get_item(scarf).location_id, containers.get_container(body_id).inventory_id, "the scarf is in it")
 	await _settle()
 	assert_eq(_outfit_seen(b, alice_id).get("neck", ""), "scarf", "bob still sees the scarf on the dead body")
 	assert_eq(_outfit_seen(a, alice_id).get("neck", ""), "scarf", "alice too")
