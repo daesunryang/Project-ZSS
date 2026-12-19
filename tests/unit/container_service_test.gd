@@ -246,7 +246,8 @@ func test_a_created_container_is_a_registered_indexed_world_entity() -> void:
 	assert_eq(events[0].get("cell_id", ""), world.cell_id_at(NEAR))
 	assert_true(SaveService.is_json_safe(events[0]), "events are plain data")
 	var row: Dictionary = service.public_row(container)
-	assert_eq(row.keys().size(), 4, "the public row: id, definition, position, searched")
+	assert_eq(row.keys().size(), 5, "the public row: id, definition, position, searched, body (corpse-loot)")
+	assert_eq(row[ContainerService.KEY_BODY], {}, "an ordinary container is no body")
 	assert_false(row.has("inventory_id"), "what is inside is not public")
 	# A container with a loot table starts unsearched and empty.
 	var locker_id: String = _container(world, LOCKER, ALSO_NEAR)

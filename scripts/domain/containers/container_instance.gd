@@ -21,6 +21,27 @@ const KEY_SOURCE_KEY: String = "source_key"
 const KEY_CREATED_AT: String = "created_at"
 const KEY_LOOT_SEED: String = "loot_seed"
 const KEY_STRUCTURE_ID: String = "structure_id"
+## Body containers (corpse-loot, docs/09 §15.3.5). Optional keys: a save
+## written before them has neither (an ordinary container).
+const KEY_BODY: String = "body"
+const KEY_REMOVE_AT: String = "remove_at"
+## Keys of `body`.
+const BODY_KIND: String = "kind"
+const BODY_OWNER_ID: String = "owner_id"
+const BODY_YAW: String = "yaw"
+## Player bodies only: the starting look (SurvivorLook, {} = 13 slots only),
+## what was worn over it ({slot: [item_instance_id, option]}), the visible
+## wear (SurvivorGrooming) and the 13-slot appearance selection.
+const BODY_LOOK: String = "look"
+const BODY_WORN: String = "worn"
+const BODY_WEAR: String = "wear"
+const BODY_APPEARANCE: String = "appearance"
+const BODY_KIND_PLAYER: String = "player"
+const BODY_KIND_NPC: String = "npc"
+const BODY_KIND_ZOMBIE: String = "zombie"
+const BODY_KINDS: PackedStringArray = [BODY_KIND_PLAYER, BODY_KIND_NPC, BODY_KIND_ZOMBIE]
+## remove_at of a container that nothing removes by time.
+const NO_REMOVE_TIME: float = -1.0
 const CONTAINER_ID_PATTERN: String = "^container_[0-9]+$"
 ## Largest loot seed a save can carry exactly: saves are JSON, whose numbers
 ## are doubles (2^53 - 1).
@@ -57,6 +78,18 @@ var loot_seed: int = 0
 ## Backlink to the structure whose lifecycle owns this container. Empty for
 ## seeded / map containers.
 var structure_id: String = ""
+## {} for an ordinary container. A body (the dead body of a player, an NPC
+## or a zombie): {kind, owner_id, yaw} and, for a player, the BODY_LOOK /
+## BODY_WORN / BODY_WEAR / BODY_APPEARANCE keys. Nobody can put into a body.
+var body: Dictionary = {}
+## Action time at which ContainerService removes it with whatever is left
+## inside; NO_REMOVE_TIME = only its owner removes it (a zombie corpse, an
+## NPC body) or nothing does.
+var remove_at: float = NO_REMOVE_TIME
+
+
+func is_body() -> bool:
+	return not body.is_empty()
 
 
 func to_dict() -> Dictionary:
@@ -73,6 +106,8 @@ func to_dict() -> Dictionary:
 		KEY_CREATED_AT: created_at,
 		KEY_LOOT_SEED: loot_seed,
 		KEY_STRUCTURE_ID: structure_id,
+		KEY_BODY: body.duplicate(true),
+		KEY_REMOVE_AT: remove_at,
 	}
 
 
@@ -104,6 +139,12 @@ static func from_dict(data: Dictionary) -> ContainerInstance:
 		return null
 	if not ItemInstance.is_integer_value(data.get(KEY_LOOT_SEED, null)) or not is_valid_loot_seed(int(data[KEY_LOOT_SEED])):
 		return null
+	var saved_body: Variant = data.get(KEY_BODY, {})
+	if typeof(saved_body) != TYPE_DICTIONARY or not is_valid_body(saved_body as Dictionary):
+		return null
+	var saved_remove_at: Variant = data.get(KEY_REMOVE_AT, NO_REMOVE_TIME)
+	if not _is_number(saved_remove_at) or not is_finite(float(saved_remove_at)):
+		return null
 	var container: ContainerInstance = ContainerInstance.new()
 	container.container_id = str(data[KEY_CONTAINER_ID])
 	container.definition_id = str(data[KEY_DEFINITION_ID])
@@ -117,7 +158,28 @@ static func from_dict(data: Dictionary) -> ContainerInstance:
 	container.created_at = float(data[KEY_CREATED_AT])
 	container.loot_seed = int(data[KEY_LOOT_SEED])
 	container.structure_id = str(linked_structure)
+	container.body = (saved_body as Dictionary).duplicate(true)
+	container.remove_at = float(saved_remove_at)
 	return container
+
+
+## True for {} (no body) and for a body of a known kind with an owner id
+## and a finite yaw; the player keys, when present, are dictionaries (their
+## content is checked where it is drawn: a look that no longer fits today's
+## data is simply not composed).
+static func is_valid_body(value: Dictionary) -> bool:
+	if value.is_empty():
+		return true
+	if typeof(value.get(BODY_KIND, null)) != TYPE_STRING or not BODY_KINDS.has(str(value[BODY_KIND])):
+		return false
+	if typeof(value.get(BODY_OWNER_ID, null)) != TYPE_STRING or str(value[BODY_OWNER_ID]).is_empty():
+		return false
+	if not _is_number(value.get(BODY_YAW, null)) or not is_finite(float(value[BODY_YAW])):
+		return false
+	for key: String in [BODY_LOOK, BODY_WORN, BODY_WEAR, BODY_APPEARANCE]:
+		if value.has(key) and typeof(value[key]) != TYPE_DICTIONARY:
+			return false
+	return true
 
 
 ## Compiled once (F-37; see ItemInstance.is_valid_definition_id).

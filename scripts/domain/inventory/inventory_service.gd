@@ -1229,6 +1229,27 @@ func release_detached_inventory(inventory_id: String) -> int:
 	return held.size()
 
 
+## Takes a detached inventory and the items in it out of the game for good
+## (corpse-loot: a body that is removed with what was left inside). Unlike
+## release_detached_inventory the ids are retired (tombstoned): a saved copy
+## never brings them back. Returns the ids of the items destroyed, in slot
+## order. Announces nothing: no inventory of a player changed.
+func destroy_detached_inventory(inventory_id: String) -> PackedStringArray:
+	var destroyed: PackedStringArray = []
+	if not _detached.has(inventory_id):
+		return destroyed
+	var held: Array[ItemInstance] = items_in_inventory(inventory_id)
+	held.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool: return slot_index_of(a.slot_id) < slot_index_of(b.slot_id))
+	for item: ItemInstance in held:
+		_items.erase(item.item_instance_id)
+		_registry.remove(item.item_instance_id)
+		destroyed.append(item.item_instance_id)
+	_inventories.erase(inventory_id)
+	_detached.erase(inventory_id)
+	_registry.remove(inventory_id)
+	return destroyed
+
+
 ## Plain-data snapshot for saving (sorted, deterministic). `saved_with_cell`
 ## (Callable(cell_id: String) -> bool, P3-1) names the cells whose world
 ## items are saved in a document of their own (cell_snapshot): those items

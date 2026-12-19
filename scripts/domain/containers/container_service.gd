@@ -25,6 +25,10 @@ extends ServerSystem
 ##       a server rule: a container can be created at any position of a cell
 ##       that is in memory, at any time (the map content does; a storage box
 ##       players build will).
+##   create_body(world, position, slot_count, body, source_key,
+##               loot_table_id = "", remove_at = -1), remove_body(world,
+##               container_id, cause), body_source_key(kind, owner_id,
+##               generation), public_body(container)   bodies (see below)
 ##   has_container, get_container (read-only), container_ids,
 ##   container_count, container_ids_in_cell, public_row, rows_in_cell,
 ##   contents_of, session_phase, session_container_id, viewers_of,
@@ -44,6 +48,7 @@ extends ServerSystem
 ##           4. open by this player             container_not_open,
 ##                                              container_searching
 ##           5. still within reach              too_far
+##           (put only) the container is no body      body_no_put
 ##           6. the stack is where the request says   item_not_in_container
 ##                                                    (take), item_not_in_
 ##                                                    inventory (put)
@@ -90,20 +95,46 @@ extends ServerSystem
 ##                        changed inside, and who had it open at that moment
 ## An entry is {item_instance_id, definition_id, quantity, slot}.
 ##
+## Bodies (corpse-loot, docs/09 §15.3.5; user: "옷은 시체가 가지고 있게",
+## "npc든 좀비든 죽으면 시체조사 가능 / 아이템 파밍가능"): the dead body of a
+## player, an NPC or a zombie is a container of BODY_DEFINITION_ID
+## (create_body) whose `body` names its owner (ContainerInstance.body).
+##   - It is opened, searched and taken from like any container; a put is
+##     refused (body_no_put) after checks 1-5.
+##   - Its public row carries `body` (what a client needs to draw it: kind,
+##     owner id, facing and, for a player, the look). A player body's look
+##     is the starting look with the worn items that are still inside: when
+##     somebody takes a worn item out, the row is sent again without it.
+##   - remove_body takes it out of the world with whatever is left inside:
+##     those items are destroyed (ids retired) and logged. Its owner's
+##     system decides when (BodyContainers); a body with `remove_at` (a
+##     player's) is removed by step() once that action time has come.
+##
 ## Save: per cell document `systems.containers` =
 ##   {schema_version, containers: [ContainerInstance.to_dict() + items]}
 ## and world_state.json `systems.containers`, the same shape, for containers
 ## that are not saved with a cell document (a world without a saved cell
 ## store). A save without either has no containers. Not saved: sessions,
-## events.
+## events. Older documents load: world schema 1 and 2, cell schema 1 (no
+## bodies; their containers are ordinary ones).
 
 const SYSTEM_ID: String = "containers"
 ## Lowest search speed factor counted (a modifier of 0 must not make a
 ## search endless).
 const MIN_SEARCH_SPEED: float = 0.1
-const SCHEMA_VERSION: int = 2
-## Version of this system's part of a cell document.
-const CELL_SCHEMA_VERSION: int = 1
+## 3: containers may be bodies (ContainerInstance.body, remove_at).
+const SCHEMA_VERSION: int = 3
+## Version of this system's part of a cell document (2: bodies).
+const CELL_SCHEMA_VERSION: int = 2
+## The definition every body is a container of.
+const BODY_DEFINITION_ID: String = "body"
+## Most stacks a body holds whatever its owner carried (the limit clients
+## accept for the content of one container, ClientContainerState).
+const MAX_BODY_SLOTS: int = 64
+## Public row key: the body ({} for an ordinary container).
+const KEY_BODY: String = ContainerInstance.KEY_BODY
+const REASON_BODY_NO_PUT: String = "body_no_put"
+const REASON_NOT_A_BODY: String = "not_a_body"
 const ENTITY_KIND_CONTAINER: String = ContainerInstance.ENTITY_KIND
 const KEY_CONTAINERS: String = "containers"
 const KEY_WORLD_LOOT_SEED: String = "world_loot_seed"
@@ -197,6 +228,8 @@ var _containers: Dictionary[String, ContainerInstance] = {}
 var _sources: Dictionary[String, String] = {}
 ## player_id -> its session.
 var _sessions: Dictionary[String, Session] = {}
+## Ids of the bodies in memory that step() removes by time (remove_at >= 0).
+var _timed_bodies: Dictionary[String, bool] = {}
 var _events: Array[Dictionary] = []
 ## Resolved once for this world. -1 means a new/legacy world has not needed
 ## a seed yet. Positive settings are deterministic overrides; shipped 0 uses
@@ -229,11 +262,53 @@ func get_system_id() -> String:
 ## container_source_exists, container_limit, container_id_failed. Success
 ## event: container_added.
 func create_container(world: ServerWorld, definition_id: String, position: Vector3, loot_table_id: String = "", source_key: String = "", structure_id: String = "") -> ActionResult:
+	return _create(world, definition_id, position, loot_table_id, source_key, structure_id, 0, {}, ContainerInstance.NO_REMOVE_TIME)
+
+
+## Creates a body (see the header) as a server rule: a container of
+## BODY_DEFINITION_ID at `position` with `slot_count` stacks (1..
+## MAX_BODY_SLOTS; 0 = the definition's), the body data `body`
+## (ContainerInstance.is_valid_body, not {}), the key of its owner
+## (body_source_key) and optionally a loot table rolled at the first search
+## and an action time at which step() removes it. Failures: those of
+## create_container, and not_a_body for body data that does not fit.
+func create_body(world: ServerWorld, position: Vector3, slot_count: int, body: Dictionary, source_key: String, loot_table_id: String = "", remove_at: float = ContainerInstance.NO_REMOVE_TIME) -> ActionResult:
+	if body.is_empty() or not ContainerInstance.is_valid_body(body) or source_key.is_empty() or not is_finite(remove_at):
+		return ActionResult.failure(REASON_NOT_A_BODY)
+	return _create(world, BODY_DEFINITION_ID, position, loot_table_id, source_key, "", clampi(slot_count, 0, MAX_BODY_SLOTS), body, remove_at)
+
+
+## The source key of the body of `owner_id` (a player body adds the
+## character generation: each character leaves a body of its own).
+static func body_source_key(kind: String, owner_id: String, generation: int = 0) -> String:
+	if kind == ContainerInstance.BODY_KIND_PLAYER:
+		return "body/%s/%s/%d" % [kind, owner_id, generation]
+	return "body/%s/%s" % [kind, owner_id]
+
+
+## Takes a body out of the world (server rule), with whatever is still
+## inside: those items are destroyed and their ids retired. `cause` is
+## logged. Whoever had it open is told that it is gone. Failure:
+## unknown_container (not in memory, or no body). Success event:
+## container_removed + {destroyed_item_instance_ids}.
+func remove_body(world: ServerWorld, container_id: String, cause: String) -> ActionResult:
+	var container: ContainerInstance = _containers.get(container_id, null)
+	if world == null or container == null or not container.is_body():
+		return ActionResult.failure(REASON_UNKNOWN_CONTAINER)
+	var event: Dictionary = _forget(world, container)
+	var destroyed: PackedStringArray = world.inventory.destroy_detached_inventory(container.inventory_id)
+	event["destroyed_item_instance_ids"] = Array(destroyed)
+	GameLogger.info("containers", "body removed", {"entity_id": container_id, "source": container.source_key, "cause": cause, "destroyed_items": destroyed.size(), "item_instance_ids": ", ".join(destroyed), "operation": "remove_body"})
+	return ActionResult.success(event)
+
+
+func _create(world: ServerWorld, definition_id: String, position: Vector3, loot_table_id: String, source_key: String, structure_id: String, slot_count: int, body: Dictionary, remove_at: float) -> ActionResult:
 	if world == null:
 		return ActionResult.failure(REASON_UNAVAILABLE)
 	var definition: ContainerDefinition = _definitions.get_definition(definition_id)
 	if definition == null:
 		return ActionResult.failure(REASON_UNKNOWN_DEFINITION)
+	var slots: int = slot_count if slot_count > 0 else definition.slot_count
 	var limit: float = world.gameplay.world_half_extent_m
 	if not position.is_finite() or absf(position.x) > limit or absf(position.z) > limit:
 		return ActionResult.failure(REASON_BAD_POSITION)
@@ -251,7 +326,7 @@ func create_container(world: ServerWorld, definition_id: String, position: Vecto
 	if container_id.is_empty() or _registry.register(container_id, ENTITY_KIND_CONTAINER) != OK:
 		GameLogger.error("containers", "container id could not be registered", {"entity_id": container_id, "definition_id": definition_id, "operation": "create_container"})
 		return ActionResult.failure(REASON_ID_FAILED)
-	var inventory_id: String = world.inventory.create_detached_inventory(definition.slot_count)
+	var inventory_id: String = world.inventory.create_detached_inventory(slots)
 	if inventory_id.is_empty():
 		_registry.release(container_id)
 		return ActionResult.failure(REASON_ID_FAILED)
@@ -260,7 +335,9 @@ func create_container(world: ServerWorld, definition_id: String, position: Vecto
 	container.definition_id = definition_id
 	container.position = position
 	container.inventory_id = inventory_id
-	container.slot_count = definition.slot_count
+	container.slot_count = slots
+	container.body = body.duplicate(true)
+	container.remove_at = remove_at
 	container.loot_table_id = table_id
 	container.searched = table_id.is_empty()
 	container.source_key = source_key
@@ -280,17 +357,26 @@ func remove_empty_container(world: ServerWorld, container_id: String, structure_
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
 	var container: ContainerInstance = _containers.get(container_id, null)
+	var event: Dictionary = _forget(world, container)
+	world.inventory.release_detached_inventory(container.inventory_id)
+	GameLogger.info("containers", "container removed", {"entity_id": container_id, "structure_id": structure_id, "operation": "remove_empty_container"})
+	return ActionResult.success(event)
+
+
+## Takes a container out of this system for good (its id is retired) and
+## closes its sessions; its inventory is the caller's to release or destroy.
+func _forget(world: ServerWorld, container: ContainerInstance) -> Dictionary:
+	var container_id: String = container.container_id
 	for player_id: String in _sessions.keys():
 		if _sessions[player_id].container_id == container_id:
 			_close(_sessions[player_id], REASON_CONTAINER_GONE)
 	var event: Dictionary = _push_row_event(EVENT_REMOVED, container)
-	world.inventory.release_detached_inventory(container.inventory_id)
 	_sources.erase(container.source_key)
 	_containers.erase(container_id)
+	_timed_bodies.erase(container_id)
 	world.cell_index.remove(container_id)
 	_registry.remove(container_id)
-	GameLogger.info("containers", "container removed", {"entity_id": container_id, "structure_id": structure_id, "operation": "remove_empty_container"})
-	return ActionResult.success(event)
+	return event
 
 
 ## Pure preflight for remove_empty_container. Empty means removal is safe.
@@ -377,7 +463,10 @@ func try_take(world: ServerWorld, player_id: String, container_id: String, item_
 	if not moved.ok:
 		return ActionResult.failure(moved.reason)
 	_push_contents_event(world, container, [item_instance_id])
-	GameLogger.info("containers", "item taken", {"entity_id": container_id, "player_id": player_id, "item_instance_id": item_instance_id, "definition_id": definition_id, "quantity": units})
+	# A worn piece left the body: everybody near sees the body without it.
+	if _is_worn_by_body(container, item_instance_id):
+		_push_row_event(EVENT_CHANGED, container)
+	GameLogger.info("containers", "item taken",{"entity_id": container_id, "player_id": player_id, "item_instance_id": item_instance_id, "definition_id": definition_id, "quantity": units})
 	return ActionResult.success({"event_type": EVENT_ITEM_TAKEN, "player_id": player_id, KEY_CONTAINER_ID: container_id, ENTRY_ITEM_ID: item_instance_id, ENTRY_DEFINITION_ID: definition_id, ENTRY_QUANTITY: units})
 
 
@@ -392,6 +481,8 @@ func try_put(world: ServerWorld, player_id: String, container_id: String, item_i
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
 	var container: ContainerInstance = _containers[container_id]
+	if container.is_body():
+		return ActionResult.failure(REASON_BODY_NO_PUT)
 	var player: PlayerState = world.get_player(player_id)
 	var item: ItemInstance = world.inventory.get_item(item_instance_id)
 	if item == null or item.location_type != ItemInstance.LOCATION_INVENTORY or item.location_id != player.inventory_id:
@@ -473,15 +564,39 @@ func container_ids_in_cell(world: ServerWorld, cell_id: String) -> PackedStringA
 
 
 ## What everybody near may know about a container (replication row):
-##   {container_id, definition_id, position: [x, y, z], searched}
-## Not in it: what is inside, the loot table, who has it open.
+##   {container_id, definition_id, position: [x, y, z], searched, body}
+## `body` is {} for an ordinary container, else public_body(). Not in it:
+## what is inside, the loot table, who has it open.
 func public_row(container: ContainerInstance) -> Dictionary:
 	return {
 		KEY_CONTAINER_ID: container.container_id,
 		KEY_DEFINITION_ID: container.definition_id,
 		KEY_POSITION: [container.position.x, container.position.y, container.position.z],
 		KEY_SEARCHED: container.searched,
+		KEY_BODY: public_body(container),
 	}
+
+
+## What a client needs to draw a body ({} for an ordinary container):
+## {kind, owner_id, yaw} and, for a player body, {look, wear, appearance}
+## where `look` is the starting look with the worn items that are still
+## inside ({} for a character with the 13 slots only, or a look today's data
+## does not accept). The item ids of `worn` are not in it.
+func public_body(container: ContainerInstance) -> Dictionary:
+	if not container.is_body():
+		return {}
+	var body: Dictionary = container.body
+	var row: Dictionary = {
+		ContainerInstance.BODY_KIND: body[ContainerInstance.BODY_KIND],
+		ContainerInstance.BODY_OWNER_ID: body[ContainerInstance.BODY_OWNER_ID],
+		ContainerInstance.BODY_YAW: float(body[ContainerInstance.BODY_YAW]),
+	}
+	if body[ContainerInstance.BODY_KIND] != ContainerInstance.BODY_KIND_PLAYER:
+		return row
+	row[ContainerInstance.BODY_LOOK] = _body_look(container)
+	row[ContainerInstance.BODY_WEAR] = (body.get(ContainerInstance.BODY_WEAR, {}) as Dictionary).duplicate(true)
+	row[ContainerInstance.BODY_APPEARANCE] = (body.get(ContainerInstance.BODY_APPEARANCE, {}) as Dictionary).duplicate(true)
+	return row
 
 
 ## Public rows of the containers of one cell, sorted by id.
@@ -568,9 +683,13 @@ func on_registered(world: ServerWorld) -> void:
 ## Ends the sessions whose player cannot use its container any more and
 ## completes the searches whose time is over.
 func step(world: ServerWorld, _action_delta: float, _world_delta: float) -> void:
+	var now: float = _clock.action_time_sec
+	if not _timed_bodies.is_empty():
+		for container_id: String in _timed_bodies.keys():
+			if now + TIME_EPSILON_SEC >= _containers[container_id].remove_at:
+				remove_body(world, container_id, "body_time_over")
 	if _sessions.is_empty():
 		return
-	var now: float = _clock.action_time_sec
 	for player_id: String in _sessions.keys():
 		var session: Session = _sessions.get(player_id, null)
 		if session == null:
@@ -626,14 +745,13 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 		return PackedStringArray(["containers: not registered with a world"])
 	var errors: PackedStringArray = []
 	var version_value: Variant = document.get("schema_version", null)
-	if not ItemInstance.is_integer_value(version_value) or (
-		int(version_value) != 1 and int(version_value) != SCHEMA_VERSION
-	):
+	if not ItemInstance.is_integer_value(version_value) or int(version_value) < 1 or int(version_value) > SCHEMA_VERSION:
 		return PackedStringArray(["containers: unsupported schema_version"])
 	var normalized: Dictionary = document.duplicate(true)
 	normalized["schema_version"] = SCHEMA_VERSION
 	var restored_seed: int = -1
-	if int(version_value) == SCHEMA_VERSION:
+	# Schema 2 added the world loot seed; 3 only bodies (optional keys).
+	if int(version_value) >= 2:
 		var seed_value: Variant = document.get(KEY_WORLD_LOOT_SEED, null)
 		if not ItemInstance.is_integer_value(seed_value) or not ContainerInstance.is_valid_loot_seed(int(seed_value)) or int(seed_value) <= 0:
 			return PackedStringArray(["containers: invalid world_loot_seed"])
@@ -684,7 +802,12 @@ func to_cell_document(cell_id: String) -> Dictionary:
 ## so documents cut with another cell grid restore as well.
 func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictionary) -> PackedStringArray:
 	var errors: PackedStringArray = []
-	var restored: Array[Dictionary] = _read_containers(world, document, CELL_SCHEMA_VERSION, "containers: cell %s" % cell_id, false, errors)
+	# Cell schema 1 (before bodies) reads like 2: the body keys are optional.
+	var normalized: Dictionary = document
+	if ItemInstance.is_integer_value(document.get("schema_version", null)) and int(document["schema_version"]) == 1:
+		normalized = document.duplicate()
+		normalized["schema_version"] = CELL_SCHEMA_VERSION
+	var restored: Array[Dictionary] = _read_containers(world, normalized, CELL_SCHEMA_VERSION, "containers: cell %s" % cell_id, false, errors)
 	if not errors.is_empty():
 		return errors
 	for row: Dictionary in restored:
@@ -705,6 +828,7 @@ func release_cell(world: ServerWorld, cell_id: String) -> void:
 			world.inventory.release_detached_inventory(container.inventory_id)
 			_sources.erase(container.source_key)
 			_containers.erase(container_id)
+			_timed_bodies.erase(container_id)
 		world.cell_index.remove(container_id)
 		_registry.release(container_id)
 
@@ -780,6 +904,41 @@ func _roll_loot(world: ServerWorld, container: ContainerInstance) -> void:
 	_push_row_event(EVENT_CHANGED, container)
 
 
+## A player body's look: the starting look with the worn options whose item
+## is still inside (WardrobeService.compose_look). {} when there is none or
+## today's data does not accept it.
+func _body_look(container: ContainerInstance) -> Dictionary:
+	var base: Dictionary = container.body.get(ContainerInstance.BODY_LOOK, {})
+	if base.is_empty():
+		return {}
+	var checked: ActionResult = SurvivorLook.check_document(base)
+	if not checked.ok:
+		return {}
+	var options: Dictionary = {}
+	var worn: Dictionary = container.body.get(ContainerInstance.BODY_WORN, {})
+	for slot: Variant in worn:
+		var pair: Variant = worn[slot]
+		if typeof(slot) == TYPE_STRING and typeof(pair) == TYPE_ARRAY and (pair as Array).size() == 2 and _holds(container, str(pair[0])):
+			options[slot] = str(pair[1])
+	return WardrobeService.compose_look(checked.event["look"] as Dictionary, options)
+
+
+## True when `item_instance_id` was worn by this (player) body.
+func _is_worn_by_body(container: ContainerInstance, item_instance_id: String) -> bool:
+	var worn: Dictionary = container.body.get(ContainerInstance.BODY_WORN, {})
+	for slot: Variant in worn:
+		var pair: Variant = worn[slot]
+		if typeof(pair) == TYPE_ARRAY and not (pair as Array).is_empty() and str(pair[0]) == item_instance_id:
+			return true
+	return false
+
+
+func _holds(container: ContainerInstance, item_instance_id: String) -> bool:
+	var world: ServerWorld = _world()
+	var item: ItemInstance = world.inventory.get_item(item_instance_id) if world != null else null
+	return item != null and item.location_type == ItemInstance.LOCATION_INVENTORY and item.location_id == container.inventory_id
+
+
 ## Ends a session and tells its player why.
 func _close(session: Session, reason: String) -> void:
 	if _sessions.get(session.player_id, null) != session:
@@ -805,6 +964,8 @@ func _remember(world: ServerWorld, container: ContainerInstance) -> void:
 	_containers[container.container_id] = container
 	if not container.source_key.is_empty():
 		_sources[container.source_key] = container.container_id
+	if container.is_body() and container.remove_at >= 0.0:
+		_timed_bodies[container.container_id] = true
 	world.cell_index.put(container.container_id, ENTITY_KIND_CONTAINER, container.cell_id)
 
 
