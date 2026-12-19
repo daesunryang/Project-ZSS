@@ -599,7 +599,8 @@ func public_body(container: ContainerInstance) -> Dictionary:
 	if body[ContainerInstance.BODY_KIND] != ContainerInstance.BODY_KIND_PLAYER:
 		return row
 	row[ContainerInstance.BODY_LOOK] = _body_look(container)
-	row[ContainerInstance.BODY_WEAR] = (body.get(ContainerInstance.BODY_WEAR, {}) as Dictionary).duplicate(true)
+	# A body read back from a save has float steps: the wire carries integers.
+	row[ContainerInstance.BODY_WEAR] = SurvivorGrooming.from_saved(body.get(ContainerInstance.BODY_WEAR, {}))
 	row[ContainerInstance.BODY_APPEARANCE] = (body.get(ContainerInstance.BODY_APPEARANCE, {}) as Dictionary).duplicate(true)
 	return row
 

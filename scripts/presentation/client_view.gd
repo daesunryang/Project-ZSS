@@ -167,6 +167,8 @@ var _container_module: ContainerNetModule = null
 var _container_state: ClientContainerState = null
 var _container_catalog: ContainerCatalog = null
 var _container_markers: ContainerMarkers = null
+## Player bodies lying in the world (container rows with a body; corpse-loot).
+var _body_visuals: BodyVisuals = null
 var _containers_signature: int = 0
 var _storage_visual_signature: int = 0
 var _item_surfaces_stale: bool = false
@@ -268,6 +270,7 @@ func _ready() -> void:
 	_talk_policy = AttackIntentPolicy.new(_presentation.npc_talk_min_interval_sec)
 	_container_catalog = ContainerCatalog.load_directory()
 	_container_markers = ContainerMarkers.new(_containers_root, _container_catalog, _presentation)
+	_body_visuals = BodyVisuals.new(_containers_root)
 	var shared_keys: PackedStringArray = _presentation.keys_shared_with(_settings)
 	if not shared_keys.is_empty():
 		GameLogger.error("presentation", "presentation keys are also movement, pickup or camera-height keys", {"settings": ", ".join(shared_keys), "operation": "client_view_ready"})
@@ -1050,6 +1053,11 @@ func _sync_player_visuals() -> void:
 func _player_shown(player_id: String) -> bool:
 	if _survival_state != null and _survival_state.is_body_risen(player_id):
 		return false
+	# A dead player whose body lies in the world as a container is drawn by
+	# that body only (corpse-loot: no double body).
+	# shortcut: any body of the player counts, also one of an earlier death; upgrade when bodies carry the generation to the client.
+	if _body_visuals != null and _body_visuals.has_body_of(player_id) and _survival_state != null and _survival_state.has_player(player_id) and not _survival_state.is_alive(player_id):
+		return false
 	return _vision == null or not _vision.is_on() or player_id == _state.local_player_id or _vision.shows(_state.position_of(player_id))
 
 
@@ -1554,6 +1562,8 @@ func _update_vision(in_world: bool) -> void:
 		return
 	var eye: Vector3 = _local_player_position()
 	_vision.update(eye, GroundHeight.lifted(eye), _yaw, _camera.global_position if _camera != null else Vector3.ZERO, in_world)
+	if _body_visuals != null:
+		_body_visuals.update_visibility(_vision.shows if _vision.is_on() else Callable())
 	if not _vision.is_on():
 		return
 	for zombie_id: String in _zombie_actors:
@@ -1870,6 +1880,7 @@ func _sync_container_markers() -> void:
 	_containers_signature = signature
 	_storage_visual_signature = storage_signature
 	_container_markers.sync(_container_state.containers, _local_player_position(), storage)
+	_body_visuals.sync(_container_state.containers, _appearance_catalog, _settings.capsule_height_m)
 
 
 func has_container_visual(container_id: String) -> bool:
@@ -1911,8 +1922,10 @@ func _refresh_container_hud() -> void:
 	_container_selected_index = maxi(ContainerIntentPolicy.index_of(contents, _container_selected_id), 0)
 	var alive: bool = _survival_state == null or not _survival_state.has_player(_state.local_player_id) or _survival_state.is_alive(_state.local_player_id)
 	var open_label: String = ClientPresentationFormatter.container_display_name(str(_container_state.get_container(_container_state.open_container_id()).get(ClientContainerState.KEY_DEFINITION_ID, "")), _container_catalog)
-	var candidate_label: String = ClientPresentationFormatter.container_label(_container_state.get_container(_container_candidate), _container_catalog)
-	var lines: PackedStringArray = ClientPresentationFormatter.build_container_lines(_container_state.phase(), open_label, _container_state.search_sec(), contents, _item_catalog, _container_selected_id, candidate_label, alive, _presentation)
+	var candidate: Dictionary = _container_state.get_container(_container_candidate)
+	var candidate_label: String = ClientPresentationFormatter.container_label(candidate, _container_catalog)
+	var candidate_is_body: bool = not (candidate.get(ClientContainerState.KEY_BODY, {}) as Dictionary).is_empty()
+	var lines: PackedStringArray = ClientPresentationFormatter.build_container_lines(_container_state.phase(), open_label, _container_state.search_sec(), contents, _item_catalog, _container_selected_id, candidate_label, alive, _presentation, candidate_is_body)
 	var key: String = "\n".join(lines)
 	if key == _container_hud_key and _container_label.visible == not lines.is_empty():
 		return

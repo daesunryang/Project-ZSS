@@ -177,6 +177,7 @@ static func encode_row(public_row: Dictionary) -> Array:
 		float(position[1]),
 		float(position[2]),
 		public_row.get(ContainerService.KEY_SEARCHED, false) == true,
+		(public_row.get(ContainerService.KEY_BODY, {}) as Dictionary).duplicate(true),
 	]
 
 

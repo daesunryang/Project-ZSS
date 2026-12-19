@@ -14,10 +14,14 @@ extends RefCounted
 ## inside (contents). Nobody else's session ever reaches this client, and no
 ## content of a container that this client has not open.
 ##
+## A body (corpse-loot, docs/09 §15.3.6) is a container whose row carries
+## its public body (ContainerService.public_body); its entry keeps a copy
+## under KEY_BODY ({} for an ordinary container).
+##
 ## Wire formats:
-##   container row   [container_id, definition_id, x, y, z, searched]
+##   container row   [container_id, definition_id, x, y, z, searched, body]
 ##   item row        [item_instance_id, definition_id, quantity, slot]
-##   join fragment   {schema_version: 1, containers: [container row, ...]}
+##   join fragment   {schema_version: 2, containers: [container row, ...]}
 
 ## A container appeared in / changed in / left the mirror.
 signal container_added(container_id: String)
@@ -33,25 +37,28 @@ signal contents_changed
 ## server gives (ContainerService.REASON_*).
 signal session_closed(container_id: String, reason: String)
 
-const SCHEMA_VERSION: int = 1
+## 2: rows carry the public body (corpse-loot).
+const SCHEMA_VERSION: int = 2
 const KEY_SCHEMA_VERSION: String = "schema_version"
 const KEY_CONTAINERS: String = "containers"
 ## Mirror entry keys.
 const KEY_DEFINITION_ID: String = "definition_id"
 const KEY_POSITION: String = "position"
 const KEY_SEARCHED: String = "searched"
+const KEY_BODY: String = ContainerInstance.KEY_BODY
 ## Keys of one entry of contents().
 const KEY_ITEM_ID: String = "item_instance_id"
 const KEY_QUANTITY: String = "quantity"
 const KEY_SLOT: String = "slot"
 ## Container row layout.
-const ROW_SIZE: int = 6
+const ROW_SIZE: int = 7
 const ROW_ID: int = 0
 const ROW_DEFINITION: int = 1
 const ROW_X: int = 2
 const ROW_Y: int = 3
 const ROW_Z: int = 4
 const ROW_SEARCHED: int = 5
+const ROW_BODY: int = 6
 ## Item row layout.
 const ITEM_ROW_SIZE: int = 4
 const ITEM_ID: int = 0
@@ -67,6 +74,8 @@ const MAX_SEARCH_SEC: float = 3600.0
 ## Defensive bounds for server-generated strings.
 const MAX_ID_LENGTH: int = 64
 const MAX_REASON_LENGTH: int = 64
+## Slots of a 13-slot appearance a body may name (more is refused).
+const MAX_BODY_APPEARANCE_SLOTS: int = 32
 ## Phases of the local session (the server's names).
 const PHASE_NONE: String = ContainerService.PHASE_NONE
 const PHASE_SEARCHING: String = ContainerService.PHASE_SEARCHING
@@ -321,6 +330,49 @@ func is_valid_row(value: Variant) -> bool:
 			return false
 		if not is_finite(float(row[index])):
 			return false
+	return is_valid_body(row[ROW_BODY])
+
+
+## True for {} (no body) and for a public body (ContainerService.public_body)
+## of a known kind: an owner id of sane length and a finite yaw, and for a
+## player body exactly its look ({} or a complete SurvivorLook document),
+## its visible wear (SurvivorGrooming) and its 13-slot appearance (string
+## slots and options). Whether the owner exists is the server's business.
+static func is_valid_body(value: Variant) -> bool:
+	if typeof(value) != TYPE_DICTIONARY:
+		return false
+	var body: Dictionary = value
+	if body.is_empty():
+		return true
+	var kind: Variant = body.get(ContainerInstance.BODY_KIND, null)
+	if typeof(kind) != TYPE_STRING or not ContainerInstance.BODY_KINDS.has(str(kind)):
+		return false
+	var owner_id: Variant = body.get(ContainerInstance.BODY_OWNER_ID, null)
+	if typeof(owner_id) != TYPE_STRING or not _is_valid_id(str(owner_id)):
+		return false
+	var yaw: Variant = body.get(ContainerInstance.BODY_YAW, null)
+	if (typeof(yaw) != TYPE_FLOAT and typeof(yaw) != TYPE_INT) or not is_finite(float(yaw)):
+		return false
+	if kind != ContainerInstance.BODY_KIND_PLAYER:
+		return body.size() == 3
+	if body.size() != 6:
+		return false
+	var look: Variant = body.get(ContainerInstance.BODY_LOOK, null)
+	if typeof(look) != TYPE_DICTIONARY:
+		return false
+	if not (look as Dictionary).is_empty():
+		var checked: ActionResult = SurvivorLook.check_document(look)
+		if not checked.ok or checked.event["look"] != look:
+			return false
+	if not body.has(ContainerInstance.BODY_WEAR) or not SurvivorGrooming.is_valid(body[ContainerInstance.BODY_WEAR]):
+		return false
+	var appearance: Variant = body.get(ContainerInstance.BODY_APPEARANCE, null)
+	if typeof(appearance) != TYPE_DICTIONARY or (appearance as Dictionary).size() > MAX_BODY_APPEARANCE_SLOTS:
+		return false
+	for slot: Variant in appearance as Dictionary:
+		var option: Variant = (appearance as Dictionary)[slot]
+		if typeof(slot) != TYPE_STRING or typeof(option) != TYPE_STRING or str(slot).length() > MAX_ID_LENGTH or str(option).length() > MAX_ID_LENGTH:
+			return false
 	return true
 
 
@@ -359,6 +411,7 @@ func _entry_of(row: Array) -> Dictionary:
 		KEY_DEFINITION_ID: str(row[ROW_DEFINITION]),
 		KEY_POSITION: Vector3(float(row[ROW_X]), float(row[ROW_Y]), float(row[ROW_Z])),
 		KEY_SEARCHED: bool(row[ROW_SEARCHED]),
+		KEY_BODY: (row[ROW_BODY] as Dictionary).duplicate(true),
 	}
 
 

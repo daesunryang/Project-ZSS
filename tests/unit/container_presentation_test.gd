@@ -172,6 +172,8 @@ func test_the_hud_block_follows_the_session() -> void:
 	assert_eq(ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_NONE, "", 0.0, none, _items, "", "", true, _settings).size(), 0, "no container in reach: the block is hidden")
 	var candidate: PackedStringArray = ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_NONE, "", 0.0, none, _items, "", "수납장 (수색 전)", true, _settings)
 	assert_eq(candidate, PackedStringArray(["보관함 열기 [H]: 수납장 (수색 전)"]))
+	var body: PackedStringArray = ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_NONE, "", 0.0, none, _items, "", "시체", true, _settings, true)
+	assert_eq(body, PackedStringArray(["시체 조사 [H]: 시체"]), "a body is searched, not opened (corpse-loot)")
 	# Searching: no content is shown.
 	var searching: PackedStringArray = ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_SEARCHING, "수납장", 1.5, _contents(), _items, "", "", true, _settings)
 	assert_eq(searching.size(), 1)
@@ -218,6 +220,7 @@ func test_results_and_closures_are_told_in_sentences() -> void:
 		ContainerService.REASON_ITEM_NOT_INSIDE: "보관함에 없는",
 		ContainerService.REASON_ITEM_NOT_CARRIED: "가지고 있지 않은",
 		ContainerService.REASON_CONTAINER_FULL: "보관함이 가득",
+		ContainerService.REASON_BODY_NO_PUT: "시체에는 넣을 수 없습니다",
 		InventoryService.REASON_INVENTORY_FULL: "소지품이 가득",
 		InventoryService.REASON_BAD_QUANTITY: "수량",
 		NetworkService.RATE_LIMITED: "너무 잦습니다",
@@ -312,4 +315,65 @@ func test_built_storage_uses_one_body_and_an_unknown_model_keeps_its_box() -> vo
 	assert_true(fallback.multimesh.mesh is BoxMesh)
 	assert_eq((fallback.multimesh.mesh as BoxMesh).size, Vector3.ONE * _settings.container_marker_size_m)
 	assert_eq((fallback.material_override as StandardMaterial3D).albedo_color, _settings.container_marker_color)
+	root.free()
+
+
+func _body_entry(body: Dictionary, position: Vector3 = Vector3(2.0, 0.0, 3.0)) -> Dictionary:
+	var entry: Dictionary = _container(ContainerService.BODY_DEFINITION_ID, position, true)
+	entry[ClientContainerState.KEY_BODY] = body
+	return entry
+
+
+## corpse-loot: a body gets no box and no label; a player body lies in the
+## world as a lying figure (BodyVisuals), rebuilt when what it shows changes.
+func test_bodies_lie_as_bodies_and_get_no_box() -> void:
+	var look: Dictionary = SurvivorLook.default_document("female")
+	var player_body: Dictionary = {"kind": "player", "owner_id": "player_000001", "yaw": 0.5, "look": look, "wear": {}, "appearance": {}}
+	var plain_body: Dictionary = {"kind": "player", "owner_id": "player_000002", "yaw": 0.0, "look": {}, "wear": {}, "appearance": {}}
+	var mirror: Dictionary = {
+		NEAR_ID: _container(CRATE, Vector3(3.0, 0.0, 4.0)),
+		"container_000020": _body_entry(player_body),
+		"container_000021": _body_entry({"kind": "zombie", "owner_id": "zombie_000001", "yaw": 0.0}),
+		"container_000022": _body_entry(plain_body, Vector3(-4.0, 0.0, 0.0)),
+	}
+	var root: Node3D = Node3D.new()
+	tree.root.add_child(root)
+	var markers: ContainerMarkers = ContainerMarkers.new(root, _containers, _settings)
+	markers.sync(mirror)
+	assert_eq(markers.marker_count(), 1, "only the crate gets a marker")
+	assert_false(markers.has_marker("container_000020"))
+	var bodies: BodyVisuals = BodyVisuals.new(root)
+	bodies.sync(mirror, AppearanceCatalog.new(), 1.75)
+	assert_eq(bodies.body_count(), 2, "the two player bodies, not the zombie body (its zombie lies there)")
+	var actor: StyleAActor = bodies.actor_of("container_000020")
+	if actor == null:
+		fail("the player body has no figure")
+		root.free()
+		return
+	assert_not_null(bodies.parts_of("container_000020"), "a detailed look: the detailed survivor")
+	assert_null(bodies.parts_of("container_000022"), "no detailed look: the 13-slot person")
+	assert_eq(actor.get_parent(), root)
+	assert_true(actor.position.is_equal_approx(GroundHeight.lifted(Vector3(2.0, 0.0, 3.0))))
+	assert_true(bodies.has_body_of("player_000001"))
+	assert_false(bodies.has_body_of("zombie_000001"))
+	assert_false(bodies.has_body_of(""))
+	bodies.sync(mirror, AppearanceCatalog.new(), 1.75)
+	assert_eq(bodies.actor_of("container_000020"), actor, "nothing changed: the same figure")
+	# A worn item taken out changes the public look: the figure is built again.
+	var changed: Dictionary = player_body.duplicate(true)
+	changed["look"] = SurvivorLook.default_document("male")
+	mirror["container_000020"] = _body_entry(changed)
+	bodies.sync(mirror, AppearanceCatalog.new(), 1.75)
+	assert_ne(bodies.actor_of("container_000020"), actor)
+	bodies.update_visibility(func(at: Vector3) -> bool: return at.x > 0.0)
+	assert_true(bodies.actor_of("container_000020").visible)
+	assert_false(bodies.actor_of("container_000022").visible, "out of sight: hidden")
+	bodies.update_visibility(Callable())
+	assert_true(bodies.actor_of("container_000022").visible)
+	mirror.erase("container_000020")
+	bodies.sync(mirror, AppearanceCatalog.new(), 1.75)
+	assert_eq(bodies.body_count(), 1, "a body taken away leaves the world")
+	assert_false(bodies.has_body_of("player_000001"))
+	bodies.sync({}, AppearanceCatalog.new(), 1.75)
+	assert_eq(bodies.body_count(), 0)
 	root.free()

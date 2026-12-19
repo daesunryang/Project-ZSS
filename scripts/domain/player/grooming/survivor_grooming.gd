@@ -50,6 +50,34 @@ static func document(hair: int, beard: int, soil: int, marks: Array) -> Dictiona
 	return {KEY_HAIR: hair, KEY_BEARD: beard, KEY_SOIL: soil, KEY_MARKS: marks.duplicate()}
 
 
+## A document read back from a save (JSON gives its integers back as
+## floats): the same document with integers, or {} when it does not hold a
+## valid one (a whole number stays itself, anything else is refused).
+static func from_saved(value: Variant) -> Dictionary:
+	if typeof(value) != TYPE_DICTIONARY or (value as Dictionary).is_empty():
+		return {}
+	var saved: Dictionary = value
+	var doc: Dictionary = {}
+	for key: String in [KEY_HAIR, KEY_BEARD, KEY_SOIL]:
+		if not _is_whole(saved.get(key, null)):
+			return {}
+		doc[key] = int(saved[key])
+	var marks: Variant = saved.get(KEY_MARKS, null)
+	if typeof(marks) != TYPE_ARRAY:
+		return {}
+	var whole_marks: Array = []
+	for mark: Variant in marks as Array:
+		if not _is_whole(mark):
+			return {}
+		whole_marks.append(int(mark))
+	doc[KEY_MARKS] = whole_marks
+	return doc if saved.size() == doc.size() and is_valid(doc) else {}
+
+
+static func _is_whole(value: Variant) -> bool:
+	return typeof(value) == TYPE_INT or (typeof(value) == TYPE_FLOAT and is_finite(float(value)) and float(value) == floorf(float(value)))
+
+
 ## True for {} and for a document document() can make (the client checks
 ## what the network brings before showing it).
 static func is_valid(value: Variant) -> bool:

@@ -11,6 +11,7 @@ const CABINET: String = "dev_cabinet"
 const FIRST: String = "container_000001"
 const SECOND: String = "container_000002"
 const FOOD: String = "dev_food_ration"
+const BODY: String = ContainerService.BODY_DEFINITION_ID
 
 var _state: ClientContainerState = null
 var _settings: ContainerNetSettings = null
@@ -26,8 +27,8 @@ func after_each() -> void:
 	GameLogger.set_capture(false)
 
 
-func _row(container_id: String, definition_id: String = CRATE, position: Vector3 = Vector3(1.0, 0.0, 2.0), searched: bool = false) -> Array:
-	return [container_id, definition_id, position.x, position.y, position.z, searched]
+func _row(container_id: String, definition_id: String = CRATE, position: Vector3 = Vector3(1.0, 0.0, 2.0), searched: bool = false, body: Dictionary = {}) -> Array:
+	return [container_id, definition_id, position.x, position.y, position.z, searched, body]
 
 
 func _item(item_id: String, quantity: int, slot: int, definition_id: String = FOOD) -> Array:
@@ -59,7 +60,8 @@ func test_rows_add_change_and_remove_containers() -> void:
 	assert_eq(first[ClientContainerState.KEY_DEFINITION_ID], CRATE)
 	assert_eq(first[ClientContainerState.KEY_POSITION], Vector3(1.0, 0.0, 2.0))
 	assert_eq(first[ClientContainerState.KEY_SEARCHED], false)
-	assert_eq(first.size(), 3, "definition, position, searched: nothing about what is inside")
+	assert_eq(first[ClientContainerState.KEY_BODY], {}, "an ordinary container: no body")
+	assert_eq(first.size(), 4, "definition, position, searched, body: nothing about what is inside")
 	# The same id again is a change (it was searched).
 	assert_eq(_state.apply_rows([_row(FIRST, CRATE, Vector3(1.0, 0.0, 2.0), true)]), 1)
 	assert_eq(changed, [FIRST])
@@ -245,8 +247,10 @@ func test_request_validation_and_what_a_refusal_tells() -> void:
 	for reason: String in ["player_dead", "player_resting", ServerWorld.REASON_NOT_ONLINE]:
 		assert_eq(ContainerNetModule.public_reason(reason, false, false), reason)
 	# The wire rows.
-	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true}), [FIRST, CRATE, 1.0, 0.0, 2.5, true])
+	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true}), [FIRST, CRATE, 1.0, 0.0, 2.5, true, {}])
 	assert_true(_state.is_valid_row(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true})))
+	var body: Dictionary = {"kind": "zombie", "owner_id": "zombie_000001", "yaw": 0.5}
+	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": BODY, "position": [1, 0, 2.5], "searched": false, "body": body}), [FIRST, BODY, 1.0, 0.0, 2.5, false, body], "a body row carries its public body")
 	var rows: Array = ContainerNetModule.encode_items([{"item_instance_id": "item_1", "definition_id": FOOD, "quantity": 2, "slot": 3}, "junk"])
 	assert_eq(rows, [["item_1", FOOD, 2, 3]])
 	assert_true(ClientContainerState.is_valid_item_row(rows[0]))
@@ -262,3 +266,62 @@ func test_request_validation_and_what_a_refusal_tells() -> void:
 	big.add(definition)
 	assert_true(_settings.validate_against(big).size() > 0, "a container may not hold more stacks than a client accepts")
 	assert_eq(_settings.validate_against(ContainerCatalog.load_directory()).size(), 0)
+
+
+# ------------------------------------------------------------ bodies (corpse-loot)
+
+func _player_body(look: Dictionary = SurvivorLook.default_document("female")) -> Dictionary:
+	return {"kind": "player", "owner_id": "player_000001", "yaw": -1.25, "look": look, "wear": {}, "appearance": {"sex": "female", "hair": "short"}}
+
+
+func test_body_rows_keep_their_public_body() -> void:
+	var zombie: Dictionary = {"kind": "zombie", "owner_id": "zombie_000007", "yaw": 2}
+	assert_eq(_state.apply_rows([_row(FIRST, BODY, Vector3(3.0, 0.0, 1.0), false, zombie), _row(SECOND, BODY, Vector3.ZERO, true, _player_body()), _row("container_000003")]), 3)
+	assert_eq(_state.get_container(FIRST)[ClientContainerState.KEY_BODY], zombie)
+	assert_eq(_state.get_container(SECOND)[ClientContainerState.KEY_BODY], _player_body())
+	assert_eq(_state.get_container("container_000003")[ClientContainerState.KEY_BODY], {}, "an ordinary container has no body")
+	assert_true(_state.apply_rows([_row(SECOND, BODY, Vector3.ZERO, true, _player_body({}))]) == 1, "a player body may come without a detailed look")
+	assert_true(_state.apply_join(_fragment([_row(FIRST, BODY, Vector3.ZERO, false, {"kind": "npc", "owner_id": "npc_000001", "yaw": 0.0})])), "the join fragment carries bodies too")
+	assert_eq(_state.get_container(FIRST)[ClientContainerState.KEY_BODY]["kind"], "npc")
+
+
+func test_forged_bodies_are_refused() -> void:
+	var broken_look: Dictionary = SurvivorLook.default_document("female")
+	broken_look[SurvivorLook.KEY_SEX] = "robot"
+	var many: Dictionary = {}
+	for index: int in range(ClientContainerState.MAX_BODY_APPEARANCE_SLOTS + 1):
+		many["slot_%d" % index] = "x"
+	var bad: Array = [
+		"not a body",
+		{"kind": "ghost", "owner_id": "x", "yaw": 0.0},
+		{"kind": "zombie", "owner_id": "", "yaw": 0.0},
+		{"kind": "zombie", "owner_id": "x".repeat(ClientContainerState.MAX_ID_LENGTH + 1), "yaw": 0.0},
+		{"kind": "zombie", "owner_id": "x", "yaw": NAN},
+		{"kind": "zombie", "owner_id": "x", "yaw": "0"},
+		{"kind": "zombie", "owner_id": "x", "yaw": 0.0, "look": {}},
+		{"kind": "zombie", "owner_id": "x"},
+		_player_body(broken_look),
+		_player_body({"sex": "female"}),
+	]
+	var wrong_wear: Dictionary = _player_body()
+	wrong_wear["wear"] = {"hair": 99}
+	bad.append(wrong_wear)
+	var wrong_appearance: Dictionary = _player_body()
+	wrong_appearance["appearance"] = many
+	bad.append(wrong_appearance)
+	var number_appearance: Dictionary = _player_body()
+	number_appearance["appearance"] = {"sex": 1}
+	bad.append(number_appearance)
+	var extra: Dictionary = _player_body()
+	extra["worn"] = {"hat": "item_000001"}
+	bad.append(extra)
+	var missing: Dictionary = _player_body()
+	missing.erase("appearance")
+	bad.append(missing)
+	for body: Variant in bad:
+		var row: Array = _row(FIRST, BODY)
+		row[ClientContainerState.ROW_BODY] = body
+		assert_false(_state.is_valid_row(row), str(body))
+		assert_eq(_state.apply_rows([row]), 0)
+	assert_eq(_state.container_count(), 0, "no forged body reached the mirror")
+	assert_false(_state.is_valid_row([FIRST, CRATE, 1.0, 0.0, 2.0, false]), "a protocol 34 row (six fields) is refused")

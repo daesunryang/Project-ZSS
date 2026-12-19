@@ -27,14 +27,18 @@ const SPAWN_AT: Vector3 = Vector3(1.0, 0.0, 2.0)
 const MALE_OUTFIT: Dictionary = {"outer": "original", "top": "tee", "hat": "none", "bag": "pack"}
 
 var _corpse_sec: float = NEVER
+var _save_root: String = ""
 
 
 func before_each() -> void:
 	GameLogger.set_capture(true)
 	_corpse_sec = NEVER
+	_save_root = ""
 
 
 func after_each() -> void:
+	if not _save_root.is_empty():
+		SaveService.remove_tree(_save_root)
 	GameLogger.set_capture(false)
 
 
@@ -315,6 +319,64 @@ func test_the_body_goes_with_the_corpse_and_takes_what_is_left() -> void:
 	assert_false(_zombies(world).has_zombie(zombie_id), "the corpse went")
 	assert_false(_containers(world).has_container(body_id), "and its body with it")
 	assert_true(world.registry.is_tombstoned(food), "what was left inside left the game")
+
+
+## Real files: a turned player's zombie with what it carries, a player body
+## and an ordinary zombie's searched body are saved, the server is rebuilt
+## from disk only, and everything is where it was, once.
+func test_bodies_and_what_zombies_carry_survive_a_save_and_restart() -> void:
+	_save_root = "user://test_saves/body_owner_%d" % Time.get_ticks_usec()
+	var config: CompositionConfig = _config()
+	var persistence: WorldPersistence = WorldPersistence.new(SaveService.new(_save_root), config)
+	var world: ServerWorld = persistence.load_or_create(WORLD)
+	assert_not_null(world)
+	if world == null:
+		return
+	var turned_id: String = _player(world, "ivy")
+	var food: String = _give(world, turned_id, FOOD)
+	assert_true(_survival(world).apply_infection_exposure(turned_id, InfectionState.Exposure.BITE, "zombie_000001").ok)
+	_kill(world, turned_id)
+	var turned_zombie: String = _zombies(world).zombie_ids()[0]
+	var carried: String = _zombies(world).carried_inventory_id(turned_zombie)
+	var dead: Array = _dead_dressed_player(world)
+	var body: ContainerInstance = _body_of(world, str(dead[0]))
+	var killer_id: String = _player(world, "jon")
+	var ordinary: String = _spawn_zombie(world, SPAWN_AT + Vector3(3.0, 0.0, 3.0))
+	_kill_zombie(world, ordinary, killer_id)
+	var zombie_body: ContainerInstance = _zombie_body(world, ordinary)
+	if body == null or zombie_body == null or carried.is_empty():
+		fail("test setup: a body or the carried inventory is missing")
+		return
+	assert_true(_containers(world).search_now(world, zombie_body.container_id))
+	var body_items: PackedStringArray = _ids_in(world, body.inventory_id)
+	var zombie_items: PackedStringArray = _ids_in(world, zombie_body.inventory_id)
+	var public_body: Dictionary = _containers(world).public_body(body)
+	var item_count: int = world.inventory.item_count()
+	assert_eq(persistence.save(world), OK)
+
+	var restored: ServerWorld = WorldPersistence.new(SaveService.new(_save_root), config).load_or_create(WORLD)
+	assert_not_null(restored, "world restored from save")
+	if restored == null:
+		return
+	(restored.get_system(WorldCellService.SYSTEM_ID) as WorldCellService).load_all_saved_cells(restored)
+	assert_true(_zombies(restored).has_zombie(turned_zombie), "the turned player's zombie is back")
+	assert_eq(_zombies(restored).carried_inventory_id(turned_zombie), carried)
+	assert_eq(_ids_in(restored, carried), PackedStringArray([food]), "carrying the same item")
+	var restored_body: ContainerInstance = _body_of(restored, str(dead[0]))
+	var restored_zombie_body: ContainerInstance = _zombie_body(restored, ordinary)
+	if restored_body == null or restored_zombie_body == null:
+		fail("a body was not restored")
+		return
+	assert_eq(_ids_in(restored, restored_body.inventory_id), body_items, "the player body holds the same items")
+	assert_eq(_containers(restored).public_body(restored_body), public_body, "and shows the same look")
+	assert_true(ClientContainerState.is_valid_body(_containers(restored).public_body(restored_body)), "which a client still accepts (integer wear steps, not the floats JSON gives back)")
+	assert_eq(SurvivorGrooming.from_saved({"hair": 1.5, "beard": 0.0, "soil": 0.0, "marks": SurvivorGrooming.no_marks()}), {}, "a step that is no whole number is refused")
+	assert_eq(SurvivorGrooming.from_saved({"hair": 2.0, "beard": 0.0, "soil": 1.0, "marks": SurvivorGrooming.no_marks()}), SurvivorGrooming.document(2, 0, 1, SurvivorGrooming.no_marks()))
+	assert_eq(restored_body.remove_at, body.remove_at, "and goes at the same time")
+	assert_true(restored_zombie_body.searched, "the zombie body stays searched (no second roll)")
+	assert_eq(_ids_in(restored, restored_zombie_body.inventory_id), zombie_items)
+	assert_eq(restored.inventory.item_count(), item_count, "no item was copied or lost")
+	assert_eq(restored.inventory.world_item_ids().size(), 0, "nothing on the ground")
 
 
 func _captured_has(text: String) -> bool:

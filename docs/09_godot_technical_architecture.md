@@ -4130,3 +4130,31 @@ godot --headless --path . -- --server --map=busan_namgu --map-regions=namgu_yong
 - `BusanTerrainVisuals`: 땅은 `GROUND_SHADER`(`ShaderMaterial`, 매개변수 `ground`·`tiles`·`pixels_per_tile`)로 그린다. 위층 껍데기 셰이더는 창을 칸·층마다 하나씩 그리고, 인스턴스 사용자 값의 w가 1인 상자만 잘라 낸다. 어느 껍데기를 자를지는 `_update_cut` → `_cut_along(has_eye, eye, target)`이 프레임마다(카메라·플레이어가 그대로면 건너뜀) 고른다: 카메라 → 플레이어 선분과 껍데기 상자(`ShellSlot.box`, 먼 건물은 `far_box`)의 교차. `cut_shell_ids()`가 지금 잘린 건물 id다. 먼 땅은 노드 하나(`BusanFarGround`, `_update_far_ground`), 높이는 `BusanMapGenerator.surveyed_height_at_corner`(팩의 실측 높이, 없으면 0과 "모름").
 - `ContainerMarkers.sight_blocked`(Callable)를 `ClientView`가 `BuildPresentation.wall_between`으로 잇는다. 판정은 `BuildModePolicy.wall_between(from, to, module_m, mirror, catalog)`(순수 함수: 선분이 지나는 타일 변마다 서 있는 막는 구조물이나 닫힌 문이 있는지). `GroundHeight.is_flat()`이 거짓일 때(부산 맵)만 쓴다.
 - `tools/capture_walk.gd`: `farground:0|1` 단계(먼 땅을 숨기고 그리기 호출을 비교).
+
+### 15.3.6 시체 조사(corpse-loot, docs/00 ADR-007·ADR-012 개정, docs/15 §48)
+
+사용자 결정(2026-12-19): "옷은 시체가 가지고 있게", "npc든 좀비든 죽으면 시체조사 가능 / 아이템 파밍가능", "전부 시체 안", "더 오래 남김", "무작위로 조금". 시체는 새 보관함 정의 `body`(`resources/definitions/containers/body.tres`, "시체", 20칸)의 `ContainerInstance`다. 보관함의 세션·꺼내기·셀·저장·복제를 그대로 쓰고, 다른 점만 아래에 적는다. **프로토콜 변경 있음**: 보관함 행에 일곱째 칸이 생겨 `BuildInfo.PROTOCOL_VERSION`을 35로 올렸다(34 클라이언트는 거부된다).
+
+**서버**
+
+| 구성 요소 | 계약 |
+|---|---|
+| `ContainerInstance.body` | `{}`(보통 보관함) 또는 `{kind, owner_id, yaw}`. `kind`는 `player`·`npc`·`zombie`. 플레이어 시체는 더해서 `look`(시작 외형 문서), `worn`(`{칸: [item_instance_id, option]}`), `wear`(보이는 SurvivorGrooming 단계), `appearance`(13칸 외형)를 가진다. `remove_at`(월드 시각, 0 = 제한 없음). `is_valid_body` |
+| `ContainerService` | `create_body(world, position, slot_count, body, source_key, loot_table_id = "", remove_at)`, `body_source_key(kind, owner_id, generation)`(`body/player/<id>/<세대>`, `body/npc/<id>`, `body/zombie/<id>`), `remove_body(world, container_id, cause)`(안에 남은 아이템은 파기하고 로그), `public_body(container)`, `has_loot_table`. 넣기는 시체이면 `body_no_put`(열린 세션 검사 뒤). `step()`이 `remove_at`이 지난 시체를 지운다 |
+| `BodyContainers`(`scripts/domain/containers/body_containers.gd`) | `ServerComposition.create_world`만 잇는다. 플레이어 사망: `SurvivalService.belongings_sink`가 입은 것을 포함한 소지품 전부를 죽은 자리의 시체로 옮긴다(바닥에는 아무것도 놓이지 않음. 시체를 만들지 못하면 예전처럼 바닥). 시체가 좀비로 일어나면(`ZombieService.player_zombie_spawned`) 내용물이 그 좀비가 지니는 인벤토리로 가고 시체 보관함은 사라진다. NPC: `NpcHealth.belongings_sink`, `npc_rose`(좀비에게), `npc_body_removed`(함께 사라짐). 좀비: `zombie_killed`에 시체 보관함을 만든다. 사람이었던 좀비(`ZombieLook.ORIGINS`)는 지니던 것, 일반 좀비는 `ContainerSettings.zombie_body_loot_table_id`(`zombie_body`)를 처음 수색할 때 한 번 굴린다. `corpse_removed`에 함께 사라진다 |
+| 수명 | 플레이어 시체 `ContainerSettings.player_body_remove_delay_sec` 600(PROVISIONAL CL-01), 좀비 시체 `ZombieSettings.corpse_remove_delay_sec` 600(이전 30, CL-02). NPC 시체는 NPC 몸이 사라질 때 |
+| 칸 수 | `max(주인 인벤토리의 칸 수, 옮길 묶음 수)`(일반 좀비는 정의의 칸 수): 소지품이 넘쳐도 하나도 잃지 않는다 |
+
+**저장**: 시체는 보관함 셀 문서(`CELL_SCHEMA_VERSION` 2)에 `body`·`remove_at`과 함께 저장된다. 스키마 1 문서는 시체 없는 보관함으로 읽는다. 좀비가 지니는 인벤토리는 좀비 문서(`ZombieService.SCHEMA_VERSION`·`CELL_SCHEMA_VERSION` 2, `inventory_id`와 `carried` 스냅샷)에 들어가고 셀 해제·복구 때 함께 메모리를 떠났다 돌아온다. 스키마 1은 지니는 것 없이 읽는다. 저장본의 `wear` 단계는 JSON이 실수로 돌려주므로 `public_body`가 `SurvivorGrooming.from_saved`로 정수로 되돌린다.
+
+**네트워크**: 보관함 행 `[container_id, definition_id, x, y, z, searched, body]`, 접속 조각 `schema_version` 2. `body`는 `public_body`: `{}` 또는 `{kind, owner_id, yaw}`, 플레이어 시체는 더해서 `{look, wear, appearance}`. `look`은 시작 외형에 아직 시체 안에 있는 입은 아이템을 입힌 것(`WardrobeService.compose_look`)이라, 입은 것을 꺼내면 행이 바뀌어 그 칸이 시체 모습에서 빠진다. 입은 아이템의 ID(`worn`)와 내용물은 행에 없다. 내용물은 연 사람에게만 간다(§15.3 그대로).
+
+**클라이언트**
+
+- `ClientContainerState.is_valid_body`: `{}` 또는 알려진 `kind`, 1~64자 `owner_id`, 유한한 `yaw`. 플레이어가 아니면 키가 정확히 셋, 플레이어면 정확히 여섯이고 `look`은 `{}` 또는 `SurvivorLook.check_document`를 통과하고 결과와 같은 문서, `wear`는 `SurvivorGrooming.is_valid`, `appearance`는 문자열 키·값 32칸 이하. 거울 항목은 `KEY_BODY`에 복사본을 둔다.
+- `ContainerMarkers`는 시체 행에 상자와 이름표를 그리지 않는다.
+- `BodyVisuals`(`scripts/presentation/body_visuals.gd`): 플레이어 시체 행마다 누운 인물 하나(자세한 외형이면 `SurvivorParts`, 아니면 13칸 `StyleAActor`). 이름표는 없다. 행의 `body`나 놓인 높이가 바뀔 때만 다시 만든다. 시야 원뿔 밖이면 숨긴다. NPC·좀비 시체는 그 NPC·좀비의 누운 몸이 그대로 그려진다.
+- `ClientView._player_shown`: 죽은 플레이어의 시체가 보관함으로 있으면 그 플레이어 자신의 그림은 그리지 않는다(두 번 그리지 않음). 다음 캐릭터로 살아나면 다시 그린다. 지름길: 이전 사망의 시체도 같은 플레이어로 센다.
+- HUD: 가까운 후보가 시체이면 "시체 조사 [키]: 시체", 거부 사유 `body_no_put`은 "넣기 거부: 시체에는 넣을 수 없습니다".
+
+**테스트**: `tests/unit/body_container_test.gd`(규칙), `tests/unit/body_owner_test.gd`(플레이어·좀비·NPC 출신 시체, 수명, 셀 해제·복구, 실제 파일 저장 → 재시작 → 불러오기), `tests/unit/npc_health_test.gd`(NPC 시체), `tests/unit/container_net_state_test.gd`(행 검증·위조 시체), `tests/unit/container_presentation_test.gd`(표식 없음, `BodyVisuals`, 안내 문구), `tests/integration/body_net_test.gd`(ENet 서버 + 클라이언트 3: 늦게 들어온 사람도 시체와 공개 외형을 봄, 넣기 거부·위조 요청, 같은 묶음을 둘이 꺼내면 한 명만, 좀비 시체 행), `tests/integration/permanent_death_net_test.gd`(시체 기준의 영구 사망·재접속·재시작).

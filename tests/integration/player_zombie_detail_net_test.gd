@@ -351,7 +351,15 @@ func test_the_view_shows_the_survivor_model_as_the_zombie_without_reapplying() -
 	assert_true(await _wait(func() -> bool: return not minho_tag.visible), "the name goes with the death")
 	await _settle()
 	assert_eq(_zombies().zombie_count(), 0, "a plain death leaves no zombie")
-	assert_true(minho_visual.visible, "so the body stays")
+	# corpse-loot ("전부 시체 안"): the body stays as a body container, drawn
+	# once by BodyVisuals; minho's own figure is not drawn as well.
+	assert_true(await _wait(func() -> bool: return view._body_visuals.has_body_of(minho)), "so the body stays, as a body to search")
+	assert_false(minho_visual.visible, "drawn once: not also as minho's own figure")
+	var minho_body: StyleAActor = null
+	for container_id: String in view._container_state.container_ids():
+		if view._body_visuals.actor_of(container_id) != null and str(view._container_state.get_container(container_id)[ClientContainerState.KEY_BODY].get("owner_id", "")) == minho:
+			minho_body = view._body_visuals.actor_of(container_id)
+	assert_true(minho_body != null and minho_body.visible and minho_body.is_inside_tree(), "the lying body is in the world")
 	_turn(jisu)
 	# User 2026-12-18 "시체가 일어나게": the body is the zombie now.
 	assert_true(await _wait(func() -> bool: return not jisu_visual.visible), "the body got up")

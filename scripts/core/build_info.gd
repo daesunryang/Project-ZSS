@@ -194,7 +194,11 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 34: C plan step 5b. SurvivalNet status rows carry "body_risen" and the
 ##    owner and public events include "player_body_rose" (the dead body got
 ##    up as its zombie), which a protocol 33 client refuses.
-const PROTOCOL_VERSION: int = 34
+## 35: corpse-loot. A container row has a seventh field, the public body
+##    ({} for an ordinary container; kind, owner_id, yaw and for a player
+##    body its look, wear and appearance), and the container join fragment
+##    is schema 2, which a protocol 34 client refuses.
+const PROTOCOL_VERSION: int = 35
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

@@ -864,8 +864,9 @@ static func container_label(entry: Dictionary, catalog: ContainerCatalog) -> Str
 ##                `settings.hud_container_line_count` stacks are listed, a
 ##                window that always contains the cursor.
 ## `open_label` is the name of the container of the session. Nothing is
-## shown for a dead character.
-static func build_container_lines(phase: String, open_label: String, search_sec: float, contents: Array[Dictionary], item_catalog: ItemCatalog, selected_id: String, candidate_label: String, alive: bool, settings: ClientPresentationSettings) -> PackedStringArray:
+## shown for a dead character. A candidate that is a body
+## (`candidate_is_body`, corpse-loot) says that the key searches the body.
+static func build_container_lines(phase: String, open_label: String, search_sec: float, contents: Array[Dictionary], item_catalog: ItemCatalog, selected_id: String, candidate_label: String, alive: bool, settings: ClientPresentationSettings, candidate_is_body: bool = false) -> PackedStringArray:
 	var lines: PackedStringArray = []
 	if not alive:
 		return lines
@@ -875,7 +876,7 @@ static func build_container_lines(phase: String, open_label: String, search_sec:
 		return lines
 	if phase != ClientContainerState.PHASE_OPEN:
 		if not candidate_label.is_empty():
-			lines.append("보관함 열기 [%s]: %s" % [open_key, candidate_label])
+			lines.append(("시체 조사 [%s]: %s" if candidate_is_body else "보관함 열기 [%s]: %s") % [open_key, candidate_label])
 		return lines
 	var ids: PackedStringArray = ContainerIntentPolicy.ordered_item_ids(contents)
 	var modifier: String = key_label(settings.drop_stack_modifier_key)
@@ -930,6 +931,8 @@ static func format_container_result(ok: bool, reason: String) -> String:
 			return "넣기 거부: 가지고 있지 않은 아이템입니다"
 		ContainerService.REASON_CONTAINER_FULL:
 			return "넣기 거부: 보관함이 가득 찼습니다"
+		ContainerService.REASON_BODY_NO_PUT:
+			return "넣기 거부: 시체에는 넣을 수 없습니다"
 		InventoryService.REASON_INVENTORY_FULL:
 			return "꺼내기 거부: 소지품이 가득 찼습니다"
 		InventoryService.REASON_BAD_QUANTITY:

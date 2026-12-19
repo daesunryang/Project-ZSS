@@ -154,8 +154,13 @@ func _is_behind_wall(position: Vector3) -> bool:
 	return sight_blocked.is_valid() and not GroundHeight.is_flat() and bool(sight_blocked.call(_focus, position))
 
 
+## Bodies get no box and no label: they lie in the world as bodies
+## (BodyVisuals, the NPC and zombie actors; corpse-loot).
 func _is_drawable(entry: Variant) -> bool:
 	if typeof(entry) != TYPE_DICTIONARY:
+		return false
+	var body: Variant = (entry as Dictionary).get(ClientContainerState.KEY_BODY, {})
+	if typeof(body) != TYPE_DICTIONARY or not (body as Dictionary).is_empty():
 		return false
 	var position: Variant = (entry as Dictionary).get(ClientContainerState.KEY_POSITION, null)
 	return typeof(position) == TYPE_VECTOR3 and (position as Vector3).is_finite() and not ClientPresentationFormatter.container_label(entry as Dictionary, _catalog).is_empty()
