@@ -259,7 +259,7 @@ func test_a_late_joiner_sees_the_body_with_its_public_look_and_not_what_is_insid
 	var row: Dictionary = _mirror(carol).get_container(body_id)
 	assert_eq(row[ClientContainerState.KEY_DEFINITION_ID], ContainerService.BODY_DEFINITION_ID)
 	assert_true((row[ClientContainerState.KEY_POSITION] as Vector3).distance_to(DEATH_AT) < 0.01, "where alice died")
-	assert_true(row[ClientContainerState.KEY_SEARCHED], "a player body has nothing to search: it opens at once")
+	assert_false(row[ClientContainerState.KEY_SEARCHED], "a player body is searched on its first open (CL-08)")
 	var body: Dictionary = row[ClientContainerState.KEY_BODY]
 	var keys: Array = body.keys()
 	keys.sort()
@@ -275,6 +275,7 @@ func test_a_late_joiner_sees_the_body_with_its_public_look_and_not_what_is_insid
 	# Opened: what is inside, for the one who opened it.
 	assert_eq(await _open(carol, body_id), [true, ""])
 	assert_true(await _wait(func() -> bool: return _mirror(carol).contents().size() == 2), "carol sees the two stacks inside")
+	assert_true(await _wait(func() -> bool: return _mirror(bob).get_container(body_id)[ClientContainerState.KEY_SEARCHED] == true), "bob sees it was searched")
 	assert_eq(_mirror(bob).contents().size(), 0, "bob did not open it: he sees nothing inside")
 
 

@@ -25,7 +25,7 @@ func after_each() -> void:
 
 # ------------------------------------------------------------ helpers
 
-func _world() -> ServerWorld:
+func _world(search_sec: float = 0.0) -> ServerWorld:
 	var config: CompositionConfig = CompositionConfig.from_defaults()
 	# from_defaults() returns cached, shared resources: replace, never edit.
 	config.gameplay = GameplaySettings.new()
@@ -35,7 +35,7 @@ func _world() -> ServerWorld:
 	config.zombie = ZombieSettings.new()
 	config.zombie.dev_spawn_count = 0
 	var settings: ContainerSettings = ContainerSettings.new()
-	settings.search_duration_sec = 0.0
+	settings.search_duration_sec = search_sec
 	config.containers = settings
 	var survival: SurvivalSettings = config.survival.duplicate()
 	survival.respawn_delay_sec = NEVER
@@ -116,6 +116,43 @@ func test_a_body_is_searched_and_taken_from_but_nothing_is_put_into_it() -> void
 	var taken: ActionResult = service.try_take(world, player, container_id, before[0], InventoryService.WHOLE_STACK)
 	assert_true(taken.ok, taken.reason)
 	assert_eq(_item_ids(world, container_id).size(), 1)
+
+
+## User 2026-12-20 (docs/15 CL-08 "ㅇㅇ"): a person's body, which rolls
+## nothing, is still searched on its first open like any container, with
+## the same interruption; after that it opens at once.
+func test_a_persons_body_is_searched_on_the_first_open_like_a_container() -> void:
+	const SEARCH_SEC: float = 1.0
+	var world: ServerWorld = _world(SEARCH_SEC)
+	var service: ContainerService = _service(world)
+	for kind: String in [ContainerInstance.BODY_KIND_PLAYER, ContainerInstance.BODY_KIND_NPC]:
+		var made: ActionResult = service.create_body(world, NEAR, 4, _body(kind), "body/search/" + kind)
+		assert_true(made.ok, made.reason)
+		var container: ContainerInstance = service.get_container(str(made.event.get(ContainerService.KEY_CONTAINER_ID, "")))
+		if container == null:
+			return
+		assert_false(container.searched, kind + ": not searched yet, though it rolls nothing")
+		assert_false(world.inventory.spawn_detached_item(container.inventory_id, FOOD, 1).is_empty())
+		var player: String = world.join("searcher_" + kind).player_id
+		assert_true(service.try_open(world, player, container.container_id).ok)
+		assert_eq(service.session_phase(player), ContainerService.PHASE_SEARCHING, kind + ": the first open is a search")
+		assert_eq(service.contents_of(container.container_id).size(), 1, "the server knows what is inside")
+		# Hurt while searching: the search stops, as for any container.
+		assert_true((world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService).apply_damage(player, DamageInput.create("zombie_000001", BodyPart.Part.LEFT_ARM, Wound.Type.BRUISE, 1.0)).ok)
+		_run(world, TICK)
+		assert_eq(service.session_phase(player), ContainerService.PHASE_NONE, kind + ": a hit stops the search")
+		assert_false(container.searched)
+		assert_true(service.try_open(world, player, container.container_id).ok)
+		_run(world, SEARCH_SEC * 0.5)
+		assert_eq(service.session_phase(player), ContainerService.PHASE_SEARCHING, "half way: still searching")
+		_run(world, SEARCH_SEC)
+		assert_eq(service.session_phase(player), ContainerService.PHASE_OPEN, kind + ": open after the search")
+		assert_true(container.searched)
+		assert_eq(service.contents_of(container.container_id).size(), 1, "the search adds nothing to a person's body")
+		assert_true(service.try_close(world, player, container.container_id).ok)
+		assert_true(service.try_open(world, player, container.container_id).ok)
+		assert_eq(service.session_phase(player), ContainerService.PHASE_OPEN, kind + ": only the first open is a search")
+		assert_true(service.try_close(world, player, container.container_id).ok)
 
 
 func test_removing_a_body_destroys_what_is_left_and_closes_it() -> void:

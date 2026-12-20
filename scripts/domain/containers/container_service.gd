@@ -254,7 +254,8 @@ func get_system_id() -> String:
 
 ## Creates a container as a server rule (no actor, no range). `loot_table_id`
 ## "" = the definition's own table (which may be none: such a container
-## counts as searched and stays as empty as it is created). `source_key`
+## counts as searched and stays as empty as it is created; a body is still
+## searched once, adding nothing). `source_key`
 ## names what placed it; a key that is already used by a container in memory
 ## is refused, so a caller that places the same content twice gets one
 ## container. Failures: unknown_container_definition, bad_position (not
@@ -348,7 +349,8 @@ func _create(world: ServerWorld, definition_id: String, position: Vector3, loot_
 	container.body = body.duplicate(true)
 	container.remove_at = remove_at
 	container.loot_table_id = table_id
-	container.searched = table_id.is_empty()
+	# A body is searched once even with nothing to roll (docs/15 CL-08: "ㅇㅇ").
+	container.searched = table_id.is_empty() and body.is_empty()
 	container.source_key = source_key
 	container.created_at = _clock.world_time_sec
 	container.loot_seed = world_loot_seed()
@@ -904,6 +906,11 @@ func _finish_search(world: ServerWorld, container: ContainerInstance) -> void:
 ## `searched` is set here and saved with it.
 func _roll_loot(world: ServerWorld, container: ContainerInstance) -> void:
 	container.searched = true
+	if container.loot_table_id.is_empty():
+		# A body without a table (a person's): searched, nothing is added.
+		GameLogger.info("containers", "container searched", {"entity_id": container.container_id, "loot_table_id": "", "stacks": 0})
+		_push_row_event(EVENT_CHANGED, container)
+		return
 	loot_roll_count += 1
 	var table: LootTable = _loot_tables.get_table(container.loot_table_id)
 	# The seed the container was created with, not the setting now.
