@@ -13,6 +13,11 @@ func _initialize() -> void:
 
 
 func _run() -> void:
+	# people-link-6: ZSS_PERF_ACTOR_SET=realpilot draws people and zombies with
+	# the realistic models; unset keeps the settings file (style_a).
+	var actor_set: String = OS.get_environment("ZSS_PERF_ACTOR_SET")
+	if not actor_set.is_empty():
+		StyleAModels.use_actor_model_set(actor_set)
 	var scene_error: Error = change_scene_to_file("res://scenes/main/main.tscn")
 	if scene_error != OK:
 		printerr("error: could not load the client scene: " + error_string(scene_error))
@@ -72,6 +77,7 @@ func _run() -> void:
 		"fps_1_percent_low": one_percent_low,
 		"slowest_1_percent_frames": slow_count,
 		"mirrored_zombies": zombie_module.client_state.zombie_count(),
+		"actor_model_set": StyleAModels.actor_model_set(),
 		# busan-phase0: what the last frame drew (docs/18, map comparison).
 		"frame_median_ms": frame_median_msec,
 		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
