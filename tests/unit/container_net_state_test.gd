@@ -283,6 +283,10 @@ func test_body_rows_keep_their_public_body() -> void:
 	assert_true(_state.apply_rows([_row(SECOND, BODY, Vector3.ZERO, true, _player_body({}))]) == 1, "a player body may come without a detailed look")
 	assert_true(_state.apply_join(_fragment([_row(FIRST, BODY, Vector3.ZERO, false, {"kind": "npc", "owner_id": "npc_000001", "yaw": 0.0})])), "the join fragment carries bodies too")
 	assert_eq(_state.get_container(FIRST)[ClientContainerState.KEY_BODY]["kind"], "npc")
+	# A turned player's zombie corpse adds what it still wears (docs/15 CL-07).
+	var turned: Dictionary = {"kind": "zombie", "owner_id": "zombie_000008", "yaw": 0.5, "look": SurvivorLook.default_document("male")}
+	assert_eq(_state.apply_rows([_row(FIRST, BODY, Vector3.ZERO, false, turned)]), 1, "a zombie body with a complete look")
+	assert_eq(_state.get_container(FIRST)[ClientContainerState.KEY_BODY], turned)
 
 
 func test_forged_bodies_are_refused() -> void:
@@ -302,6 +306,10 @@ func test_forged_bodies_are_refused() -> void:
 		{"kind": "zombie", "owner_id": "x"},
 		_player_body(broken_look),
 		_player_body({"sex": "female"}),
+		{"kind": "zombie", "owner_id": "x", "yaw": 0.0, "look": broken_look},
+		{"kind": "zombie", "owner_id": "x", "yaw": 0.0, "look": "male"},
+		{"kind": "npc", "owner_id": "x", "yaw": 0.0, "look": SurvivorLook.default_document("male")},
+		{"kind": "zombie", "owner_id": "x", "yaw": 0.0, "look": SurvivorLook.default_document("male"), "wear": {}},
 	]
 	var wrong_wear: Dictionary = _player_body()
 	wrong_wear["wear"] = {"hair": 99}

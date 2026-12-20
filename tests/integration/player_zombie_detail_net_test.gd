@@ -424,3 +424,68 @@ func test_the_view_shows_the_survivor_model_as_the_zombie_without_reapplying() -
 	assert_false(is_instance_valid(actor), "the body was freed")
 	assert_false(view._zombie_parts.has(zombie_id))
 	assert_false(view._zombie_detail_keys.has(zombie_id))
+
+
+# ------------------------------------------------------------ corpse-loot CL-07
+
+func _corpse_mirror(service: NetworkService) -> ClientContainerState:
+	return (service.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule).client_state
+
+
+func _corpse_hat(state: ClientContainerState, container_id: String) -> String:
+	if not state.has_container(container_id):
+		return ""
+	return str(state.get_container(container_id)[ClientContainerState.KEY_BODY].get("look", {}).get("outfit", {}).get("hat", ""))
+
+
+## docs/15 CL-07 (user "2. ㅇㅇ"): a dead turned survivor is drawn with what
+## its corpse still holds. The cap taken out leaves the drawn corpse for the
+## one near (a real ClientView) and for a late joiner; the zombie's own look
+## (what everyone saw while it walked) stays as it was.
+func test_a_cap_taken_out_of_a_turned_survivors_corpse_leaves_its_drawn_body() -> void:
+	assert_true(_start_server(1.0e9), "server started")
+	var prepared: Array = _prepare("jisu", FEMALE_LOOK, true)
+	var jisu: String = prepared[0]
+	var cap: String = prepared[1]
+	var watcher: String = _prepare("watcher", null)[0]
+	var bootstrap: GameBootstrap = _start_session("watcher")
+	if bootstrap == null:
+		return
+	var view: ClientView = bootstrap.get_client_view() as ClientView
+	assert_true(await _wait(func() -> bool: return view._player_parts.get(jisu, null) != null), "the watcher shows jisu alive")
+	_turn(jisu)
+	var zombie_id: String = _zombies().zombie_ids()[0] if _zombies().zombie_count() == 1 else ""
+	assert_true(await _wait(func() -> bool: return view._zombie_parts.has(zombie_id)), "a turned survivor body")
+	if not view._zombie_parts.has(zombie_id):
+		return
+	var turned: SurvivorParts = view._zombie_parts[zombie_id]
+	assert_true(await _wait(func() -> bool: return _visible_names(turned.actor).has("hat_cap")), "the zombie wears the cap")
+	var living_look: Dictionary = _zombies().get_zombie(zombie_id).look.duplicate(true)
+	assert_true(_zombies().apply_damage_to_zombie(zombie_id, LETHAL_DAMAGE, "test").ok)
+	var containers: ContainerService = _world.get_system(ContainerService.SYSTEM_ID) as ContainerService
+	var body_id: String = containers.container_id_of_source(ContainerService.body_source_key(ContainerInstance.BODY_KIND_ZOMBIE, zombie_id))
+	assert_false(body_id.is_empty(), "server: the corpse is a body")
+	assert_true(await _wait(func() -> bool: return str(view._body_visuals.zombie_look_of(zombie_id).get("outfit", {}).get("hat", "")) == "cap"), "the watcher gets the corpse wearing the cap")
+	await _settle()
+	assert_true(_visible_names(turned.actor).has("hat_cap"), "the dead zombie is drawn with the cap")
+	var applied: int = turned.apply_count
+	# The watcher takes the cap out (through the server's own rules).
+	containers.search_now(_world, body_id)
+	assert_true(containers.try_open(_world, watcher, body_id).ok, "the watcher opens the corpse")
+	var taken: ActionResult = containers.try_take(_world, watcher, body_id, cap, InventoryService.WHOLE_STACK)
+	assert_true(taken.ok, "the watcher takes the cap: " + taken.reason)
+	assert_true(await _wait(func() -> bool: return not _visible_names(turned.actor).has("hat_cap")), "the cap leaves the drawn corpse")
+	await _settle()
+	assert_eq(turned.apply_count, applied + 1, "applied once for the change")
+	assert_eq(_zombies().get_zombie(zombie_id).look, living_look, "server: the zombie's own look is unchanged")
+	assert_eq(str(view._zombie_look(zombie_id)[ZombieLook.KEY_DETAIL]["outfit"]["hat"]), "cap", "client: the zombie's own look is unchanged; only the corpse's is drawn")
+	assert_eq(view._container_state.rejected_payload_count, 0)
+	# A late joiner gets the corpse without the cap.
+	_prepare("late", null)
+	var late: NetworkService = await _cluster.join_client("late")
+	if late == null:
+		fail("the late joiner did not join")
+		return
+	assert_true(await _wait(func() -> bool: return _corpse_mirror(late).has_container(body_id)), "the late joiner sees the corpse")
+	assert_eq(_corpse_hat(_corpse_mirror(late), body_id), "none", "without the cap")
+	assert_eq(_corpse_mirror(late).get_container(body_id)[ClientContainerState.KEY_BODY], containers.public_body(containers.get_container(body_id)), "exactly what the server makes public")

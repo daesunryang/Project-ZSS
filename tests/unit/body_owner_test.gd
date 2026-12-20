@@ -379,6 +379,114 @@ func test_bodies_and_what_zombies_carry_survive_a_save_and_restart() -> void:
 	assert_eq(restored.inventory.world_item_ids().size(), 0, "nothing on the ground")
 
 
+# ------------------------------------------------------------ CL-07
+
+## A capped player bitten and killed: its zombie. Returns [zombie_id, cap_id].
+func _capped_turned_player(world: ServerWorld, key: String) -> Array:
+	var player_id: String = _player(world, key)
+	var cap: String = _give(world, player_id, CAP)
+	assert_true((world.get_system(WardrobeService.SYSTEM_ID) as WardrobeService).try_wear(player_id, cap).ok, "the cap is worn")
+	assert_true(_survival(world).apply_infection_exposure(player_id, InfectionState.Exposure.BITE, "zombie_000001").ok, "infected")
+	_kill(world, player_id)
+	var ids: PackedStringArray = _zombies(world).zombie_ids()
+	return [ids[ids.size() - 1], cap]
+
+
+func _hat_of(public: Dictionary) -> String:
+	return str(((public.get(ContainerInstance.BODY_LOOK, {}) as Dictionary).get(SurvivorLook.KEY_OUTFIT, {}) as Dictionary).get("hat", ""))
+
+
+## Takes `item_id` out of `body` as `player_id` (searching first).
+func _take_out(world: ServerWorld, player_id: String, body: ContainerInstance, item_id: String) -> void:
+	_containers(world).search_now(world, body.container_id)
+	assert_true(_containers(world).try_open(world, player_id, body.container_id).ok, "open the corpse")
+	var taken: ActionResult = _containers(world).try_take(world, player_id, body.container_id, item_id, InventoryService.WHOLE_STACK)
+	assert_true(taken.ok, "take: " + taken.reason)
+
+
+## docs/15 CL-07 (user: "2. ㅇㅇ"): a turned player's zombie corpse is drawn
+## with what it still wears, and a worn piece taken out leaves that look. The
+## zombie's own look (what everyone saw while it walked) never changes.
+func test_a_turned_players_zombie_corpse_loses_a_worn_piece_taken_out() -> void:
+	var world: ServerWorld = _world()
+	var turned: Array = _capped_turned_player(world, "kim")
+	var zombie_id: String = str(turned[0])
+	var cap: String = str(turned[1])
+	var zombies: ZombieService = _zombies(world)
+	var zombie: ZombieState = zombies.get_zombie(zombie_id)
+	var living_look: Dictionary = zombie.look.duplicate(true)
+	assert_ne(str(zombie.look[ZombieLook.KEY_DETAIL][SurvivorLook.KEY_OUTFIT]["hat"]), "none", "the zombie wears the cap")
+	assert_eq(zombie.worn_look.get(ContainerInstance.BODY_WORN, {}).get("hat", [""])[0], cap, "it keeps which carried item is the worn cap")
+	# Kept with the zombie through the world document.
+	var entry: Dictionary = (zombies.to_world_document()["zombies"] as Array)[0]
+	assert_eq(entry.get("worn_look", {}), zombie.worn_look, "saved with the zombie")
+	var fresh: ServerWorld = _world()
+	assert_eq(_zombies(fresh).restore_world_document(zombies.to_world_document()).size(), 0)
+	assert_eq(_zombies(fresh).get_zombie(zombie_id).worn_look, zombie.worn_look, "and read back")
+	var broken: Dictionary = zombies.to_world_document()
+	((broken["zombies"] as Array)[0] as Dictionary)["worn_look"] = {"look": {}}
+	assert_true(_zombies(_world()).restore_world_document(broken).size() > 0, "a damaged worn look is a damaged save")
+
+	var killer_id: String = _player(world, "lee")
+	_kill_zombie(world, zombie_id, killer_id)
+	var body: ContainerInstance = _zombie_body(world, zombie_id)
+	if body == null:
+		fail("no zombie body")
+		return
+	var public: Dictionary = _containers(world).public_body(body)
+	assert_ne(_hat_of(public), "none", "the corpse wears the cap")
+	assert_ne(_hat_of(public), "", "and has a look")
+	assert_true(ClientContainerState.is_valid_body(public), "a client accepts the zombie body with its look")
+	_take_out(world, killer_id, body, cap)
+	public = _containers(world).public_body(body)
+	assert_eq(_hat_of(public), "none", "the cap taken out leaves the corpse's look")
+	assert_true(ClientContainerState.is_valid_body(public))
+	assert_eq(zombies.get_zombie(zombie_id).look, living_look, "the zombie's own look did not change")
+
+	# An ordinary zombie's corpse has no look.
+	var ordinary: String = _spawn_zombie(world, SPAWN_AT + Vector3(3.0, 0.0, 3.0))
+	_kill_zombie(world, ordinary, killer_id)
+	assert_false(_containers(world).public_body(_zombie_body(world, ordinary)).has(ContainerInstance.BODY_LOOK), "an ordinary zombie corpse shows no look")
+
+
+## The same after a real save and restart: the corpse still wears the cap,
+## and taking it out after the restart still takes it off the look.
+func test_a_zombie_corpse_keeps_its_worn_look_through_a_save_and_restart() -> void:
+	_save_root = "user://test_saves/body_owner_cl07_%d" % Time.get_ticks_usec()
+	var config: CompositionConfig = _config()
+	var persistence: WorldPersistence = WorldPersistence.new(SaveService.new(_save_root), config)
+	var world: ServerWorld = persistence.load_or_create(WORLD)
+	assert_not_null(world)
+	if world == null:
+		return
+	var turned: Array = _capped_turned_player(world, "mia")
+	var zombie_id: String = str(turned[0])
+	var cap: String = str(turned[1])
+	var killer_id: String = _player(world, "ned")
+	_kill_zombie(world, zombie_id, killer_id)
+	var body: ContainerInstance = _zombie_body(world, zombie_id)
+	if body == null:
+		fail("no zombie body")
+		return
+	var public: Dictionary = _containers(world).public_body(body)
+	assert_ne(_hat_of(public), "none")
+	assert_eq(persistence.save(world), OK)
+
+	var restored: ServerWorld = WorldPersistence.new(SaveService.new(_save_root), config).load_or_create(WORLD)
+	assert_not_null(restored, "world restored from save")
+	if restored == null:
+		return
+	(restored.get_system(WorldCellService.SYSTEM_ID) as WorldCellService).load_all_saved_cells(restored)
+	var restored_body: ContainerInstance = _zombie_body(restored, zombie_id)
+	if restored_body == null:
+		fail("the zombie body was not restored")
+		return
+	assert_eq(_containers(restored).public_body(restored_body), public, "the corpse shows the same look after a restart")
+	assert_true(ClientContainerState.is_valid_body(_containers(restored).public_body(restored_body)))
+	assert_eq(restored.join("ned").player_id, killer_id, "the killer comes back")
+	_take_out(restored, killer_id, restored_body, cap)
+	assert_eq(_hat_of(_containers(restored).public_body(restored_body)), "none", "taken out after the restart, the cap leaves the look")
+
 func _captured_has(text: String) -> bool:
 	for line: String in GameLogger.captured_lines():
 		if line.contains(text):

@@ -337,7 +337,8 @@ func is_valid_row(value: Variant) -> bool:
 ## of a known kind: an owner id of sane length and a finite yaw, and for a
 ## player body exactly its look ({} or a complete SurvivorLook document),
 ## its visible wear (SurvivorGrooming) and its 13-slot appearance (string
-## slots and options). Whether the owner exists is the server's business.
+## slots and options); a zombie body may add a complete look (a turned
+## player's). Whether the owner exists is the server's business.
 static func is_valid_body(value: Variant) -> bool:
 	if typeof(value) != TYPE_DICTIONARY:
 		return false
@@ -354,16 +355,17 @@ static func is_valid_body(value: Variant) -> bool:
 	if (typeof(yaw) != TYPE_FLOAT and typeof(yaw) != TYPE_INT) or not is_finite(float(yaw)):
 		return false
 	if kind != ContainerInstance.BODY_KIND_PLAYER:
+		# A turned player's zombie body may add its look (never an empty one).
+		if body.size() == 4 and kind == ContainerInstance.BODY_KIND_ZOMBIE and body.has(ContainerInstance.BODY_LOOK):
+			return typeof(body[ContainerInstance.BODY_LOOK]) == TYPE_DICTIONARY and not (body[ContainerInstance.BODY_LOOK] as Dictionary).is_empty() and _is_complete_look(body[ContainerInstance.BODY_LOOK])
 		return body.size() == 3
 	if body.size() != 6:
 		return false
 	var look: Variant = body.get(ContainerInstance.BODY_LOOK, null)
 	if typeof(look) != TYPE_DICTIONARY:
 		return false
-	if not (look as Dictionary).is_empty():
-		var checked: ActionResult = SurvivorLook.check_document(look)
-		if not checked.ok or checked.event["look"] != look:
-			return false
+	if not (look as Dictionary).is_empty() and not _is_complete_look(look):
+		return false
 	if not body.has(ContainerInstance.BODY_WEAR) or not SurvivorGrooming.is_valid(body[ContainerInstance.BODY_WEAR]):
 		return false
 	var appearance: Variant = body.get(ContainerInstance.BODY_APPEARANCE, null)
@@ -400,6 +402,12 @@ func _read_item_rows(rows: Array, out: Dictionary[String, Dictionary]) -> bool:
 		var row: Array = value
 		out[str(row[ITEM_ID])] = {KEY_DEFINITION_ID: str(row[ITEM_DEFINITION]), KEY_QUANTITY: int(row[ITEM_QUANTITY]), KEY_SLOT: int(row[ITEM_SLOT])}
 	return true
+
+
+## The complete SurvivorLook document the server sends (integer sliders).
+static func _is_complete_look(look: Variant) -> bool:
+	var checked: ActionResult = SurvivorLook.check_document(look)
+	return checked.ok and checked.event["look"] == look
 
 
 static func _is_valid_id(id: String) -> bool:

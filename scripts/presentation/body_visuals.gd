@@ -20,6 +20,9 @@ var _parts: Dictionary[String, SurvivorParts] = {}
 var _keys: Dictionary[String, int] = {}
 var _owners: Dictionary[String, String] = {}
 var _positions: Dictionary[String, Vector3] = {}
+## zombie_id -> the look of its body row (a turned player's zombie body,
+## docs/15 CL-07): the zombie's corpse is drawn with it.
+var _zombie_looks: Dictionary[String, Dictionary] = {}
 
 
 func _init(root: Node3D) -> void:
@@ -34,8 +37,16 @@ static func is_player_body(entry: Variant) -> bool:
 	return typeof(body) == TYPE_DICTIONARY and (body as Dictionary).get(ContainerInstance.BODY_KIND, "") == ContainerInstance.BODY_KIND_PLAYER
 
 
-## Brings the actors in line with the mirror's rows.
-func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, reference_height_m: float) -> void:
+## Brings the actors in line with the mirror's rows. True when the look of
+## a zombie's body changed (the zombie corpse is drawn again).
+func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, reference_height_m: float) -> bool:
+	var zombie_looks: Dictionary[String, Dictionary] = {}
+	for entry: Variant in containers.values():
+		var row_body: Variant = (entry as Dictionary).get(ClientContainerState.KEY_BODY, {}) if typeof(entry) == TYPE_DICTIONARY else {}
+		if typeof(row_body) == TYPE_DICTIONARY and (row_body as Dictionary).get(ContainerInstance.BODY_KIND, "") == ContainerInstance.BODY_KIND_ZOMBIE and (row_body as Dictionary).has(ContainerInstance.BODY_LOOK):
+			zombie_looks[str((row_body as Dictionary)[ContainerInstance.BODY_OWNER_ID])] = (row_body as Dictionary)[ContainerInstance.BODY_LOOK]
+	var zombie_looks_changed: bool = zombie_looks != _zombie_looks
+	_zombie_looks = zombie_looks
 	for container_id: String in _actors.keys():
 		if not containers.has(container_id) or not is_player_body(containers[container_id]):
 			_remove(container_id)
@@ -61,6 +72,7 @@ func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, referen
 		_keys[container_id] = key
 		_owners[container_id] = str(body.get(ContainerInstance.BODY_OWNER_ID, ""))
 		_positions[container_id] = position
+	return zombie_looks_changed
 
 
 ## Hides the bodies `shows` (Callable(position: Vector3) -> bool) says
@@ -74,6 +86,12 @@ func update_visibility(shows: Callable) -> void:
 ## figure is then not drawn: no double body).
 func has_body_of(player_id: String) -> bool:
 	return not player_id.is_empty() and _owners.values().has(player_id)
+
+
+## The detailed look the body of `zombie_id` shows ({} = none: draw the
+## zombie's own look).
+func zombie_look_of(zombie_id: String) -> Dictionary:
+	return _zombie_looks.get(zombie_id, {})
 
 
 func body_count() -> int:

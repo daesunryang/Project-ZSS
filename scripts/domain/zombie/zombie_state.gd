@@ -63,6 +63,11 @@ var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 ## who turned still carries ("" = nothing). ZombieService saves its items
 ## with the zombie; when it dies they go into its body.
 var inventory_id: String = ""
+## corpse-loot (docs/15 CL-07): a player's body that got up hands over its
+## starting look and worn items ({look, worn}, ContainerInstance keys), so
+## the zombie's own body can lose a worn piece that is taken out. {} = none.
+## Never changes how the living zombie looks.
+var worn_look: Dictionary = {}
 
 
 func is_alive() -> bool:
@@ -79,6 +84,8 @@ func to_dict() -> Dictionary:
 	var data: Dictionary = _fields()
 	if not inventory_id.is_empty():
 		data["inventory_id"] = inventory_id
+	if not worn_look.is_empty():
+		data["worn_look"] = worn_look.duplicate(true)
 	return data
 
 
@@ -156,7 +163,11 @@ static func from_dict(data: Dictionary, max_health: float, catalog: AppearanceCa
 	if typeof(carried) != TYPE_STRING or str(carried).length() > 64:
 		return null
 	zombie.inventory_id = str(carried)
-	zombie.look = ZombieLook.restore(data.get("look", {}), zombie.zombie_id, catalog)
+	var worn_look: Variant = data.get("worn_look", {})
+	if typeof(worn_look) != TYPE_DICTIONARY or not ContainerInstance.is_valid_worn_look(worn_look):
+		return null
+	zombie.worn_look = (worn_look as Dictionary).duplicate(true)
+	zombie.look =ZombieLook.restore(data.get("look", {}), zombie.zombie_id, catalog)
 	return zombie
 
 

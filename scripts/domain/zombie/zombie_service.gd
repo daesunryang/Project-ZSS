@@ -395,13 +395,16 @@ func apply_damage_to_zombie(zombie_id: String, amount: float, source_id: String)
 ## Server rule (BodyContainers): the living zombie `zombie_id` carries the
 ## detached inventory `inventory_id` from now on. False (nothing changes)
 ## for an unknown or dead zombie, one that carries something already, or an
-## inventory that is no detached one.
-func give_carried_inventory(zombie_id: String, inventory_id: String) -> bool:
+## inventory that is no detached one. `worn_look` ({look, worn} of a player
+## body, ZombieState.worn_look) goes with it; it only matters for the
+## zombie's own body later.
+func give_carried_inventory(zombie_id: String, inventory_id: String, worn_look: Dictionary = {}) -> bool:
 	var zombie: ZombieState = _zombies.get(zombie_id, null)
 	var world: ServerWorld = _world()
-	if zombie == null or not zombie.is_alive() or not zombie.inventory_id.is_empty() or world == null or not world.inventory.is_detached_inventory(inventory_id):
+	if zombie == null or not zombie.is_alive() or not zombie.inventory_id.is_empty() or world == null or not world.inventory.is_detached_inventory(inventory_id) or not ContainerInstance.is_valid_worn_look(worn_look):
 		return false
 	zombie.inventory_id = inventory_id
+	zombie.worn_look = worn_look.duplicate(true)
 	mark_cell_save_dirty(world.cell_index.cell_of(zombie_id))
 	return true
 

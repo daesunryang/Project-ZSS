@@ -1173,15 +1173,21 @@ func _zombie_detail(zombie_id: String) -> Dictionary:
 
 
 ## A turned survivor shows its frozen look, wear, runner tint and death
-## shade; only a change of one of them applies anything.
+## shade; only a change of one of them applies anything. A dead one is drawn
+## with what its body still holds (docs/15 CL-07: a piece taken out leaves).
 func _show_turned_zombie(zombie_id: String, parts: SurvivorParts, runner: bool, dead: bool) -> void:
 	var look: Dictionary = _zombie_look(zombie_id)
-	var key: int = [look, runner, dead].hash()
+	var detail: Dictionary = look[ZombieLook.KEY_DETAIL]
+	if dead and _body_visuals != null:
+		var body_look: Dictionary = _body_visuals.zombie_look_of(zombie_id)
+		if not body_look.is_empty():
+			detail = body_look
+	var key: int = [look, detail, runner, dead].hash()
 	if _zombie_detail_keys.get(zombie_id, 0) == key:
 		return
 	_zombie_detail_keys[zombie_id] = key
 	parts.set_turned_runner(runner)
-	parts.set_look(SurvivorLook.to_values(look[ZombieLook.KEY_DETAIL]), look.get(ZombieLook.KEY_WEAR, {}))
+	parts.set_look(SurvivorLook.to_values(detail), look.get(ZombieLook.KEY_WEAR, {}))
 	parts.set_shade(1.0, dead)
 
 
@@ -1880,7 +1886,8 @@ func _sync_container_markers() -> void:
 	_containers_signature = signature
 	_storage_visual_signature = storage_signature
 	_container_markers.sync(_container_state.containers, _local_player_position(), storage)
-	_body_visuals.sync(_container_state.containers, _appearance_catalog, _settings.capsule_height_m)
+	if _body_visuals.sync(_container_state.containers, _appearance_catalog, _settings.capsule_height_m):
+		_sync_zombie_visuals()
 
 
 func has_container_visual(container_id: String) -> bool:

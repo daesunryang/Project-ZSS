@@ -133,7 +133,11 @@ func on_zombie_killed(zombie_id: String) -> void:
 	var person: bool = ZombieLook.ORIGINS.has(str(zombie.look.get(ZombieLook.KEY_ORIGIN, "")))
 	var table: String = "" if person or not _containers.has_loot_table(_settings.zombie_body_loot_table_id) else _settings.zombie_body_loot_table_id
 	var key: String = ContainerService.body_source_key(ContainerInstance.BODY_KIND_ZOMBIE, zombie_id)
-	_make_body(world, zombie.position, _body_data(ContainerInstance.BODY_KIND_ZOMBIE, zombie_id, zombie.yaw), key, carried, table, ContainerInstance.NO_REMOVE_TIME)
+	var body: Dictionary = _body_data(ContainerInstance.BODY_KIND_ZOMBIE, zombie_id, zombie.yaw)
+	# A turned player's body loses a worn piece that is taken out (CL-07).
+	if not zombie.worn_look.is_empty() and ZombieLook.has_detail(zombie.look):
+		body.merge(zombie.worn_look.duplicate(true))
+	_make_body(world, zombie.position, body, key, carried, table, ContainerInstance.NO_REMOVE_TIME)
 	if not carried.is_empty():
 		world.inventory.destroy_detached_inventory(carried)
 
@@ -171,7 +175,7 @@ func _make_body(world: ServerWorld, position: Vector3, body: Dictionary, source_
 	if _move_all(world, from_inventory_id, into, source_key) > 0:
 		world.inventory.drop_all_items(from_inventory_id, world.cell_id_at(at), at)
 	# Its look shows the worn items only now that they are inside.
-	if body[ContainerInstance.BODY_KIND] == ContainerInstance.BODY_KIND_PLAYER and not held.is_empty():
+	if not (body.get(ContainerInstance.BODY_LOOK, {}) as Dictionary).is_empty() and not held.is_empty():
 		_containers.refresh_body_row(container_id)
 	return container_id
 
@@ -183,7 +187,11 @@ func _into_zombie(world: ServerWorld, source_key: String, zombie_id: String) -> 
 		return
 	var body: ContainerInstance = _containers.get_container(container_id)
 	var carried: String = world.inventory.create_detached_inventory(body.slot_count)
-	if carried.is_empty() or not _zombies.give_carried_inventory(zombie_id, carried):
+	# The worn-item -> option link goes with the items (docs/15 CL-07).
+	var worn_look: Dictionary = {}
+	if not (body.body.get(ContainerInstance.BODY_LOOK, {}) as Dictionary).is_empty():
+		worn_look = {ContainerInstance.BODY_LOOK: body.body[ContainerInstance.BODY_LOOK], ContainerInstance.BODY_WORN: body.body.get(ContainerInstance.BODY_WORN, {})}
+	if carried.is_empty() or not _zombies.give_carried_inventory(zombie_id, carried, worn_look):
 		GameLogger.error("containers", "a risen body's items stay in the body", {"entity_id": container_id, "zombie_id": zombie_id, "operation": "into_zombie"})
 		return
 	_move_all(world, body.inventory_id, carried, source_key)

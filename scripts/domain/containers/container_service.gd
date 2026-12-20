@@ -597,7 +597,8 @@ func public_row(container: ContainerInstance) -> Dictionary:
 ## {kind, owner_id, yaw} and, for a player body, {look, wear, appearance}
 ## where `look` is the starting look with the worn items that are still
 ## inside ({} for a character with the 13 slots only, or a look today's data
-## does not accept). The item ids of `worn` are not in it.
+## does not accept). The item ids of `worn` are not in it. The body of a
+## turned player's zombie adds `look` the same way (only when there is one).
 func public_body(container: ContainerInstance) -> Dictionary:
 	if not container.is_body():
 		return {}
@@ -608,6 +609,10 @@ func public_body(container: ContainerInstance) -> Dictionary:
 		ContainerInstance.BODY_YAW: float(body[ContainerInstance.BODY_YAW]),
 	}
 	if body[ContainerInstance.BODY_KIND] != ContainerInstance.BODY_KIND_PLAYER:
+		# A turned player's zombie body: its look without what was taken (CL-07).
+		var zombie_look: Dictionary = _body_look(container) if body[ContainerInstance.BODY_KIND] == ContainerInstance.BODY_KIND_ZOMBIE else {}
+		if not zombie_look.is_empty():
+			row[ContainerInstance.BODY_LOOK] = zombie_look
 		return row
 	row[ContainerInstance.BODY_LOOK] = _body_look(container)
 	# A body read back from a save has float steps: the wire carries integers.

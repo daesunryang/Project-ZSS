@@ -182,6 +182,14 @@ static func is_valid_body(value: Dictionary) -> bool:
 	return true
 
 
+## True for {} and for {look, worn} (both dictionaries): what a player body
+## hands to its zombie and the zombie's body takes back (ZombieState.worn_look).
+static func is_valid_worn_look(value: Dictionary) -> bool:
+	if value.is_empty():
+		return true
+	return value.size() == 2 and typeof(value.get(BODY_LOOK, null)) == TYPE_DICTIONARY and typeof(value.get(BODY_WORN, null)) == TYPE_DICTIONARY
+
+
 ## Compiled once (F-37; see ItemInstance.is_valid_definition_id).
 static var _container_id_regex: RegEx = RegEx.create_from_string(CONTAINER_ID_PATTERN)
 
