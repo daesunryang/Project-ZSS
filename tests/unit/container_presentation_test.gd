@@ -186,6 +186,12 @@ func test_the_hud_block_follows_the_session() -> void:
 	assert_contains(open[0], "수납장 (3)")
 	for key_text: String in ["[J/K]", "꺼내기 [U]", "넣기 [I]", "닫기 [H]", "Ctrl"]:
 		assert_contains(open[0], key_text)
+	# An open body: the same keys but no put (nothing goes into a body).
+	var open_body: PackedStringArray = ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_OPEN, "시체", 0.0, _contents(), _items, "item_20", "", true, _settings, true)
+	assert_eq(open_body.size(), 4)
+	assert_false(open_body[0].contains("넣기"), "no put key on an open body: " + open_body[0])
+	for key_text: String in ["시체 (3)", "[J/K]", "꺼내기 [U] 묶음째", "닫기 [H]", "Ctrl"]:
+		assert_contains(open_body[0], key_text)
 	var food_name: String = ClientPresentationFormatter.item_display_name(FOOD, _items)
 	var water_name: String = ClientPresentationFormatter.item_display_name(WATER, _items)
 	assert_eq(open[1], "  %s x3" % food_name)

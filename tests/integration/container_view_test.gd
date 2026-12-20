@@ -350,3 +350,48 @@ func test_the_view_shows_containers_and_the_keys_search_take_and_put() -> void:
 	# The far container body is still shown; only its label has a range.
 	assert_true(view.has_container_visual(far_id))
 	assert_eq(_markers(view).get_child_count(), 3, "only the three model and search-state batches remain when every label is far")
+
+
+## corpse-loot (docs/15 CL-04, CL-07): nothing goes into a body, so an open
+## body has no put key in the HUD, even when a nearer container becomes the
+## candidate meanwhile; an open crate still has it.
+func test_an_open_body_has_no_put_key_and_an_open_crate_has() -> void:
+	assert_true(_start_server(), "server started")
+	var body_at: Vector3 = Vector3(1.0, 0.0, 0.0)
+	var crate_at: Vector3 = Vector3(-1.2, 0.0, 0.0)
+	var viewer_state: PlayerState = _world.join("viewer")
+	var body: Dictionary = {ContainerInstance.BODY_KIND: ContainerInstance.BODY_KIND_ZOMBIE, ContainerInstance.BODY_OWNER_ID: "zombie_000099", ContainerInstance.BODY_YAW: 0.0}
+	var made: ActionResult = _containers().create_body(_world, body_at, 4, body, ContainerService.body_source_key(ContainerInstance.BODY_KIND_ZOMBIE, "zombie_000099"))
+	assert_true(made.ok, "test setup: the body: " + made.reason)
+	var body_id: String = str(made.event.get("container_id", ""))
+	var crate_id: String = _create(CRATE, crate_at)
+	_world.leave(viewer_state.player_id)
+	var bootstrap: GameBootstrap = _start_session("viewer")
+	if bootstrap == null:
+		return
+	var network: NetworkService = bootstrap.get_network()
+	var view: ClientView = bootstrap.get_client_view() as ClientView
+	assert_true(await _wait(func() -> bool: return not network.client_state.local_player_id.is_empty()), "the session joined")
+	var viewer_id: String = network.client_state.local_player_id
+	var mirror: ClientContainerState = (network.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule).client_state
+	var guard: float = ClientPresentationSettings.load_or_default().container_min_interval_sec + 0.1
+	assert_true(await _wait(func() -> bool: return view.container_candidate_id() == body_id), "the body is the candidate (%s)" % view.container_candidate_id())
+	assert_true(_hud(view).begins_with("시체 조사 [H]"), _hud(view))
+	await _press(ClientInputActions.CONTAINER_OPEN)
+	assert_true(await _wait(func() -> bool: return mirror.phase() == ClientContainerState.PHASE_OPEN and mirror.open_container_id() == body_id), "the body is open after its search")
+	assert_true(await _wait(func() -> bool: return _hud(view).contains("꺼내기 [U]")), "the open header (%s)" % _hud(view))
+	assert_not_contains(_hud(view), "넣기", "no put key on an open body")
+	# A nearer crate becomes the candidate; the open body still decides.
+	_world.get_player(viewer_id).position = Vector3(-0.6, 0.0, 0.0)
+	assert_true(await _wait(func() -> bool: return view.container_candidate_id() == crate_id), "the crate is the candidate now (%s)" % view.container_candidate_id())
+	await _settle()
+	assert_eq(mirror.open_container_id(), body_id, "the body is still open")
+	assert_not_contains(_hud(view), "넣기", "still no put key while the body is open")
+	# Closed, then the crate: its header has the put key.
+	await _pause(guard)
+	await _press(ClientInputActions.CONTAINER_OPEN)
+	assert_true(await _wait(func() -> bool: return mirror.phase() == ClientContainerState.PHASE_NONE), "the body closed")
+	await _pause(guard)
+	await _press(ClientInputActions.CONTAINER_OPEN)
+	assert_true(await _wait(func() -> bool: return mirror.phase() == ClientContainerState.PHASE_OPEN and mirror.open_container_id() == crate_id), "the crate is open")
+	assert_true(await _wait(func() -> bool: return _hud(view).contains("넣기 [I]")), "an open crate has the put key (%s)" % _hud(view))

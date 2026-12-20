@@ -864,9 +864,11 @@ static func container_label(entry: Dictionary, catalog: ContainerCatalog) -> Str
 ##                `settings.hud_container_line_count` stacks are listed, a
 ##                window that always contains the cursor.
 ## `open_label` is the name of the container of the session. Nothing is
-## shown for a dead character. A candidate that is a body
-## (`candidate_is_body`, corpse-loot) says that the key searches the body.
-static func build_container_lines(phase: String, open_label: String, search_sec: float, contents: Array[Dictionary], item_catalog: ItemCatalog, selected_id: String, candidate_label: String, alive: bool, settings: ClientPresentationSettings, candidate_is_body: bool = false) -> PackedStringArray:
+## shown for a dead character. `is_body` (corpse-loot): the open container,
+## or the candidate when none is open, is a body. The prompt then says the key
+## searches the body, and an open body has no put key (nothing goes in, the
+## server refuses it with body_no_put).
+static func build_container_lines(phase: String, open_label: String, search_sec: float, contents: Array[Dictionary], item_catalog: ItemCatalog, selected_id: String, candidate_label: String, alive: bool, settings: ClientPresentationSettings, is_body: bool = false) -> PackedStringArray:
 	var lines: PackedStringArray = []
 	if not alive:
 		return lines
@@ -876,14 +878,15 @@ static func build_container_lines(phase: String, open_label: String, search_sec:
 		return lines
 	if phase != ClientContainerState.PHASE_OPEN:
 		if not candidate_label.is_empty():
-			lines.append(("시체 조사 [%s]: %s" if candidate_is_body else "보관함 열기 [%s]: %s") % [open_key, candidate_label])
+			lines.append(("시체 조사 [%s]: %s" if is_body else "보관함 열기 [%s]: %s") % [open_key, candidate_label])
 		return lines
 	var ids: PackedStringArray = ContainerIntentPolicy.ordered_item_ids(contents)
 	var modifier: String = key_label(settings.drop_stack_modifier_key)
-	lines.append("%s (%d) | 선택 [%s/%s] 꺼내기 [%s] 넣기 [%s] 묶음째 [%s+키] 닫기 [%s]" % [
+	var put: String = "" if is_body else " 넣기 [%s]" % key_label(settings.container_put_key)
+	lines.append("%s (%d) | 선택 [%s/%s] 꺼내기 [%s]%s 묶음째 [%s+키] 닫기 [%s]" % [
 		open_label, ids.size(),
 		key_label(settings.container_previous_key), key_label(settings.container_next_key),
-		key_label(settings.container_take_key), key_label(settings.container_put_key),
+		key_label(settings.container_take_key), put,
 		modifier, open_key,
 	])
 	if ids.is_empty():

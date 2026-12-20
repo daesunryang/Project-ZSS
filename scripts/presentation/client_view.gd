@@ -1931,8 +1931,10 @@ func _refresh_container_hud() -> void:
 	var open_label: String = ClientPresentationFormatter.container_display_name(str(_container_state.get_container(_container_state.open_container_id()).get(ClientContainerState.KEY_DEFINITION_ID, "")), _container_catalog)
 	var candidate: Dictionary = _container_state.get_container(_container_candidate)
 	var candidate_label: String = ClientPresentationFormatter.container_label(candidate, _container_catalog)
-	var candidate_is_body: bool = not (candidate.get(ClientContainerState.KEY_BODY, {}) as Dictionary).is_empty()
-	var lines: PackedStringArray = ClientPresentationFormatter.build_container_lines(_container_state.phase(), open_label, _container_state.search_sec(), contents, _item_catalog, _container_selected_id, candidate_label, alive, _presentation, candidate_is_body)
+	# The open container decides, else the candidate (an open body has no put key).
+	var shown: Dictionary = candidate if _container_state.open_container_id().is_empty() else _container_state.get_container(_container_state.open_container_id())
+	var is_body: bool = not (shown.get(ClientContainerState.KEY_BODY, {}) as Dictionary).is_empty()
+	var lines: PackedStringArray = ClientPresentationFormatter.build_container_lines(_container_state.phase(), open_label, _container_state.search_sec(), contents, _item_catalog, _container_selected_id, candidate_label, alive, _presentation, is_body)
 	var key: String = "\n".join(lines)
 	if key == _container_hud_key and _container_label.visible == not lines.is_empty():
 		return
