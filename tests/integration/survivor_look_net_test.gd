@@ -284,7 +284,7 @@ func test_bad_look_requests_are_refused_and_change_nothing() -> void:
 
 
 func test_a_client_of_the_previous_protocol_is_refused() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 35, "the look argument and row key came with protocol 30, the wardrobe intent with 31")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 36, "the look argument and row key came with protocol 30, the wardrobe intent with 31")
 	assert_true(_start_server(), "server started")
 	var old: NetworkService = _cluster.add_client("mallory", false)
 	var reasons: Array[String] = []

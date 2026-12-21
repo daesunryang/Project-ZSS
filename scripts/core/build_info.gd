@@ -198,7 +198,11 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    ({} for an ordinary container; kind, owner_id, yaw and for a player
 ##    body its look, wear and appearance), and the container join fragment
 ##    is schema 2, which a protocol 34 client refuses.
-const PROTOCOL_VERSION: int = 35
+## 36: zombie-rise. A zombie row may carry the state 7 ("rising"),
+##    zombie_spawned and zombie_entered of such a zombie "rise_elapsed", and
+##    the zombie join fragment "rising" {zombie_id: seconds}, which a
+##    protocol 35 client refuses.
+const PROTOCOL_VERSION: int = 36
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

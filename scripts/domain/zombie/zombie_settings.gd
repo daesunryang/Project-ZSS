@@ -54,8 +54,17 @@ enum PlayerDeathZombieRule { NEVER = 0, INFECTION_DEATH = 1, INFECTED_AT_DEATH =
 ## zombie counts against max_active_zombies; at the limit it is skipped.
 @export_enum("Never:0", "Death by infection:1", "Any death while infected:2") var player_death_zombie_rule: int = PlayerDeathZombieRule.INFECTED_AT_DEATH
 
+@export_group("Rising")
+## How long a dead player lies before its zombie appears (0 = at once). An
+## NPC has its own delay (NpcHealthSettings.rise_delay_world_sec).
+## PROVISIONAL (docs/15 ZR-01).
+@export_range(0.0, 1000000.0) var player_rise_delay_sec: float = 3.0
+## How long the zombie of a person gets up and does nothing else (0 = not
+## at all). The length of the clip zombie_rise. PROVISIONAL (docs/15 ZR-02).
+@export_range(0.0, 1000000.0) var rise_duration_sec: float = 3.1
+
 @export_group("Kinds")
-## F-2: kinds of zombie and their spawn weights (docs/02 §6.6). Empty = every
+## F-2: kinds of zombie and their spawn weights (docs/02 §6.5). Empty = every
 ## zombie is a plain ZombieTypeDefinition.NORMAL_ID with multipliers 1.
 @export var types: Array[ZombieTypeDefinition] = []
 
@@ -151,7 +160,7 @@ func validate() -> PackedStringArray:
 		errors.append("zombie dev spawn radii must satisfy 0 <= min <= max")
 	if max_health <= 0.0:
 		errors.append("zombie max_health must be > 0")
-	for value: float in [corpse_remove_delay_sec, sight_range_m, light_sight_multiplier, pursuit_break_distance_m, hearing_multiplier, wander_speed_mps, investigate_speed_mps, chase_speed_mps, search_speed_mps, chase_stop_distance_m, wander_radius_m, wander_pause_min_sec, investigate_timeout_sec, search_duration_sec, search_radius_m, attack_range_m, attack_windup_sec, attack_cooldown_sec]:
+	for value: float in [player_rise_delay_sec, rise_duration_sec, corpse_remove_delay_sec, sight_range_m, light_sight_multiplier, pursuit_break_distance_m, hearing_multiplier, wander_speed_mps, investigate_speed_mps, chase_speed_mps, search_speed_mps, chase_stop_distance_m, wander_radius_m, wander_pause_min_sec, investigate_timeout_sec, search_duration_sec, search_radius_m, attack_range_m, attack_windup_sec, attack_cooldown_sec]:
 		if not is_finite(value) or value < 0.0:
 			errors.append("zombie distances, speeds and durations must be finite and >= 0")
 			break

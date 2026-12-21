@@ -295,18 +295,19 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 
 `scripts/domain/zombie/`: `ZombieState`(좀비 한 마리의 저장 가능한 상태), `ZombiePerception`(노드 없는 시야·방향 규칙), `ZombieSettings`(`data/tuning/zombie_settings.tres`), `ZombieService`(ServerSystem). 네트워크 코드는 없다. 등록 순서는 `survival` → `noise` → `zombie`이며 좀비는 앞의 둘을 `world.get_system`으로 얻어 쓴다. 임시 가정은 docs/15 P2-24~P2-32.
 
-상태(`ZombieState.STATE_NAMES`, docs/02 §6.1): `idle`(대기/배회), `investigate`(소리 조사·피격 방향 확인), `chase`(한 번 발견한 대상 추격), `attack`(사거리 안), `search`(대상 상실 후 수색), `dormant`(필드만), `dead`(시체, 일정 시간 뒤 제거). 흐름: idle → (소음) investigate → (도착/시간 초과) search → (시간 초과) idle, 어느 상태든 대상을 처음 보면 chase → 사거리 안이고 선이 열리면 attack이다. 이미 추격 중인 대상은 보이지 않아도 현재 서버 위치를 계속 쫓고, 30m를 넘게 멀어지거나 유효한 대상이 아니게 되면 마지막 추적 위치를 search한다(ADR-028).
+상태(`ZombieState.STATE_NAMES`, docs/02 §6.1): `idle`(대기/배회), `investigate`(소리 조사·피격 방향 확인), `chase`(한 번 발견한 대상 추격), `attack`(사거리 안), `search`(대상 상실 후 수색), `dormant`(필드만), `dead`(시체, 일정 시간 뒤 제거), `rising`(사람이었던 좀비가 일어나는 중, zombie-rise). `rising`은 `ZombieSettings.rise_duration_sec`(docs/15 ZR-02) 동안 이동·회전·감지·대상 선택·공격을 하지 않고, 피해는 평소처럼 받으며 맞아도 줄지 않는다. 시간이 되면 `idle`(cause `risen`)이 되고, 그동안 맞았으면 그 뒤 첫 판단에서 때린 쪽에 반응한다. 남은 시간은 기존 필드 `state_until`(행동 시간)에 저장된다. 흐름: idle → (소음) investigate → (도착/시간 초과) search → (시간 초과) idle, 어느 상태든 대상을 처음 보면 chase → 사거리 안이고 선이 열리면 attack이다. 이미 추격 중인 대상은 보이지 않아도 현재 서버 위치를 계속 쫓고, 30m를 넘게 멀어지거나 유효한 대상이 아니게 되면 마지막 추적 위치를 search한다(ADR-028).
 
 주기: 이동 적분은 살아 있는 모든 좀비에 대해 매 서버 틱, AI 판단(감지·상태 전환·공격)은 좀비마다 `ai_period_sec`에 한 번 `BucketScheduler`로 분산하고 한 틱에 `max_ai_updates_per_tick`개까지만 처리한다(나머지는 대기열에서 다음 틱으로). 피격된 좀비는 대기열 맨 앞에 들어간다. 모든 시간·속도는 행동 시간(실제 초, §14.16)이라 달력 배율과 무관하고, 시계가 멈추면 아무 일도 일어나지 않는다. 행동 시각은 틱 길이를 더해 만든 값이므로 공격 가능 시각(선딜·쿨다운)은 `ZombieService.TIME_EPSILON_SEC`(1e-6초)만큼의 허용 오차로 비교한다: 쿨다운이 판단 주기의 정수배면 실제 공격 간격이 쿨다운과 같다(P2-Z에서 고친 결함, docs/15 §6.13). yaw는 플레이어와 같은 규약(0 = −Z, 전방 = (−sin, 0, −cos), `Node3D.rotation.y`)이다.
 
 | API | 계약 |
 |---|---|
-| `spawn_zombie(world, position, yaw = 0.0) -> ActionResult` | `EntityIdGenerator`로 `zombie_<순번>` 발급, `EntityRegistry`에 kind `zombie`로 등록. 위치는 월드 경계로 clamp. 실패: `bad_zombie_position`(NaN/무한), `zombie_limit`(상한), `zombie_id_failed` |
+| `rise_elapsed_sec(zombie_id) -> float` | 네트워크용 읽기 전용. `rising`인 좀비가 일어난 지 몇 초인지, 아니면 `NOT_RISING`(-1) |
+| `spawn_zombie(world, position, yaw = 0.0, look = {}, rising = false) -> ActionResult` | `rising`은 사람이었던 좀비만 참이다(플레이어 §14.20, `NpcHealth`). `EntityIdGenerator`로 `zombie_<순번>` 발급, `EntityRegistry`에 kind `zombie`로 등록. 위치는 월드 경계로 clamp. 실패: `bad_zombie_position`(NaN/무한), `zombie_limit`(상한), `zombie_id_failed` |
 | `apply_damage_to_zombie(zombie_id, amount, source_id) -> ActionResult` | 근접 전투(C1)가 호출. 성공 이벤트 `{event_type: "zombie_damaged", zombie_id, source_id, damage, health_after, died, world_time}`. 체력 0이면 `dead`. 살아 있으면 다음 판단에서 `source_id`(접속 중인 생존 플레이어일 때)를 향해 돌아보고, 보이면 추격, 안 보이면 그 위치를 조사한다. 실패: `unknown_zombie`, `zombie_dead`, `bad_damage_amount`(NaN/무한/0 이하), `bad_damage_source`(빈 ID) |
 | `snapshot_rows() -> Array[Dictionary]` | 네트워크용 읽기 전용. 스폰 순서로 `{id: String, position: Vector3, yaw: float, state: String, health_fraction: float(0~1)}`. 시체는 제거 전까지 `state: "dead"`로 포함 |
 | `drain_events() -> Array[Dictionary]` | 네트워크용 읽기 전용. 지난 호출 이후 쌓인 이벤트를 오래된 순으로 돌려주고 비운다(최대 `max_pending_events`개 보관) |
 | `has_zombie`, `get_zombie(id) -> ZombieState`(읽기 전용), `zombie_ids()`, `zombie_count()`, `living_count()` | 조회 |
-| `on_player_died(world, player_id, cause, infection_stage)` | `SurvivalService.player_died` 시그널의 수신부(P2-T5, §14.20). 설정된 규칙에 맞는 사망이면 그 플레이어의 위치·방향에 좀비 하나를 `spawn_zombie`로 만든다. 상한이면 생략하고 경고 로그와 `skipped_player_zombie_count`를 남긴다 |
+| `on_player_died(world, player_id, cause, infection_stage)` | `SurvivalService.player_died` 시그널의 수신부(P2-T5, §14.20). 설정된 규칙에 맞는 사망이면 `player_rise_delay_sec` 뒤 그 플레이어가 죽은 위치·방향에 좀비 하나를 `spawn_zombie`로 만든다. 상한이면 생략하고 경고 로그와 `skipped_player_zombie_count`를 남긴다 |
 
 이벤트(모두 `event_type`, `zombie_id`, `world_time` 포함, 위치는 `[x, y, z]`, JSON-safe. `world_time`은 달력 시각이다, §14.16):
 
@@ -314,7 +315,7 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 |---|---|
 | `zombie_spawned` | `position`, `yaw` |
 | `zombie_detected` | `sense`(`sight`/`sound`/`damage`), `target_id`(시각·피격은 플레이어 ID, 소리는 소음의 `source_id`), `position` |
-| `zombie_state_changed` | `from`, `to`, `cause`(`sight`, `in_range`, `attacked`, `noise`, `target_lost`, `investigated`, `search_timeout`), `target_id` |
+| `zombie_state_changed` | `from`, `to`, `cause`(`sight`, `in_range`, `attacked`, `noise`, `target_lost`, `investigated`, `search_timeout`, `risen`), `target_id` |
 | `zombie_attacked` | `target_id`, `wound_type`(`bite`/`scratch`), `body_part`, `damage`, `target_health_after`, `target_died`, `infection`(`player_infected`/`infection_exposure_resisted`/실패 사유) |
 | `zombie_damaged` | `source_id`, `damage`, `health_after`, `died` |
 | `zombie_died` | `source_id` |
@@ -428,8 +429,9 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 | S→C | `_rpc_zombie_snapshot(tick: int, rows: Array)` | 2 unreliable_ordered | 그 접속자가 아는 좀비의 행을 `snapshot_rate_hz`(기본 10Hz)마다 전송. `snapshot_rows_per_message`(기본 12)행씩 나눠 같은 tick으로 보낸다. 좀비가 없으면 보내지 않는다 |
 | S→C | `_rpc_zombie_events(tick: int, first_sequence: int, events: Array)` | 0 reliable | 매 서버 틱 `ZombieService.drain_events()`를 비워 발생 순서대로 전송. `events[i]`의 순번은 `first_sequence + i`. `events_per_message`(기본 32)개씩 나눈다 |
 
-- 행: `[zombie_id: String, position: Vector3, yaw: float, state: int, health_fraction: float, type: String]`. `state`는 `ZombieState.STATE_NAMES`의 번호(0 idle, 1 investigate, 2 chase, 3 attack, 4 search, 5 dormant, 6 dead), `health_fraction`은 0~1(그 종류의 최대 체력에 대한 비율), `type`은 좀비 종류 ID(F-2, docs/02 §6.5. `normal`, `runner`). 순서는 서버 스폰 순서. F-2부터 `zombie_spawned`와 `zombie_entered`에도 `type`이 있다(프로토콜 27).
+- 행: `[zombie_id: String, position: Vector3, yaw: float, state: int, health_fraction: float, type: String]`. `state`는 `ZombieState.STATE_NAMES`의 번호(0 idle, 1 investigate, 2 chase, 3 attack, 4 search, 5 dormant, 6 dead, 7 rising), `health_fraction`은 0~1(그 종류의 최대 체력에 대한 비율), `type`은 좀비 종류 ID(F-2, docs/02 §6.5. `normal`, `runner`). 순서는 서버 스폰 순서. F-2부터 `zombie_spawned`와 `zombie_entered`에도 `type`이 있다(프로토콜 27).
 - 이벤트: §14.9의 좀비 이벤트 Dictionary 그대로(`event_type`, `zombie_id`, `world_time` + 종류별 필드). 서버는 `ZombieNetProtocol`의 필수·선택·비공개 필드 표에 적힌 필드만 복사해 보내므로 좀비 서비스에 필드가 늘어도 표에 올리기 전에는 전송되지 않는다. 정수는 실수로 바꿔 보낸다.
+- **일어나는 중(프로토콜 36, 2026-12-21)**. 좀비를 처음 알릴 때 그 좀비가 `rising`이면 일어난 지 몇 초인지 함께 보낸다: `zombie_spawned.rise_elapsed`, `zombie_entered.rise_elapsed`, 접속 조각의 `rising[zombie_id]`(0 이상의 유한한 실수. 아니면 생략). 채널 2의 행은 상태 번호 7만 싣는다. 클라이언트 `ClientZombieState.rise_elapsed_sec(zombie_id, tick_rate)`는 받은 값에 그 뒤 서버 틱을 더하므로, 늦게 들어온 사람과 다시 가까이 온 사람도 같은 순간을 본다. 누구였는지는 싣지 않는다(ADR-009).
 - **외모(프로토콜 29, 2026-12-16)**. 서버만 `look = {appearance: {슬롯 ID: 선택 ID}, outfit: {top, bottom, shoes, hat}, origin?: player|npc}`을 정한다. `origin`은 되살아난 좀비의 화면 기준 키를 고르는 선택 키다(2026-12-16). 생전 이름과 플레이어·NPC ID는 넣지 않는다. 채널 0에서 처음 알릴 때만 보낸다. 접속 조각은 행에 속하는 좀비의 `looks[zombie_id]`, 생성과 관심 영역 진입은 `zombie_spawned.look`과 `zombie_entered.look`을 쓴다. 일반 좀비는 생략하며 채널 2의 6칸 행은 유지한다. 상세 외형 생존자가 변한 좀비는 `detail`(그 순간 `WardrobeService.display_look`, 46항목 정수 문서)과 `wear`(`GroomingService.visible_document`)를 함께 싣는다(프로토콜 33, C안 5단계, 아래 "감염 사망자의 상세 외형 좀비").
 - `Kind.LOOK`은 두 사전 외 필드를 거부한다. 외형은 현행 카탈로그 전체(현재 13칸, 상한 16), 키와 값은 각 16자 이하 문자열이다. 옷은 지정한 네 칸의 유효한 ID만 받으며 빈 모자도 허용한다. 잘못된 이벤트는 그 순번만 소비하고 경고를 남긴다. 접속 조각의 잘못된 외모는 해당 항목만 버린다.
 - `ZombieNetModule.client_look(zombie_id)`는 읽기 전용 외모를 반환한다. 없으면 `{}`다. 스냅샷 갱신과 독립이며 `zombie_left`·`zombie_removed`에서 지우고 재접속 시 교체한다. 4b에서 미러의 `changed` 이후 읽는다. `zombie_added` 시점에도 그 이벤트의 외모를 이미 안다(C안 5단계, `ClientZombieState.event_arriving`이 검증을 통과한 이벤트를 적용하기 직전에 알린다).
@@ -875,9 +877,10 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 | `INFECTED_AT_DEATH`(2, 기본: 사용자 결정 2026-11-15, docs/00 ADR-011) | 위에 더해, 감염된 상태(단계가 `NONE`이 아님)에서 일어난 모든 사망(전투 피해 포함) |
 
 - 기본 규칙에서는 감염된 플레이어가 다른 원인으로 죽어도 좀비가 생긴다. 비감염 상태에서 물려 그 자리에서 죽으면 생기지 않는다(치명타에는 감염 판정이 적용되지 않는다, §14.9).
-- 생성은 `spawn_zombie(world, 플레이어 위치, 플레이어 yaw, look)`을 쓴다. 사망 시점의 `character.appearance`를 복사하고 `PersonOutfit.pick(player_id, "")`의 결과만 넣는다. 같은 틱의 지연 생성과 이후 재생성에도 사망한 세대의 모습이 유지된다. 일반 좀비와 같은 ID 계열·체력·AI·수치이고 상태는 `idle`, 배회 기준점은 죽은 자리다.
+- 생성은 `spawn_zombie(world, 플레이어 위치, 플레이어 yaw, look)`을 쓴다. 사망 시점의 `character.appearance`를 복사하고 `PersonOutfit.pick(player_id, "")`의 결과만 넣는다. 같은 틱의 지연 생성과 이후 재생성에도 사망한 세대의 모습이 유지된다. 일반 좀비와 같은 ID 계열·체력·AI·수치이고 상태는 `rising`으로 시작해 `idle`이 되며(§14.9), 배회 기준점은 죽은 자리다.
 - 상한: 좀비 수가 `max_active_zombies`(시체 포함)에 이르렀으면 생성하지 않는다. `spawn_zombie`가 `zombie_limit`로 거부하고, 경고 로그(`player zombie not spawned`, `player_id`, 사유)와 `skipped_player_zombie_count`를 남긴다. 나중에 자리가 나도 다시 시도하지 않는다. 플레이어의 사망 처리 자체는 영향받지 않는다.
-- 시점: 사망과 같은 서버 틱이다. 생존 규칙의 사망(좀비화, 감염 체력 감소)은 생존 시스템의 `step` 안에서 일어나고 좀비 시스템이 그 뒤에 도므로 즉시 생성된다. 좀비 시스템이 자기 `step`을 도는 중에 알림이 오면(좀비의 공격으로 플레이어가 죽는 경우, `INFECTED_AT_DEATH`에서만 해당) 요청을 모아 두었다가 그 `step`이 끝날 때 생성한다(처리 중인 좀비 집합을 바꾸지 않기 위해서다).
+- 시점(zombie-rise, 2026-12-21, 사용자 결정 “그렇게해”): 죽은 몸이 `ZombieSettings.player_rise_delay_sec`(docs/15 ZR-01, 행동 시간 3.0초) 동안 누워 있다가 그 자리에 좀비가 생긴다. 요청 `{player_id, character_generation, position, yaw, look, rise_at}`은 `_pending_player_zombies`에서 기다리고, 좀비 시스템의 `step`이 끝날 때 때가 된 것만 생성한다(처리 중인 좀비 집합을 바꾸지 않기 위해서다). 값이 0이면 예전처럼 사망과 같은 틱이다. NPC의 시체 시간(`NpcHealthSettings.rise_delay_world_sec`)은 따로이고 바뀌지 않았다.
+- 누워 있는 동안: 행동 시간이므로 시계가 멈추면 같이 멈춘다. 죽은 자리의 셀이 ACTIVE일 때만 일어나고, 셀이 메모리에서 나가면 요청도 시체 보관함과 함께 셀 문서로 나갔다가 함께 돌아온다. 플레이어가 나가거나 다음 캐릭터를 시작해도 그대로 일어난다. `player_zombie_spawned(player_id, character_generation, zombie_id)`의 세대로 시체 보관함과 `body_risen`을 고르므로, 새 캐릭터의 상태와 소지품은 건드리지 않는다. 그 사이 시체에서 꺼낸 것은 꺼낸 사람의 것이고, 꺼낸 옷은 좀비의 모습에서도 빠진다(`set_risen_detail`). 끝날 때 상한이면 시체는 안의 것과 함께 보통 시체로 남는다.
 - 진단: `ZombieService.player_zombie_count`, `skipped_player_zombie_count`(서버 시작 후 누계, 저장하지 않음).
 - 새 캐릭터(§14.19)는 감염이 없는 상태로 시작하므로 같은 사망이 좀비를 두 번 만들지 않는다. 죽은 채 저장된 플레이어를 다시 로드하거나 그 플레이어가 다시 접속해도 사망이 다시 일어나지 않는다.
 
@@ -885,7 +888,7 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 
 - §14.12의 신뢰 채널에서 생성·관심 영역 진입·접속 때 외모를 보낸다. 이후 위치와 상태를 보내는 행에는 싣지 않는다.
 - ADR-009에 따라 **외모는 보인다, 이름은 숨긴다**. 얼굴과 옷으로 알아볼 수 있다. 생전 이름·`player_id`·`npc_id`는 좀비 상태와 전송에서 금지한다. 공개 `player_died`에는 사망 원인이 없다. 생전 인물과 좀비의 연결은 서버 진단 로그에만 명시한다.
-- 저장: 월드와 셀의 `systems.zombie`에서 스키마 1을 유지한다. `look`이 없거나 비면 일반 좀비다. 구조가 잘못되면 해당 외모만 버리고 경고한다. 슬롯 변경은 `restore_selection`으로 복구한다(PL-014). 죽은 플레이어가 소지품을 들고 있었으면 그 틱 끝의 저장(§14.19)에 좀비도 함께 들어가고, 빈손이었으면 다음 저장에 들어간다. 그 전에 서버가 비정상 종료하면 플레이어는 감염된 채 살아 있던 마지막 저장으로 돌아가 다시 죽고 좀비도 다시 생긴다(하나).
+- 저장: 월드와 셀의 `systems.zombie`는 스키마 3이다(1은 지닌 것이 없던 때, 2는 `rising`과 `lying`이 없던 때이며 모두 그대로 읽는다). 아직 누워 있는 플레이어가 있으면 `lying` 목록(위 요청 그대로)을 그 셀 문서에 함께 쓴다. 같은 셀 문서에 시체 보관함도 있어 둘은 늘 같이 저장된다. 항목이 잘못되면 문서를 거부하고, 이미 메모리에 있는 같은 플레이어·세대는 건너뛴다. `look`이 없거나 비면 일반 좀비다. 구조가 잘못되면 해당 외모만 버리고 경고한다. 슬롯 변경은 `restore_selection`으로 복구한다(PL-014). 죽은 플레이어가 소지품을 들고 있었으면 그 틱 끝의 저장(§14.19)에 좀비도 함께 들어가고, 빈손이었으면 다음 저장에 들어간다. 그 전에 서버가 비정상 종료하면 플레이어는 감염된 채 살아 있던 마지막 저장으로 돌아가 다시 죽고 좀비도 다시 생긴다(하나).
 
 테스트: `tests/unit/player_zombie_test.gd`(감염 사망 → 그 위치·방향에 좀비 1마리와 이벤트 형식, 새 캐릭터가 좀비를 더 만들지 않음, 전투·감염자의 전투 사망·탈수·출혈은 생성 없음, 원인 문자열 판정, 감염 체력 감소 사망, 규칙 설정 3값과 검증, 상한에서 생략·로그·재시도 없음, 좀비 `step` 안에서 일어난 사망, 좀비 시스템 없는 월드, 저장 → 재생성 → 로드), `tests/integration/player_zombie_net_test.gd`(서버 1 + 클라이언트 2~3, 실제 ENet: 두 클라이언트 미러에 같은 ID의 좀비가 죽은 위치·방향으로 나타남, 같은 이벤트·순번, 이벤트와 미러에 플레이어 ID 없음, 다른 플레이어는 사망 원인을 받지 않음, 새 캐릭터와 감염 아닌 사망은 좀비를 늘리지 않음, 늦은 접속, 저장 → 서버 재시작 → 재접속).
 
@@ -1491,7 +1494,7 @@ row = {
 
 사용자 결정: “시체가 일어나게하고 죽으면 이름표는 얎더지게”(없어지게)(docs/15 §47 L5-02 확정). `BuildInfo.PROTOCOL_VERSION` 34, `SurvivalNetModule`/`ClientSurvivalState.SCHEMA_VERSION` 4, `PlayerVitals.SCHEMA_VERSION` 5.
 
-- 서버: `ZombieService.player_zombie_spawned(player_id)`는 플레이어 좀비 생성이 **성공한 뒤에만** 나온다(생성 실패면 시체가 남는다). 조립에서 `SurvivalService.mark_body_risen`에 연결한다. 이 함수는 죽어 있고 아직 일어나지 않은 플레이어만 `PlayerVitals.body_risen = true`로 바꾸고 `player_body_rose {player_id, world_time}`을 쌓는다. 다음 캐릭터(`on_character_started`)에서 false로 돌린다. `is_body_risen(player_id)`는 죽어 있을 때만 참이다.
+- 서버: `ZombieService.player_zombie_spawned(player_id, character_generation, zombie_id)`는 플레이어 좀비 생성이 **성공한 뒤에만** 나온다(생성 실패면 시체가 남는다). 조립에서 `SurvivalService.mark_body_risen(player_id, character_generation)`에 연결한다. 그 사이 다음 캐릭터를 시작했으면(세대가 다르면) 아무것도 바꾸지 않는다. 이 함수는 죽어 있고 아직 일어나지 않은 플레이어만 `PlayerVitals.body_risen = true`로 바꾸고 `player_body_rose {player_id, world_time}`을 쌓는다. 다음 캐릭터(`on_character_started`)에서 false로 돌린다. `is_body_risen(player_id)`는 죽어 있을 때만 참이다.
 - 저장: 생존 조각 v5에 `body_risen`(bool). v4 이하와 키가 없는 v5는 false. 살아 있는데 true이거나 bool이 아니면 조각을 거부한다.
 - 네트워크(`SurvivalNetModule`): 공개 상태 행(접속 조각·입장 알림)에 `body_risen`. `player_body_rose`는 본인 이벤트와 공개 이벤트 모두 `{scope, event_type, player_id, world_time}`으로 보낸다(채널 0, 사망 이벤트 다음). 클라이언트는 행의 키가 정확한지, 살아 있는데 true가 아닌지 검사하고, 이벤트는 그 플레이어가 죽어 있을 때만 적용한다. 살아나면 지운다. 좀비 ID와 플레이어의 연결은 여전히 서버 로그에만 있다.
 - 표시(`ClientView._player_shown`): 일어난 몸은 시야와 관계없이 그리지 않는다(본인 포함). 이름표는 `alive`일 때만 보인다. 좀비 없이 죽은 몸은 이름표 없이 그대로 눕는다.
@@ -4147,7 +4150,7 @@ godot --headless --path . -- --server --map=busan_namgu --map-regions=namgu_yong
 | 수명 | 플레이어 시체 `ContainerSettings.player_body_remove_delay_sec` 600(PROVISIONAL CL-01), 좀비 시체 `ZombieSettings.corpse_remove_delay_sec` 600(이전 30, CL-02). NPC 시체는 NPC 몸이 사라질 때 |
 | 칸 수 | `max(주인 인벤토리의 칸 수, 옮길 묶음 수)`(일반 좀비는 정의의 칸 수): 소지품이 넘쳐도 하나도 잃지 않는다 |
 
-**저장**: 시체는 보관함 셀 문서(`CELL_SCHEMA_VERSION` 2)에 `body`·`remove_at`과 함께 저장된다. 스키마 1 문서는 시체 없는 보관함으로 읽는다. 좀비가 지니는 인벤토리는 좀비 문서(`ZombieService.SCHEMA_VERSION`·`CELL_SCHEMA_VERSION` 2, `inventory_id`와 `carried` 스냅샷)에 들어가고 셀 해제·복구 때 함께 메모리를 떠났다 돌아온다. 스키마 1은 지니는 것 없이 읽는다. 좀비 항목은 선택 키 `worn_look`(비어 있으면 쓰지 않음, 스키마 2 그대로)을 가질 수 있고, `is_valid_worn_look`이 아니면 손상된 저장으로 거부한다. 저장본의 `wear` 단계는 JSON이 실수로 돌려주므로 `public_body`가 `SurvivorGrooming.from_saved`로 정수로 되돌린다.
+**저장**: 시체는 보관함 셀 문서(`CELL_SCHEMA_VERSION` 2)에 `body`·`remove_at`과 함께 저장된다. 스키마 1 문서는 시체 없는 보관함으로 읽는다. 좀비가 지니는 인벤토리는 좀비 문서(`ZombieService.SCHEMA_VERSION`·`CELL_SCHEMA_VERSION` 2부터, 지금 3, `inventory_id`와 `carried` 스냅샷)에 들어가고 셀 해제·복구 때 함께 메모리를 떠났다 돌아온다. 스키마 1은 지니는 것 없이 읽는다. 좀비 항목은 선택 키 `worn_look`(비어 있으면 쓰지 않음, 스키마 2 그대로)을 가질 수 있고, `is_valid_worn_look`이 아니면 손상된 저장으로 거부한다. 저장본의 `wear` 단계는 JSON이 실수로 돌려주므로 `public_body`가 `SurvivorGrooming.from_saved`로 정수로 되돌린다.
 
 **네트워크**: 보관함 행 `[container_id, definition_id, x, y, z, searched, body]`, 접속 조각 `schema_version` 2. `body`는 `public_body`: `{}` 또는 `{kind, owner_id, yaw}`, 플레이어 시체는 더해서 `{look, wear, appearance}`. `look`은 시작 외형에 아직 시체 안에 있는 입은 아이템을 입힌 것(`WardrobeService.compose_look`)이라, 입은 것을 꺼내면 행이 바뀌어 그 칸이 시체 모습에서 빠진다. 플레이어였던 좀비의 시체는 `{kind, owner_id, yaw, look}`(같은 방식으로 합성한 `look`, 있을 때만)이다. 입은 아이템의 ID(`worn`)와 내용물은 행에 없다. 내용물은 연 사람에게만 간다(§15.3 그대로).
 

@@ -856,6 +856,33 @@ func test_the_client_learns_the_map_layout_from_the_server_it_joined() -> void:
 	assert_eq((waiting.get_module(WorldCellNetModule.MODULE_NAME) as WorldCellNetModule).rejected_fragment_count, 0)
 
 
+## zombie-rise: whoever comes late sees how far a rising zombie has got.
+func test_a_rising_zombie_is_told_with_its_time_at_join_and_at_reentry() -> void:
+	_config.zombie.sight_range_m = 0.0
+	_config.zombie.rise_duration_sec = 1000.0
+	assert_true(_start())
+	var a: NetworkService = await _join("alice")
+	var id: String = str(_zombies().spawn_zombie(_world, Vector3(-40.0, 0.0, 10.0), 0.0, {}, true).event["zombie_id"])
+	_zombies().get_zombie(id).state_until -= 100.0
+	var rate: float = float(Engine.physics_ticks_per_second)
+	var agrees: Callable = func(client: NetworkService) -> bool:
+		return absf(_mirror(client).rise_elapsed_sec(id, rate) - _zombies().rise_elapsed_sec(id)) < 0.5
+	assert_true(await _wait(func() -> bool: return _mirror(a).has_zombie(id)), "alice sees it spawn")
+	assert_true(_mirror(a).rise_elapsed_sec(id, rate) >= 100.0)
+	var b: NetworkService = await _join("bob")
+	assert_eq(_mirror(b).get_zombie(id).get("state", ""), "rising", "bob joins in the middle")
+	assert_true(agrees.call(b), "client %s, server %s" % [_mirror(b).rise_elapsed_sec(id, rate), _zombies().rise_elapsed_sec(id)])
+	await _place(a, AT_A)
+	assert_true(await _wait(func() -> bool: return not _mirror(a).has_zombie(id)))
+	await _place(a, Vector3.ZERO)
+	assert_true(await _wait(func() -> bool: return _mirror(a).has_zombie(id)), "alice is back")
+	await _settle()
+	assert_eq(_mirror(a).get_zombie(id).get("state", ""), "rising")
+	for client: NetworkService in [a, b]:
+		assert_true(agrees.call(client), "client %s, server %s" % [_mirror(client).rise_elapsed_sec(id, rate), _zombies().rise_elapsed_sec(id)])
+		assert_eq(_mirror(client).rejected_payload_count, 0)
+
+
 func test_zombie_look_join_leave_and_reentry_over_enet() -> void:
 	_config.zombie.sight_range_m = 0.0
 	assert_true(_start())

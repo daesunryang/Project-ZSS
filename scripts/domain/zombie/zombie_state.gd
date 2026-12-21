@@ -8,7 +8,7 @@ extends RefCounted
 ## single real-time world clock; the world migration starts the action clock
 ## at that value, so they keep their meaning.
 
-enum State { IDLE, INVESTIGATE, CHASE, ATTACK, SEARCH, DORMANT, DEAD }
+enum State { IDLE, INVESTIGATE, CHASE, ATTACK, SEARCH, DORMANT, DEAD, RISING }
 
 ## Save/network names, indexed by State.
 ##   idle        waiting / wandering around the home point
@@ -18,7 +18,8 @@ enum State { IDLE, INVESTIGATE, CHASE, ATTACK, SEARCH, DORMANT, DEAD }
 ##   search      looking around the last known position
 ##   dormant     inactive (field only; nothing enters it yet, docs/15 P2-29)
 ##   dead        corpse waiting for removal
-const STATE_NAMES: PackedStringArray = ["idle", "investigate", "chase", "attack", "search", "dormant", "dead"]
+##   rising      was a person and is getting up until state_until; does nothing
+const STATE_NAMES: PackedStringArray = ["idle", "investigate", "chase", "attack", "search", "dormant", "dead", "rising"]
 const ZOMBIE_ID_PATTERN: String = "^zombie_[0-9]+$"
 const NO_TIME: float = -1.0
 
@@ -44,7 +45,7 @@ var focus_position: Vector3 = Vector3.ZERO
 ## Current wander/search waypoint (valid while has_move_target).
 var has_move_target: bool = false
 var move_target: Vector3 = Vector3.ZERO
-## Action time when investigate/search gives up.
+## Action time when investigate/search gives up, or rising is over.
 var state_until: float = 0.0
 ## Action time of the earliest next attack.
 var attack_ready_at: float = 0.0
@@ -132,7 +133,7 @@ static func from_dict(data: Dictionary, max_health: float, catalog: AppearanceCa
 	zombie.type_id = str(type_value)
 	zombie.state = state_index as State
 	for key: String in ["position", "home_position", "focus_position", "move_target"]:
-		var vector: Variant = _array_to_vector(data.get(key, null))
+		var vector: Variant = vector_from_array(data.get(key, null))
 		if vector == null:
 			return null
 		zombie.set(key, vector)
@@ -176,7 +177,7 @@ static func _vector_to_array(value: Vector3) -> Array:
 
 
 ## Vector3 for a saved [x, y, z] array, or null.
-static func _array_to_vector(value: Variant) -> Variant:
+static func vector_from_array(value: Variant) -> Variant:
 	if typeof(value) != TYPE_ARRAY or (value as Array).size() != 3:
 		return null
 	for component: Variant in (value as Array):

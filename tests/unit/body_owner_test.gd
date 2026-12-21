@@ -58,6 +58,9 @@ func _config() -> CompositionConfig:
 	config.dev_seed = DevWorldSeed.new()
 	config.zombie = ZombieSettings.new()
 	config.zombie.dev_spawn_count = 0
+	# At once and on its feet: tests/unit/zombie_rise_test.gd has the rise.
+	config.zombie.player_rise_delay_sec = 0.0
+	config.zombie.rise_duration_sec = 0.0
 	config.zombie.corpse_remove_delay_sec = _corpse_sec
 	var containers: ContainerSettings = ContainerSettings.new()
 	containers.search_duration_sec = 0.0

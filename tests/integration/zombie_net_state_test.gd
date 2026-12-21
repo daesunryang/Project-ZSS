@@ -133,6 +133,43 @@ func test_bad_join_fragments_leave_an_empty_mirror() -> void:
 		assert_eq(_state.rejected_payload_count, 1, "fragment %d counted" % index)
 
 
+# ------------------------------------------------------------ rising
+
+## zombie-rise: how far a zombie of a person has got up is told once, when the
+## zombie becomes known, and counted on from there with the server ticks.
+func test_the_time_a_rising_zombie_has_been_getting_up() -> void:
+	const RATE: float = 60.0
+	assert_eq(_state.apply_join({"tick": JOIN_TICK, "event_sequence": 0, "rows": [_row(ID_A, Vector3.ZERO, 0.0, "rising"), _row(ID_B)], "rising": {ID_A: 1.5}}), "")
+	assert_eq(_state.rise_elapsed_sec(ID_A, RATE), 1.5)
+	assert_eq(_state.rise_elapsed_sec(ID_B, RATE), ZombieService.NOT_RISING, "it is on its feet")
+	assert_eq(_state.rise_elapsed_sec("zombie_000009", RATE), ZombieService.NOT_RISING)
+	assert_eq(_state.apply_snapshot(JOIN_TICK + 30, [_row(ID_A, Vector3.ZERO, 0.0, "rising")]), "")
+	assert_eq(_state.rise_elapsed_sec(ID_A, RATE), 2.0, "half a second later")
+	assert_eq(_state.apply_events(JOIN_TICK + 60, 1, [_event(ZombieService.EVENT_STATE_CHANGED, ID_A, {"from": "rising", "to": "idle", "cause": "risen", "target_id": ""})]), "")
+	assert_eq(_state.rise_elapsed_sec(ID_A, RATE), ZombieService.NOT_RISING)
+	# Told by an event: a new zombie, and one that came into view.
+	var spawned: Dictionary = _spawned("zombie_000003")
+	spawned["rise_elapsed"] = 0.0
+	var entered: Dictionary = _event(ZombieNetProtocol.EVENT_ENTERED, "zombie_000004", {"position": [0.0, 0.0, 0.0], "yaw": 0.0, "state": "rising", "health_fraction": 1.0, "type": "normal", "rise_elapsed": 2.5})
+	assert_eq(_state.apply_events(JOIN_TICK + 60, 2, [spawned, entered]), "")
+	assert_eq(_state.get_zombie("zombie_000003")["state"], "rising")
+	assert_eq(_state.apply_snapshot(JOIN_TICK + 90, []), "")
+	assert_eq(_state.rise_elapsed_sec("zombie_000003", RATE), 0.5)
+	assert_eq(_state.rise_elapsed_sec("zombie_000004", RATE), 3.0)
+	assert_eq(_state.rejected_payload_count, 0)
+	# Bad values never reach the mirror.
+	for bad: Variant in [-0.1, NAN, INF, 1, "1.5", null]:
+		var broken: Dictionary = _spawned("zombie_000005")
+		broken["rise_elapsed"] = bad
+		assert_ne(ZombieNetProtocol.event_error(broken), "", "event with %s" % str(bad))
+		_use(ClientZombieState.new(_settings))
+		assert_ne(_state.apply_join({"tick": 1, "event_sequence": 0, "rows": [_row(ID_A, Vector3.ZERO, 0.0, "rising")], "rising": {ID_A: bad}}), "", "join with %s" % str(bad))
+		assert_eq(_state.zombie_count(), 0)
+	for rising: Variant in [[], {ID_B: 1.0}, {5: 1.0}]:
+		_use(ClientZombieState.new(_settings))
+		assert_ne(_state.apply_join({"tick": 1, "event_sequence": 0, "rows": [_row(ID_A)], "rising": rising}), "", "rising %s" % str(rising))
+
+
 # ------------------------------------------------------------ snapshots
 
 func test_snapshots_update_known_zombies_and_drop_stale_ticks() -> void:

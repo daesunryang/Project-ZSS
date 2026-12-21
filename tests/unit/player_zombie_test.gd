@@ -36,6 +36,9 @@ func before_each() -> void:
 	# Zombies exist but never see, hear, move or attack on their own.
 	_zombie_settings = ZombieSettings.new()
 	_zombie_settings.dev_spawn_count = 0
+	# At once and on its feet: tests/unit/zombie_rise_test.gd has the rise.
+	_zombie_settings.player_rise_delay_sec = 0.0
+	_zombie_settings.rise_duration_sec = 0.0
 	_zombie_settings.sight_range_m = 0.0
 	_zombie_settings.hearing_multiplier = 0.0
 	_zombie_settings.wander_pause_min_sec = NEVER

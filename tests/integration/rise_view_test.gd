@@ -69,6 +69,9 @@ func _start() -> bool:
 	_config.survival.infection_chance_bite = 1.0
 	_config.zombie = ZombieSettings.new()
 	_config.zombie.dev_spawn_count = 0
+	# At once and on its feet: tests/unit/zombie_rise_test.gd has the rise.
+	_config.zombie.player_rise_delay_sec = 0.0
+	_config.zombie.rise_duration_sec = 0.0
 	_config.zombie.sight_range_m = 0.0
 	_config.zombie.hearing_multiplier = 0.0
 	_config.zombie.corpse_remove_delay_sec = 0.1

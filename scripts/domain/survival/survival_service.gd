@@ -325,9 +325,16 @@ func is_body_risen(player_id: String) -> bool:
 ## ZombieService.player_zombie_spawned (wired by ServerComposition): the
 ## zombie stands where the body lay, so the body is gone until the next
 ## character. Queues "player_body_rose". Ignored (logged) for a living,
-## unknown or already risen player.
-func mark_body_risen(player_id: String) -> void:
+## unknown or already risen player. The body lies for a while before it
+## gets up: when the player has started the next character since, nothing of
+## that one changes.
+func mark_body_risen(player_id: String, character_generation: int) -> void:
 	var vitals: PlayerVitals = _vitals.get(player_id, null)
+	var world: ServerWorld = _registered_world()
+	var player: PlayerState = world.get_player(player_id) if world != null else null
+	if player != null and player.character_generation != character_generation:
+		GameLogger.info("survival", "the body of an earlier character rose", {"player_id": player_id, "character_generation": character_generation, "operation": "mark_body_risen"})
+		return
 	if vitals == null or vitals.is_alive() or vitals.body_risen:
 		GameLogger.warning("survival", "body not marked risen", {"player_id": player_id, "operation": "mark_body_risen"})
 		return

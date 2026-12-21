@@ -378,6 +378,7 @@ func test_the_infection_runs_its_stages_kills_and_the_body_rises() -> void:
 	assert_eq(risen.size(), 1)
 	assert_eq(str(risen[0][0]), npc_id)
 	assert_eq(_zombies(world).get_zombie(str(risen[0][1])).position, place)
+	assert_eq(_zombies(world).get_zombie(str(risen[0][1])).state, ZombieState.State.RISING, "it gets up first (tests/unit/zombie_rise_test.gd)")
 	assert_false(_npcs(world).has_npc(npc_id), "the NPC is gone")
 	assert_false(_npcs(world).population_ids().has(npc_id))
 	assert_eq(_health(world).rise_count, 1)

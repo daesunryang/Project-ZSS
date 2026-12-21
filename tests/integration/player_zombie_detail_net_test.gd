@@ -59,6 +59,9 @@ func _start_server(corpse_sec: float = 30.0) -> bool:
 	_config.character.grooming_soil_full_world_sec = HAIR_SEC
 	_config.zombie = ZombieSettings.new()
 	_config.zombie.dev_spawn_count = 0
+	# At once and on its feet: tests/unit/zombie_rise_test.gd has the rise.
+	_config.zombie.player_rise_delay_sec = 0.0
+	_config.zombie.rise_duration_sec = 0.0
 	_config.zombie.sight_range_m = 0.0
 	_config.zombie.hearing_multiplier = 0.0
 	_config.zombie.wander_pause_min_sec = 1.0e9
@@ -299,7 +302,7 @@ func test_the_body_gets_up_as_its_zombie_for_every_client() -> void:
 	assert_false((PlayerVitals.from_dict(older, _config.survival)[0] as PlayerVitals).body_risen, "a v4 fragment has no risen body")
 	# A second mark changes nothing.
 	_survival().drain_events()
-	_survival().mark_body_risen(alice_id)
+	_survival().mark_body_risen(alice_id, _world.get_player(alice_id).character_generation)
 	assert_eq(_survival().drain_events().size(), 0, "already risen")
 	# The next character forgets it everywhere; its plain death leaves a body.
 	assert_true(await _wait(func() -> bool: return _characters(a).can_create_character()), "alice may create the next character")

@@ -83,14 +83,17 @@ func leave_player_body(player_id: String) -> bool:
 	return not _make_body(world, state.position, body, key, state.inventory_id, "", remove_at).is_empty()
 
 
-## ZombieService.player_zombie_spawned: the body of the player's present
-## character got up as `zombie_id`.
-func on_player_zombie_spawned(player_id: String, zombie_id: String) -> void:
+## ZombieService.player_zombie_spawned: the body of that character of the
+## player got up as `zombie_id`, wearing what is still inside.
+func on_player_zombie_spawned(player_id: String, character_generation: int, zombie_id: String) -> void:
 	var world: ServerWorld = _world()
-	var state: PlayerState = world.get_player(player_id) if world != null else null
-	if state == null:
+	if world == null:
 		return
-	_into_zombie(world, ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, player_id, state.character_generation), zombie_id)
+	var key: String = ContainerService.body_source_key(ContainerInstance.BODY_KIND_PLAYER, player_id, character_generation)
+	var body: ContainerInstance = _containers.get_container(_containers.container_id_of_source(key))
+	if body != null:
+		_zombies.set_risen_detail(zombie_id, _containers.public_body(body)[ContainerInstance.BODY_LOOK])
+	_into_zombie(world, key, zombie_id)
 
 
 # ------------------------------------------------------------ NPCs

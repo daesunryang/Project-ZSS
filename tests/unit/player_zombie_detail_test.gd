@@ -51,6 +51,9 @@ func _config() -> CompositionConfig:
 	config.dev_seed = DevWorldSeed.new()
 	var zombie: ZombieSettings = ZombieSettings.new()
 	zombie.dev_spawn_count = 0
+	# At once and on its feet: tests/unit/zombie_rise_test.gd has the rise.
+	zombie.player_rise_delay_sec = 0.0
+	zombie.rise_duration_sec = 0.0
 	zombie.sight_range_m = 0.0
 	zombie.hearing_multiplier = 0.0
 	zombie.wander_pause_min_sec = 1.0e9

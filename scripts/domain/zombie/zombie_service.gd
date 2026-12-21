@@ -6,7 +6,8 @@ extends ServerSystem
 ## queried at movement time through its system id. No networking here.
 ##
 ## Public API:
-##   spawn_zombie(world, position, yaw = 0.0, look = {}) -> ActionResult
+##   spawn_zombie(world, position, yaw = 0.0, look = {}, rising = false) -> ActionResult
+##   rise_elapsed_sec(zombie_id) -> float    (network read surface)
 ##   spawn_room_at(world, position) -> int, has_spawn_room(), area_count(world)
 ##   apply_damage_to_zombie(zombie_id, amount, source_id) -> ActionResult
 ##   has_zombie(id), get_zombie(id) -> ZombieState (read-only), zombie_ids(),
@@ -19,10 +20,20 @@ extends ServerSystem
 ## Player zombies (P2-T5, docs/00 ADR-008, docs/09 §14.20): a player whose
 ## death matches ZombieSettings.player_death_zombie_rule leaves one zombie
 ## at the place and facing of the death. It inherits only visible cosmetics,
-## never the character's name or identity (ADR-009). At `max_active_zombies` the spawn is
-## skipped, logged and counted; it is not retried. A death reported while
-## this system is inside its own step (a zombie killed the player) is
-## spawned at the end of that step.
+## never the character's name or identity (ADR-009). The body lies there for
+## `player_rise_delay_sec` first (zombie-rise, docs/09 §14.20): the request
+## waits in `_pending_player_zombies`, belongs to the cell of the death and
+## is saved with it, next to the body's container, so the two are never
+## saved apart. It only counts down to a zombie while that cell is ACTIVE;
+## the player leaving, or starting the next character, changes nothing. At
+## `max_active_zombies` the spawn is skipped, logged and counted; it is not
+## retried.
+##
+## Rising (zombie-rise, docs/09 §14.9): the zombie of a person (player or
+## NPC) starts in the state "rising" for `rise_duration_sec`. It does not
+## move, turn, look for a target or attack, can be hit and killed as usual,
+## and a hit does not cut it short. Then it is idle like a new zombie and
+## notices who hit it at its first decision. Zombies of the map start idle.
 ##
 ## Cadence (CLAUDE.md §6): movement is integrated for every living zombie
 ## each server tick; the AI decision (sensing, state changes, attacks) runs
@@ -75,7 +86,7 @@ extends ServerSystem
 ## "infection_exposure_resisted" or a failure reason such as
 ## "already_infected" / "player_dead".
 ## State change causes: sight, in_range, attacked, noise, target_lost,
-## investigated, search_timeout.
+## investigated, search_timeout, risen.
 ##
 ## The zombie limit (F-38, docs/09 §15.3.4). `max_active_zombies` is the
 ## limit of one AREA: the surroundings of the online players who are near
@@ -136,28 +147,34 @@ extends ServerSystem
 ## and, per cell document, `systems.zombie` =
 ##   {schema_version, zombies: [zombie entry]}, where a zombie entry is
 ##   ZombieState.to_dict() + {carried: InventoryService.detached_snapshot()}
-##   when it carries something. Schema 1 (before corpse-loot, nobody
-##   carries anything) loads as well.
+##   when it carries something. Both have `lying` as well while dead players
+##   are still to get up: [{player_id, character_generation, position, yaw,
+##   look, rise_at}]. Schema 1 (before corpse-loot, nobody carries anything)
+##   and 2 (before zombie-rise, nobody lies or rises) load as well.
 ## Not saved: the AI queue and scheduler phase (after a load every zombie
 ## decides again within one AI period) and undrained events.
 
 const SYSTEM_ID: String = "zombie"
-## 2: zombie entries may carry items (corpse-loot).
-const SCHEMA_VERSION: int = 2
+## 2: zombie entries may carry items (corpse-loot). 3: `lying` and the
+## state "rising" (zombie-rise).
+const SCHEMA_VERSION: int = 3
 const KEY_CARRIED: String = "carried"
+## Dead players who have not got up yet (saved only when there are any).
+const KEY_LYING: String = "lying"
 ## Version of this system's part of a cell document (P3-1).
-## Server-side: the zombie of a dead player stands where the body lay (C
-## plan step 5b; ServerComposition marks the body risen). Emitted
-## synchronously after a successful spawn only.
-signal player_zombie_spawned(player_id: String, zombie_id: String)
+## Server-side: the body of the player's character `character_generation`
+## gets up as this zombie (C plan step 5b; ServerComposition marks the body
+## risen). The player may have started the next character or have left since.
+## Emitted synchronously after a successful spawn only.
+signal player_zombie_spawned(player_id: String, character_generation: int, zombie_id: String)
 ## Server-side (corpse-loot): a zombie died; its corpse stays as `zombie_id`
 ## until corpse_removed. Emitted synchronously after zombie_died is queued.
 signal zombie_killed(zombie_id: String)
 ## Server-side (corpse-loot): a corpse was removed (its id is retired).
 signal corpse_removed(zombie_id: String)
 
-## 2: zombie entries may carry items (corpse-loot).
-const CELL_SCHEMA_VERSION: int = 2
+## 2: zombie entries may carry items (corpse-loot). 3: see SCHEMA_VERSION.
+const CELL_SCHEMA_VERSION: int = 3
 const ENTITY_KIND_ZOMBIE: String = "zombie"
 
 const EVENT_SPAWNED: String = "zombie_spawned"
@@ -179,6 +196,10 @@ const CAUSE_NOISE: String = "noise"
 const CAUSE_TARGET_LOST: String = "target_lost"
 const CAUSE_INVESTIGATED: String = "investigated"
 const CAUSE_SEARCH_TIMEOUT: String = "search_timeout"
+const CAUSE_RISEN: String = "risen"
+
+## rise_elapsed_sec() of a zombie that is not rising.
+const NOT_RISING: float = -1.0
 
 const REASON_BAD_POSITION: String = "bad_zombie_position"
 const REASON_LIMIT: String = "zombie_limit"
@@ -258,10 +279,11 @@ var _ai_queued: Dictionary[String, bool] = {}
 var _events: Array[Dictionary] = []
 ## Placement RNG (dev seeding, future spawners). State is saved.
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
-## True while step() runs: a player zombie requested then waits in
-## `_pending_player_zombies` ({player_id, position, yaw, look}) until the step is
-## over, so the step never changes the zombie set it is working on.
+## True while step() runs: a player zombie never appears inside it, so the
+## step never changes the zombie set it is working on.
 var _stepping: bool = false
+## Dead players who lie until `rise_at` (action time), oldest first:
+## {player_id, character_generation, position, yaw, look, rise_at}.
 var _pending_player_zombies: Array[Dictionary] = []
 ## Optional (ServerComposition, C plan step 5): player_id -> {"detail":
 ## the SurvivorLook document the dead body shows, "wear": its visible
@@ -326,8 +348,9 @@ func add_target_source(source: ZombieTargetSource) -> Error:
 ## Creates a zombie at `position` (clamped into the world) facing `yaw`.
 ## Success event: zombie_spawned. Fails on non-finite input or when the
 ## area of `position` has no room (spawn_room_at, "The zombie limit" in the
+## header). `rising`: it was a person and gets up first ("Rising" in the
 ## header).
-func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0, look: Dictionary = {}) -> ActionResult:
+func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0, look: Dictionary = {}, rising: bool = false) -> ActionResult:
 	if world == null or not position.is_finite() or not is_finite(yaw):
 		return _reject("spawn_zombie", "", REASON_BAD_POSITION)
 	if spawn_room_at(world, position) <= 0:
@@ -352,6 +375,10 @@ func spawn_zombie(world: ServerWorld, position: Vector3, yaw: float = 0.0, look:
 	zombie.move_target = zombie.position
 	zombie.rng.seed = ("%d:%s" % [_settings.rng_seed, zombie_id]).hash()
 	zombie.next_wander_at = _clock.action_time_sec + _wander_pause(zombie)
+	if rising and _settings.rise_duration_sec > 0.0:
+		zombie.state = ZombieState.State.RISING
+		zombie.state_until = _clock.action_time_sec + _settings.rise_duration_sec
+		zombie.next_wander_at += _settings.rise_duration_sec
 	_zombies[zombie_id] = zombie
 	_place(world, zombie)
 	GameLogger.debug("zombie", "zombie spawned", {"entity_id": zombie_id, "x": zombie.position.x, "z": zombie.position.z})
@@ -390,6 +417,29 @@ func apply_damage_to_zombie(zombie_id: String, amount: float, source_id: String)
 			_queue_ai(zombie_id, true)
 	GameLogger.info("zombie", "zombie damaged", {"entity_id": zombie_id, "source_id": source_id, "damage": amount, "health": zombie.health, "died": died})
 	return ActionResult.success(event)
+
+
+## How long a rising zombie has been getting up; NOT_RISING for any other
+## (or unknown) zombie.
+func rise_elapsed_sec(zombie_id: String) -> float:
+	var zombie: ZombieState = _zombies.get(zombie_id, null)
+	if zombie == null or zombie.state != ZombieState.State.RISING:
+		return NOT_RISING
+	return clampf(_settings.rise_duration_sec - (zombie.state_until - _clock.action_time_sec), 0.0, _settings.rise_duration_sec)
+
+
+## Server rule (BodyContainers): the detailed survivor look the body showed
+## when it got up. A worn piece taken out of the lying body is missing from
+## it. Ignored for a zombie without a detailed look and for a bad `detail`.
+func set_risen_detail(zombie_id: String, detail: Dictionary) -> void:
+	var zombie: ZombieState = _zombies.get(zombie_id, null)
+	if zombie == null or not ZombieLook.has_detail(zombie.look) or detail == zombie.look[ZombieLook.KEY_DETAIL]:
+		return
+	var pair: Dictionary = {ZombieLook.KEY_DETAIL: detail.duplicate(true), ZombieLook.KEY_WEAR: zombie.look[ZombieLook.KEY_WEAR]}
+	if ZombieLook.valid_detail(pair, zombie.look["appearance"]):
+		zombie.look.merge(pair, true)
+	else:
+		GameLogger.warning("zombie", "invalid look of a risen body, keeping the look at death", {"entity_id": zombie_id, "operation": "set_risen_detail"})
 
 
 ## Server rule (BodyContainers): the living zombie `zombie_id` carries the
@@ -594,14 +644,16 @@ func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 	_stepping = true
 	_step_zombies(world, action_delta)
 	_stepping = false
-	_spawn_pending_player_zombies(world)
+	if action_delta > 0.0:
+		_spawn_pending_player_zombies(world)
 	last_step_msec = float(Time.get_ticks_usec() - started_usec) / 1000.0
 
 
 ## Hook for SurvivalService.player_died (ServerComposition connects it;
-## docs/00 ADR-008). Leaves one zombie where the player died when the death
-## matches ZombieSettings.player_death_zombie_rule. Survival does not know
-## this system; this system reads only the cause and the infection stage.
+## docs/00 ADR-008). Leaves one zombie where the player died, after
+## ZombieSettings.player_rise_delay_sec, when the death matches
+## ZombieSettings.player_death_zombie_rule. Survival does not know this
+## system; this system reads only the cause and the infection stage.
 func on_player_died(world: ServerWorld, player_id: String, cause: String, infection_stage: InfectionState.Stage) -> void:
 	if not _death_leaves_zombie(cause, infection_stage):
 		return
@@ -615,11 +667,16 @@ func on_player_died(world: ServerWorld, player_id: String, cause: String, infect
 		var shown: Dictionary = detail_look_source.call(player_id) if detail_look_source.is_valid() else {}
 		look = ZombieLook.inherited(player.character.appearance, player_id, "", ZombieLook.ORIGIN_PLAYER,
 				shown.get(ZombieLook.KEY_DETAIL, {}), shown.get(ZombieLook.KEY_WEAR, {}))
-	var request: Dictionary = {"player_id": player_id, "position": player.position, "yaw": player.yaw, "look": look}
-	if _stepping:
-		_pending_player_zombies.append(request)
+	var request: Dictionary = {
+		"player_id": player_id, "character_generation": player.character_generation,
+		"position": world.clamp_to_world(player.position), "yaw": player.yaw, "look": look,
+		"rise_at": _clock.action_time_sec + _settings.player_rise_delay_sec,
+	}
+	if not _stepping and _settings.player_rise_delay_sec <= 0.0:
+		_spawn_player_zombie(world, request)
 		return
-	_spawn_player_zombie(world, request)
+	_pending_player_zombies.append(request)
+	mark_cell_save_dirty(world.cell_id_at(request["position"]))
 
 
 ## True when a death with this cause / infection stage leaves a zombie under
@@ -633,12 +690,18 @@ func _death_leaves_zombie(cause: String, infection_stage: InfectionState.Stage) 
 	return false
 
 
+## The dead players whose time to lie is over get up, in ACTIVE cells only.
 func _spawn_pending_player_zombies(world: ServerWorld) -> void:
 	if _pending_player_zombies.is_empty():
 		return
 	var requests: Array[Dictionary] = _pending_player_zombies
 	_pending_player_zombies = []
 	for request: Dictionary in requests:
+		var cell_id: String = world.cell_id_at(request["position"])
+		if _clock.action_time_sec < float(request["rise_at"]) - TIME_EPSILON_SEC or not world.is_cell_simulated(cell_id):
+			_pending_player_zombies.append(request)
+			continue
+		mark_cell_save_dirty(cell_id)
 		_spawn_player_zombie(world, request)
 
 
@@ -646,7 +709,7 @@ func _spawn_pending_player_zombies(world: ServerWorld) -> void:
 ## skipped for good: logged and counted, never retried.
 func _spawn_player_zombie(world: ServerWorld, request: Dictionary) -> void:
 	var player_id: String = str(request["player_id"])
-	var result: ActionResult = spawn_zombie(world, request["position"] as Vector3, float(request["yaw"]), request["look"])
+	var result: ActionResult = spawn_zombie(world, request["position"] as Vector3, float(request["yaw"]), request["look"], true)
 	if not result.ok:
 		skipped_player_zombie_count += 1
 		GameLogger.warning("zombie", "player zombie not spawned", {"player_id": player_id, "reason": result.reason, "operation": "spawn_player_zombie"})
@@ -655,7 +718,7 @@ func _spawn_player_zombie(world: ServerWorld, request: Dictionary) -> void:
 	# The zombie id stays in the server log; clients only learn that the
 	# body of the player got up (SurvivalService.EVENT_PLAYER_BODY_ROSE).
 	GameLogger.info("zombie", "player zombie spawned", {"entity_id": str(result.event.get("zombie_id", "")), "player_id": player_id})
-	player_zombie_spawned.emit(player_id, str(result.event.get("zombie_id", "")))
+	player_zombie_spawned.emit(player_id, int(request["character_generation"]), str(result.event.get("zombie_id", "")))
 
 
 ## One tick of movement and AI decisions for the zombies in ACTIVE cells
@@ -697,7 +760,7 @@ func _step_zombies(world: ServerWorld, action_delta: float) -> void:
 		var zombie_id: String = _ai_queue.pop_front()
 		_ai_queued.erase(zombie_id)
 		var zombie: ZombieState = _zombies.get(zombie_id, null)
-		if zombie == null or not zombie.is_alive() or zombie.state == ZombieState.State.DORMANT or not _awake.has(zombie_id):
+		if zombie == null or not zombie.is_alive() or zombie.state == ZombieState.State.DORMANT or zombie.state == ZombieState.State.RISING or not _awake.has(zombie_id):
 			continue
 		_think(context, zombie)
 		last_ai_update_count += 1
@@ -715,13 +778,16 @@ func to_world_document() -> Dictionary:
 			if world != null and world.saves_cell_document(world.cell_index.cell_of(zombie_id)):
 				continue
 			zombies.append(_document_of(world, _zombies[zombie_id]))
-	return {
+	var document: Dictionary = {
 		"schema_version": SCHEMA_VERSION,
 		# 64-bit values are stored as strings: JSON numbers would lose precision.
 		"rng_seed": str(_rng.seed),
 		"rng_state": str(_rng.state),
 		"zombies": zombies,
 	}
+	if world != null and not world.saves_all_loaded_entities_in_cells():
+		_add_lying(document, func(cell_id: String) -> bool: return not world.saves_cell_document(cell_id))
+	return document
 
 
 ## One saved zombie, or null when malformed. F-2: a kind these settings do
@@ -772,8 +838,10 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 		seen[zombie.zombie_id] = true
 		restored.append(zombie)
 		carried[zombie.zombie_id] = (entry as Dictionary).get(KEY_CARRIED, {})
+	var lying: Array[Dictionary] = _restored_lying(document, errors)
 	if not errors.is_empty():
 		return errors
+	_pending_player_zombies.append_array(lying)
 	_rng.seed = seed_text.to_int()
 	_rng.state = state_text.to_int()
 	var world: ServerWorld = _world()
@@ -805,7 +873,8 @@ func on_cell_deactivated(world: ServerWorld, cell_id: String) -> void:
 		_sleep(zombie_id)
 
 
-## The zombies of one cell as save data ({} = none), sorted by id.
+## The zombies of one cell as save data, sorted by id, and the dead players
+## who lie there until they get up ({} = neither).
 func to_cell_document(cell_id: String) -> Dictionary:
 	var world: ServerWorld = _world()
 	if world == null:
@@ -814,9 +883,9 @@ func to_cell_document(cell_id: String) -> Dictionary:
 	for zombie_id: String in world.cell_index.entities_in_cell(cell_id, ENTITY_KIND_ZOMBIE):
 		if _zombies.has(zombie_id):
 			zombies.append(_document_of(world, _zombies[zombie_id]))
-	if zombies.is_empty():
-		return {}
-	return {"schema_version": CELL_SCHEMA_VERSION, "zombies": zombies}
+	var document: Dictionary = {"schema_version": CELL_SCHEMA_VERSION, "zombies": zombies}
+	_add_lying(document, func(lying_cell_id: String) -> bool: return lying_cell_id == cell_id)
+	return {} if zombies.is_empty() and not document.has(KEY_LYING) else document
 
 
 ## Brings the saved zombies of a cell back, exactly as they were saved (ids,
@@ -856,8 +925,10 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 			continue
 		restored.append(zombie)
 		carried[zombie.zombie_id] = (entry as Dictionary).get(KEY_CARRIED, {})
+	var lying: Array[Dictionary] = _restored_lying(document, errors)
 	if not errors.is_empty():
 		return errors
+	_pending_player_zombies.append_array(lying)
 	if not skipped.is_empty():
 		GameLogger.warning("zombie", "saved zombies skipped: already in memory or removed", {"cell_id": cell_id, "zombies": ", ".join(skipped), "operation": "restore_cell"})
 	for zombie: ZombieState in restored:
@@ -868,6 +939,7 @@ func restore_cell_document(world: ServerWorld, cell_id: String, document: Dictio
 ## Forgets the zombies of a cell (it was saved). Their ids are released,
 ## not retired: they still exist.
 func release_cell(world: ServerWorld, cell_id: String) -> void:
+	_pending_player_zombies = _pending_player_zombies.filter(func(request: Dictionary) -> bool: return world.cell_id_at(request["position"]) != cell_id)
 	for zombie_id: String in world.cell_index.entities_in_cell(cell_id, ENTITY_KIND_ZOMBIE):
 		var zombie: ZombieState = _zombies.get(zombie_id, null)
 		if zombie != null and not zombie.inventory_id.is_empty():
@@ -892,6 +964,61 @@ func _document_of(world: ServerWorld, zombie: ZombieState) -> Dictionary:
 	if not zombie.inventory_id.is_empty() and world != null:
 		document[KEY_CARRIED] = world.inventory.detached_snapshot(zombie.inventory_id)
 	return document
+
+
+## Puts the lying dead players whose cell `belongs` (Callable(cell_id) ->
+## bool) accepts into a save document; no key when there are none.
+func _add_lying(document: Dictionary, belongs: Callable) -> void:
+	var world: ServerWorld = _world()
+	var lying: Array[Dictionary] = []
+	for request: Dictionary in _pending_player_zombies:
+		if bool(belongs.call(world.cell_id_at(request["position"]))):
+			var entry: Dictionary = request.duplicate(true)
+			entry["position"] = _to_array(request["position"])
+			lying.append(entry)
+	if not lying.is_empty():
+		document[KEY_LYING] = lying
+
+
+## The lying dead players of a saved document; a malformed entry is added to
+## `errors`. One that is in memory already is skipped (logged).
+func _restored_lying(document: Dictionary, errors: PackedStringArray) -> Array[Dictionary]:
+	var restored: Array[Dictionary] = []
+	var entries: Variant = document.get(KEY_LYING, [])
+	if typeof(entries) != TYPE_ARRAY:
+		errors.append("zombie: lying must be an array")
+		return restored
+	var world: ServerWorld = _world()
+	for entry: Variant in (entries as Array):
+		var request: Dictionary = _restored_lying_entry(entry, world.character_rules.catalog if world != null else null)
+		if request.is_empty():
+			errors.append("zombie: invalid lying entry")
+			continue
+		var same: Callable = func(other: Dictionary) -> bool: return other["player_id"] == request["player_id"] and other["character_generation"] == request["character_generation"]
+		if _pending_player_zombies.any(same) or restored.any(same):
+			GameLogger.warning("zombie", "saved lying player skipped: already in memory", {"player_id": request["player_id"], "operation": "restore"})
+			continue
+		restored.append(request)
+	return restored
+
+
+## {} when `entry` is malformed. Bad cosmetics never cost the zombie.
+static func _restored_lying_entry(entry: Variant, catalog: AppearanceCatalog) -> Dictionary:
+	if typeof(entry) != TYPE_DICTIONARY:
+		return {}
+	var data: Dictionary = entry
+	var player_id: Variant = data.get("player_id", null)
+	var position: Variant = ZombieState.vector_from_array(data.get("position", null))
+	if typeof(player_id) != TYPE_STRING or str(player_id).is_empty() or position == null or not ItemInstance.is_integer_value(data.get("character_generation", null)):
+		return {}
+	for key: String in ["yaw", "rise_at"]:
+		if typeof(data.get(key, null)) not in [TYPE_FLOAT, TYPE_INT] or not is_finite(float(data[key])):
+			return {}
+	return {
+		"player_id": str(player_id), "character_generation": int(data["character_generation"]),
+		"position": position, "yaw": float(data["yaw"]),
+		"look": ZombieLook.restore(data.get("look", {}), str(player_id), catalog), "rise_at": float(data["rise_at"]),
+	}
 
 
 ## Errors of the carried inventory of a saved zombie entry (none when it
@@ -1147,11 +1274,11 @@ func _on_target_seen(context: _Context, zombie: ZombieState, target_id: String) 
 	# Sight beats sound: noises up to now are not investigated later.
 	zombie.last_noise_time = context.now
 	if ZombiePerception.flat_distance(zombie.position, target_position) > _settings.attack_range_m:
-		_set_state(context, zombie, ZombieState.State.CHASE, CAUSE_SIGHT)
+		_set_state(zombie, ZombieState.State.CHASE, CAUSE_SIGHT)
 		return
 	if zombie.state != ZombieState.State.ATTACK:
 		zombie.attack_ready_at = maxf(zombie.attack_ready_at, context.now + _settings.attack_windup_sec)
-		_set_state(context, zombie, ZombieState.State.ATTACK, CAUSE_IN_RANGE)
+		_set_state(zombie, ZombieState.State.ATTACK, CAUSE_IN_RANGE)
 	_face(zombie, target_position)
 	if context.now + TIME_EPSILON_SEC >= zombie.attack_ready_at:
 		_attack(context, zombie, target_id)
@@ -1234,7 +1361,7 @@ func _continue_pursuit(context: _Context, zombie: ZombieState) -> bool:
 	zombie.focus_position = target_position
 	zombie.has_move_target = false
 	if zombie.state == ZombieState.State.ATTACK and ZombiePerception.flat_distance(zombie.position, target_position) > _settings.attack_range_m:
-		_set_state(context, zombie, ZombieState.State.CHASE, CAUSE_SIGHT)
+		_set_state(zombie, ZombieState.State.CHASE, CAUSE_SIGHT)
 	return true
 
 
@@ -1349,7 +1476,7 @@ func _begin_investigate(context: _Context, zombie: ZombieState, position: Vector
 	zombie.focus_position = context.world.clamp_to_world(position)
 	zombie.has_move_target = false
 	zombie.state_until = context.now + _settings.investigate_timeout_sec
-	_set_state(context, zombie, ZombieState.State.INVESTIGATE, cause)
+	_set_state(zombie, ZombieState.State.INVESTIGATE, cause)
 
 
 ## Search around focus_position: walk to it first, then to random points.
@@ -1359,7 +1486,7 @@ func _begin_search(context: _Context, zombie: ZombieState, cause: String) -> voi
 	zombie.move_target = zombie.focus_position
 	zombie.has_move_target = true
 	zombie.state_until = context.now + _settings.search_duration_sec
-	_set_state(context, zombie, ZombieState.State.SEARCH, cause)
+	_set_state(zombie, ZombieState.State.SEARCH, cause)
 
 
 ## Back to idle; the zombie stays where it ended up (new home point).
@@ -1367,7 +1494,7 @@ func _become_idle(context: _Context, zombie: ZombieState) -> void:
 	zombie.home_position = zombie.position
 	zombie.has_move_target = false
 	zombie.next_wander_at = context.now + _wander_pause(zombie)
-	_set_state(context, zombie, ZombieState.State.IDLE, CAUSE_SEARCH_TIMEOUT)
+	_set_state(zombie, ZombieState.State.IDLE, CAUSE_SEARCH_TIMEOUT)
 
 
 ## Random waypoint within `radius` of `center` (uniform over the disc).
@@ -1382,7 +1509,7 @@ func _wander_pause(zombie: ZombieState) -> float:
 	return zombie.rng.randf_range(_settings.wander_pause_min_sec, _settings.wander_pause_max_sec)
 
 
-func _set_state(context: _Context, zombie: ZombieState, next: ZombieState.State, cause: String) -> void:
+func _set_state(zombie: ZombieState, next: ZombieState.State, cause: String) -> void:
 	if zombie.state == next:
 		return
 	var previous: ZombieState.State = zombie.state
@@ -1391,7 +1518,7 @@ func _set_state(context: _Context, zombie: ZombieState, next: ZombieState.State,
 		"from": ZombieState.state_name(previous), "to": ZombieState.state_name(next),
 		"cause": cause, "target_id": zombie.target_player_id,
 	})
-	GameLogger.debug("zombie", "state changed", {"entity_id": zombie.zombie_id, "from": ZombieState.state_name(previous), "to": ZombieState.state_name(next), "cause": cause, "world_time": _clock.world_time_sec, "action_time": context.now})
+	GameLogger.debug("zombie", "state changed", {"entity_id": zombie.zombie_id, "from": ZombieState.state_name(previous), "to": ZombieState.state_name(next), "cause": cause, "world_time": _clock.world_time_sec, "action_time": _clock.action_time_sec})
 
 
 # ------------------------------------------------------------ movement
@@ -1424,6 +1551,10 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 			stop_distance = _settings.chase_stop_distance_m
 		ZombieState.State.ATTACK:
 			_face(zombie, _tracked_target_position(world, zombie))
+			return
+		ZombieState.State.RISING:
+			if _clock.action_time_sec >= zombie.state_until - TIME_EPSILON_SEC:
+				_set_state(zombie, ZombieState.State.IDLE, CAUSE_RISEN)
 			return
 		_:
 			return

@@ -55,6 +55,7 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# owns both systems, and the connection holds no reference to either.
 	survival.player_died.connect(zombies.on_player_died)
 	# C plan step 5b: that zombie is the body getting up, so the body goes.
+	# The body is gone from the character that died, not from the next one.
 	zombies.player_zombie_spawned.connect(survival.mark_body_risen.unbind(1))
 	# F-9: player skill levels. Before building, which reads the levels for
 	# material costs and gives building experience. Its step only looks at

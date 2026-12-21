@@ -1,6 +1,6 @@
 class_name ZombieTypeDefinition
 extends Resource
-## One kind of zombie (F-2, docs/02 §6.6). ZombieSettings.types lists the
+## One kind of zombie (F-2, docs/02 §6.5). ZombieSettings.types lists the
 ## kinds; a new zombie gets one by weighted roll. Values are PROVISIONAL
 ## (docs/15 §38).
 

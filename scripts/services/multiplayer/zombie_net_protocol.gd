@@ -13,7 +13,8 @@ extends RefCounted
 ## Event (channel 0) is a Dictionary with exactly `event_type`, `zombie_id`,
 ## `world_time` and the fields EVENT_FIELDS lists for its type; values are
 ## the ones ZombieService produced (docs/09 §14.9). Spawn and entry may
-## also carry a public look, never part of a row. Fields in PRIVATE_FIELDS
+## also carry a public look and, for a rising zombie, `rise_elapsed` (the
+## seconds it has been getting up), never part of a row. Fields in PRIVATE_FIELDS
 ## are optional: the server only sends them to the player named by the
 ## event's PRIVATE_OWNER_FIELD (docs/15 P2-9: the infection result of a hit
 ## and the target's exact health are for the attacked player alone).
@@ -35,13 +36,14 @@ extends RefCounted
 ##   ID        non-empty String, at most MAX_ID_LENGTH
 ##   TEXT      String (may be empty), at most MAX_TEXT_LENGTH
 ##   NUMBER    finite float
+##   DURATION  finite float, >= 0
 ##   ANGLE     finite float, |value| <= MAX_ABS_YAW
 ##   FLAG      bool
 ##   STATE     one of ZombieState.STATE_NAMES
 ##   POINT     [x, y, z] array of finite floats
 ##   FRACTION  finite float within 0..1
 ##   LOOK      bounded appearance and clothing IDs
-enum Kind { ID, TEXT, NUMBER, ANGLE, FLAG, STATE, POINT, FRACTION, LOOK }
+enum Kind { ID, TEXT, NUMBER, ANGLE, FLAG, STATE, POINT, FRACTION, LOOK, DURATION }
 
 const MAX_ID_LENGTH: int = 64
 const MAX_TEXT_LENGTH: int = 64
@@ -69,6 +71,10 @@ const KEY_EVENT_SEQUENCE: String = "event_sequence"
 const KEY_ROWS: String = "rows"
 const KEY_LOOKS: String = "looks"
 const KEY_LOOK: String = "look"
+## Join fragment: zombie_id -> rise_elapsed of the rising zombies (left out
+## when there are none).
+const KEY_RISING: String = "rising"
+const KEY_RISE_ELAPSED: String = "rise_elapsed"
 
 const KEY_EVENT_TYPE: String = "event_type"
 const KEY_ZOMBIE_ID: String = "zombie_id"
@@ -105,10 +111,11 @@ const EVENT_FIELDS: Dictionary = {
 	EVENT_ENTERED: {"position": Kind.POINT, "yaw": Kind.ANGLE, "state": Kind.STATE, "health_fraction": Kind.FRACTION, "type": Kind.ID},
 	EVENT_LEFT: {},
 }
-## Optional public fields. Generic zombies omit look entirely.
+## Optional public fields. Generic zombies omit look entirely, zombies that
+## are not rising omit rise_elapsed.
 const OPTIONAL_FIELDS: Dictionary = {
-	ZombieService.EVENT_SPAWNED: {KEY_LOOK: Kind.LOOK},
-	EVENT_ENTERED: {KEY_LOOK: Kind.LOOK},
+	ZombieService.EVENT_SPAWNED: {KEY_LOOK: Kind.LOOK, KEY_RISE_ELAPSED: Kind.DURATION},
+	EVENT_ENTERED: {KEY_LOOK: Kind.LOOK, KEY_RISE_ELAPSED: Kind.DURATION},
 }
 ## event_type -> {field: Kind}; optional, owner-only fields.
 ## zombie_attacked: the infection result and the target's exact health are
@@ -228,7 +235,7 @@ static func event_error(event: Variant) -> String:
 ## Server: the wire event that brings a zombie into a client's view, from
 ## one ZombieService.snapshot_rows() entry, or {} when the entry does not
 ## fit the format.
-static func entered_event(row: Dictionary, world_time: float, look: Dictionary = {}) -> Dictionary:
+static func entered_event(row: Dictionary, world_time: float, look: Dictionary = {}, rise_elapsed: float = ZombieService.NOT_RISING) -> Dictionary:
 	var position: Variant = row.get("position", null)
 	if typeof(position) != TYPE_VECTOR3:
 		return {}
@@ -245,6 +252,8 @@ static func entered_event(row: Dictionary, world_time: float, look: Dictionary =
 	}
 	if not look.is_empty():
 		event[KEY_LOOK] = look
+	if rise_elapsed >= 0.0:
+		event[KEY_RISE_ELAPSED] = rise_elapsed
 	return encode_event(event)
 
 
@@ -293,7 +302,7 @@ static func _copy_fields(source: Dictionary, target: Dictionary, fields: Diction
 static func _encode(kind: Kind, value: Variant) -> Variant:
 	var encoded: Variant = value
 	match kind:
-		Kind.NUMBER, Kind.ANGLE, Kind.FRACTION:
+		Kind.NUMBER, Kind.ANGLE, Kind.FRACTION, Kind.DURATION:
 			if typeof(value) == TYPE_INT:
 				encoded = float(value)
 		Kind.POINT:
@@ -315,8 +324,14 @@ static func valid_look(value: Variant) -> bool:
 	return _look_catalog.is_complete_selection(value["appearance"])
 
 
+static func valid_rise_elapsed(value: Variant) -> bool:
+	return _is_valid(Kind.DURATION, value)
+
+
 static func _is_valid(kind: Kind, value: Variant) -> bool:
 	match kind:
+		Kind.DURATION:
+			return typeof(value) == TYPE_FLOAT and is_finite(float(value)) and float(value) >= 0.0
 		Kind.LOOK:
 			return valid_look(value)
 		Kind.ID:

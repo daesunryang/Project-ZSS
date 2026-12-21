@@ -19,7 +19,8 @@ extends NetModule
 ##       `infection` and `target_health_after` fields of zombie_attacked are
 ##       only in the copy sent to the attacked player (docs/15 P2-9, P2-85).
 ## Initial state: join fragment {tick, event_sequence, rows} with the zombies
-## of the joining peer's cells.
+## of the joining peer's cells, `looks` of those that have one and `rising`
+## of those that are getting up.
 ##
 ## `tick` counts this module's server physics ticks. It orders snapshots
 ## and lets the mirror tell whether a snapshot is older than an event.
@@ -178,6 +179,7 @@ func build_join_fragment(player_id: String) -> Dictionary:
 			_streams[peer_id] = stream
 	var rows: Array = []
 	var looks: Dictionary = {}
+	var rising: Dictionary = {}
 	for row: Dictionary in _zombies.snapshot_rows():
 		var zombie_id: String = str(row.get("id", ""))
 		if not network.is_cell_of_interest(peer_id, _world.cell_index.cell_of(zombie_id)):
@@ -186,6 +188,9 @@ func build_join_fragment(player_id: String) -> Dictionary:
 		if encoded.is_empty():
 			continue
 		rows.append(encoded)
+		var rise_elapsed: float = _zombies.rise_elapsed_sec(zombie_id)
+		if rise_elapsed >= 0.0:
+			rising[zombie_id] = rise_elapsed
 		var look: Dictionary = _zombies.get_zombie(zombie_id).look
 		if not look.is_empty():
 			if ZombieNetProtocol.valid_look(look):
@@ -201,6 +206,8 @@ func build_join_fragment(player_id: String) -> Dictionary:
 	}
 	if not looks.is_empty():
 		fragment[ZombieNetProtocol.KEY_LOOKS] = looks
+	if not rising.is_empty():
+		fragment[ZombieNetProtocol.KEY_RISING] = rising
 	return fragment
 
 
@@ -240,6 +247,10 @@ func _collect_events() -> void:
 			if zombie != null and not zombie.look.is_empty():
 				source = event.duplicate()
 				source[ZombieNetProtocol.KEY_LOOK] = zombie.look.duplicate(true)
+			var rise_elapsed: float = _zombies.rise_elapsed_sec(event["zombie_id"])
+			if rise_elapsed >= 0.0:
+				source = source.duplicate()
+				source[ZombieNetProtocol.KEY_RISE_ELAPSED] = rise_elapsed
 		var wire: Dictionary = ZombieNetProtocol.encode_event(source)
 		if wire.is_empty():
 			unsendable_event_count += 1
@@ -298,7 +309,7 @@ func _force_known(stream: PeerStream, zombie_id: String) -> bool:
 
 func _queue_entered(stream: PeerStream, row: Dictionary) -> bool:
 	var look: Dictionary = _zombies.get_zombie(row["id"]).look.duplicate(true)
-	var wire: Dictionary = ZombieNetProtocol.entered_event(row, _world.clock.world_time_sec, look)
+	var wire: Dictionary = ZombieNetProtocol.entered_event(row, _world.clock.world_time_sec, look, _zombies.rise_elapsed_sec(row["id"]))
 	if wire.is_empty():
 		unsendable_event_count += 1
 		GameLogger.error("net", "zombie event does not fit the wire format", {"entity_id": str(row.get("id", "")), "event_type": ZombieNetProtocol.EVENT_ENTERED, "operation": "queue_entered"})

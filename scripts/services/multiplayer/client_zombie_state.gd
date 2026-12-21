@@ -8,6 +8,8 @@ extends RefCounted
 ##   zombies / zombie_ids() / has_zombie(id) / get_zombie(id) / zombie_count()
 ##     zombie_id -> {position: Vector3, yaw: float, state: String
 ##     (ZombieState.STATE_NAMES), health_fraction: float 0..1, type: String}, spawn order
+##   rise_elapsed_sec(id, tick_rate): how long a "rising" zombie has been
+##     getting up, as of the newest server tick this mirror knows
 ##   signals changed, zombie_added(id), zombie_removed(id),
 ##     event_received(event)
 ##   recent_events(), events_after(sequence): newest events, oldest first;
@@ -62,6 +64,7 @@ const REASON_NOT_JOINED: String = "not_joined"
 const KEY_SEQUENCE: String = "sequence"
 const STATE_IDLE: String = "idle"
 const STATE_DEAD: String = "dead"
+const STATE_RISING: String = "rising"
 const NO_TICK: int = -1
 
 ## zombie_id -> {"position", "yaw", "state", "health_fraction", "type"} (spawn order).
@@ -80,6 +83,10 @@ var _settings: ZombieNetSettings
 var _joined: bool = false
 ## zombie_id -> server tick of the last event applied to it.
 var _event_ticks: Dictionary[String, int] = {}
+## zombie_id -> [seconds it had been rising, server tick of that]. Only read
+## while its state is "rising"; a snapshot row replaces the mirror entry, not
+## this.
+var _rises: Dictionary[String, Array] = {}
 var _recent_events: Array[Dictionary] = []
 
 
@@ -96,6 +103,13 @@ func has_zombie(zombie_id: String) -> bool:
 ## Mirror entry of one zombie ({} if unknown). Do not mutate.
 func get_zombie(zombie_id: String) -> Dictionary:
 	return zombies.get(zombie_id, {})
+
+
+func rise_elapsed_sec(zombie_id: String, tick_rate: float) -> float:
+	if str(get_zombie(zombie_id).get("state", "")) != STATE_RISING:
+		return ZombieService.NOT_RISING
+	var known: Array = _rises.get(zombie_id, [0.0, last_snapshot_tick])
+	return float(known[0]) + float(maxi(0, last_snapshot_tick - int(known[1]))) / tick_rate
 
 
 ## Mirrored zombie ids in server spawn order.
@@ -130,6 +144,7 @@ func events_after(sequence: int) -> Array[Dictionary]:
 func apply_join(fragment: Dictionary) -> String:
 	zombies.clear()
 	_event_ticks.clear()
+	_rises.clear()
 	_recent_events.clear()
 	last_snapshot_tick = NO_TICK
 	last_event_sequence = 0
@@ -253,6 +268,13 @@ func _load_join(fragment: Dictionary) -> String:
 			return REASON_DUPLICATE_ID
 		zombies[zombie_id] = ZombieNetProtocol.decode_row(row)
 		_event_ticks[zombie_id] = int(tick)
+	var rising: Variant = fragment.get(ZombieNetProtocol.KEY_RISING, {})
+	if typeof(rising) != TYPE_DICTIONARY:
+		return REASON_BAD_FRAGMENT
+	for key: Variant in (rising as Dictionary):
+		if typeof(key) != TYPE_STRING or not zombies.has(key) or not ZombieNetProtocol.valid_rise_elapsed(rising[key]):
+			return REASON_BAD_FRAGMENT
+		_rises[key] = [float(rising[key]), int(tick)]
 	last_snapshot_tick = int(tick)
 	last_event_sequence = int(sequence)
 	return ""
@@ -271,11 +293,12 @@ func _apply_event(event: Dictionary, tick: int) -> bool:
 			zombies[zombie_id] = {
 				"position": Vector3(point[0], point[1], point[2]),
 				"yaw": float(event["yaw"]),
-				"state": STATE_IDLE,
+				"state": STATE_RISING if event.has(ZombieNetProtocol.KEY_RISE_ELAPSED) else STATE_IDLE,
 				"health_fraction": 1.0,
 				"type": str(event["type"]),
 			}
 			_event_ticks[zombie_id] = tick
+			_rises[zombie_id] = [float(event.get(ZombieNetProtocol.KEY_RISE_ELAPSED, 0.0)), tick]
 			if is_new:
 				zombie_added.emit(zombie_id)
 			return true
@@ -299,6 +322,7 @@ func _apply_event(event: Dictionary, tick: int) -> bool:
 				"type": str(event["type"]),
 			}
 			_event_ticks[zombie_id] = tick
+			_rises[zombie_id] = [float(event.get(ZombieNetProtocol.KEY_RISE_ELAPSED, 0.0)), tick]
 			if not is_known:
 				zombie_added.emit(zombie_id)
 			return true
@@ -306,6 +330,7 @@ func _apply_event(event: Dictionary, tick: int) -> bool:
 			# Cleared away on the server, or (P3-2) out of this client's cells:
 			# either way it is no longer mirrored.
 			_event_ticks.erase(zombie_id)
+			_rises.erase(zombie_id)
 			if not zombies.erase(zombie_id):
 				return false
 			zombie_removed.emit(zombie_id)
