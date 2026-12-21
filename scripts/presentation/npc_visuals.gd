@@ -7,6 +7,8 @@ extends RefCounted
 const BATCH_NODE: String = "NpcBodies"
 const LABEL_PREFIX: String = "Npc_"
 const LABEL_NODE: String = "NameTag"
+## On a name tag that already sinks with its falling body.
+const FALL_META: StringName = &"sinks"
 const SWING_NODE: String = "MeleeSwing"
 const SWING_HALF_ANGLE: float = PI / 3.0
 const SWING_DURATION_SEC: float = 0.22
@@ -175,7 +177,14 @@ func _sync_labels() -> void:
 		var label: Label3D = anchor.get_node(LABEL_NODE) as Label3D
 		if actor != null:
 			var upright: bool = str(entry[NpcNetProtocol.KEY_POSTURE]) == NpcNetProtocol.POSTURE_STANDING and str(entry.get(NpcNetProtocol.KEY_CONDITION, "")) != NpcNetProtocol.CONDITION_DEAD
-			label.position.y = (actor.scale.y * StyleAActor.MODEL_HEIGHT_M if upright else _settings.npc_capsule_radius_m * 2.0) + _settings.npc_name_tag_margin_m
+			var height: float = (actor.scale.y * StyleAActor.MODEL_HEIGHT_M if upright else _settings.npc_capsule_radius_m * 2.0) + _settings.npc_name_tag_margin_m
+			var falls_for: float = actor.die_left_sec()
+			if falls_for <= 0.0 or not label.is_inside_tree():
+				label.position.y = height
+			elif not label.has_meta(FALL_META):
+				# At once it would cross the body that still falls.
+				label.set_meta(FALL_META, true)
+				label.create_tween().tween_property(label, "position:y", height, falls_for)
 		label.text = tag_text(str(entry[NpcNetProtocol.KEY_NAME]), str(entry.get(NpcNetProtocol.KEY_CONDITION, NpcNetProtocol.CONDITION_OK)), _settings, str(entry.get(NpcNetProtocol.KEY_REACTION, NpcNetProtocol.REACTION_NONE)), str(entry.get(NpcNetProtocol.KEY_STANCE, NpcBondState.STANCE_NONE)))
 		var swing_sequence: int = int(entry.get(ClientNpcState.KEY_SWING_SEQUENCE, 0))
 		if swing_sequence == 0:

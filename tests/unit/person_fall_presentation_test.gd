@@ -362,5 +362,34 @@ func test_a_body_built_again_while_it_falls_falls_on() -> void:
 	assert_true(absf(_bone(second, "hips").y - height) < 0.02, "%.2f -> %.2f" % [height, _bone(second, "hips").y])
 
 
+## The name of a dead NPC sinks with the body instead of crossing it.
+func test_the_name_of_a_dead_npc_sinks_with_its_fall() -> void:
+	var visuals := NpcVisuals.new(_root, ClientPresentationSettings.new())
+	visuals.start_fall = _feel.show_fall
+	var row: Dictionary = {
+		NpcNetProtocol.KEY_NAME: "Minho", NpcNetProtocol.KEY_APPEARANCE: _catalog.default_selection(),
+		NpcNetProtocol.KEY_POSITION: Vector3.ZERO, NpcNetProtocol.KEY_YAW: 0.0,
+		NpcNetProtocol.KEY_POSTURE: NpcNetProtocol.POSTURE_STANDING,
+	}
+	visuals.sync({"npc_1": row}, _catalog, 1)
+	var label := visuals.label_of("npc_1")
+	var standing: float = label.position.y
+	var others: Array[Tween] = tree.get_processed_tweens()
+	row[NpcNetProtocol.KEY_CONDITION] = NpcNetProtocol.CONDITION_DEAD
+	visuals.sync({"npc_1": row}, _catalog, 2)
+	assert_eq(label.position.y, standing)
+	visuals.sync({"npc_1": row}, _catalog, 3)
+	assert_eq(label.position.y, standing)
+	var tweens: Array[Tween] = tree.get_processed_tweens().filter(func(tween: Tween) -> bool: return not others.has(tween))
+	assert_eq(tweens.size(), 1, "one drop, however often the mirror repeats the row")
+	if tweens.is_empty():
+		return
+	tweens[0].custom_step(0.9)
+	var halfway: float = label.position.y
+	assert_true(halfway < standing and halfway > standing * 0.4, "%.2f of %.2f" % [halfway, standing])
+	tweens[0].custom_step(1.0)
+	assert_true(label.position.y < 1.0, "%.2f" % label.position.y)
+
+
 func _entry(body: Dictionary) -> Dictionary:
 	return {ClientContainerState.KEY_BODY: body.duplicate(true), ClientContainerState.KEY_POSITION: Vector3.ZERO}

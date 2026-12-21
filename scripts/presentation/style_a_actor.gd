@@ -629,6 +629,13 @@ func combat_fall_sec() -> float:
 	return _fall_sec
 
 
+## What is left of the die clip. 0 when it does not fall with that clip.
+func die_left_sec() -> float:
+	if not _combat_falling or _animation.assigned_animation != _clip(DIE):
+		return 0.0
+	return _animation.current_animation_length - _animation.current_animation_position
+
+
 ## Hold the full lying pose after the transition and restore normal processing.
 func finish_combat_fall() -> void:
 	if not _combat_falling:
