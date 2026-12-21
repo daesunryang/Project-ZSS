@@ -52,7 +52,7 @@ func test_modular_zombie_palette_atlases_and_roles_match_art() -> void:
 		assert_eq(ModularZombieLook.detail_path("skin_aged", pattern), ModularZombieLook.detail_path("skin", pattern))
 	assert_eq(ModularZombieLook.EYE_PATH.get_file(), data["eye"])
 	assert_true(ResourceLoader.exists(ModularZombieLook.EYE_PATH))
-	for role: StringName in [&"idle", &"walk", &"run", &"attack", &"bite", &"hit", &"die", &"lie", &"crawl"]:
+	for role: StringName in [&"idle", &"walk", &"run", &"attack", &"bite", &"hit", &"die", &"lie", &"crawl", &"rise"]:
 		assert_eq(str(ModularZombieLook.clip_for(role)), "zombie_" + str(role))
 	assert_eq(ModularZombieLook.attack_role("bite"), &"bite")
 	assert_eq(ModularZombieLook.attack_role("scratch"), &"attack")
@@ -174,6 +174,74 @@ func test_realpilot_modular_zombie_clips_contact_and_fall() -> void:
 	actor.free()
 
 
+## zombie-rise: how a person's zombie gets up, whoever watches from when.
+func test_realpilot_modular_zombie_rises_once_from_the_right_moment() -> void:
+	var actor := _zombie("zombie_1", {})
+	var player := actor._animation
+	actor.set_runner(true)
+	actor.play_rise(1.0, 0.5)
+	assert_eq(player.assigned_animation, &"zombie_rise")
+	assert_true(is_equal_approx(player.current_animation_position, 1.0), "a late watcher sees the same moment")
+	assert_true(is_equal_approx(actor.rotation.y, 0.5 + PI))
+	assert_eq(actor._combat_model.rotation.x, 0.0, "a runner does not lean into the ground")
+	actor.sync_pose(Vector3.ZERO, 0.5, 1, 60.0, INF)
+	player.advance(0.5)
+	# The state comes again with every snapshot, and it can be hit meanwhile.
+	actor.play_rise(1.5, 0.5)
+	actor.set_combat_flash(StandardMaterial3D.new())
+	actor.set_combat_flash(null)
+	actor.sync_pose(Vector3.ZERO, 0.5, 7, 60.0, INF)
+	assert_eq(player.assigned_animation, &"zombie_rise")
+	assert_true(is_equal_approx(player.current_animation_position, 1.5), "neither starts it again nor breaks it off")
+	player.advance(3.0)
+	assert_eq(player.assigned_animation, &"zombie_idle")
+	assert_true(is_equal_approx(actor._combat_model.rotation.x, StyleAActor.RUNNER_LEAN_RAD))
+	actor.play_rise(3.0, 0.5)
+	assert_eq(player.assigned_animation, &"zombie_idle", "once")
+	actor.free()
+	# Seen when it is all but over; the clip must not outlast the server.
+	var late := _zombie("zombie_2", {})
+	late.play_rise(99.0, 0.0)
+	late.sync_pose(Vector3.ZERO, 0.0, 1, 60.0, INF)
+	assert_eq(late._animation.assigned_animation, &"zombie_idle")
+	late.free()
+	# Moving ends it, whatever is left.
+	var hurried := _zombie("zombie_3", {})
+	hurried.sync_pose(Vector3.ZERO, 0.0, 0, 30.0, INF)
+	hurried.play_rise(2.9, 0.0)
+	hurried.sync_pose(Vector3.RIGHT * 0.39, 0.0, 30, 30.0, INF)
+	assert_eq(hurried._animation.assigned_animation, &"zombie_walk")
+	hurried.free()
+
+
+func test_realpilot_modular_zombie_killed_while_it_rises() -> void:
+	# Low: back down on its back, and it stays that way.
+	var low := _zombie("zombie_1", {})
+	low.play_rise(0.5, 0.0)
+	low.sync_pose(Vector3.ZERO, 0.0, 1, 60.0, INF)
+	assert_true(low.begin_combat_fall(0.26))
+	assert_eq(low._animation.assigned_animation, &"lie")
+	low.advance_combat_fall(0.26)
+	low.finish_combat_fall()
+	low.sync_pose(Vector3.ZERO, 0.0, 2, 60.0, INF, StyleAActor.LIE)
+	assert_eq(low._animation.assigned_animation, &"lie")
+	low.play_rise(0.6, 0.0)
+	assert_eq(low._animation.assigned_animation, &"lie", "the dead do not get up")
+	low.free()
+	# Almost standing: it falls like any other zombie.
+	var high := _zombie("zombie_1", {})
+	high.play_rise(2.9, 0.0)
+	high.sync_pose(Vector3.ZERO, 0.0, 1, 60.0, INF)
+	assert_true(high.begin_combat_fall(0.26))
+	assert_eq(high._animation.assigned_animation, &"zombie_die")
+	high.advance_combat_fall(0.26)
+	high.finish_combat_fall()
+	high.sync_pose(Vector3.ZERO, 0.0, 2, 60.0, INF, StyleAActor.LIE)
+	high._animation.advance(3.0)
+	assert_eq(high._animation.assigned_animation, &"zombie_lie")
+	high.free()
+
+
 func test_realpilot_client_view_modular_zombie_join_late_look_and_removal() -> void:
 	var view := (load("res://scenes/main/client_view.tscn") as PackedScene).instantiate() as ClientView
 	tree.root.add_child(view)
@@ -283,6 +351,13 @@ func test_style_a_zombie_ignores_modular_look_and_keeps_attack_for_bites() -> vo
 	actor.play_zombie_attack("bite", PI)
 	assert_eq(actor._animation.assigned_animation, StyleAActor.ATTACK)
 	actor.free()
+	# This set has no rise clip: the zombie stands, without an error.
+	var risen := StyleAActor.create("zombie", "zombie_1")
+	tree.root.add_child(risen)
+	risen.play_rise(1.0, 0.0)
+	risen.sync_pose(Vector3.ZERO, 0.0, 1, 60.0, INF)
+	assert_eq(risen._animation.assigned_animation, StyleAActor.IDLE)
+	risen.free()
 
 
 ## Preload only the rig. The first pass includes cold wound texture loads

@@ -1,12 +1,15 @@
 extends TestCase
 ## The body of the dead and its zombie are never drawn together, and neither
 ## leaves an empty frame, on a real ClientView over real ENet: a survivor who
-## dies infected (rises at once), an NPC that lies first and rises later.
+## dies infected (rises at once, or lies first), an NPC that lies first.
 ## User report people-link-6 (2026-12-21): both were drawn at the same place.
 
 const WORLD: String = "rise_view_test_world"
 const HERE: Vector3 = Vector3(1.0, 0.0, 2.0)
 const LETHAL_DAMAGE: float = 100000.0
+## Long enough for the fall (0.26 s) and the lying body, short for a test.
+const LIE_SEC: float = 1.0
+const RISE_SEC: float = 1.0
 const FRAMES_AFTER: int = 30
 const WAIT_FRAMES: int = 900
 const NEVER: float = 1.0e9
@@ -56,7 +59,7 @@ func after_each() -> void:
 	GameLogger.set_capture(false)
 
 
-func _start() -> bool:
+func _start(lie_sec: float = 0.0, rise_sec: float = 0.0) -> bool:
 	var net: NetworkSettings = NetworkSettings.new()
 	net.autosave_interval_sec = 0.0
 	_config = CompositionConfig.from_defaults()
@@ -70,8 +73,8 @@ func _start() -> bool:
 	_config.zombie = ZombieSettings.new()
 	_config.zombie.dev_spawn_count = 0
 	# At once and on its feet: tests/unit/zombie_rise_test.gd has the rise.
-	_config.zombie.player_rise_delay_sec = 0.0
-	_config.zombie.rise_duration_sec = 0.0
+	_config.zombie.player_rise_delay_sec = lie_sec
+	_config.zombie.rise_duration_sec = rise_sec
 	_config.zombie.sight_range_m = 0.0
 	_config.zombie.hearing_multiplier = 0.0
 	_config.zombie.corpse_remove_delay_sec = 0.1
@@ -203,6 +206,52 @@ func test_a_survivor_who_dies_infected_is_replaced_by_its_zombie_in_one_frame() 
 		assert_eq((_cluster.server.get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule).sent_removed_message_count, 0, "a body that is gone within its own tick is never told")
 		await after_each()
 		before_each()
+
+
+func _body_actor() -> StyleAActor:
+	for actor: StyleAActor in _view._body_visuals._actors.values():
+		return actor
+	return null
+
+
+## zombie-rise: the survivor falls, lies, and its zombie takes its place in
+## one frame and gets up. `next`: it plays its next character by then, so no
+## "body rose" is sent and only the body tells the client.
+func test_a_survivor_who_lies_first_falls_lies_and_is_replaced_by_its_rising_zombie() -> void:
+	for next: bool in [false, true]:
+		assert_true(_start(LIE_SEC, RISE_SEC), "server started")
+		_config.survival.respawn_delay_sec = 0.1 if next else NEVER
+		var jisu: String = _survivor("jisu", HERE + Vector3(2.0, 0.0, -2.0))
+		assert_true(await _join_watcher(), "the watcher joined")
+		_trace()
+		assert_true(await _cluster.wait_until(func() -> bool: return _player_shown(jisu), WAIT_FRAMES), "jisu is drawn alive")
+		await _cluster.wait_frames(20)
+		var frames: Array[Array] = _record(_player_shown.bind(jisu))
+		await _cluster.wait_frames(3)
+		_survival().apply_infection_exposure(jisu, InfectionState.Exposure.BITE, "zombie_000001")
+		assert_true(_survival().apply_damage(jisu, DamageInput.create("zombie_000001", BodyPart.Part.TORSO, Wound.Type.BITE, LETHAL_DAMAGE)).ok)
+		assert_true(await _cluster.wait_until(func() -> bool: return _body_actor() != null, WAIT_FRAMES), "the body is drawn")
+		assert_true(_body_actor()._combat_falling, "it falls, it is not suddenly down")
+		assert_true(await _cluster.wait_until(func() -> bool: return _body_actor() != null and not _body_actor()._combat_falling, WAIT_FRAMES), "and lies")
+		assert_eq(_body_actor()._animation.assigned_animation, StyleAActor.LIE)
+		assert_eq(_zombies().zombie_count(), 0, "while the server still waits")
+		if next:
+			# The next character is drawn as well: only the body counts from here.
+			frames = _record(func() -> bool: return _body_actor() != null and _body_actor().is_visible_in_tree())
+			assert_true(await _cluster.wait_until(func() -> bool: return _world.create_character(jisu, "Second", {"sex": LOOK["sex"]}, [], LOOK).ok, WAIT_FRAMES), "the next character starts")
+			assert_eq(_zombies().zombie_count(), 0, "before the first one got up")
+		assert_true(await _cluster.wait_until(func() -> bool: return _zombie_shown(), WAIT_FRAMES), "the zombie is drawn")
+		var zombie: StyleAActor = _view._zombie_actors.values()[0]
+		assert_eq(zombie._one_shot, StyleAActor.RISE, "a detailed survivor keeps its own model in either set")
+		await _cluster.wait_frames(FRAMES_AFTER)
+		_check(frames, "survivor, lying first, next character %s" % next)
+		assert_true(await _cluster.wait_until(func() -> bool: return str(_view._zombie_state.get_zombie(_zombies().zombie_ids()[0]).get("state", "")) == ClientZombieState.STATE_IDLE, WAIT_FRAMES), "then it is a zombie like any other")
+		await after_each()
+		before_each()
+
+
+func _survival() -> SurvivalService:
+	return _world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
 
 
 ## A throttled link delivers one tick's messages over several frames (seen in a

@@ -22,6 +22,11 @@ const DIE: StringName = &"die"
 const BITE: StringName = &"bite"
 const HIT: StringName = &"hit"
 const CRAWL: StringName = &"crawl"
+const RISE: StringName = &"rise"
+## Killed before this share of the rise clip, a zombie is still near the
+## ground: it sinks back onto its back instead of standing up to fall.
+## PROVISIONAL (docs/15 ZR-05).
+const RISE_LOW_SHARE: float = 0.5
 const PACE_MIN: float = 0.6
 const PACE_MAX: float = 1.8
 const ZOMBIE_VARIANTS: PackedStringArray = ["workwear", "suit", "patient", "police", "firefighter", "student", "delivery"]
@@ -90,6 +95,9 @@ var _modular_scene: PackedScene
 var _prone_feet: Dictionary[MeshInstance3D, int] = {}
 var _locomotion: StringName = IDLE
 var _one_shot: StringName = &""
+var _rise_begun: bool = false
+## Killed while getting up: it lies like the person it was, on its back.
+var _on_back: bool = false
 var _last_tick: int = -1
 var _last_position: Vector3 = Vector3.ZERO
 var _yaw: float = 0.0
@@ -225,7 +233,7 @@ func _configure_lod() -> void:
 
 ## Keep roles unprefixed for pace, posture and combat state.
 func _clip(role: StringName) -> StringName:
-	return ModularZombieLook.clip_for(role) if is_modular_zombie() else role
+	return ModularZombieLook.clip_for(role) if is_modular_zombie() and not (_on_back and role == LIE) else role
 
 
 func is_modular_zombie() -> bool:
@@ -237,8 +245,7 @@ func set_runner(on: bool) -> void:
 	if on == _runner:
 		return
 	_runner = on
-	if _combat_model != null:
-		_combat_model.rotation.x = RUNNER_LEAN_RAD if on else 0.0
+	_apply_lean()
 	if is_modular_zombie():
 		_refresh_zombie_materials()
 		return
@@ -247,6 +254,13 @@ func set_runner(on: bool) -> void:
 			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
 			if source != null:
 				part.set_surface_override_material(surface, _runner_material(source) if on else null)
+
+
+## A runner does not lean while it gets up: that would push the lying body
+## into the ground.
+func _apply_lean() -> void:
+	if _combat_model != null:
+		_combat_model.rotation.x = RUNNER_LEAN_RAD if _runner and _one_shot != RISE else 0.0
 
 
 func is_runner() -> bool:
@@ -274,9 +288,10 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 		var speed: float = Vector2(offset.x, offset.z).length() / elapsed
 		if speed > MOVING_MIN_MPS and speed < TELEPORT_MIN_MPS:
 			_locomotion = RUN if speed >= minf(run_mps, _run_from_mps) and _animation.has_animation(_clip(RUN)) else WALK
-			# A long bite must not slide along after the mirror resumes movement.
-			if _one_shot == BITE:
+			# A long bite (or rise) must not slide along after the mirror resumes movement.
+			if _one_shot == BITE or _one_shot == RISE:
 				_one_shot = &""
+				_apply_lean()
 			_speed_mps = speed
 			_movement_left = MOVEMENT_HOLD_SEC
 			set_process(true)
@@ -317,6 +332,23 @@ func _process(delta: float) -> void:
 			_play(PRONE)
 
 
+## Gets up from the ground, `elapsed_sec` into the clip. Once per actor: the
+## mirror repeats the state with every snapshot. Without the clip it stands.
+func play_rise(elapsed_sec: float, yaw: float) -> void:
+	if _rise_begun or _posture != &"" or _combat_falling:
+		return
+	_rise_begun = true
+	# Sought to its very end, a clip never reports that it finished.
+	if not _animation.has_animation(_clip(RISE)) or elapsed_sec >= _animation.get_animation(_clip(RISE)).length:
+		return
+	_one_shot = RISE
+	_apply_lean()
+	rotation.y = yaw + PI
+	_set_pace(1.0)
+	_animation.play(_clip(RISE), 0.0)
+	_animation.seek(elapsed_sec, true)
+
+
 ## The reliable event confirms contact, not the start of the windup.
 func play_zombie_attack(wound_type: String, yaw: float) -> void:
 	var role := ModularZombieLook.attack_role(wound_type) if is_modular_zombie() else ATTACK
@@ -332,6 +364,7 @@ func play_attack(clip: StringName, yaw: float, weapon_id: String = "") -> void:
 	if _posture != &"" or not _animation.has_animation(_clip(clip)):
 		return
 	_one_shot = clip
+	_apply_lean()
 	_show_weapon(weapon_id if clip == SWING else "")
 	rotation.y = yaw + PI
 	if _animation.current_animation == _clip(clip):
@@ -422,15 +455,16 @@ func begin_combat_fall(duration: float) -> bool:
 		_set_pace(1.0)
 	_posture = LIE
 	_set_prone_feet(false)
+	_on_back = _one_shot == RISE and _animation.current_animation_position < _animation.current_animation_length * RISE_LOW_SHARE
 	_one_shot = &""
 	_clear_weapon()
 	_combat_process_mode = _animation.callback_mode_process
 	_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-	if is_modular_zombie():
+	if is_modular_zombie() and not _on_back:
 		_animation.play(_clip(DIE), BLEND_SEC)
 		return true
 	# Keep the short pose clip at its first key while the cross-fade advances.
-	_animation.play(LIE, duration, 0.0)
+	_animation.play(_clip(LIE), duration, 0.0)
 	return true
 
 
@@ -443,14 +477,14 @@ func advance_combat_fall(delta: float) -> void:
 func finish_combat_fall() -> void:
 	if not _combat_falling:
 		return
-	if is_modular_zombie():
+	if is_modular_zombie() and _animation.assigned_animation == _clip(DIE):
 		# CombatFeel clocks the first 0.26s outside hitstop. Let the rest
 		# of the baked fall finish at normal speed before holding lie.
 		_animation.callback_mode_process = _combat_process_mode
 		return
 	_combat_falling = false
 	_animation.stop(true)
-	_animation.play(LIE, 0.0)
+	_animation.play(_clip(LIE), 0.0)
 	_animation.advance(0.0)
 	_animation.stop(true)
 	_animation.callback_mode_process = _combat_process_mode
@@ -464,6 +498,7 @@ func _on_animation_finished(clip: StringName) -> void:
 		return
 	if _one_shot != &"" and clip == _clip(_one_shot):
 		_one_shot = &""
+		_apply_lean()
 		_clear_weapon()
 		rotation.y = _yaw + PI
 		_play(_locomotion)

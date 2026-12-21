@@ -33,6 +33,9 @@ extends Node3D
 
 ## Children of a player's visual.
 const PLAYER_BODY_NODE: String = "Body"
+## The body container of a dead player arrives within this time of its death:
+## later ones (interest, join) are drawn lying at once.
+const BODY_FALL_WINDOW_SEC: float = 1.0
 const PLAYER_TAG_NODE: String = "NameTag"
 ## CanvasLayer of the settings screen: above the HUD (layer 1).
 const SETTINGS_LAYER: int = 10
@@ -97,6 +100,10 @@ var _zombie_actors: Dictionary[String, StyleAActor] = {}
 ## a snapshot never applies the look again.
 var _zombie_parts: Dictionary[String, SurvivorParts] = {}
 var _zombie_detail_keys: Dictionary[String, int] = {}
+## Whether each player was drawn down (lying, prone) at the last sync, and when it fell
+## dead: its body (another model) takes the fall over (_start_body_fall).
+var _player_down: Dictionary[String, bool] = {}
+var _player_fell_at_sec: Dictionary[String, float] = {}
 ## New zombies of the dead whose person is still drawn: not drawn yet.
 var _rise_hold: ZombieRiseHold = ZombieRiseHold.new()
 var _zombie_capsule_mesh: CapsuleMesh = null
@@ -280,6 +287,7 @@ func _ready() -> void:
 	_container_catalog = ContainerCatalog.load_directory()
 	_container_markers = ContainerMarkers.new(_containers_root, _container_catalog, _presentation)
 	_body_visuals = BodyVisuals.new(_containers_root)
+	_body_visuals.player_body_gone.connect(_on_player_body_gone)
 	var shared_keys: PackedStringArray = _presentation.keys_shared_with(_settings)
 	if not shared_keys.is_empty():
 		GameLogger.error("presentation", "presentation keys are also movement, pickup or camera-height keys", {"settings": ", ".join(shared_keys), "operation": "client_view_ready"})
@@ -859,6 +867,12 @@ func _on_npc_removed(npc_id: String) -> void:
 		_sync_zombie_visuals()
 
 
+## The body of a dead player got up (or was cleared away).
+func _on_player_body_gone(position: Vector3) -> void:
+	if _rise_hold.release_nearest(ZombieLook.ORIGIN_PLAYER, position):
+		_sync_zombie_visuals()
+
+
 func _on_npc_state_changed() -> void:
 	_sync_npc_visuals()
 
@@ -961,8 +975,12 @@ func _on_posture_result(_request_id: int, ok: bool, reason: String) -> void:
 ## A survival event that deserves a notice (P2-T10: why the local player
 ## woke) is shown where the use results are shown.
 func _on_survival_event(event: Dictionary) -> void:
-	if str(event.get("event_type", "")) == SurvivalService.EVENT_PLAYER_BODY_ROSE and _rise_hold.release_nearest(ZombieLook.ORIGIN_PLAYER, _state.position_of(str(event["player_id"])) if _state != null else Vector3.ZERO):
-		_sync_zombie_visuals()
+	if str(event.get("event_type", "")) == SurvivalService.EVENT_PLAYER_BODY_ROSE:
+		var player_id: String = str(event["player_id"])
+		var place: Vector3 = _state.position_of(player_id) if _state != null else Vector3.ZERO
+		# A body that is drawn goes with a later message (_on_player_body_gone).
+		if not _body_visuals.has_body_at(player_id, place) and _rise_hold.release_nearest(ZombieLook.ORIGIN_PLAYER, place):
+			_sync_zombie_visuals()
 	_combat_feel.on_survival_event(event, _state.local_player_id if _state != null else "")
 	var notice: String = ClientPresentationFormatter.format_survival_notice(event)
 	if not notice.is_empty():
@@ -1011,6 +1029,8 @@ func _sync_player_visuals() -> void:
 			_player_looks.erase(existing_id)
 			_player_look_hashes.erase(existing_id)
 			_player_wear.erase(existing_id)
+			_player_down.erase(existing_id)
+			_player_fell_at_sec.erase(existing_id)
 	for player_id: String in _state.players:
 		var visual: Node3D = _player_visuals.get(player_id, null)
 		if visual == null:
@@ -1078,6 +1098,10 @@ func _sync_player_visuals() -> void:
 		var yaw: float = float(entry.get("yaw", 0.0))
 		if actor != null:
 			var clip: StringName = StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &"")
+			if not alive and not _player_down.get(player_id, true):
+				_player_fell_at_sec[player_id] = _now_sec()
+				_combat_feel.show_fall(actor)
+			_player_down[player_id] = clip != &""
 			actor.sync_pose(visual.position, yaw, _state.last_snapshot_tick, _player_snapshot_hz, _player_run_threshold_mps, clip)
 		var tilt: float = ClientPresentationFormatter.player_pose_tilt_rad(alive, resting, prone, _presentation)
 		var center_height: float = radius if lying else ClientPresentationFormatter.player_body_center_height(radius, height, tilt)
@@ -1294,6 +1318,8 @@ func _sync_zombie_visuals() -> void:
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 			if dead:
 				_combat_feel.show_fall(actor)
+			elif state_name == ClientZombieState.STATE_RISING:
+				actor.play_rise(_zombie_state.rise_elapsed_sec(zombie_id, float(Engine.physics_ticks_per_second)), float(entry.get("yaw", 0.0)))
 			actor.sync_pose(actor.position, float(entry.get("yaw", 0.0)), _zombie_state.last_snapshot_tick, float(Engine.physics_ticks_per_second), INF, StyleAActor.LIE if dead else &"")
 			actor.show_between(GroundHeight.lifted(track.position), track.yaw)
 		_zombie_batch_ids[state_name] = fallback_ids
@@ -1987,8 +2013,15 @@ func _sync_container_markers() -> void:
 	_containers_signature = signature
 	_storage_visual_signature = storage_signature
 	_container_markers.sync(_container_state.containers, _local_player_position(), storage)
-	if _body_visuals.sync(_container_state.containers, _appearance_catalog, _settings.capsule_height_m):
+	if _body_visuals.sync(_container_state.containers, _appearance_catalog, _settings.capsule_height_m, _start_body_fall):
 		_sync_zombie_visuals()
+
+
+## The body container of a player that died just now takes over the fall of
+## the player's own figure, which is hidden from now on.
+func _start_body_fall(player_id: String, actor: StyleAActor) -> void:
+	if _now_sec() - _player_fell_at_sec.get(player_id, -INF) <= BODY_FALL_WINDOW_SEC:
+		_combat_feel.show_fall(actor)
 
 
 func has_container_visual(container_id: String) -> bool:

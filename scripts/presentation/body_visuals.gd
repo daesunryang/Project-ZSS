@@ -10,7 +10,13 @@ extends RefCounted
 ## still lie in the world (NpcVisuals, the zombie actors).
 ## Presentation only: what a body holds is the server's business.
 
+## A body that was drawn is gone (its row left the mirror), with its place.
+signal player_body_gone(position: Vector3)
+
 const NODE_PREFIX: String = "Body_"
+
+## A body and its dead owner are at the same place: rounding only.
+const SAME_PLACE_M: float = 0.5
 
 var _root: Node3D
 ## container_id -> the lying actor / its detailed parts (null = 13 slots) /
@@ -38,8 +44,11 @@ static func is_player_body(entry: Variant) -> bool:
 
 
 ## Brings the actors in line with the mirror's rows. True when the look of
-## a zombie's body changed (the zombie corpse is drawn again).
-func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, reference_height_m: float) -> bool:
+## a zombie's body changed (the zombie corpse is drawn again). `start_fall`
+## (Callable(player_id: String, actor: StyleAActor)) gets every new body
+## while it still stands, and makes it fall if its owner just died; without
+## it, or when it does nothing, the body lies at once.
+func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, reference_height_m: float, start_fall: Callable = Callable()) -> bool:
 	var zombie_looks: Dictionary[String, Dictionary] = {}
 	for entry: Variant in containers.values():
 		var row_body: Variant = (entry as Dictionary).get(ClientContainerState.KEY_BODY, {}) if typeof(entry) == TYPE_DICTIONARY else {}
@@ -49,7 +58,9 @@ func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, referen
 	_zombie_looks = zombie_looks
 	for container_id: String in _actors.keys():
 		if not containers.has(container_id) or not is_player_body(containers[container_id]):
+			var place: Vector3 = _positions[container_id]
 			_remove(container_id)
+			player_body_gone.emit(place)
 	for container_id: Variant in containers:
 		var entry: Variant = containers[container_id]
 		if typeof(container_id) != TYPE_STRING or not is_player_body(entry):
@@ -60,6 +71,7 @@ func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, referen
 		var key: int = [body, GroundHeight.lifted(position)].hash()
 		if _keys.get(container_id, 0) == key:
 			continue
+		var is_new: bool = not _actors.has(container_id)
 		_remove(container_id)
 		var actor: StyleAActor = _build(container_id, body, appearance_catalog, reference_height_m)
 		if actor == null:
@@ -67,7 +79,11 @@ func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, referen
 		actor.name = NODE_PREFIX + str(container_id)
 		_root.add_child(actor)
 		actor.position = GroundHeight.lifted(position)
-		actor.sync_pose(actor.position, float(body.get(ContainerInstance.BODY_YAW, 0.0)), 0, 1.0, INF, StyleAActor.LIE)
+		var yaw: float = float(body.get(ContainerInstance.BODY_YAW, 0.0))
+		if is_new and start_fall.is_valid():
+			actor.sync_pose(actor.position, yaw, 0, 1.0, INF)
+			start_fall.call(str(body.get(ContainerInstance.BODY_OWNER_ID, "")), actor)
+		actor.sync_pose(actor.position, yaw, 0, 1.0, INF, StyleAActor.LIE)
 		_actors[container_id] = actor
 		_keys[container_id] = key
 		_owners[container_id] = str(body.get(ContainerInstance.BODY_OWNER_ID, ""))
@@ -86,6 +102,14 @@ func update_visibility(shows: Callable) -> void:
 ## figure is then not drawn: no double body).
 func has_body_of(player_id: String) -> bool:
 	return not player_id.is_empty() and _owners.values().has(player_id)
+
+
+## True when a body of `player_id` lies at `position`.
+func has_body_at(player_id: String, position: Vector3) -> bool:
+	for container_id: String in _owners:
+		if _owners[container_id] == player_id and _positions[container_id].distance_to(position) < SAME_PLACE_M:
+			return true
+	return false
 
 
 ## The detailed look the body of `zombie_id` shows ({} = none: draw the

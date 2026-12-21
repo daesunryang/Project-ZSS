@@ -28,6 +28,7 @@ const CLIPS: Dictionary[StringName, StringName] = {
 	&"idle": &"zombie_idle", &"walk": &"zombie_walk", &"run": &"zombie_run",
 	&"attack": &"zombie_attack", &"bite": &"zombie_bite", &"hit": &"zombie_hit",
 	&"die": &"zombie_die", &"lie": &"zombie_lie", &"crawl": &"zombie_crawl",
+	&"rise": &"zombie_rise",
 }
 const ATTACK_CONTACT_SEC: float = 11.0 / 30.0
 
