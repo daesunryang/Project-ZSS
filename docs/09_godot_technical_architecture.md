@@ -454,7 +454,7 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 - 위치·방향·체력 비율은 가장 새 스냅샷을 따른다(tick이 더 오래된 스냅샷은 버림, 같은 tick은 분할 메시지라 허용). `zombie_died`는 상태를 `dead`, 체력 비율을 0으로 바로 바꾼다. `zombie_damaged`는 미러를 고치지 않고 체력 비율은 다음 스냅샷에서 갱신된다.
 - 상태는 `zombie_state_changed`/`zombie_died` 이벤트로 즉시, 그 밖에는 스냅샷으로 갱신된다. 채널 0과 2는 서로 순서가 보장되지 않으므로, 어떤 좀비에 마지막으로 적용한 이벤트의 tick보다 오래된 스냅샷은 그 좀비의 위치·방향만 고치고 상태·체력 비율은 되돌리지 못한다.
 - 검증: 클라이언트는 서버가 보낸 RPC만 받는다(`is_from_server()`, 아니면 무시하고 경고 로그). 받은 값은 타입, 길이(ID·문자열 64자, 메시지당 행 64개·이벤트 64개, 미러 1024마리), 유한값, 범위(|yaw| ≤ 2π, 체력 비율 0~1, 상태 번호)를 검사한다. 스냅샷은 한 행이라도 틀리면 메시지 전체를, 이벤트는 틀린 이벤트만 버린다(순번은 소모). 버린 페이로드는 경고 로그와 `rejected_payload_count`에 남고 미러는 바뀌지 않는다.
-- 보간·예측은 없다. 움직이는 좀비의 미러는 `속도 × (스냅샷 주기 + 전달 지연)`만큼 뒤처질 수 있다(테스트 허용 오차: 추격 속도 × 스냅샷 2주기 = 0.64m, 멈춘 좀비는 서버 값과 같음. docs/15 P2-84).
+- 미러에는 보간·예측이 없다(화면 보간은 §14.15, 표시만). 움직이는 좀비의 미러는 `속도 × (스냅샷 주기 + 전달 지연)`만큼 뒤처질 수 있다(테스트 허용 오차: 추격 속도 × 스냅샷 2주기 = 0.64m, 멈춘 좀비는 서버 값과 같음. docs/15 P2-84).
 
 프로토콜: RPC 2개와 join 조각이 추가됐지만 N1 묶음(N1a·N1b·N1c)을 병합하면서 `BuildInfo.PROTOCOL_VERSION`을 3으로 올렸다.
 
@@ -581,7 +581,7 @@ owner snapshot = {
 | `SurvivalNetModule.client_state` | `changed`, `health/stamina/need_category/wounds/infection_stage/is_alive` | 플레이어 생존/사망 캡슐과 본인 HUD 갱신 |
 | `CombatNetModule` / `ClientCombatState` | `request_melee_attack`, `melee_result`, `combat_event`, `recent_events` | 카메라 yaw 의도 전송, 서버 결과와 공개 전투 이벤트 표시 |
 
-좀비와 플레이어 캡슐은 미러의 가장 최근 위치를 그대로 사용한다. 프레젠테이션 보간·외삽·예측은 없고, 시체는 X축으로 기울여 눕힌다. 좀비의 `idle/investigate/chase/attack/search/dormant/dead` 색과 임시 크기, 사망 플레이어 색은 `data/tuning/client_presentation_settings.tres`에 있다. 플레이어의 살아 있는 로컬/원격 색과 크기는 기존 `camera_settings.tres`를 유지한다. P2-T9부터 플레이어 캡슐의 색과 크기는 캐릭터의 외형(상의 색, 키, 체형)에서 오고 캡슐 위에 이름표가 붙는다(§14.24). `camera_settings.tres`의 색과 크기는 캐릭터 행이 없는 플레이어의 기본 캡슐과 배율의 기준값으로 쓰인다.
+플레이어와 NPC는 미러의 가장 최근 위치를 그대로 사용한다. 좀비는 화면에서만 보간한다(2026-12-21, docs/15 ZS-02·ZS-03). `ClientView`가 좀비마다 `SnapshotTrack`(노드 없는 순수 계산)을 하나씩 두고, 매 프레임 지금 그려진 자리에서 가장 최근 스냅샷 자리까지 마지막 두 스냅샷의 서버 시간 간격 동안 옮긴다. yaw는 짧은 쪽으로 돈다. 다음 스냅샷이 늦거나 빠지면 마지막 자리에서 멈춘다. 처음 보이거나 관심 범위에 다시 들어온 좀비, 한 번에 3m 넘게 옮겨진 좀비, 죽은 좀비는 곧바로 그 자리에 그린다. 매 프레임 바꾸는 것은 위치와 yaw(캡슐 묶음은 인스턴스 변환)뿐이고, 외형·클립·걸음 배속·시야 판정은 전처럼 미러로 정한다. 타격 효과는 그려진 좀비 자리에 나온다. 보간한 위치는 게임 판정에 쓰지 않는다. 외삽·예측은 없고, 시체는 X축으로 기울여 눕힌다. 좀비의 `idle/investigate/chase/attack/search/dormant/dead` 색과 임시 크기, 사망 플레이어 색은 `data/tuning/client_presentation_settings.tres`에 있다. 플레이어의 살아 있는 로컬/원격 색과 크기는 기존 `camera_settings.tres`를 유지한다. P2-T9부터 플레이어 캡슐의 색과 크기는 캐릭터의 외형(상의 색, 키, 체형)에서 오고 캡슐 위에 이름표가 붙는다(§14.24). `camera_settings.tres`의 색과 크기는 캐릭터 행이 없는 플레이어의 기본 캡슐과 배율의 기준값으로 쓰인다.
 
 HUD는 owner 미러가 존재할 때만 체력·스태미나 수치, 세 욕구 범주, 감염 단계, 상처 수/출혈, 사망 문구를 만든다. P2-T4부터 첫 줄에 "캐릭터 #N"(본인 미러의 세대 번호)이 붙고 사망 문구는 영구 사망 안내다(§14.19). 다른 플레이어의 owner 상태를 추론하거나 표시하지 않는다. 최근 이벤트 로그는 `ClientCombatState`와 `ClientZombieState`가 보관한 서버 이벤트만 사용하며, 좀비 공격의 `infection`은 `target_id == local_player_id`이고 해당 필드가 있을 때만 문자열로 만든다.
 

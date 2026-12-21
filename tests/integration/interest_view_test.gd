@@ -210,6 +210,7 @@ func test_the_view_draws_the_servers_map_and_follows_the_players_cells() -> void
 	var zombie_mirror: ClientZombieState = (network.get_module(ZombieNetModule.MODULE_NAME) as ZombieNetModule).client_state
 	var moved_zombie: Vector3 = NEAR_ZOMBIE_AT + Vector3.RIGHT
 	assert_eq(zombie_mirror.apply_snapshot(zombie_mirror.last_snapshot_tick + 1, [[near_zombie, moved_zombie, 0.25, 0, 1.0, "normal"]]), "")
+	view._process(1.0)  # past the time between the two snapshots
 	assert_eq(view.zombie_visual_transform(near_zombie).origin, moved_zombie + Vector3.UP * presentation.zombie_capsule_height_m * 0.5, "snapshot moved the batched zombie transform")
 	assert_false(_has_marker(view, far_item), "an item five cells away is not")
 	assert_false(_has_zombie_visual(view, far_zombie), "nor a zombie there")

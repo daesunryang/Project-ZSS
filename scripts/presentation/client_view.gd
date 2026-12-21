@@ -84,6 +84,13 @@ var _player_snapshot_hz: float = 20.0
 ## only for presentation queries and tests, never to one node per zombie.
 var _zombie_batches: Dictionary[String, MultiMeshInstance3D] = {}
 var _zombie_transforms: Dictionary[String, Transform3D] = {}
+## Where each zombie is drawn between two snapshots (docs/15 ZS-02), the
+## server time between the last two and the tick of the last one.
+var _zombie_tracks: Dictionary[String, SnapshotTrack] = {}
+var _zombie_interval_sec: float = 0.0
+var _zombie_snapshot_tick: int = ClientZombieState.NO_TICK
+## Zombies of each batch in the order of its instances.
+var _zombie_batch_ids: Dictionary[String, PackedStringArray] = {}
 var _zombie_actors: Dictionary[String, StyleAActor] = {}
 ## C plan step 5: zombies of detailed survivors show the survivor's own
 ## model (SurvivorParts, turned). The key is what the model shows now, so
@@ -366,6 +373,7 @@ func _process(delta: float) -> void:
 	var in_world: bool = _state != null and _state.players.has(_state.local_player_id)
 	if _rise_hold.step(delta):
 		_sync_zombie_visuals()
+	_move_zombies(delta)
 	_update_vision(in_world)
 	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
 		_item_surfaces_stale = true
@@ -813,6 +821,7 @@ func _on_zombie_added(zombie_id: String) -> void:
 func _on_zombie_removed(zombie_id: String) -> void:
 	_rise_hold.release(zombie_id)
 	_zombie_transforms.erase(zombie_id)
+	_zombie_tracks.erase(zombie_id)
 	_remove_zombie_actor(zombie_id)
 	if StyleAModels.actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
 		_sync_zombie_visuals()
@@ -916,15 +925,16 @@ func _combat_actor(id: String) -> StyleAActor:
 	return _npcs_root.get_node_or_null(NodePath("NpcBody_" + id)) as StyleAActor if NpcState.is_valid_npc_id(id) else null
 
 
-## Return null when a position has not been replicated to this view.
+## Return null when a position has not been replicated to this view. A zombie
+## is where it is drawn, so an effect does not appear beside it.
 func _combat_position(id: String) -> Variant:
 	var at: Variant = null
 	if _state != null and _state.players.has(id):
 		at = _state.position_of(id)
 	elif _npc_state != null and _npc_state.npcs.has(id):
 		at = _npc_state.npcs[id].get(NpcNetProtocol.KEY_POSITION)
-	elif _zombie_state != null:
-		at = _zombie_state.get_zombie(id).get("position")
+	elif _zombie_tracks.has(id):
+		at = _zombie_tracks[id].position
 	return GroundHeight.lifted(at as Vector3) if typeof(at) == TYPE_VECTOR3 else at
 
 
@@ -1242,6 +1252,7 @@ func _remove_zombie_actor(zombie_id: String) -> void:
 func _sync_zombie_visuals() -> void:
 	if _zombie_state == null:
 		return
+	_note_zombie_snapshot()
 	_zombie_transforms.clear()
 	var ids_by_state: Dictionary[String, PackedStringArray] = {}
 	for state_name: String in ZombieState.STATE_NAMES:
@@ -1255,19 +1266,19 @@ func _sync_zombie_visuals() -> void:
 	for state_name: String in ZombieState.STATE_NAMES:
 		var ids: PackedStringArray = ids_by_state[state_name]
 		var fallback: Array[Transform3D] = []
+		var fallback_ids: PackedStringArray = []
 		ids.sort()
 		for zombie_id: String in ids:
 			var entry: Dictionary = _zombie_state.get_zombie(zombie_id)
 			var dead: bool = state_name == ClientZombieState.STATE_DEAD
-			var center_height: float = _presentation.zombie_capsule_radius_m if dead else _presentation.zombie_capsule_height_m * 0.5
-			var basis := Basis.from_euler(Vector3(_presentation.dead_tilt_rad if dead else 0.0, float(entry.get("yaw", 0.0)), 0.0))
-			var transform := Transform3D(basis, GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3) + Vector3.UP * center_height)
-			_zombie_transforms[zombie_id] = transform
+			var track: SnapshotTrack = _track_zombie(zombie_id, entry, dead)
+			_zombie_transforms[zombie_id] = _zombie_transform(track, dead)
 			var actor := _ensure_zombie_actor(zombie_id)
 			var shown: bool = not _rise_hold.is_held(zombie_id) and (_vision == null or _vision.shows(entry.get("position", Vector3.ZERO) as Vector3))
 			if actor == null:
 				if shown:
-					fallback.append(transform)
+					fallback.append(_zombie_transforms[zombie_id])
+					fallback_ids.append(zombie_id)
 				continue
 			actor.visible = shown
 			var runner: bool = not dead and str(entry.get("type", "")) == ZombieTypeDefinition.RUNNER_ID
@@ -1284,12 +1295,73 @@ func _sync_zombie_visuals() -> void:
 			if dead:
 				_combat_feel.show_fall(actor)
 			actor.sync_pose(actor.position, float(entry.get("yaw", 0.0)), _zombie_state.last_snapshot_tick, float(Engine.physics_ticks_per_second), INF, StyleAActor.LIE if dead else &"")
+			actor.show_between(GroundHeight.lifted(track.position), track.yaw)
+		_zombie_batch_ids[state_name] = fallback_ids
 		var batch: MultiMeshInstance3D = _zombie_batches[state_name]
 		if not fallback.is_empty() or (batch.multimesh != null and batch.multimesh.instance_count > 0):
 			batch.multimesh = StyleAModels.make_batch(_zombie_capsule_mesh, fallback)
 	for zombie_id: String in _zombie_actors.keys():
 		if not _zombie_transforms.has(zombie_id):
 			_remove_zombie_actor(zombie_id)
+	for zombie_id: String in _zombie_tracks.keys():
+		if not _zombie_transforms.has(zombie_id):
+			_zombie_tracks.erase(zombie_id)
+
+
+## Remembers the time between the last two snapshots, also when the newest one
+## moved nobody (then the mirror does not report a change).
+func _note_zombie_snapshot() -> void:
+	var tick: int = _zombie_state.last_snapshot_tick
+	if tick == _zombie_snapshot_tick:
+		return
+	var ticks: int = tick - _zombie_snapshot_tick if _zombie_snapshot_tick != ClientZombieState.NO_TICK else 0
+	_zombie_interval_sec = clampf(float(ticks) / float(Engine.physics_ticks_per_second), 0.0, _presentation.zombie_interpolation_max_sec)
+	_zombie_snapshot_tick = tick
+
+
+func _track_zombie(zombie_id: String, entry: Dictionary, dead: bool) -> SnapshotTrack:
+	var at: Vector3 = entry.get("position", Vector3.ZERO)
+	var yaw: float = float(entry.get("yaw", 0.0))
+	var track: SnapshotTrack = _zombie_tracks.get(zombie_id, null)
+	if track == null:
+		track = SnapshotTrack.new(at, yaw)
+		_zombie_tracks[zombie_id] = track
+	elif dead:
+		track.snap(at, yaw)
+	else:
+		track.move_to(at, yaw, _zombie_interval_sec, _presentation.zombie_interpolation_snap_distance_m)
+	return track
+
+
+func _zombie_transform(track: SnapshotTrack, dead: bool) -> Transform3D:
+	var center_height: float = _presentation.zombie_capsule_radius_m if dead else _presentation.zombie_capsule_height_m * 0.5
+	var basis := Basis.from_euler(Vector3(_presentation.dead_tilt_rad if dead else 0.0, track.yaw, 0.0))
+	return Transform3D(basis, GroundHeight.lifted(track.position) + Vector3.UP * center_height)
+
+
+## Every drawn frame: moves the zombies that are between two snapshots.
+## Position and yaw only; looks, clips and pace follow the mirror.
+func _move_zombies(delta: float) -> void:
+	if _zombie_state == null:
+		return
+	_note_zombie_snapshot()
+	var moved: bool = false
+	for zombie_id: String in _zombie_tracks:
+		var track: SnapshotTrack = _zombie_tracks[zombie_id]
+		if not track.step(delta):
+			continue
+		moved = true
+		# Only the living are between two snapshots (a death is drawn at once).
+		_zombie_transforms[zombie_id] = _zombie_transform(track, false)
+		var actor: StyleAActor = _zombie_actors.get(zombie_id, null)
+		if actor != null:
+			actor.show_between(GroundHeight.lifted(track.position), track.yaw)
+	if not moved:
+		return
+	for state_name: String in _zombie_batch_ids:
+		var ids: PackedStringArray = _zombie_batch_ids[state_name]
+		for index: int in ids.size():
+			_zombie_batches[state_name].multimesh.set_instance_transform(index, _zombie_transforms.get(ids[index], Transform3D()))
 
 
 func _sync_npc_visuals() -> void:

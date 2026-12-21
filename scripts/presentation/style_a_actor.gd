@@ -298,6 +298,14 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 		_play(_locomotion)
 
 
+## Draws the body between two snapshots. Clip and pace stay what sync_pose
+## read from the snapshots; a strike or a fall keeps its own facing.
+func show_between(at: Vector3, yaw: float) -> void:
+	position = at
+	if _one_shot == &"" and not _combat_falling and not _combat_stopped:
+		rotation.y = yaw + PI
+
+
 func _process(delta: float) -> void:
 	_movement_left -= delta
 	if _movement_left <= 0.0:

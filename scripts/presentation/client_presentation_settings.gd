@@ -318,6 +318,11 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 ## A zombie that rose from a person is not drawn until the person is gone, at
 ## most this long (docs/15 ZS-01).
 @export_range(0.05, 10.0) var zombie_rise_hold_max_sec: float = 1.0
+## Zombies are drawn moving from snapshot to snapshot (docs/15 ZS-02): over the
+## time between the two, at most this long (0 = at once, no interpolation).
+@export_range(0.0, 2.0) var zombie_interpolation_max_sec: float = 0.3
+## Farther than this between two snapshots is a teleport: drawn at once.
+@export_range(0.1, 100.0) var zombie_interpolation_snap_distance_m: float = 3.0
 
 
 func validate() -> PackedStringArray:
@@ -332,6 +337,8 @@ func validate() -> PackedStringArray:
 		errors.append("zombie capsule height must be at least twice its radius")
 	if not is_finite(zombie_rise_hold_max_sec) or zombie_rise_hold_max_sec <= 0.0:
 		errors.append("zombie_rise_hold_max_sec must be finite and > 0")
+	if not is_finite(zombie_interpolation_max_sec) or zombie_interpolation_max_sec < 0.0 or not is_finite(zombie_interpolation_snap_distance_m) or zombie_interpolation_snap_distance_m <= 0.0:
+		errors.append("zombie_interpolation_max_sec must be >= 0 and zombie_interpolation_snap_distance_m > 0")
 	if npc_capsule_radius_m <= 0.0 or npc_capsule_height_m < npc_capsule_radius_m * 2.0:
 		errors.append("npc capsule height must be at least twice its radius")
 	if not is_finite(npc_lying_tilt_rad) or npc_lying_tilt_rad <= 0.0 or npc_lying_tilt_rad > PI:
