@@ -315,6 +315,10 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 @export var structure_label_color: Color = Color(0.85, 0.95, 1.0, 1.0)
 @export_range(0.0, 100.0) var structure_label_distance_m: float = 20.0
 
+## A zombie that rose from a person is not drawn until the person is gone, at
+## most this long (docs/15 ZS-01).
+@export_range(0.05, 10.0) var zombie_rise_hold_max_sec: float = 1.0
+
 
 func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
@@ -326,6 +330,8 @@ func validate() -> PackedStringArray:
 		errors.append("environment_model_set must be style_a or realpilot")
 	if zombie_capsule_radius_m <= 0.0 or zombie_capsule_height_m < zombie_capsule_radius_m * 2.0:
 		errors.append("zombie capsule height must be at least twice its radius")
+	if not is_finite(zombie_rise_hold_max_sec) or zombie_rise_hold_max_sec <= 0.0:
+		errors.append("zombie_rise_hold_max_sec must be finite and > 0")
 	if npc_capsule_radius_m <= 0.0 or npc_capsule_height_m < npc_capsule_radius_m * 2.0:
 		errors.append("npc capsule height must be at least twice its radius")
 	if not is_finite(npc_lying_tilt_rad) or npc_lying_tilt_rad <= 0.0 or npc_lying_tilt_rad > PI:

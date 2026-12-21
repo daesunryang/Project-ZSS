@@ -370,8 +370,16 @@ func _flush_events() -> void:
 		return
 	# peer_id -> rows that wait to be sent (one message for many rows).
 	var pending_rows: Dictionary[int, Array] = {}
+	# Added and gone again within this batch (the body of a survivor who rises
+	# at once): never sent, or a slow link would draw it beside its zombie.
+	var never_sent: Dictionary[String, bool] = {}
 	for event: Dictionary in events:
 		var event_type: String = str(event.get("event_type", ""))
+		var container_id: String = str(event.get(ContainerService.KEY_CONTAINER_ID, ""))
+		if event_type == ContainerService.EVENT_ADDED and not _containers.has_container(container_id):
+			never_sent[container_id] = true
+		if never_sent.has(container_id):
+			continue
 		if event_type == ContainerService.EVENT_ADDED or event_type == ContainerService.EVENT_CHANGED:
 			var row: Array = _checked_row(event, "flush_events")
 			if row.is_empty():
@@ -384,7 +392,7 @@ func _flush_events() -> void:
 		# A session or a content message follows the rows recorded before it.
 		_send_pending_rows(pending_rows)
 		if event_type == ContainerService.EVENT_REMOVED:
-			_send_removed_to_interest(str(event.get("cell_id", "")), str(event.get(ContainerService.KEY_CONTAINER_ID, "")))
+			_send_removed_to_interest(str(event.get("cell_id", "")), container_id)
 		elif event_type == ContainerService.EVENT_SESSION:
 			_send_session(event)
 		elif event_type == ContainerService.EVENT_CONTENTS:

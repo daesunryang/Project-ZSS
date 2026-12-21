@@ -1495,6 +1495,7 @@ row = {
 - 저장: 생존 조각 v5에 `body_risen`(bool). v4 이하와 키가 없는 v5는 false. 살아 있는데 true이거나 bool이 아니면 조각을 거부한다.
 - 네트워크(`SurvivalNetModule`): 공개 상태 행(접속 조각·입장 알림)에 `body_risen`. `player_body_rose`는 본인 이벤트와 공개 이벤트 모두 `{scope, event_type, player_id, world_time}`으로 보낸다(채널 0, 사망 이벤트 다음). 클라이언트는 행의 키가 정확한지, 살아 있는데 true가 아닌지 검사하고, 이벤트는 그 플레이어가 죽어 있을 때만 적용한다. 살아나면 지운다. 좀비 ID와 플레이어의 연결은 여전히 서버 로그에만 있다.
 - 표시(`ClientView._player_shown`): 일어난 몸은 시야와 관계없이 그리지 않는다(본인 포함). 이름표는 `alive`일 때만 보인다. 좀비 없이 죽은 몸은 이름표 없이 그대로 눕는다.
+- 사람과 좀비의 교대(zombie-smooth, 2026-12-21): 서버는 한 틱에 좀비 생성 → 사망·`player_body_rose` 순서로 보내고 둘 다 채널 0이지만, ENet의 전송량 조절이 낮아지면 한 틱의 메시지가 여러 프레임에 나뉘어 도착한다. 그래서 `zombie_spawned`로 온 사람 출신 좀비(외모의 `origin`이 `player`·`npc`)는 `ZombieRiseHold`가 그리지 않고 두었다가, 같은 출신의 사람이 화면에서 사라지는 그 메시지(`player_body_rose`, `npc_left`)를 적용할 때 가장 가까운 하나를 그린다. 누구였는지는 새로 알리지 않는다(ADR-009). 좀비가 죽거나 `zombie_rise_hold_max_sec`(docs/15 ZS-01)이 지나도 그린다. `zombie_entered`와 접속 조각의 좀비는 기다리지 않는다. 같은 틱에 생겼다 없어진 보관함(바로 일어난 사람의 시체)은 `ContainerNetModule`이 아예 보내지 않는다. 테스트 `tests/integration/rise_view_test.gd`(실제 ENet, 그리는 프레임마다 확인, 나뉜 도착 포함), `tests/unit/zombie_rise_hold_test.gd`.
 - 테스트: `player_zombie_detail_net_test`의 `test_the_body_gets_up_as_its_zombie_for_every_client`(ENet 3인: 서버 표시·저장·이벤트 순서·늦은 입장·JSON 복원·v4·살아 있는 위조 거부·중복 무시·다음 캐릭터·일반 사망)와 화면 검사(이름표 사망 즉시 숨김, 일반 사망은 몸 유지, 좀비가 되면 몸 숨김). 연결을 빼면 두 검사가 실패한다.
 
 ### 14.25 수면 조정(P2-T10, docs/00 ADR-016)
@@ -3112,7 +3113,7 @@ NPC 서버 상태는 `NpcService`가 계속 최종 권한을 가진다. `NpcNetM
 | S→C | `_rpc_npc_events(tick, first_sequence, events)` | ch0 reliable | `npc_entered`(전체 공개 행), `npc_left`(ID), `npc_action_changed`(ID·새 공개 행동 라벨). 접속자별 순번이라 구멍이 없어야 한다 |
 | S→C | `_rpc_npc_snapshot(tick, rows)` | ch2 unreliable ordered | 기본 5Hz. 행은 `[npc_id, position, yaw]`뿐이다. 이름·외형을 매번 반복하지 않는다 |
 
-관심 셀 대조는 **스냅샷 틱에만** 한다. 그때 메모리의 NPC를 셀별 관심 peer와 대조해 처음 보이면 `npc_entered`, 더는 관심 셀에 없거나 메모리에서 내려갔으면 `npc_left`, 알려진 NPC의 주입된 행동 라벨이 바뀌었으면 `npc_action_changed`를 큐에 넣는다. 같은 틱에는 reliable 이벤트를 먼저 보내고 위치 스냅샷을 나중에 보낸다. 따라서 셀 경계·셀 로딩/해제·서버의 `NpcService.set_npc_transform` 이동은 최대 스냅샷 한 주기 뒤 반영된다. 스냅샷은 미러에 없는 NPC를 새로 만들지 않으므로 늦은 ch2 자료가 `npc_left` 뒤 NPC를 되살리지 못한다.
+관심 셀 대조는 **스냅샷 틱에만** 한다. 그때 메모리의 NPC를 셀별 관심 peer와 대조해 처음 보이면 `npc_entered`, 더는 관심 셀에 없거나 메모리에서 내려갔으면 `npc_left`, 알려진 NPC의 주입된 행동 라벨이 바뀌었으면 `npc_action_changed`를 큐에 넣는다. 같은 틱에는 reliable 이벤트를 먼저 보내고 위치 스냅샷을 나중에 보낸다. 따라서 셀 경계·셀 로딩/해제·서버의 `NpcService.set_npc_transform` 이동은 최대 스냅샷 한 주기 뒤 반영된다. 예외 하나: 월드에서 아주 없어진 NPC(`NpcService.npc_left`의 `retired`: 좀비로 일어남, 시체 제거)의 `npc_left`는 그 틱에 바로 보낸다(zombie-smooth, 2026-12-21). 그래서 누운 몸이 좀비 생성 바로 뒤에 사라진다. 스냅샷은 미러에 없는 NPC를 새로 만들지 않으므로 늦은 ch2 자료가 `npc_left` 뒤 NPC를 되살리지 못한다.
 
 `ClientNpcState`는 공개 행만 보관하는 비권한 미러다. 접속 조각과 ch0 진입/이탈 이벤트만 구성원을 더하고 뺀다. ch2는 이미 아는 NPC의 위치·방향만 바꾸며, ch0 행동 이벤트는 관찰 가능한 라벨만 바꾼다. 잘못된 자료, 낡은 틱, 이벤트 순번 구멍은 각각 진단값에 남는다.
 

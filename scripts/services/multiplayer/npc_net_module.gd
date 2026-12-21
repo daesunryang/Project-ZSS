@@ -78,10 +78,21 @@ func on_server_started(world: ServerWorld) -> void:
 		GameLogger.info("net", "world has no npc system, npc replication is off", {"world_id": world.world_id, "module": MODULE_NAME})
 		return
 	_world = world
+	_npcs.npc_left.connect(_on_npc_left)
 
 
 func on_player_left(peer_id: int, _player_id: String) -> void:
 	_streams.erase(peer_id)
+
+
+## An NPC taken out of the world leaves the clients in the same tick, right
+## after the zombie that rose from its body (ZombieNetModule sends first).
+func _on_npc_left(npc_id: String, retired: bool) -> void:
+	if not retired:
+		return
+	for stream: PeerStream in _streams.values():
+		if stream.known.has(npc_id):
+			_queue_left(stream, npc_id)
 
 
 func server_physics(delta: float) -> void:
@@ -91,6 +102,8 @@ func server_physics(delta: float) -> void:
 	_snapshot_elapsed += delta
 	var period: float = 1.0 / _settings.snapshot_rate_hz
 	if _snapshot_elapsed < period:
+		# Only an NPC that left the world is told between two snapshots.
+		_send_pending_events()
 		return
 	_snapshot_elapsed = minf(_snapshot_elapsed - period, period)
 	var rows_by_peer: Dictionary[int, Array] = _reconcile()
@@ -189,19 +202,13 @@ func _reconcile() -> Dictionary[int, Array]:
 					_queue(stream, NpcNetProtocol.reaction_changed_event(npc_id, reaction, _world.clock.world_time_sec))
 			seen_by_peer[peer_id][npc_id] = true
 			rows_by_peer[peer_id].append(snapshot_row)
-	var world_time: float = _world.clock.world_time_sec
 	for peer_id: int in _streams:
 		var stream: PeerStream = _streams[peer_id]
 		var seen: Dictionary = seen_by_peer[peer_id]
 		for npc_id: String in stream.known.keys():
 			if seen.has(npc_id):
 				continue
-			stream.known.erase(npc_id)
-			stream.action_labels.erase(npc_id)
-			stream.conditions.erase(npc_id)
-			stream.reactions.erase(npc_id)
-			stream.stances.erase(npc_id)
-			_queue(stream, NpcNetProtocol.left_event(npc_id, world_time))
+			_queue_left(stream, npc_id)
 	return rows_by_peer
 
 
@@ -296,6 +303,15 @@ func _queue_entered(stream: PeerStream, public_row: Array) -> void:
 	stream.reactions[npc_id] = NpcNetProtocol.REACTIONS[int(public_row[NpcNetProtocol.PUBLIC_REACTION])]
 	stream.stances[npc_id] = NpcNetProtocol.STANCES[int(public_row[NpcNetProtocol.PUBLIC_STANCE])]
 	_queue(stream, NpcNetProtocol.entered_event(public_row, _world.clock.world_time_sec))
+
+
+func _queue_left(stream: PeerStream, npc_id: String) -> void:
+	stream.known.erase(npc_id)
+	stream.action_labels.erase(npc_id)
+	stream.conditions.erase(npc_id)
+	stream.reactions.erase(npc_id)
+	stream.stances.erase(npc_id)
+	_queue(stream, NpcNetProtocol.left_event(npc_id, _world.clock.world_time_sec))
 
 
 func _queue(stream: PeerStream, event: Dictionary) -> void:

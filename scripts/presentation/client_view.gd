@@ -90,6 +90,8 @@ var _zombie_actors: Dictionary[String, StyleAActor] = {}
 ## a snapshot never applies the look again.
 var _zombie_parts: Dictionary[String, SurvivorParts] = {}
 var _zombie_detail_keys: Dictionary[String, int] = {}
+## New zombies of the dead whose person is still drawn: not drawn yet.
+var _rise_hold: ZombieRiseHold = ZombieRiseHold.new()
 var _zombie_capsule_mesh: CapsuleMesh = null
 var _dead_player_material: StandardMaterial3D = null
 var _zombie_materials: Dictionary[String, StandardMaterial3D] = {}
@@ -360,8 +362,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	var in_world: bool = _state != null and _state.players.has(_state.local_player_id)
+	if _rise_hold.step(delta):
+		_sync_zombie_visuals()
 	_update_vision(in_world)
 	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
 		_item_surfaces_stale = true
@@ -512,6 +516,7 @@ func _bind_network() -> void:
 		_npc_state = npc_module.client_state
 		if not _npc_state.changed.is_connected(_on_npc_state_changed):
 			_npc_state.changed.connect(_on_npc_state_changed)
+			_npc_state.npc_removed.connect(_on_npc_removed)
 	_npc_debug_module = _network.get_module(NpcDebugNetModule.MODULE_NAME) as NpcDebugNetModule
 	if _npc_debug_module != null:
 		_npc_debug_presentation = NpcDebugPresentation.new(_npc_debug_path_root, _npc_debug_label, _camera, _presentation, _npc_debug_module)
@@ -806,6 +811,7 @@ func _on_zombie_added(zombie_id: String) -> void:
 
 
 func _on_zombie_removed(zombie_id: String) -> void:
+	_rise_hold.release(zombie_id)
 	_zombie_transforms.erase(zombie_id)
 	_remove_zombie_actor(zombie_id)
 	if StyleAModels.actor_model_set() != ClientPresentationSettings.ACTOR_MODEL_SET_REALPILOT:
@@ -814,6 +820,7 @@ func _on_zombie_removed(zombie_id: String) -> void:
 
 func _on_zombie_event(event: Dictionary) -> void:
 	var local_player_id: String = _state.local_player_id if _state != null else ""
+	_hold_risen_zombie(event)
 	if str(event.get(ZombieNetProtocol.KEY_EVENT_TYPE, "")) == ZombieService.EVENT_ATTACKED:
 		var id: String = str(event[ZombieNetProtocol.KEY_ZOMBIE_ID])
 		var actor: StyleAActor = _zombie_actors.get(id, null)
@@ -821,6 +828,26 @@ func _on_zombie_event(event: Dictionary) -> void:
 			actor.play_zombie_attack(str(event.get("wound_type", "")), float(_zombie_state.get_zombie(id).get("yaw", 0.0)))
 	_combat_feel.on_zombie_event(event, local_player_id)
 	_append_event_line(ClientPresentationFormatter.format_zombie_event(event, local_player_id))
+
+
+## A zombie that just rose from a person waits until that person is gone
+## (docs/09 §14.12). Zombies that only come into view never wait.
+func _hold_risen_zombie(event: Dictionary) -> void:
+	var zombie_id: String = str(event[ZombieNetProtocol.KEY_ZOMBIE_ID])
+	match str(event[ZombieNetProtocol.KEY_EVENT_TYPE]):
+		ZombieService.EVENT_SPAWNED:
+			var origin: String = str(_zombie_look(zombie_id).get(ZombieLook.KEY_ORIGIN, ""))
+			if ZombieLook.ORIGINS.has(origin):
+				_rise_hold.hold(zombie_id, origin, _zombie_state.get_zombie(zombie_id).get("position", Vector3.ZERO), _presentation.zombie_rise_hold_max_sec)
+		ZombieService.EVENT_DIED:
+			_rise_hold.release(zombie_id)
+
+
+## Emitted before the mirror's changed signal hides the body: its zombie is
+## drawn from the same frame on.
+func _on_npc_removed(npc_id: String) -> void:
+	if _rise_hold.release_nearest(ZombieLook.ORIGIN_NPC, _npc_visuals.transform_of(npc_id).origin):
+		_sync_zombie_visuals()
 
 
 func _on_npc_state_changed() -> void:
@@ -924,6 +951,8 @@ func _on_posture_result(_request_id: int, ok: bool, reason: String) -> void:
 ## A survival event that deserves a notice (P2-T10: why the local player
 ## woke) is shown where the use results are shown.
 func _on_survival_event(event: Dictionary) -> void:
+	if str(event.get("event_type", "")) == SurvivalService.EVENT_PLAYER_BODY_ROSE and _rise_hold.release_nearest(ZombieLook.ORIGIN_PLAYER, _state.position_of(str(event["player_id"])) if _state != null else Vector3.ZERO):
+		_sync_zombie_visuals()
 	_combat_feel.on_survival_event(event, _state.local_player_id if _state != null else "")
 	var notice: String = ClientPresentationFormatter.format_survival_notice(event)
 	if not notice.is_empty():
@@ -1235,7 +1264,7 @@ func _sync_zombie_visuals() -> void:
 			var transform := Transform3D(basis, GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3) + Vector3.UP * center_height)
 			_zombie_transforms[zombie_id] = transform
 			var actor := _ensure_zombie_actor(zombie_id)
-			var shown: bool = _vision == null or _vision.shows(entry.get("position", Vector3.ZERO) as Vector3)
+			var shown: bool = not _rise_hold.is_held(zombie_id) and (_vision == null or _vision.shows(entry.get("position", Vector3.ZERO) as Vector3))
 			if actor == null:
 				if shown:
 					fallback.append(transform)
@@ -1575,7 +1604,7 @@ func _update_vision(in_world: bool) -> void:
 	for zombie_id: String in _zombie_actors:
 		var actor: StyleAActor = _zombie_actors[zombie_id]
 		if actor != null and _zombie_state != null:
-			actor.visible = _vision.shows(_zombie_state.get_zombie(zombie_id).get("position", Vector3.ZERO) as Vector3)
+			actor.visible = not _rise_hold.is_held(zombie_id) and _vision.shows(_zombie_state.get_zombie(zombie_id).get("position", Vector3.ZERO) as Vector3)
 	if _state != null:
 		for player_id: String in _player_visuals:
 			_player_visuals[player_id].visible = _player_shown(player_id)
