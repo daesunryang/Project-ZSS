@@ -149,7 +149,7 @@ func _rising(world: ServerWorld, at: Vector3 = HERE) -> ZombieState:
 
 func test_shipped_settings() -> void:
 	var shipped: ZombieSettings = ZombieSettings.load_or_default()
-	assert_eq(shipped.player_rise_delay_sec, 3.0, "docs/15 ZR-01")
+	assert_eq(shipped.player_rise_delay_sec, 4.8, "docs/15 ZR-01")
 	assert_eq(shipped.rise_duration_sec, 3.1, "docs/15 ZR-02")
 	for key: String in ["player_rise_delay_sec", "rise_duration_sec"]:
 		for bad: float in [-0.1, NAN, INF]:

@@ -55,10 +55,10 @@ enum PlayerDeathZombieRule { NEVER = 0, INFECTION_DEATH = 1, INFECTED_AT_DEATH =
 @export_enum("Never:0", "Death by infection:1", "Any death while infected:2") var player_death_zombie_rule: int = PlayerDeathZombieRule.INFECTED_AT_DEATH
 
 @export_group("Rising")
-## How long a dead player lies before its zombie appears (0 = at once). An
-## NPC has its own delay (NpcHealthSettings.rise_delay_world_sec).
-## PROVISIONAL (docs/15 ZR-01).
-@export_range(0.0, 1000000.0) var player_rise_delay_sec: float = 3.0
+## Time from the death of a player to its zombie (0 = at once): it falls for
+## 1.8 s (the die clip) and lies for 3 s. An NPC has its own delay
+## (NpcHealthSettings.rise_delay_world_sec). PROVISIONAL (docs/15 ZR-01).
+@export_range(0.0, 1000000.0) var player_rise_delay_sec: float = 4.8
 ## How long the zombie of a person gets up and does nothing else (0 = not
 ## at all). The length of the clip zombie_rise. PROVISIONAL (docs/15 ZR-02).
 @export_range(0.0, 1000000.0) var rise_duration_sec: float = 3.1
