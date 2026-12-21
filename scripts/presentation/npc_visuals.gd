@@ -15,6 +15,9 @@ const SWING_COLOR: Color = Color(1.0, 0.71, 0.30)
 ## Asked for every NPC (its position as the server has it): false hides it
 ## from the local player (VisionPresenter.shows). Not valid: everybody is drawn.
 var shows: Callable = Callable()
+## Makes the actor of a dead NPC fall (CombatFeel.show_fall). Not valid: it
+## lies at once.
+var start_fall: Callable = Callable()
 
 var _root: Node3D
 var _settings: ClientPresentationSettings
@@ -91,6 +94,8 @@ func sync(npcs: Dictionary, catalog: AppearanceCatalog = null, tick: int = -1) -
 		if posture == PlayerPosture.NAMES[PlayerPosture.Kind.PRONE] and condition != NpcNetProtocol.CONDITION_DEAD:
 			clip = StyleAActor.PRONE
 		actor.position = GroundHeight.lifted(position)
+		if condition == NpcNetProtocol.CONDITION_DEAD and start_fall.is_valid():
+			start_fall.call(actor)
 		actor.sync_pose(position, yaw, tick, float(Engine.physics_ticks_per_second), _run_threshold_mps, clip)
 		var selection: Dictionary = entry.get(NpcNetProtocol.KEY_APPEARANCE, {})
 		var look_key: int = [selection, condition != NpcNetProtocol.CONDITION_DEAD].hash()

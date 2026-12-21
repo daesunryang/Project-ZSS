@@ -8,6 +8,7 @@ const LOD_PREFIX: String = "lod_"
 const LOD_BOUNDS := AABB(Vector3(-1.25, -0.50, -2.0), Vector3(2.50, 2.75, 4.0))
 const MOVING_MIN_MPS: float = 0.09
 const BLEND_SEC: float = 0.10
+const LIE_BLEND_ROOM: float = 1.5
 const MOVEMENT_HOLD_SEC: float = 0.46
 const TELEPORT_MIN_MPS: float = 15.0
 const IDLE: StringName = &"idle"
@@ -27,6 +28,11 @@ const RISE: StringName = &"rise"
 ## ground: it sinks back onto its back instead of standing up to fall.
 ## PROVISIONAL (docs/15 ZR-05).
 const RISE_LOW_SHARE: float = 0.5
+## How long the colours come back after the rise began, for a model without
+## the rise clip: the length of that clip (docs/15 ZR-08).
+const RISE_SHADE_SEC: float = 3.1
+## What the colours of a dead body are multiplied by.
+const DEAD_SHADE: Color = Color(1.0 - ModularPersonLook.DEAD_DARKEN, 1.0 - ModularPersonLook.DEAD_DARKEN, 1.0 - ModularPersonLook.DEAD_DARKEN)
 const PACE_MIN: float = 0.6
 const PACE_MAX: float = 1.8
 const ZOMBIE_VARIANTS: PackedStringArray = ["workwear", "suit", "patient", "police", "firefighter", "student", "delivery"]
@@ -69,6 +75,9 @@ static var _weapons: MeleeWeaponCatalog
 ## clothes, upper body leaning forward.
 const RUNNER_TINT: Color = Color(1.0, 0.66, 0.62)
 const RUNNER_LEAN_RAD: float = 0.21
+## A runner already seen upright takes (or loses) its lean over this time.
+## PROVISIONAL (docs/15 ZR-09).
+const RUNNER_LEAN_SEC: float = 0.4
 
 ## Source material -> its runner-tinted copy, shared by all runners.
 static var _runner_materials: Dictionary[Material, Material] = {}
@@ -82,6 +91,19 @@ var _zombie_look: Dictionary = {}
 var _zombie_colors: Dictionary[String, Color] = {}
 var _zombie_dead: bool = false
 var _runner: bool = false
+## A zombie of the Style A set: it has no dead colours.
+var _style_a_zombie: bool = false
+## What the colours are multiplied by now, and the running change of it.
+var _shade: Color = Color.WHITE
+var _shade_from: Color = Color.WHITE
+var _shade_to: Color = Color.WHITE
+var _shade_sec: float = 0.0
+var _shade_left: float = 0.0
+## While the shade changes: this actor's own materials -> their full colour.
+var _shaded: Dictionary[StandardMaterial3D, Color] = {}
+## A detailed survivor is shaded by an overlay instead (SurvivorParts).
+var _shade_by_overlay: bool = false
+var _shade_overlay: StandardMaterial3D
 var _animation: AnimationPlayer
 var _combat_model: Node3D
 var _combat_origin: Vector3
@@ -89,6 +111,12 @@ var _combat_overlays: Dictionary[MeshInstance3D, Material] = {}
 var _combat_stopped: bool = false
 var _combat_speed: float = 1.0
 var _combat_falling: bool = false
+## Fall time so far, as CombatFeel clocked it (the cross-fade into lie).
+var _fall_sec: float = 0.0
+## The clip and moment the fall started from: a body that takes the fall
+## over blends from the same pose.
+var _fell_clip: StringName = &""
+var _fell_at_sec: float = 0.0
 var _combat_process_mode: AnimationMixer.AnimationCallbackModeProcess
 var _parts: Array[MeshInstance3D] = []
 var _modular_scene: PackedScene
@@ -162,6 +190,7 @@ static func _instantiate_scene(scene: PackedScene, zombie: bool, modular_zombie:
 		return null
 	var actor: StyleAActor = StyleAActor.new()
 	actor.name = "StyleAActor"
+	actor._style_a_zombie = zombie and not modular_zombie
 	var model: Node = scene.instantiate()
 	actor.add_child(model)
 	# The imported scene root sits above the animated skeleton.
@@ -242,25 +271,112 @@ func is_modular_zombie() -> bool:
 
 ## F-2: shows a zombie as a runner (tint and forward lean) or as a normal one.
 func set_runner(on: bool) -> void:
-	if on == _runner:
+	# A hit that killed it can be seen before the mirror calls it dead.
+	if on == _runner or (on and _combat_falling):
 		return
 	_runner = on
 	_apply_lean()
-	if is_modular_zombie():
-		_refresh_zombie_materials()
-		return
-	for part: MeshInstance3D in _parts:
-		for surface: int in part.mesh.get_surface_count():
-			var source: StandardMaterial3D = part.mesh.surface_get_material(surface) as StandardMaterial3D
-			if source != null:
-				part.set_surface_override_material(surface, _runner_material(source) if on else null)
+	_refresh_zombie_materials()
 
 
 ## A runner does not lean while it gets up: that would push the lying body
 ## into the ground.
+func _lean_target() -> float:
+	return RUNNER_LEAN_RAD if _runner and _one_shot != RISE else 0.0
+
+
+func _is_lean_pending() -> bool:
+	return _combat_model != null and not is_equal_approx(_combat_model.rotation.x, _lean_target())
+
+
+## At once before it was ever posed and at the start of a rise, else over
+## RUNNER_LEAN_SEC (_process).
 func _apply_lean() -> void:
-	if _combat_model != null:
-		_combat_model.rotation.x = RUNNER_LEAN_RAD if _runner and _one_shot != RISE else 0.0
+	if not _is_lean_pending():
+		return
+	if _last_tick < 0 or _one_shot == RISE:
+		_combat_model.rotation.x = _lean_target()
+	else:
+		set_process(true)
+
+
+## Changes the shade over `seconds`, of which `elapsed` are over.
+func _fade_shade(from: Color, to: Color, seconds: float, elapsed: float = 0.0) -> void:
+	if _shaded.is_empty():
+		_own_materials(_shade)
+	_shade_from = from
+	_shade_to = to
+	_shade_sec = seconds
+	_shade_left = seconds
+	_step_shade(elapsed)
+	if _shade_left > 0.0:
+		set_process(true)
+
+
+## The shade without a change over time. One that already runs to it goes on.
+## The 13-slot models have it in their materials: the caller applies those.
+func settle_shade(dead: bool) -> void:
+	var to: Color = DEAD_SHADE if dead else Color.WHITE
+	if _shade_left > 0.0 and _shade_to == to:
+		return
+	_shade_left = 0.0
+	_shaded.clear()
+	_shade = to
+	if _shade_by_overlay:
+		_show_shade()
+
+
+func _step_shade(delta: float) -> void:
+	if _shade_left <= 0.0:
+		return
+	_shade_left = maxf(0.0, _shade_left - delta)
+	_shade = _shade_from.lerp(_shade_to, 1.0 - _shade_left / _shade_sec) if _shade_left > 0.0 else _shade_to
+	_show_shade()
+	if _shade_left <= 0.0:
+		_shaded.clear()
+		# Zombies go back to the materials they share.
+		_refresh_zombie_materials()
+
+
+func _show_shade() -> void:
+	for material: StandardMaterial3D in _shaded:
+		material.albedo_color = _shaded[material] * _shade
+	if not _shade_by_overlay:
+		return
+	if _shade != Color.WHITE and _shade_overlay != null:
+		_shade_overlay.albedo_color = _shade
+		return
+	if _shade != Color.WHITE:
+		_shade_overlay = StandardMaterial3D.new()
+		_shade_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shade_overlay.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+		_shade_overlay.albedo_color = _shade
+	else:
+		_shade_overlay = null
+	# A hit flash in progress keeps its overlay and gives this one back.
+	for part: MeshInstance3D in _parts:
+		if _combat_overlays.has(part):
+			_combat_overlays[part] = _shade_overlay
+		else:
+			part.material_overlay = _shade_overlay
+
+
+## Copies of the shown materials, for this actor alone, to be shaded.
+## `shown` is the shade their colours already have.
+func _own_materials(shown: Color) -> void:
+	_shaded.clear()
+	if _shade_by_overlay:
+		return
+	var copies: Dictionary[StandardMaterial3D, StandardMaterial3D] = {}
+	for part: MeshInstance3D in _parts:
+		for surface: int in part.mesh.get_surface_count():
+			var material := part.get_active_material(surface) as StandardMaterial3D
+			if material == null:
+				continue
+			if not copies.has(material):
+				copies[material] = material.duplicate() as StandardMaterial3D
+				_shaded[copies[material]] = material.albedo_color / shown
+			part.set_surface_override_material(surface, copies[material])
 
 
 func is_runner() -> bool:
@@ -322,24 +438,35 @@ func show_between(at: Vector3, yaw: float) -> void:
 
 
 func _process(delta: float) -> void:
-	_movement_left -= delta
-	if _movement_left <= 0.0:
-		set_process(false)
-		_locomotion = IDLE
-		if _posture == &"" and _one_shot == &"" and not _combat_stopped:
-			_play(IDLE)
-		elif _posture == PRONE and not _combat_stopped and not _combat_falling and _animation.assigned_animation == _clip(CRAWL):
-			_play(PRONE)
+	if _movement_left > 0.0:
+		_movement_left -= delta
+		if _movement_left <= 0.0:
+			_locomotion = IDLE
+			if _posture == &"" and _one_shot == &"" and not _combat_stopped:
+				_play(IDLE)
+			elif _posture == PRONE and not _combat_stopped and not _combat_falling and _animation.assigned_animation == _clip(CRAWL):
+				_play(PRONE)
+	if not _combat_stopped:
+		_step_shade(delta)
+		if _is_lean_pending():
+			_combat_model.rotation.x = move_toward(_combat_model.rotation.x, _lean_target(), RUNNER_LEAN_RAD / RUNNER_LEAN_SEC * delta)
+	set_process(_movement_left > 0.0 or _shade_left > 0.0 or _is_lean_pending())
 
 
 ## Gets up from the ground, `elapsed_sec` into the clip. Once per actor: the
 ## mirror repeats the state with every snapshot. Without the clip it stands.
+## Its colours come back from the shade of the body meanwhile.
 func play_rise(elapsed_sec: float, yaw: float) -> void:
 	if _rise_begun or _posture != &"" or _combat_falling:
 		return
 	_rise_begun = true
+	var has_clip: bool = _animation.has_animation(_clip(RISE))
+	var length: float = _animation.get_animation(_clip(RISE)).length if has_clip else RISE_SHADE_SEC
 	# Sought to its very end, a clip never reports that it finished.
-	if not _animation.has_animation(_clip(RISE)) or elapsed_sec >= _animation.get_animation(_clip(RISE)).length:
+	if elapsed_sec >= length:
+		return
+	_fade_shade(DEAD_SHADE, Color.WHITE, length, elapsed_sec)
+	if not has_clip:
 		return
 	_one_shot = RISE
 	_apply_lean()
@@ -446,11 +573,23 @@ func set_combat_hitstop(active: bool) -> void:
 		_animation.speed_scale = _combat_speed
 
 
-## Blend to the imported lying pose only for an actor that was already visible.
-func begin_combat_fall(duration: float) -> bool:
+## Only an actor that was already visible falls: with its die clip when it
+## stands, else (prone, no such clip) by a blend into the imported lying pose.
+## A body that takes the place of `from` goes on with its fall, if there is one.
+func begin_combat_fall(duration: float, from: StyleAActor = null) -> bool:
 	if _animation == null or _last_tick < 0 or _combat_falling or _animation.assigned_animation == _clip(LIE):
 		return false
+	var dies: bool = _posture == &"" or is_modular_zombie()
+	if from != null:
+		if not from._combat_falling:
+			return false
+		dies = from._animation.assigned_animation == from._clip(DIE)
+		_animation.play(from._fell_clip, 0.0)
+		_animation.seek(from._fell_at_sec, true)
+	_fell_clip = _animation.assigned_animation
+	_fell_at_sec = _animation.current_animation_position if _animation.is_playing() else 0.0
 	_combat_falling = true
+	_fall_sec = 0.0
 	if not _stride_mps.is_empty():
 		_set_pace(1.0)
 	_posture = LIE
@@ -460,24 +599,41 @@ func begin_combat_fall(duration: float) -> bool:
 	_clear_weapon()
 	_combat_process_mode = _animation.callback_mode_process
 	_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-	if is_modular_zombie() and not _on_back:
+	dies = dies and not _on_back and _animation.has_animation(_clip(DIE))
+	if dies:
 		_animation.play(_clip(DIE), BLEND_SEC)
+	else:
+		# Keep the short pose clip at its first key while the cross-fade advances.
+		_animation.play(_clip(LIE), duration, 0.0)
+	if from != null:
+		advance_combat_fall(from._animation.current_animation_position if dies else from._fall_sec)
+		# A step weighs the blend as it was before it: show the weight after it.
+		_animation.advance(0.0)
+		if from._shade_left > 0.0:
+			_fade_shade(from._shade_from, from._shade_to, from._shade_sec, from._shade_sec - from._shade_left)
 		return true
-	# Keep the short pose clip at its first key while the cross-fade advances.
-	_animation.play(_clip(LIE), duration, 0.0)
+	# It loses the runner tint with its life: not in one frame either.
+	var shade: Color = _shade * (RUNNER_TINT if _runner else Color.WHITE)
+	set_runner(false)
+	_fade_shade(shade, Color.WHITE if _style_a_zombie else DEAD_SHADE, _animation.current_animation_length if dies else duration)
 	return true
 
 
 ## The client effect clock gives the fall only time outside hitstop.
 func advance_combat_fall(delta: float) -> void:
+	_fall_sec += delta
 	_animation.advance(delta)
+
+
+func combat_fall_sec() -> float:
+	return _fall_sec
 
 
 ## Hold the full lying pose after the transition and restore normal processing.
 func finish_combat_fall() -> void:
 	if not _combat_falling:
 		return
-	if is_modular_zombie() and _animation.assigned_animation == _clip(DIE):
+	if _animation.assigned_animation == _clip(DIE):
 		# CombatFeel clocks the first 0.26s outside hitstop. Let the rest
 		# of the baked fall finish at normal speed before holding lie.
 		_animation.callback_mode_process = _combat_process_mode
@@ -491,10 +647,12 @@ func finish_combat_fall() -> void:
 
 
 func _on_animation_finished(clip: StringName) -> void:
-	if _combat_falling and is_modular_zombie() and clip == _clip(DIE):
+	if _combat_falling and clip == _clip(DIE):
 		_combat_falling = false
 		_animation.callback_mode_process = _combat_process_mode
-		_play(LIE)
+		# The two poses differ a little: blend, played slowly enough that the
+		# one-frame pose clip outlasts the blend and then stops by itself.
+		_animation.play(_clip(LIE), BLEND_SEC, _animation.get_animation(_clip(LIE)).length / (BLEND_SEC * LIE_BLEND_ROOM))
 		return
 	if _one_shot != &"" and clip == _clip(_one_shot):
 		_one_shot = &""
@@ -743,23 +901,32 @@ func apply_zombie_look(catalog: AppearanceCatalog, look: Dictionary, height_m: f
 		scale.y = height_m * (height.scale if height != null else 1.0) / MODEL_HEIGHT_M
 		_zombie_colors = ModularZombieLook.colors_for(catalog, selection, _outfit)
 	_zombie_dead = dead
+	settle_shade(dead)
 	_refresh_zombie_materials()
 
 
 ## Recompute from the original GLB so removing runner tint restores the look.
 func _refresh_zombie_materials() -> void:
-	if _zombie_colors.is_empty():
+	if _zombie_colors.is_empty() and not _style_a_zombie:
 		return
+	# While the shade changes the materials are its full colours.
+	var dead: bool = _zombie_dead and _shade_left <= 0.0
 	for part: MeshInstance3D in _parts:
 		for surface: int in part.mesh.get_surface_count():
 			var source := part.mesh.surface_get_material(surface) as StandardMaterial3D
 			if source == null:
 				continue
+			if _style_a_zombie:
+				part.set_surface_override_material(surface, _runner_material(source) if _runner else null)
+				continue
 			var name_key := ModularPersonLook.material_key(part.name, source.resource_name)
-			var tint := ModularPersonLook.surface_color(name_key, source.albedo_color, _zombie_colors, 1.0, _zombie_dead)
+			var tint := ModularPersonLook.surface_color(name_key, source.albedo_color, _zombie_colors, 1.0, dead)
 			if _runner and not _zombie_dead:
 				tint *= RUNNER_TINT
 			part.set_surface_override_material(surface, _zombie_material(source, _pattern, tint, name_key))
+	if _shade_left > 0.0:
+		_own_materials(Color.WHITE)
+		_show_shade()
 
 
 static func _zombie_material(source: StandardMaterial3D, pattern: String, tint: Color, name_key: String) -> StandardMaterial3D:
@@ -798,6 +965,8 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 		width = build.scale if build != null else 1.0
 		_show_parts(hair.option_id if hair != null else "short")
 	scale = Vector3(width, height_m * (height.scale if height != null else 1.0) / MODEL_HEIGHT_M, width)
+	settle_shade(dead)
+	var baked_dead: bool = dead and _shade_left <= 0.0
 	var colors: Dictionary[String, Color] = ModularPersonLook.colors_for(catalog, selection, _outfit)
 	var materials: Dictionary[String, Material] = {}
 	for part: MeshInstance3D in _parts:
@@ -811,7 +980,7 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 			if materials.has(key):
 				part.set_surface_override_material(surface, materials[key])
 				continue
-			var tint: Color = ModularPersonLook.surface_color(name_key, source.albedo_color, colors, alpha, dead)
+			var tint: Color = ModularPersonLook.surface_color(name_key, source.albedo_color, colors, alpha, baked_dead)
 			if tint.is_equal_approx(source.albedo_color):
 				materials[key] = null
 				part.set_surface_override_material(surface, null)
@@ -823,6 +992,9 @@ func apply_appearance(catalog: AppearanceCatalog, selection: Dictionary, height_
 				material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
 			materials[key] = material
 			part.set_surface_override_material(surface, material)
+	if _shade_left > 0.0:
+		_own_materials(Color.WHITE)
+		_show_shade()
 
 
 static func _option(catalog: AppearanceCatalog, selection: Dictionary, slot_id: String) -> AppearanceOption:

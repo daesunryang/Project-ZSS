@@ -195,6 +195,7 @@ func test_realpilot_modular_zombie_rises_once_from_the_right_moment() -> void:
 	assert_true(is_equal_approx(player.current_animation_position, 1.5), "neither starts it again nor breaks it off")
 	player.advance(3.0)
 	assert_eq(player.assigned_animation, &"zombie_idle")
+	actor._process(StyleAActor.RUNNER_LEAN_SEC)
 	assert_true(is_equal_approx(actor._combat_model.rotation.x, StyleAActor.RUNNER_LEAN_RAD))
 	actor.play_rise(3.0, 0.5)
 	assert_eq(player.assigned_animation, &"zombie_idle", "once")

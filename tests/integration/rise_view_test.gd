@@ -7,8 +7,8 @@ extends TestCase
 const WORLD: String = "rise_view_test_world"
 const HERE: Vector3 = Vector3(1.0, 0.0, 2.0)
 const LETHAL_DAMAGE: float = 100000.0
-## Long enough for the fall (0.26 s) and the lying body, short for a test.
-const LIE_SEC: float = 1.0
+## Long enough for the fall (1.8 s) and the lying body, short for a test.
+const LIE_SEC: float = 2.5
 const RISE_SEC: float = 1.0
 const FRAMES_AFTER: int = 30
 const WAIT_FRAMES: int = 900
@@ -232,6 +232,11 @@ func test_a_survivor_who_lies_first_falls_lies_and_is_replaced_by_its_rising_zom
 		assert_true(_survival().apply_damage(jisu, DamageInput.create("zombie_000001", BodyPart.Part.TORSO, Wound.Type.BITE, LETHAL_DAMAGE)).ok)
 		assert_true(await _cluster.wait_until(func() -> bool: return _body_actor() != null, WAIT_FRAMES), "the body is drawn")
 		assert_true(_body_actor()._combat_falling, "it falls, it is not suddenly down")
+		var figure: StyleAActor = _view._player_actors[jisu]
+		assert_eq(_body_actor()._animation.assigned_animation, StyleAActor.DIE)
+		assert_true(figure._animation.current_animation_position > 0.0)
+		assert_true(absf(_body_actor()._animation.current_animation_position - figure._animation.current_animation_position) < 0.05, "it goes on where the player's figure is")
+		assert_true(absf(_body_actor()._shade.r - figure._shade.r) < 0.03, "as dark as that one")
 		assert_true(await _cluster.wait_until(func() -> bool: return _body_actor() != null and not _body_actor()._combat_falling, WAIT_FRAMES), "and lies")
 		assert_eq(_body_actor()._animation.assigned_animation, StyleAActor.LIE)
 		assert_eq(_zombies().zombie_count(), 0, "while the server still waits")
@@ -304,6 +309,7 @@ func test_an_npc_that_lies_and_rises_is_replaced_by_its_zombie_in_one_frame() ->
 		var frames: Array[Array] = _record(_npc_shown.bind(npc_id))
 		await _cluster.wait_frames(2)
 		assert_true(health.apply_damage(npc_id, DamageInput.create("zombie_000001", BodyPart.Part.TORSO, Wound.Type.BITE, LETHAL_DAMAGE)).ok)
+		assert_true(await _cluster.wait_until(func() -> bool: return _view._npc_visuals._actors[npc_id]._combat_falling, WAIT_FRAMES), "it falls, nobody hit it with a weapon")
 		assert_true(await _cluster.wait_until(func() -> bool: return _zombies().zombie_count() == 1, WAIT_FRAMES), "it rose")
 		await _cluster.wait_frames(FRAMES_AFTER)
 		_probe.sample = Callable()

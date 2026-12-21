@@ -45,9 +45,10 @@ static func is_player_body(entry: Variant) -> bool:
 
 ## Brings the actors in line with the mirror's rows. True when the look of
 ## a zombie's body changed (the zombie corpse is drawn again). `start_fall`
-## (Callable(player_id: String, actor: StyleAActor)) gets every new body
-## while it still stands, and makes it fall if its owner just died; without
-## it, or when it does nothing, the body lies at once.
+## (Callable(player_id: String, actor: StyleAActor, before: StyleAActor))
+## gets every body built now while it still stands, with the actor it takes
+## the place of (null for a new body), and lets it take over the fall of that
+## one or of its owner; without it, or when nobody falls, the body lies at once.
 func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, reference_height_m: float, start_fall: Callable = Callable()) -> bool:
 	var zombie_looks: Dictionary[String, Dictionary] = {}
 	for entry: Variant in containers.values():
@@ -71,7 +72,7 @@ func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, referen
 		var key: int = [body, GroundHeight.lifted(position)].hash()
 		if _keys.get(container_id, 0) == key:
 			continue
-		var is_new: bool = not _actors.has(container_id)
+		var before: StyleAActor = _actors.get(container_id, null)
 		_remove(container_id)
 		var actor: StyleAActor = _build(container_id, body, appearance_catalog, reference_height_m)
 		if actor == null:
@@ -80,9 +81,9 @@ func sync(containers: Dictionary, appearance_catalog: AppearanceCatalog, referen
 		_root.add_child(actor)
 		actor.position = GroundHeight.lifted(position)
 		var yaw: float = float(body.get(ContainerInstance.BODY_YAW, 0.0))
-		if is_new and start_fall.is_valid():
+		if start_fall.is_valid():
 			actor.sync_pose(actor.position, yaw, 0, 1.0, INF)
-			start_fall.call(str(body.get(ContainerInstance.BODY_OWNER_ID, "")), actor)
+			start_fall.call(str(body.get(ContainerInstance.BODY_OWNER_ID, "")), actor, before)
 		actor.sync_pose(actor.position, yaw, 0, 1.0, INF, StyleAActor.LIE)
 		_actors[container_id] = actor
 		_keys[container_id] = key

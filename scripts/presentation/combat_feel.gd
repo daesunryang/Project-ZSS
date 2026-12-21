@@ -96,10 +96,16 @@ func on_survival_event(event: Dictionary, local_player_id: String) -> void:
 
 
 ## The dead mirror row and the lethal attack can arrive in either order.
-func show_fall(actor: StyleAActor) -> void:
-	if actor != null and actor.begin_combat_fall(_settings.fall_sec):
-		_impact_of(actor).fall_left = _settings.fall_sec
-		set_process(true)
+## A body that takes the place of `from` falls on from where that one is.
+func show_fall(actor: StyleAActor, from: StyleAActor = null) -> void:
+	if actor == null or not actor.begin_combat_fall(_settings.fall_sec, from):
+		return
+	var left: float = _settings.fall_sec - actor.combat_fall_sec()
+	if left <= 0.0:
+		actor.finish_combat_fall()
+		return
+	_impact_of(actor).fall_left = left
+	set_process(true)
 
 
 func _show_hit(target_id: String, source_position: Variant, fallback_direction: Vector3, recoil: bool, died: bool, damage: Variant) -> StyleAActor:

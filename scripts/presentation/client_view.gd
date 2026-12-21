@@ -33,9 +33,6 @@ extends Node3D
 
 ## Children of a player's visual.
 const PLAYER_BODY_NODE: String = "Body"
-## The body container of a dead player arrives within this time of its death:
-## later ones (interest, join) are drawn lying at once.
-const BODY_FALL_WINDOW_SEC: float = 1.0
 const PLAYER_TAG_NODE: String = "NameTag"
 ## CanvasLayer of the settings screen: above the HUD (layer 1).
 const SETTINGS_LAYER: int = 10
@@ -100,10 +97,6 @@ var _zombie_actors: Dictionary[String, StyleAActor] = {}
 ## a snapshot never applies the look again.
 var _zombie_parts: Dictionary[String, SurvivorParts] = {}
 var _zombie_detail_keys: Dictionary[String, int] = {}
-## Whether each player was drawn down (lying, prone) at the last sync, and when it fell
-## dead: its body (another model) takes the fall over (_start_body_fall).
-var _player_down: Dictionary[String, bool] = {}
-var _player_fell_at_sec: Dictionary[String, float] = {}
 ## New zombies of the dead whose person is still drawn: not drawn yet.
 var _rise_hold: ZombieRiseHold = ZombieRiseHold.new()
 var _zombie_capsule_mesh: CapsuleMesh = null
@@ -278,6 +271,7 @@ func _ready() -> void:
 	_npc_visuals.shows = _vision.shows
 	_world_item_markers.shows = _vision.shows
 	_combat_feel = CombatFeel.new(_user_settings.combat_feel_settings(), _camera, _combat_actor, _combat_position)
+	_npc_visuals.start_fall = _combat_feel.show_fall
 	add_child(_combat_feel)
 	_firearm_catalog = FirearmCatalog.load_directory()
 	_firearm_view = FirearmView.new(_firearm_catalog, FirearmSettings.load_or_default(), _combat_actor)
@@ -1029,8 +1023,6 @@ func _sync_player_visuals() -> void:
 			_player_looks.erase(existing_id)
 			_player_look_hashes.erase(existing_id)
 			_player_wear.erase(existing_id)
-			_player_down.erase(existing_id)
-			_player_fell_at_sec.erase(existing_id)
 	for player_id: String in _state.players:
 		var visual: Node3D = _player_visuals.get(player_id, null)
 		if visual == null:
@@ -1061,6 +1053,9 @@ func _sync_player_visuals() -> void:
 		var mesh: CapsuleMesh = body.mesh as CapsuleMesh
 		# The mirrors change many times a second (positions): the capsule and
 		# the name are rebuilt only when what they show changed.
+		# Before the dead look, which darkens at once whoever does not fall.
+		if not alive:
+			_combat_feel.show_fall(actor)
 		var look_key: String = "%s|%d|%d|%s|%s|%.3f" % [character_name, selection.hash(), _player_look_hashes.get(player_id, 0), str(alive), str(is_local), presentation_alpha]
 		if _player_look_keys.get(player_id, "") != look_key:
 			_player_look_keys[player_id] = look_key
@@ -1098,10 +1093,6 @@ func _sync_player_visuals() -> void:
 		var yaw: float = float(entry.get("yaw", 0.0))
 		if actor != null:
 			var clip: StringName = StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &"")
-			if not alive and not _player_down.get(player_id, true):
-				_player_fell_at_sec[player_id] = _now_sec()
-				_combat_feel.show_fall(actor)
-			_player_down[player_id] = clip != &""
 			actor.sync_pose(visual.position, yaw, _state.last_snapshot_tick, _player_snapshot_hz, _player_run_threshold_mps, clip)
 		var tilt: float = ClientPresentationFormatter.player_pose_tilt_rad(alive, resting, prone, _presentation)
 		var center_height: float = radius if lying else ClientPresentationFormatter.player_body_center_height(radius, height, tilt)
@@ -1305,6 +1296,9 @@ func _sync_zombie_visuals() -> void:
 					fallback_ids.append(zombie_id)
 				continue
 			actor.visible = shown
+			# Before the look of the dead, which is there at once otherwise.
+			if dead:
+				_combat_feel.show_fall(actor)
 			var runner: bool = not dead and str(entry.get("type", "")) == ZombieTypeDefinition.RUNNER_ID
 			actor.set_runner(runner)
 			var turned: SurvivorParts = _zombie_parts.get(zombie_id, null)
@@ -1316,9 +1310,7 @@ func _sync_zombie_visuals() -> void:
 				var look: Dictionary = _zombie_look(zombie_id)
 				actor.apply_zombie_look(_appearance_catalog, look, _zombie_reference_height(look), dead)
 			actor.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
-			if dead:
-				_combat_feel.show_fall(actor)
-			elif state_name == ClientZombieState.STATE_RISING:
+			if state_name == ClientZombieState.STATE_RISING:
 				actor.play_rise(_zombie_state.rise_elapsed_sec(zombie_id, float(Engine.physics_ticks_per_second)), float(entry.get("yaw", 0.0)))
 			actor.sync_pose(actor.position, float(entry.get("yaw", 0.0)), _zombie_state.last_snapshot_tick, float(Engine.physics_ticks_per_second), INF, StyleAActor.LIE if dead else &"")
 			actor.show_between(GroundHeight.lifted(track.position), track.yaw)
@@ -2017,11 +2009,12 @@ func _sync_container_markers() -> void:
 		_sync_zombie_visuals()
 
 
-## The body container of a player that died just now takes over the fall of
+## A body (another model) takes over the fall of the body it replaces, or of
 ## the player's own figure, which is hidden from now on.
-func _start_body_fall(player_id: String, actor: StyleAActor) -> void:
-	if _now_sec() - _player_fell_at_sec.get(player_id, -INF) <= BODY_FALL_WINDOW_SEC:
-		_combat_feel.show_fall(actor)
+func _start_body_fall(player_id: String, actor: StyleAActor, before: StyleAActor) -> void:
+	var from: StyleAActor = before if before != null else _player_actors.get(player_id, null)
+	if from != null:
+		_combat_feel.show_fall(actor, from)
 
 
 func has_container_visual(container_id: String) -> bool:

@@ -50,7 +50,6 @@ var _moving := false
 var _values: Dictionary = {}
 var _at_rest := true
 var _crouched := false
-var _dead_overlay: StandardMaterial3D
 # The visible wear (a SurvivorGrooming document, {} = clean); kept across
 # looks and clips like _values.
 var _wear: Dictionary = {}
@@ -74,6 +73,7 @@ static func create(model: String) -> SurvivorParts:
 		push_error("[survivor] cannot instantiate " + model)
 		return null
 	instance.actor.rotation.y = 0.0
+	instance.actor._shade_by_overlay = true
 	# The morph importer can leave vertex colour disabled, including iris pigment.
 	# Keep shared GLB resources untouched, even for two simultaneous previews.
 	for part: MeshInstance3D in instance.actor._parts:
@@ -412,21 +412,11 @@ func _on_clip_changed(clip: StringName) -> void:
 
 
 ## Build mode see-through (alpha below 1) and the darkened dead body, as
-## StyleAActor.apply_appearance() does for the 13-slot model. A hit flash
-## in progress keeps its overlay and gets this one back when it ends.
+## StyleAActor.apply_appearance() does for the 13-slot model.
 func set_shade(alpha: float, dead: bool) -> void:
-	if dead and _dead_overlay == null:
-		_dead_overlay = StandardMaterial3D.new()
-		_dead_overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_dead_overlay.blend_mode = BaseMaterial3D.BLEND_MODE_MUL
-		_dead_overlay.albedo_color = Color.WHITE.darkened(ModularPersonLook.DEAD_DARKEN)
-	var overlay: Material = _dead_overlay if dead else null
+	actor.settle_shade(dead)
 	for part: MeshInstance3D in actor._parts:
 		part.transparency = clampf(1.0 - alpha, 0.0, 1.0)
-		if actor._combat_overlays.has(part):
-			actor._combat_overlays[part] = overlay
-		else:
-			part.material_overlay = overlay
 
 
 ## The standing height of the shown look (name tags sit above it).
