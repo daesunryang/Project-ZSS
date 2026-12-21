@@ -88,6 +88,8 @@ MODULAR_ZOMBIE_CLIPS["zombie_idle"].update(spread=4.)
 MODULAR_ZOMBIE_CLIPS["zombie_die"].update(spread=4., fade=(0, 20))
 MODULAR_ZOMBIE_CLIPS["zombie_crawl"].update(spread=4.)
 MODULAR_ZOMBIE_CLIPS["zombie_bite"].update(spread=4., face_clearance=(.33, .23, 14.))
+# Added to the finished models by add_zombie_rise.py, which also fits both ends.
+RISE_CLIPS = {"zombie_rise": {"file": "Zombie Stand Up From Back", "ground_margin": .0005, "flight": False, "spread": 4.}}
 PIN_KEEP = 0.12
 STANCE_HEIGHT = 0.03
 

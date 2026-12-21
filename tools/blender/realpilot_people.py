@@ -6689,14 +6689,14 @@ def _r11_settle(rig, frames, spec, lift):
 
 
 
-def add_zombie_clips(source, output, directory):
+def add_zombie_clips(source, output, directory, clips=mixamo.MODULAR_ZOMBIE_CLIPS):
     """Append new packed time/rotation/translation streams to an R10 GLB."""
     doc, _ = parse_glb_json(source)
     raw = source.read_bytes()
     data = bytearray(raw[28 + struct.unpack_from("<I", raw, 12)[0]:])
     names = [a["name"] for a in doc["animations"]]
-    if sorted(names) != sorted(mixamo.MODULAR_CLIPS) or len(data) != doc["buffers"][0]["byteLength"]:
-        raise ValueError("Expected the unpatched modular GLB with 11 human clips")
+    if set(names) & set(clips) or not set(mixamo.MODULAR_CLIPS) <= set(names) or len(data) != doc["buffers"][0]["byteLength"]:
+        raise ValueError("Expected the modular GLB with 11 human clips and without the new ones")
     nodes = {n["name"]: i for i,n in enumerate(doc["nodes"])}
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = mixamo.FPS
@@ -6704,7 +6704,7 @@ def add_zombie_clips(source, output, directory):
     rig = next(o for o in bpy.data.objects if o.type == "ARMATURE")
     rig.animation_data_clear()
     bpy.ops.object.select_all(action="DESELECT")
-    mixamo.retarget(rig, mixamo.MODULAR_ZOMBIE_CLIPS, directory.resolve())
+    mixamo.retarget(rig, clips, directory.resolve())
 
     def stream(values, kind):
         arr = np.asarray(values, "<f4")
@@ -6728,7 +6728,7 @@ def add_zombie_clips(source, output, directory):
         x,y,z,w = doc["nodes"][nodes[bone.name]].get("rotation", (0,0,0,1))
         bind[bone.name] = parent @ Quaternion((w,x,y,z)).normalized()
         axes[bone.name] = bone.matrix_local.to_quaternion().inverted() @ bind[bone.name]
-    for clip, spec in mixamo.MODULAR_ZOMBIE_CLIPS.items():
+    for clip, spec in clips.items():
         action = bpy.data.actions[clip]
         rig.animation_data.action = action
         frames = range(round(action.frame_range.y)+1)

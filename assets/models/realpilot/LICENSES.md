@@ -66,3 +66,5 @@ people의 10회차 좀비 텍스처는 스크립트로 만든 자체 제작이�
 - 쓰지 않은 파일: `Zombie Dying Forward.fbx`, `Zombie Crawl.fbx` — 두 파일 모두 안에 든 동작이 `Zombie Reaction Hit Stumble Back.fbx`와 완전히 같다(아래 노트 참고).
 
 2026-11-30 추가: 사용자가 `Zombie Dying Forward.fbx`(640,416바이트)와 `Zombie Crawl.fbx`(731,936바이트)를 다시 받았다. 이번 파일은 이름대로의 동작이어서 좀비 `die`·`lie`는 Zombie Dying Forward, 좀비 `crawl`은 Zombie Crawl로 구웠다. 조건과 출처는 위 표와 같다.
+
+2026-12-21 추가: 사용자가 로그인한 Mixamo에서 `Zombie Stand Up.fbx`(615,472바이트, 설명 "Zombie Laying On Back To Standing Up", 받은 설정은 위 표와 같다)를 받아 `Zombie Stand Up From Back.fbx`로 이름을 바꿔 두었다. `tools/blender/add_zombie_rise.py`가 `zombie_rise`로 구워 `people/person_modular.glb`, `survivors/*.glb`, `survivor_parts/*.glb`에 더했다. 조건은 위 표와 같고 원본 FBX는 저장소에 없다.

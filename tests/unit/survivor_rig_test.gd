@@ -6,7 +6,7 @@ const BONE_COUNT: int = 53
 const EXPECTED_CLIPS: PackedStringArray = [
 	"idle", "walk", "run", "swing", "hit", "die", "lie", "prone", "crawl", "crouch_walk", "pickup",
 	"zombie_idle", "zombie_walk", "zombie_run", "zombie_attack", "zombie_hit", "zombie_die",
-	"zombie_lie", "zombie_crawl", "zombie_bite",
+	"zombie_lie", "zombie_crawl", "zombie_bite", "zombie_rise",
 ]
 
 
@@ -50,6 +50,41 @@ func test_survivor_rig_pair_has_skinned_geometry_and_shared_clip_names() -> void
 			var eyes := part.get_active_material(1) as StandardMaterial3D
 			assert_true(eyes != null and eyes.vertex_color_use_as_albedo and eyes.resource_name == "cornea", path)
 		actor.free()
+
+
+## The rise follows the lying person and hands over to the standing zombie.
+func test_rise_clip_joins_the_lying_and_idle_poses_of_every_model() -> void:
+	var paths: Array[String] = ["res://assets/models/realpilot/people/person_modular.glb"]
+	paths.append_array(VIEW.MODELS)
+	paths.append_array(SurvivorParts.MODELS.values())
+	for path: String in paths:
+		var model := (load(path) as PackedScene).instantiate()
+		tree.root.add_child(model)
+		var player := model.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
+		var skeleton := model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+		var length := player.get_animation(&"zombie_rise").length
+		assert_true(absf(length - 3.1) < 0.01, path + " length")
+		assert_eq(player.get_animation(&"zombie_rise").loop_mode, Animation.LOOP_NONE, path)
+		assert_true(_pose_gap(player, skeleton, &"zombie_rise", 0.0, &"lie") < 0.01, path + " start")
+		assert_true(_pose_gap(player, skeleton, &"zombie_rise", length, &"zombie_idle") < 0.01, path + " end")
+		# The body lies behind the origin and must not stay there.
+		assert_true(_pose_gap(player, skeleton, &"zombie_rise", 0.0, &"zombie_idle") > 0.5, path + " moved")
+		model.free()
+
+
+## Largest distance between the joints of two poses, metres.
+func _pose_gap(player: AnimationPlayer, skeleton: Skeleton3D, clip: StringName, at: float, other: StringName) -> float:
+	player.play(clip, 0.0)
+	player.seek(at, true)
+	var joints: PackedVector3Array = []
+	for bone: int in skeleton.get_bone_count():
+		joints.append(skeleton.get_bone_global_pose(bone).origin)
+	player.play(other, 0.0)
+	player.seek(0.0, true)
+	var gap: float = 0.0
+	for bone: int in joints.size():
+		gap = maxf(gap, joints[bone].distance_to(skeleton.get_bone_global_pose(bone).origin))
+	return gap
 
 
 func test_survivor_rig_locomotion_drives_the_imported_leg() -> void:
