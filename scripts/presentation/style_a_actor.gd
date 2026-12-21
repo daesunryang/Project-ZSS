@@ -85,6 +85,9 @@ static var _runner_materials: Dictionary[Material, Material] = {}
 ## Only selected surfaces get overrides. Cache keys never include an entity id.
 static var _zombie_materials: Dictionary[Array, StandardMaterial3D] = {}
 
+## Counts zombies as they become far, so that they take turns posing.
+static var _far_turn: int = 0
+
 var _zombie_id: String
 var _pattern: String
 var _zombie_look: Dictionary = {}
@@ -118,7 +121,15 @@ var _fall_sec: float = 0.0
 var _fell_clip: StringName = &""
 var _fell_at_sec: float = 0.0
 var _combat_process_mode: AnimationMixer.AnimationCallbackModeProcess
+## Far from the camera: posed by step_distance, not by the engine.
+var _far: bool = false
+var _far_frames: int = 0
+## Clip time that passed since its last pose.
+var _far_sec: float = 0.0
 var _parts: Array[MeshInstance3D] = []
+## A generic modular zombie from the LOD distance on: one mesh instead of
+## _parts. Null for everybody else and without the far model.
+var _far_mesh: MeshInstance3D
 var _modular_scene: PackedScene
 var _prone_feet: Dictionary[MeshInstance3D, int] = {}
 var _locomotion: StringName = IDLE
@@ -341,6 +352,7 @@ func _step_shade(delta: float) -> void:
 func _show_shade() -> void:
 	for material: StandardMaterial3D in _shaded:
 		material.albedo_color = _shaded[material] * _shade
+	_show_far_colors()
 	if not _shade_by_overlay:
 		return
 	if _shade != Color.WHITE and _shade_overlay != null:
@@ -502,6 +514,7 @@ func play_attack(clip: StringName, yaw: float, weapon_id: String = "") -> void:
 
 ## Flash overlays leave the instance-specific skin and outfit materials in place.
 func set_combat_flash(material: Material) -> void:
+	_show_far_flash(material)
 	if material == null:
 		for part: MeshInstance3D in _combat_overlays:
 			if is_instance_valid(part):
@@ -561,6 +574,41 @@ func seek_swing_contact(seconds: float) -> void:
 	_animation.seek(minf(seconds, _animation.current_animation_length), true)
 
 
+## Once per drawn frame, for generic zombies only: farther from the camera than
+## actor_lod_distance_m, a new pose every `pose_frames` frames with all the time
+## that passed; near again `margin_m` closer (docs/15 ZL-01, ZL-02).
+func step_distance(delta: float, distance_m: float, pose_frames: int, margin_m: float) -> void:
+	# A fall has its own clock. The time of a hitstop is not played.
+	if _combat_falling or _combat_stopped:
+		return
+	# A lying body stops by itself.
+	if _posture == LIE or distance_m <= StyleAModels.actor_lod_distance_m() - (margin_m if _far else 0.0):
+		_leave_far(delta)
+		return
+	if not _far:
+		_far = true
+		_far_sec = 0.0
+		_far_frames = _far_turn % pose_frames
+		_far_turn += 1
+		_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	_far_sec += delta
+	_far_frames += 1
+	if _far_frames >= pose_frames:
+		_far_frames = 0
+		var elapsed: float = _far_sec
+		_far_sec = 0.0
+		_animation.advance(elapsed)
+
+
+## The engine plays the clip again, from where it should be by now.
+func _leave_far(delta: float = 0.0) -> void:
+	if not _far:
+		return
+	_far = false
+	_animation.advance(_far_sec + delta)
+	_animation.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+
+
 ## Pause this AnimationPlayer and restore its previous speed once released.
 func set_combat_hitstop(active: bool) -> void:
 	if _animation == null or active == _combat_stopped:
@@ -580,6 +628,7 @@ func begin_combat_fall(duration: float, from: StyleAActor = null) -> bool:
 	if _animation == null or _last_tick < 0 or _combat_falling or _animation.assigned_animation == _clip(LIE):
 		return false
 	var dies: bool = _posture == &"" or is_modular_zombie()
+	_leave_far()
 	if from != null:
 		if not from._combat_falling:
 			return false
@@ -823,6 +872,8 @@ func _notification(what: int) -> void:
 	for part: MeshInstance3D in _parts:
 		if is_instance_valid(part):
 			_release_overrides(part)
+	if is_instance_valid(_far_mesh):
+		_far_mesh.material_override = null
 
 
 static func _release_overrides(part: MeshInstance3D) -> void:
@@ -882,10 +933,58 @@ func _apply_modular_parts(selection: Dictionary) -> void:
 	_parts = kept
 	for part: MeshInstance3D in _parts:
 		part.show()
-		for key: String in ModularPersonLook.SHAPE_KEYS:
-			var index: int = part.find_blend_shape_by_name(key)
-			if index >= 0:
-				part.set_blend_shape_value(index, weights.get(key, 0.0))
+		_set_shapes(part, weights)
+	if is_modular_zombie():
+		_apply_far_mesh("far__f" if selection.get("sex") == "female" else "far__m", parent)
+		if _far_mesh != null:
+			_set_shapes(_far_mesh, weights)
+			_show_far_flash(flash)
+
+
+static func _set_shapes(part: MeshInstance3D, weights: Dictionary) -> void:
+	for key: String in ModularPersonLook.SHAPE_KEYS:
+		var index: int = part.find_blend_shape_by_name(key)
+		if index >= 0:
+			part.set_blend_shape_value(index, weights.get(key, 0.0))
+
+
+## Near parts end and the far mesh begins at one distance from one centre.
+## No hysteresis margin: the engine would hide both of a zombie that appears
+## or changes within it (docs/15 ZL-03).
+func _apply_far_mesh(mesh_name: String, parent: Node) -> void:
+	if _far_mesh != null and _far_mesh.name != mesh_name:
+		_far_mesh.free()
+		_far_mesh = null
+	if _far_mesh == null:
+		_far_mesh = FarZombieLook.create(mesh_name)
+		if _far_mesh != null:
+			parent.add_child(_far_mesh)
+			_far_mesh.custom_aabb = LOD_BOUNDS
+			_far_mesh.visibility_range_begin = StyleAModels.actor_lod_distance_m()
+			_far_mesh.set_instance_shader_parameter(FarZombieLook.PATTERN, ModularZombieLook.PATTERNS.find(_pattern))
+	for part: MeshInstance3D in _parts:
+		part.custom_aabb = LOD_BOUNDS if _far_mesh != null else AABB()
+		part.visibility_range_end = StyleAModels.actor_lod_distance_m() if _far_mesh != null else 0.0
+	if _far_mesh != null:
+		_far_mesh.set_instance_shader_parameter(FarZombieLook.SHOWN_PARTS, FarZombieLook.mask_for(_parts))
+
+
+## Takes the colours from the near parts, so that both always show the same.
+func _show_far_colors() -> void:
+	if _far_mesh == null:
+		return
+	for part: MeshInstance3D in _parts:
+		for surface: int in part.mesh.get_surface_count():
+			var key: String = ModularPersonLook.material_key(part.name, part.mesh.surface_get_material(surface).resource_name)
+			if FarZombieLook.COLORS.has(key):
+				_far_mesh.set_instance_shader_parameter(FarZombieLook.COLORS[key], (part.get_active_material(surface) as StandardMaterial3D).albedo_color)
+
+
+## An overlay would also draw the parts that are not worn.
+func _show_far_flash(material: Material) -> void:
+	if is_instance_valid(_far_mesh):
+		var flash := material as BaseMaterial3D
+		_far_mesh.set_instance_shader_parameter(FarZombieLook.FLASH, flash.albedo_color if flash != null else Color.TRANSPARENT)
 
 
 ## Remember the received value, including the empty generic marker. Movement
@@ -934,6 +1033,8 @@ func _refresh_zombie_materials() -> void:
 	if _shade_left > 0.0:
 		_own_materials(Color.WHITE)
 		_show_shade()
+	else:
+		_show_far_colors()
 
 
 static func _zombie_material(source: StandardMaterial3D, pattern: String, tint: Color, name_key: String) -> StandardMaterial3D:

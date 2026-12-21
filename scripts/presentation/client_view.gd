@@ -376,6 +376,7 @@ func _process(delta: float) -> void:
 	if _rise_hold.step(delta):
 		_sync_zombie_visuals()
 	_move_zombies(delta)
+	_pose_far_zombies(delta)
 	_update_vision(in_world)
 	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
 		_item_surfaces_stale = true
@@ -1380,6 +1381,18 @@ func _move_zombies(delta: float) -> void:
 		var ids: PackedStringArray = _zombie_batch_ids[state_name]
 		for index: int in ids.size():
 			_zombie_batches[state_name].multimesh.set_instance_transform(index, _zombie_transforms.get(ids[index], Transform3D()))
+
+
+## Every drawn frame, also when nobody moved: generic zombies far from the
+## camera take a new pose less often. Without a camera all are near.
+func _pose_far_zombies(delta: float) -> void:
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	for zombie_id: String in _zombie_actors:
+		var actor: StyleAActor = _zombie_actors[zombie_id]
+		if actor == null or not actor.is_modular_zombie() or _zombie_parts.has(zombie_id):
+			continue
+		var distance_m: float = camera.global_position.distance_to(actor.global_position) if camera != null else 0.0
+		actor.step_distance(delta, distance_m, _presentation.zombie_far_pose_frames, _presentation.zombie_far_margin_m)
 
 
 func _sync_npc_visuals() -> void:

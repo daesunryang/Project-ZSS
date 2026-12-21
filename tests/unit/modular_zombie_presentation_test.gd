@@ -376,7 +376,7 @@ func test_realpilot_modular_zombie_batch_cost() -> void:
 		var surfaces: int = 0
 		var unique: Dictionary = {}
 		for actor: StyleAActor in actors:
-			var parts := actor.find_children("*", "MeshInstance3D", true, false)
+			var parts := actor._parts
 			meshes[parts.size()] = meshes.get(parts.size(), 0) + 1
 			var count: int = 0
 			for part: MeshInstance3D in parts:

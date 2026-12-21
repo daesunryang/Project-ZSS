@@ -90,6 +90,17 @@ func test_shipped_presentation_settings_load_and_validate() -> void:
 	assert_true(sprint_clash.keys_shared_with(CameraSettings.new()).has("rest_key"))
 
 
+func test_far_zombie_values_must_be_usable() -> void:
+	var settings: ClientPresentationSettings = ClientPresentationSettings.new()
+	settings.zombie_far_pose_frames = 0
+	assert_eq(settings.validate().size(), 1, "; ".join(settings.validate()))
+	settings.zombie_far_pose_frames = 1
+	assert_eq(settings.validate().size(), 0, "; ".join(settings.validate()))
+	for margin_m: float in [-0.5, NAN, settings.actor_lod_distance_m]:
+		settings.zombie_far_margin_m = margin_m
+		assert_eq(settings.validate().size(), 1, "margin %s" % margin_m)
+
+
 func test_movement_hud_names_walk_and_run_keys() -> void:
 	var settings: CameraSettings = CameraSettings.new()
 	settings.sprint_key = KEY_SHIFT

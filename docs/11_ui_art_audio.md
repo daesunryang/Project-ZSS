@@ -513,7 +513,7 @@ Blender 견본 네 장은 건물 종류별 지붕 없는 평면을, 한 장은 �
 
 사용자 요청 "좀 더 캐릭터를 리얼리티하게 어렵나", "2단계 진행하자"에 따라 브랜치 `art-real-pilot`에서 사람 하나와 좀비 하나를 MPFB2(MakeHuman) 몸과 CC0 사진 텍스처로 만들어 1단계와 비교했다. 이 절은 비교용 시험판의 기록이며 그림체 A를 바꾸는 결정이 아니다.
 
-초기 비교용 `tools/blender/realpilot_characters.py`가 만든 `assets/models/realpilot/person.glb`와 `zombie.glb`는 캐릭터마다 스킨 메시 하나(근거리 약 14,600삼각형, 원거리 약 2,900삼각형)와 1024×1024 텍스처 두 장을 쓴다. 2026-12-16부터 실사 사람과 좀비 모두 §2.8의 `people/person_modular.glb`를 공유한다. 이 모델에는 별도의 원거리 `lod_body`와 `prone_feet` 키가 없다. 초기 두 파일은 비교 검사에 남긴다.
+초기 비교용 `tools/blender/realpilot_characters.py`가 만든 `assets/models/realpilot/person.glb`와 `zombie.glb`는 캐릭터마다 스킨 메시 하나(근거리 약 14,600삼각형, 원거리 약 2,900삼각형)와 1024×1024 텍스처 두 장을 쓴다. 2026-12-16부터 실사 사람과 좀비 모두 §2.8의 `people/person_modular.glb`를 공유한다. 이 모델에는 별도의 원거리 `lod_body`와 `prone_feet` 키가 없다. 2026-12-22부터 일반 좀비만 `actor_lod_distance_m` 밖에서 `people/person_modular_far.glb`(성별마다 메시 하나, 약 4,000삼각형)로 바뀐다(docs/09 §14.24). 초기 두 파일은 비교 검사에 남긴다.
 
 `ClientPresentationSettings.actor_model_set`이 `"style_a"`(기본)이면 지금까지와 같고, `"realpilot"`이면 모든 사람과 좀비를 시험판 모델로 표시한다. 시험판 파일을 읽을 수 없으면 그림체 A 모델로 내려간다. 출처와 라이선스는 `assets/models/realpilot/LICENSES.md`, 비교 화면(`art/samples/realpilot/`)·GPU 측정·어색한 점·다음에 정할 것은 [시험판 기록](../notes/art-real-pilot.md)에 있다.
 
