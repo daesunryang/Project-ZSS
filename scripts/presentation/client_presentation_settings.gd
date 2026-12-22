@@ -326,7 +326,11 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 ## A generic modular zombie farther than actor_lod_distance_m takes a new pose
 ## once in this many drawn frames (docs/15 ZL-01; 1 = every frame).
 @export_range(1, 30) var zombie_far_pose_frames: int = 3
-## It counts as near again only this much closer than that (docs/15 ZL-02).
+## A generic modular zombie shows its detailed model up to this far from the
+## camera, and only as one of the nearest few (docs/15 ZL-05, ZL-06).
+@export_range(1.0, 100.0, 0.5, "or_greater") var zombie_detail_distance_m: float = 12.0
+@export_range(1, 64, 1, "or_greater") var zombie_detail_count: int = 24
+## A far or light one counts as near again only this much closer (ZL-02, ZL-03).
 @export_range(0.0, 20.0) var zombie_far_margin_m: float = 1.0
 
 
@@ -346,8 +350,12 @@ func validate() -> PackedStringArray:
 		errors.append("zombie_interpolation_max_sec must be >= 0 and zombie_interpolation_snap_distance_m > 0")
 	if zombie_far_pose_frames < 1:
 		errors.append("zombie_far_pose_frames must be >= 1")
-	if not is_finite(zombie_far_margin_m) or zombie_far_margin_m < 0.0 or zombie_far_margin_m >= actor_lod_distance_m:
-		errors.append("zombie_far_margin_m must be within [0, actor_lod_distance_m)")
+	if not is_finite(zombie_detail_distance_m) or zombie_detail_distance_m <= 0.0:
+		errors.append("zombie_detail_distance_m must be finite and > 0")
+	if zombie_detail_count < 1:
+		errors.append("zombie_detail_count must be >= 1")
+	if not is_finite(zombie_far_margin_m) or zombie_far_margin_m < 0.0 or zombie_far_margin_m >= minf(actor_lod_distance_m, zombie_detail_distance_m):
+		errors.append("zombie_far_margin_m must be >= 0 and below actor_lod_distance_m and zombie_detail_distance_m")
 	if npc_capsule_radius_m <= 0.0 or npc_capsule_height_m < npc_capsule_radius_m * 2.0:
 		errors.append("npc capsule height must be at least twice its radius")
 	if not is_finite(npc_lying_tilt_rad) or npc_lying_tilt_rad <= 0.0 or npc_lying_tilt_rad > PI:

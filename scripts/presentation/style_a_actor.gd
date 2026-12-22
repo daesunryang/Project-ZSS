@@ -127,9 +127,10 @@ var _far_frames: int = 0
 ## Clip time that passed since its last pose.
 var _far_sec: float = 0.0
 var _parts: Array[MeshInstance3D] = []
-## A generic modular zombie from the LOD distance on: one mesh instead of
-## _parts. Null for everybody else and without the far model.
+## One light mesh of a generic modular zombie, shown instead of _parts while
+## _light. Null for everybody else and without the far model.
 var _far_mesh: MeshInstance3D
+var _light: bool = false
 var _modular_scene: PackedScene
 var _prone_feet: Dictionary[MeshInstance3D, int] = {}
 var _locomotion: StringName = IDLE
@@ -600,6 +601,30 @@ func step_distance(delta: float, distance_m: float, pose_frames: int, margin_m: 
 		_animation.advance(elapsed)
 
 
+## Shows the light mesh instead of the parts, or the parts again. An actor
+## without a light mesh keeps its parts.
+func show_light(light: bool) -> void:
+	if light != _light:
+		_light = light
+		_show_parts_or_light()
+
+
+func is_light() -> bool:
+	return _light
+
+
+## Lies dead or is falling dead.
+func is_down() -> bool:
+	return _posture == LIE
+
+
+func _show_parts_or_light() -> void:
+	for part: MeshInstance3D in _parts:
+		part.visible = not _light or _far_mesh == null
+	if _far_mesh != null:
+		_far_mesh.visible = _light
+
+
 ## The engine plays the clip again, from where it should be by now.
 func _leave_far(delta: float = 0.0) -> void:
 	if not _far:
@@ -932,13 +957,13 @@ func _apply_modular_parts(selection: Dictionary) -> void:
 		fresh.free()
 	_parts = kept
 	for part: MeshInstance3D in _parts:
-		part.show()
 		_set_shapes(part, weights)
 	if is_modular_zombie():
 		_apply_far_mesh("far__f" if selection.get("sex") == "female" else "far__m", parent)
 		if _far_mesh != null:
 			_set_shapes(_far_mesh, weights)
 			_show_far_flash(flash)
+	_show_parts_or_light()
 
 
 static func _set_shapes(part: MeshInstance3D, weights: Dictionary) -> void:
@@ -948,9 +973,8 @@ static func _set_shapes(part: MeshInstance3D, weights: Dictionary) -> void:
 			part.set_blend_shape_value(index, weights.get(key, 0.0))
 
 
-## Near parts end and the far mesh begins at one distance from one centre.
-## No hysteresis margin: the engine would hide both of a zombie that appears
-## or changes within it (docs/15 ZL-03).
+## Built with the parts, so that a switch only shows and hides. Not switched
+## by the engine's visibility range: it knows no "nearest few" (docs/15 ZL-06).
 func _apply_far_mesh(mesh_name: String, parent: Node) -> void:
 	if _far_mesh != null and _far_mesh.name != mesh_name:
 		_far_mesh.free()
@@ -960,11 +984,9 @@ func _apply_far_mesh(mesh_name: String, parent: Node) -> void:
 		if _far_mesh != null:
 			parent.add_child(_far_mesh)
 			_far_mesh.custom_aabb = LOD_BOUNDS
-			_far_mesh.visibility_range_begin = StyleAModels.actor_lod_distance_m()
 			_far_mesh.set_instance_shader_parameter(FarZombieLook.PATTERN, ModularZombieLook.PATTERNS.find(_pattern))
 	for part: MeshInstance3D in _parts:
 		part.custom_aabb = LOD_BOUNDS if _far_mesh != null else AABB()
-		part.visibility_range_end = StyleAModels.actor_lod_distance_m() if _far_mesh != null else 0.0
 	if _far_mesh != null:
 		_far_mesh.set_instance_shader_parameter(FarZombieLook.SHOWN_PARTS, FarZombieLook.mask_for(_parts))
 

@@ -143,6 +143,10 @@ func _move_to(distance_m: float) -> void:
 	_near((_view._zombie_actors[ID] as StyleAActor).global_position.distance_to(camera), distance_m, "distance")
 
 
+func _settings() -> ClientPresentationSettings:
+	return ClientPresentationSettings.load_or_default()
+
+
 func _is_manual(actor: StyleAActor) -> bool:
 	return actor._animation.callback_mode_process == AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 
@@ -205,7 +209,7 @@ func test_near_zombies_and_a_view_without_a_camera_keep_the_player_running_by_it
 
 func test_the_border_of_far_has_a_margin() -> void:
 	var border: float = StyleAModels.actor_lod_distance_m()
-	var margin: float = ClientPresentationSettings.load_or_default().zombie_far_margin_m
+	var margin: float = _settings().zombie_far_margin_m
 	var actor: StyleAActor = _start_at(border - margin * 0.5)
 	assert_false(_is_manual(actor), "not far yet")
 	_move_to(border + margin * 0.5)
@@ -214,6 +218,76 @@ func test_the_border_of_far_has_a_margin() -> void:
 	assert_true(_is_manual(actor), "still far")
 	_move_to(border - margin * 1.5)
 	assert_false(_is_manual(actor))
+
+
+func test_the_detail_distance_has_a_margin() -> void:
+	var border: float = _settings().zombie_detail_distance_m
+	var margin: float = _settings().zombie_far_margin_m
+	assert_eq(border, 12.0)
+	var actor: StyleAActor = _start_at(border - margin * 0.5)
+	assert_false(actor.is_light(), "not beyond it yet")
+	_move_to(border + margin * 0.5)
+	assert_true(actor.is_light())
+	assert_false(_is_manual(actor), "posed every frame up to actor_lod_distance_m")
+	_move_to(border - margin * 0.5)
+	assert_true(actor.is_light(), "still light")
+	_move_to(border - margin * 1.5)
+	assert_false(actor.is_light())
+
+
+## This many zombies away from the camera, the first at 3 m and each 0.1 m
+## farther than the one before. `changes`: index -> what its row has instead.
+func _horde(count: int, changes: Dictionary = {}) -> void:
+	var camera: Vector3 = tree.root.get_camera_3d().global_position
+	var rows: Array = []
+	for index: int in count:
+		var row: Dictionary = _row.duplicate()
+		row["id"] = "zombie_%06d" % (index + 10)
+		row["position"] = camera + Vector3(3.0 + 0.1 * float(index), 0.0, 0.0)
+		row.merge(changes.get(index, {}), true)
+		rows.append(ZombieNetProtocol.encode_row(row))
+	_tick += TICKS
+	_module.apply_join_fragment({"tick": _tick, "event_sequence": _sequence, "rows": rows})
+	_view._process(1.0)
+	assert_eq(_view._zombie_actors.size(), count)
+
+
+func _light_ones() -> Array[int]:
+	var light: Array[int] = []
+	for id: String in _view._zombie_actors:
+		if _view._zombie_actors[id].is_light():
+			light.append(int(id.trim_prefix("zombie_")) - 10)
+	light.sort()
+	return light
+
+
+func test_only_the_nearest_zombies_are_detailed() -> void:
+	assert_eq(_settings().zombie_detail_count, 24)
+	_start_at(5.0)
+	_horde(24)
+	assert_eq(_light_ones(), [] as Array[int])
+	_horde(28)
+	assert_eq(_light_ones(), [24, 25, 26, 27] as Array[int])
+	# The farthest detailed one is at 5.3 m.
+	var camera: Vector3 = tree.root.get_camera_3d().global_position
+	_horde(28, {27: {"position": camera + Vector3(4.5, 0.0, 0.0)}})
+	assert_eq(_light_ones(), [24, 25, 26, 27] as Array[int], "not closer by the margin")
+	_horde(28, {27: {"position": camera + Vector3(4.0, 0.0, 0.0)}})
+	assert_eq(_light_ones(), [23, 24, 25, 26] as Array[int], "it takes the place of the farthest")
+	_horde(28)
+	assert_eq(_light_ones(), [23, 24, 25, 26] as Array[int], "0.4 m farther than 23: within the margin")
+	_horde(28, {27: {"position": camera + Vector3(6.5, 0.0, 0.0)}})
+	assert_eq(_light_ones(), [24, 25, 26, 27] as Array[int])
+
+
+func test_bodies_do_not_take_the_place_of_standing_zombies() -> void:
+	_start_at(5.0)
+	var dead: Dictionary = {"state": "dead", "health_fraction": 0.0}
+	_horde(27, {0: dead, 1: dead, 26: dead})
+	assert_eq(_light_ones(), [] as Array[int], "24 stand; a body follows the distance alone")
+	var camera: Vector3 = tree.root.get_camera_3d().global_position
+	_horde(27, {0: dead, 1: dead, 26: dead.merged({"position": camera + Vector3(13.0, 0.0, 0.0)})})
+	assert_eq(_light_ones(), [26] as Array[int])
 
 
 func test_the_engine_plays_a_clip_at_its_speed_across_far_and_near() -> void:

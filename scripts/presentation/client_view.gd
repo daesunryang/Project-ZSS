@@ -376,7 +376,7 @@ func _process(delta: float) -> void:
 	if _rise_hold.step(delta):
 		_sync_zombie_visuals()
 	_move_zombies(delta)
-	_pose_far_zombies(delta)
+	_simplify_zombies(delta)
 	_update_vision(in_world)
 	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
 		_item_surfaces_stale = true
@@ -1384,15 +1384,31 @@ func _move_zombies(delta: float) -> void:
 
 
 ## Every drawn frame, also when nobody moved: generic zombies far from the
-## camera take a new pose less often. Without a camera all are near.
-func _pose_far_zombies(delta: float) -> void:
+## camera take a new pose less often, and only the nearest few show their
+## detailed model (docs/15 ZL-05, ZL-06). Without a camera all are near.
+func _simplify_zombies(delta: float) -> void:
 	var camera: Camera3D = get_viewport().get_camera_3d()
+	var margin_m: float = _presentation.zombie_far_margin_m
+	var distances: Dictionary[StyleAActor, float] = {}
+	var standing: PackedFloat64Array = []
 	for zombie_id: String in _zombie_actors:
 		var actor: StyleAActor = _zombie_actors[zombie_id]
 		if actor == null or not actor.is_modular_zombie() or _zombie_parts.has(zombie_id):
 			continue
 		var distance_m: float = camera.global_position.distance_to(actor.global_position) if camera != null else 0.0
-		actor.step_distance(delta, distance_m, _presentation.zombie_far_pose_frames, _presentation.zombie_far_margin_m)
+		actor.step_distance(delta, distance_m, _presentation.zombie_far_pose_frames, margin_m)
+		# A light one has to come this much closer, so that two do not take turns.
+		distances[actor] = distance_m + (margin_m if actor.is_light() else 0.0)
+		if not actor.is_down():
+			standing.append(distances[actor])
+	var limit_m: float = _presentation.zombie_detail_distance_m
+	var standing_limit_m: float = limit_m
+	if standing.size() > _presentation.zombie_detail_count:
+		standing.sort()
+		standing_limit_m = minf(limit_m, standing[_presentation.zombie_detail_count - 1])
+	# A body is cheap (it takes no poses) and must not use up a place.
+	for actor: StyleAActor in distances:
+		actor.show_light(distances[actor] > (limit_m if actor.is_down() else standing_limit_m))
 
 
 func _sync_npc_visuals() -> void:

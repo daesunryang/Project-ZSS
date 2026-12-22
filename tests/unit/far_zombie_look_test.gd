@@ -158,18 +158,27 @@ func test_it_shows_the_worn_parts_in_the_colours_of_the_near_ones() -> void:
 		assert_eq(_param(FarZombieLook.PATTERN), index)
 
 
-func test_near_and_far_meet_at_one_distance() -> void:
-	_zombie(_look(ELDER, {"top": "tee"}))
-	_actor.apply_zombie_look(_catalog, _look(ELDER, {"top": "jacket", "bottom": "pants"}), StyleAActor.MODEL_HEIGHT_M)
-	var far: MeshInstance3D = _actor._far_mesh
-	assert_eq(far.visibility_range_begin, StyleAModels.actor_lod_distance_m())
-	assert_eq(far.visibility_range_end, 0.0)
+func _assert_shown(light: bool, message: String) -> void:
+	assert_eq(_actor._far_mesh.visible, light, message)
+	# No distance of the engine's own: it would hide what should be shown.
+	assert_eq([_actor._far_mesh.visibility_range_begin, _actor._far_mesh.visibility_range_end], [0.0, 0.0], message)
 	for part: MeshInstance3D in _actor._parts:
-		assert_eq(part.visibility_range_end, far.visibility_range_begin, str(part.name))
-		assert_eq(part.visibility_range_begin, 0.0)
-		assert_eq([part.visibility_range_end_margin, far.visibility_range_begin_margin], [0.0, 0.0])
-		assert_eq(part.custom_aabb, far.custom_aabb, "one centre for all")
-		assert_eq(part.transform, far.transform)
+		assert_eq(part.visible, not light, "%s: %s" % [message, part.name])
+		assert_eq([part.visibility_range_begin, part.visibility_range_end], [0.0, 0.0], message)
+		assert_eq(part.transform, _actor._far_mesh.transform)
+
+
+func test_either_the_parts_or_the_light_mesh_is_shown() -> void:
+	_zombie(_look(ELDER, {"top": "tee"}))
+	_assert_shown(false, "detailed at first")
+	_actor.show_light(true)
+	_assert_shown(true, "light")
+	_actor.apply_zombie_look(_catalog, _look(ELDER, {"top": "jacket", "bottom": "pants"}), StyleAActor.MODEL_HEIGHT_M)
+	_assert_shown(true, "still light in new clothes")
+	_actor.apply_zombie_look(_catalog, _look(WOMAN, {"top": "tee"}), StyleAActor.MODEL_HEIGHT_M)
+	_assert_shown(true, "still light with a new mesh")
+	_actor.show_light(false)
+	_assert_shown(false, "detailed again")
 
 
 func test_runner_flash_fall_and_death_reach_it_and_go_back() -> void:
@@ -233,6 +242,7 @@ func test_without_the_far_model_the_near_parts_stay() -> void:
 	_zombie(_look(ELDER, {"top": "tee"}))
 	FarZombieLook._scene = scene
 	assert_null(_actor._far_mesh)
+	_actor.show_light(true)
 	for part: MeshInstance3D in _actor._parts:
-		assert_eq(part.visibility_range_end, 0.0)
+		assert_true(part.visible, str(part.name))
 	_actor.set_runner(true)

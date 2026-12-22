@@ -96,9 +96,16 @@ func test_far_zombie_values_must_be_usable() -> void:
 	assert_eq(settings.validate().size(), 1, "; ".join(settings.validate()))
 	settings.zombie_far_pose_frames = 1
 	assert_eq(settings.validate().size(), 0, "; ".join(settings.validate()))
-	for margin_m: float in [-0.5, NAN, settings.actor_lod_distance_m]:
+	for margin_m: float in [-0.5, NAN, settings.zombie_detail_distance_m, settings.actor_lod_distance_m]:
 		settings.zombie_far_margin_m = margin_m
 		assert_eq(settings.validate().size(), 1, "margin %s" % margin_m)
+	settings.zombie_far_margin_m = 0.0
+	for distance_m: float in [0.0, NAN, INF]:
+		settings.zombie_detail_distance_m = distance_m
+		assert_true(settings.validate().size() >= 1, "distance %s" % distance_m)
+	settings.zombie_detail_distance_m = 12.0
+	settings.zombie_detail_count = 0
+	assert_eq(settings.validate().size(), 1, "; ".join(settings.validate()))
 
 
 func test_movement_hud_names_walk_and_run_keys() -> void:
