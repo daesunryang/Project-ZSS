@@ -43,9 +43,9 @@ def _hoops(female):
 def _band(female,layer):
     """Double-wrap saddle leather band with braided edge cord and brass snaps."""
     from survivor_accessories import _Part
-    # Left forearm centres and ellipse radii shared with the watch.
+    # The wrap reaches farther up the tapered bare forearm with gloves on.
     cross = {
-        "bare": (1.477,-.070,.024,.026),
+        "bare": (1.479,-.072,.027,.027) if female else (1.478,-.070,.026,.027),
         "jacket": (1.482,-.075,.056,.056) if female else (1.478,-.073,.031,.032),
         "hoodie": (1.477,-.077,.041,.042) if female else (1.476,-.070,.035,.037),
     }
@@ -149,7 +149,7 @@ def jewels(sex,pieces,rest):
     chain = _necklace(clothing["top_tee"],rest,"tee")
     band = _band(female,"bare")
     chain["fields"] = {}
-    band["fields"] = {"band_glove":np.tile([-.017,0.,0.],(len(band["p"]),1))}
+    band["fields"] = {"band_glove":np.tile([-.010,0.,0.],(len(band["p"]),1))}
     for layer,name in [("jacket","outer_original"),("hoodie","top_hoodie")]:
         chain["fields"]["chain_"+layer] = _necklace(clothing[name],rest,layer)["p"]-chain["p"]
         band["fields"]["band_"+layer] = _band(female,layer)["p"]-band["p"]

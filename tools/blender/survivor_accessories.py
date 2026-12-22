@@ -575,51 +575,78 @@ def _spine_weights(result):
     result["w"] = np.column_stack((1.-pelvis,pelvis-spine,spine-ribs,ribs))
 
 
-def _gloves(points, joints, weights, tri):
-    """Thicken the actual skinned hand surfaces and finish the wrist with a ribbed cuff."""
-    p = np.asarray(points)
-    tri = np.asarray(tri,dtype=np.int32).reshape(-1,3)
-    x = np.abs(p[:,0])
-    a,b,c = p[tri[:,0]],p[tri[:,1]],p[tri[:,2]]
-    # Average across UV seams so the leather does not split along the fingertips.
-    _, ids = np.unique(p,axis=0,return_inverse=True)
-    ids = ids.reshape(-1)
-    face = np.cross(b-a,c-a)
-    summed = np.zeros_like(p)
-    for k in range(3):
-        np.add.at(summed,ids[tri[:,k]],face)
-    normals = _unit(summed[ids])
-    cut = x[tri].max(axis=1) >= .683
-    used, mapping = np.unique(tri[cut],return_inverse=True)
-    shell = p[used] + normals[used]*.0042
-    local = normals[used]
-    base = np.clip(.57+.46*local[:,1]+.09*np.sin(215.*x[used]),.28,1.)[:,None]
-    rgb = base*np.array([.144,.086,.044]) + (1.-base)*INK
-    # A charcoal palm and leather knuckle patch read in the idle pose.
-    rgb[x[used]<.718] = WEBBING
-    rgb[x[used]>.816] *= .63
-    cuffs = _Part("gloves_work")
-    cuff_bones = []
-    for s,bone in [(1,15),(-1,36)]:
-        mask = (s*p[:,0]>.681)&(s*p[:,0]<.708)
-        center = (p[mask].min(axis=0)+p[mask].max(axis=0))*.5
-        rad = np.maximum(np.ptp(p[mask],axis=0)*.5,[0.,.036,.039])
-        start = len(cuffs.points)
-        # Longitudinal axis of the cuff is X; Y/Z form its cross section.
+def _gloves(pieces, half=False):
+    """Both cuts use the same welded normals and the live hand's skin weights."""
+    from survivor_wardrobe import _normals
+    from survivor_rig import smooth
+    from survivor_trail import _half_gloves, WEB, TAN
+    hand = next(m for m in pieces if m["name"]=="hands")
+    wrist = next(m for m in pieces if m["name"]=="wrist_bridge")
+    p,tri = hand["p"],hand["tri"]
+    normal = _normals(p,tri)
+    # Stop short of the bisector between facing surfaces in the finger webs.
+    # UV splits at the same position must get exactly the same offset.
+    tree = BVHTree.FromPolygons(p.tolist(),tri.tolist(),all_triangles=True)
+    room = np.full(len(p),.0062 if half else .0042)
+    gap_fraction = .21
+    for i,(v,n) in enumerate(zip(p,normal)):
+        for q,_,_,d in tree.find_nearest_range(v,room[i]/gap_fraction):
+            along = (np.asarray(q)-v) @ n
+            if d > 1.e-6 and along > 1.e-6:
+                room[i] = min(room[i],gap_fraction*d*d/along)
+
+    if half:
+        shell = _half_gloves(hand,normal,room)
+        base = [(0.,-.009,WEB),(.002,.005,WEB),(.005,.006,TAN*.60),(.007,.006,WEB)]
+        lip = [(-.009,.006,WEB*1.4),(-.005,.004,WEB),(0.,-.015,WEB)]
+    else:
+        x = abs(p[:,0])
+        shade = np.clip(.57+.46*normal[:,1]+.09*np.sin(215.*x),.28,1.)[:,None]
+        rgb = shade*np.array([.144,.086,.044]) + (1.-shade)*INK
+        rgb[x<.718] = WEBBING
+        rgb[x>.816] *= .63
+        # Feed the leather towards the fingertips on the inside of the bend.
+        # A straight normal offset folds into the palm in the running fist.
+        crease = smooth(-normal[:,1],.30,.85)*smooth(x,.750,.775)
+        normal[:,0] += np.sign(p[:,0])*crease*(.50-.315*smooth(x,.790,.835))
+        shell = dict(name="gloves_work",p=p+_unit(normal)*room[:,None],rgb=rgb,
+                     tri=tri,j=hand["j"],w=hand["w"])
+        base = [(0.,-.009,WEBBING*.55),(.002,.005,WEBBING*.8),(.012,.008,WEBBING*.91),
+                (.017,.0085,WEBBING*.51),(.022,.008,WEBBING*.98)]
+        lip = [(-.010,.007,WEBBING*.86),(-.006,.005,WEBBING*.5),(0.,-.015,WEBBING*.55)]
+
+    # Fit both wrists separately and let the cuff bend from forearm to palm.
+    cuffs = _Part(shell["name"])
+    points = np.vstack([p[abs(p[:,0])<.726],wrist["p"]])
+    angles = np.arange(28)*TAU/28
+    circle = np.column_stack([np.cos(angles),np.sin(angles)])
+    for s in (1,-1):
         loops,shades = [],[]
-        for xx,extra,tone in [(.67,0.,.55),(.672,.006,.8),(.682,.009,.91),
-                              (.687,.0095,.51),(.692,.009,.98),(.71,.007,.86),
-                              (.714,.006,.5),(.716,-.002,.55)]:
-            loops.append([(s*xx,center[1]+(rad[1]+extra)*cos(t),
-                           center[2]+(rad[2]+extra)*sin(t)) for t in np.arange(18)*TAU/18])
-            shades.append([WEBBING*tone]*18)
+        # Cover the skin seam, but leave room for the left watch case.
+        start = .653 if s>0 else .645
+        end = max(.706 if half else .712,(s*wrist["p"][:,0]).max()+.009)
+        rings = [(start+dx,d,c) for dx,d,c in base]
+        rings.append((.688,.007,WEB*1.2 if half else WEBBING*.93))
+        if end>.725:
+            rings.append((.710,.007,WEB*1.3 if half else WEBBING*.89))
+        rings.extend((end+dx,d,c) for dx,d,c in lip)
+        for xx,extra,tone in rings:
+            yz = points[abs(s*points[:,0]-np.clip(xx,.670,end-.009))<.012,1:]
+            center = (yz.min(0)+yz.max(0))*.5
+            # Support in each radial direction encloses asymmetric wrists.
+            radius = ((yz-center) @ circle.T).max(0)
+            loops.append(np.column_stack([np.full(len(angles),s*xx),center+circle*(radius+extra)[:,None]]))
+            shades.append([tone]*len(angles))
         cuffs.sheet(loops,shades,loop=True,flip=s<0)
-        cuff_bones.extend([bone]*(len(cuffs.points)-start))
     result = cuffs.done()
-    result['j'][:,0] = cuff_bones
-    result['tri'] = np.concatenate((result['tri'],mapping.reshape(-1,3)+len(result['p']))).astype(np.int32)
-    for key,data in [('p',shell),('rgb',rgb),('j',joints[used]),('w',weights[used])]:
-        result[key] = np.concatenate((result[key],data))
+    x = result["p"][:,0]
+    palm = np.interp(abs(x),[.654,.680,.697,.712,.730],[.15,.23,.45,.72,.95])
+    result["j"][:,0] = np.where(x>0,14,35)
+    result["j"][:,1] = result["j"][:,0]+1
+    result["w"][:,:2] = np.column_stack([1.-palm,palm])
+    result["tri"] = np.vstack([result["tri"],shell["tri"]+len(x)])
+    for key in ("p","rgb","j","w"):
+        result[key] = np.vstack([result[key],shell[key]])
     return result
 
 
@@ -764,7 +791,7 @@ def accessories(sex, points, joints, weights, triangles, pieces, rest):
     from survivor_outdoor import goggles
     parts = [_glasses(female),_glasses(female,True),goggles(female),_sun(female),_mask(female,tree),*_hats(female),pack,_hood(),
              *straps,*wear(sex),sling(sex,pieces,rest),*jewels(sex,pieces,rest),*trail(sex,pieces,rest),
-             _gloves(points,joints,weights,triangles),_eyebrows(tree,female,False),
+             _gloves(pieces),_eyebrows(tree,female,False),
              _eyebrows(tree,female,True)]
     if not female:
         parts.extend(_beards(tree))

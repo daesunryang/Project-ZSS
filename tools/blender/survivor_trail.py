@@ -101,30 +101,39 @@ def _belt(pieces,rest):
     return pack
 
 
-def _half_gloves(female, hand):
+def _half_gloves(hand,normal,room):
     """Clip the leather copy of each palm at its first finger joints."""
+    from survivor_rig import Glb, RIG
     from survivor_accessories import _Part, _unit
-    p,t = hand["p"].astype(float),hand["tri"]
-    _,ids = np.unique(p.round(6),axis=0,return_inverse=True)
-    ids = ids.ravel()
-    a,b,c = p[t].transpose(1,0,2)
-    normal = np.zeros_like(p)
-    cross = np.cross(b-a,c-a)
-    for k in range(3):
-        np.add.at(normal,ids[t[:,k]],cross)
-    normal = _unit(normal[ids])
-    x,y,z = p.T
-    side = np.sign(x)
-    width = abs(x)
-    # The scanned thumbs end before the other four fingers. Shorten the
-    # angled opening towards the thumb, keeping exposed fingertip geometry.
-    limit = np.where(x>0,.791,.772) if female else np.where(x>0,.821,.816)
-    thumb_z = np.where(x>0,-.065,-.083) if female else np.where(x>0,-.076,-.054)
-    distance = limit-width-.034*smooth(z-thumb_z,.004,.049)
+    p,t = hand["p"],hand["tri"]
+    width,z = abs(p[:,0]),p[:,2]
+    # Use the same bind pose as the donor skin. The thumb points obliquely
+    # across the palm, so choose the cutting plane by finger influence.
+    rig = Glb(RIG)
+    skin = rig.doc["skins"][0]
+    names = [rig.doc["nodes"][i]["name"].split(":")[-1] for i in skin["joints"]]
+    inverse = rig.array(skin["inverseBindMatrices"]).reshape(-1,4,4).transpose(0,2,1)
+    bind = np.linalg.inv(inverse)[:,:3,3]
+    distance = np.full(len(p),.05)
+    for side in ("Left","Right"):
+        for finger in ("Index","Middle","Ring","Pinky","Thumb"):
+            bones = [names.index(side+"Hand"+finger+str(i)) for i in (1,2,3)]
+            first,second = bind[bones[:2]]
+            axis = second-first
+            influence = (np.isin(hand["j"],bones)*hand["w"]).sum(1)
+            if finger=="Thumb":
+                # Ease the cut around the web where the thumb meets the palm.
+                plane = (first+.58*axis-p) @ _unit(axis)
+                distance = np.minimum(distance,np.maximum(plane,(.5-influence)*.04))
+            else:
+                use = influence>.5
+                distance[use] = (first+.72*axis-p[use]) @ _unit(axis)
     dorsal = smooth(normal[:,1],.10,.74)
     patch = dorsal*smooth(width,.719,.736)*smooth(distance,.0,.016)
     pad = patch*(.72+.28*np.cos(312.*z)**4)
-    leather = p+normal*(.0037+.0025*pad)[:,None]
+    leather = p+normal*np.minimum(room,.0037+.0025*pad)[:,None]
+    # Taper the leather to the exposed skin at each opening.
+    rim = p+normal*np.minimum(room,.0014)[:,None]
     colors = WEB+(TAN*.52-WEB)*pad[:,None]
     colors *= (.94+.08*np.sin(z*265.)+.12*dorsal)[:,None]
 
@@ -138,13 +147,21 @@ def _half_gloves(female, hand):
         if key in cache:
             return cache[key]
         u = 0. if i==j else distance[i]/(distance[i]-distance[j])
-        pos = leather[i]*(1.-u)+leather[j]*u
+        pos = leather[i] if i==j else rim[i]*(1.-u)+rim[j]*u
         color = colors[i] if i==j else TAN*.79
         idx = len(part.points)
         part.points.append(pos)
         part.colors.append(color)
-        joints.append(hand["j"][i])
-        weights.append(hand["w"][i])
+        if i==j:
+            joints.append(hand["j"][i])
+            weights.append(hand["w"][i])
+        else:
+            # Merge by bone, since the two endpoints need not share slots.
+            mixed = np.bincount(hand["j"][[i,j]].ravel(),
+                                (hand["w"][[i,j]]*[[1.-u],[u]]).ravel(),minlength=len(names))
+            keep = np.argsort(-mixed,kind="stable")[:4]
+            joints.append(keep)
+            weights.append(mixed[keep]/mixed[keep].sum())
         cache[key] = idx
         return idx
     for face in t:
@@ -157,22 +174,6 @@ def _half_gloves(female, hand):
         for k in range(1,len(poly)-1):
             part.faces.append((poly[0],poly[k],poly[k+1]))
 
-    # The short elastic band ends clear of the watch and follows the palm.
-    for s,bone in [(1,15),(-1,36)]:
-        sel = (s*x>.683)&(s*x<.710)
-        cy,cz = (p[sel,1:].min(0)+p[sel,1:].max(0))*.5
-        ry,rz = np.ptp(p[sel,1:],axis=0)*.5
-        start = len(part.points)
-        rings,tones = [],[]
-        for ax,d,tone in [(.680,-.002,WEB),(.682,.005,WEB),(.685,.006,TAN*.60),
-                          (.687,.006,WEB),(.707,.007,WEB*1.4),(.712,.005,WEB),(.715,.0,WEB)]:
-            rings.append([(s*ax,cy+(ry+d)*cos(a),cz+(rz+d)*sin(a))
-                          for a in np.linspace(0.,2*pi,28,endpoint=False)])
-            tones.append([tone]*28)
-        part.sheet(rings,tones,loop=True,flip=s<0)
-        count = len(part.points)-start
-        joints.extend([[bone,0,0,0]]*count)
-        weights.extend([[1.,0.,0.,0.]]*count)
     result = part.done()
     result["j"] = np.asarray(joints,dtype=int)
     result["w"] = np.asarray(weights,dtype=float)
@@ -182,4 +183,5 @@ def _half_gloves(female, hand):
 def trail(sex,pieces,rest):
     """Return one fitted belt bag and one pair of fingerless gloves."""
     garments = {item["name"]:item for item in pieces}
-    return [_belt(garments,rest),_half_gloves(sex=="female",garments["hands"])]
+    from survivor_accessories import _gloves
+    return [_belt(garments,rest),_gloves(pieces,half=True)]
