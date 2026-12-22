@@ -201,11 +201,9 @@ def grounded(name, glb, meshes, palette):
             ring = np.flatnonzero((a>0)&(a<a[a>0].min()+1.e-5))
             center = p[ring].mean(0)
             ring = ring[np.argsort(-s*np.arctan2(*(p[ring]-center)[:,[2,1]].T))]
-            first,count = len(p),len(ring)
-            p = np.vstack([p,p[ring],center+[s*.022,0,0]])
-            rgb = np.vstack([rgb,rgb[ring]*.5,rgb[ring[:1]]*.2])
-            step = np.arange(count)
-            faces = np.vstack([faces,np.column_stack([np.full(count,first+count),first+step,first+(step+1)%count])])
+            faces = np.vstack([faces,np.column_stack([np.full(len(ring),len(p)),ring,np.roll(ring,-1)])])
+            p = np.vstack([p,center+[s*.022,0,0]])
+            rgb = np.vstack([rgb,rgb[ring[:1]]*.2])
         # Rotate each forearm into the page and let the empty palm collapse.
         q = np.empty_like(p)
         for s in (-1,1):
