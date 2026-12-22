@@ -19,6 +19,7 @@ from survivor_idle import calm_tracks, arm_clearance
 from survivor_locks import long_hair
 from survivor_sway import bake_motion, hem_fields
 from survivor_straps import fit_shoulders
+from survivor_hands import hands
 
 FORMATS[5121] = "u1"
 OUT = OUTPUT.parent / "survivor_parts"
@@ -253,6 +254,7 @@ class Assembly(Writer):
         pieces = list(original_parts(self.source,self.sex))
         if sum(len(v["tri"]) for v in pieces if v["name"]!="eyes") != len(tri):
             raise ValueError("Lost study triangles")
+        pieces = [hands(self.sex) if part["name"]=="hands" else part for part in pieces]
         crown = next(part for part in pieces if part["name"]=="hair_original")
         self.crown_seams = {tuple(v) for part in pieces if part["name"] in ("face","outer_original")
                             for v in part["p"]}
