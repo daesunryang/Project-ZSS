@@ -192,12 +192,26 @@ def grounded(name, glb, meshes, palette):
     faces = glb.array(prim["indices"]).reshape(-1,3).astype(int)
     x,y,z = p.T
     if name=="work_gloves":
+        # Weld the UV splits, or the finger seams shade as hard edges.
+        _,keep,back = np.unique(p.round(6),axis=0,return_index=True,return_inverse=True)
+        p,rgb,faces = p[keep],rgb[keep],back.reshape(-1)[faces]
+        for s in (-1,1):
+            # Close the empty cuff with a dark lining that sinks into the glove.
+            a = s*p[:,0]
+            ring = np.flatnonzero((a>0)&(a<a[a>0].min()+1.e-5))
+            center = p[ring].mean(0)
+            ring = ring[np.argsort(-s*np.arctan2(*(p[ring]-center)[:,[2,1]].T))]
+            first,count = len(p),len(ring)
+            p = np.vstack([p,p[ring],center+[s*.022,0,0]])
+            rgb = np.vstack([rgb,rgb[ring]*.5,rgb[ring[:1]]*.2])
+            step = np.arange(count)
+            faces = np.vstack([faces,np.column_stack([np.full(count,first+count),first+step,first+(step+1)%count])])
         # Rotate each forearm into the page and let the empty palm collapse.
         q = np.empty_like(p)
         for s in (-1,1):
-            ids = s*x>0
+            ids = s*p[:,0]>0
             a,b,c = p[ids].T
-            q[ids] = np.column_stack([.081*s-s*(c+.066),np.minimum(-s*a,-.67),(b-1.47)*.53])
+            q[ids] = np.column_stack([.081*s-s*(c+.066),-s*a,(b-1.47)*.53])
     elif name=="stud_earrings":
         # Studs and hoops on a small jewellery card, pins through the back.
         q=p.copy()
@@ -252,10 +266,17 @@ def grounded(name, glb, meshes, palette):
     data.polygons.foreach_set("use_smooth",np.ones(len(faces),dtype=bool))
     obj=bpy.data.objects.new(data.name,data)
     bpy.context.scene.collection.objects.link(obj)
-    if len(faces)>3500:
+    count=len(faces)
+    bpy.context.view_layer.objects.active=obj
+    if name=="work_gloves":
+        # The worn fingertips are coarse and look cut off when lying still.
+        mod=obj.modifiers.new("Round fingertips","SUBSURF")
+        mod.levels=1
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        count*=6  # Three quads for each triangle.
+    if count>3500:
         mod=obj.modifiers.new("Ground detail","DECIMATE")
-        mod.ratio=3200/len(faces)
-        bpy.context.view_layer.objects.active=obj
+        mod.ratio=3200/count
         bpy.ops.object.modifier_apply(modifier=mod.name)
     return obj
 
