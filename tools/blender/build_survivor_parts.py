@@ -19,7 +19,7 @@ from survivor_idle import calm_tracks, arm_clearance
 from survivor_locks import long_hair
 from survivor_sway import bake_motion, hem_fields
 from survivor_straps import fit_shoulders
-from survivor_hands import hands, join_wrist, sleeve_fit
+from survivor_hands import hands, join_wrist, match_skin, sleeve_fit
 
 FORMATS[5121] = "u1"
 OUT = OUTPUT.parent / "survivor_parts"
@@ -262,11 +262,13 @@ class Assembly(Writer):
         pieces += wardrobe(self.sex,p,j,w,tri)
         hand = next(part for part in pieces if part["name"]=="hands")
         join_wrist(hand,next(part for part in pieces if part["name"]=="body_forearm"))
-        # Cloth stands off the skin. The man's scanned forearm only just covers it.
-        fit = sleeve_fit(p,hand,WRIST,.004 if self.sex=="female" else .0025)
+        # Cloth stands off the skin. The man's scanned forearm is skin and runs into the hand.
+        fit = sleeve_fit(p,hand,WRIST,.004 if self.sex=="female" else .0008)
         for part in pieces:
             if part["name"] in ("outer_original","arm_original"):
                 fit(part)
+            if part["name"]=="arm_original":
+                match_skin(part,hand,OUTPUT/f"survivor_{self.sex}_{self.sex}_Color.jpg")
         pieces += accessories(self.sex,p,j,w,tri,pieces,self.rest)
         fit_shoulders(pieces,self.source,self.rest,self.sex)
         for part in pieces:

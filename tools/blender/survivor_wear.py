@@ -12,7 +12,7 @@ def _watch(female, layer):
     # Centre Y, Z and the two radii at the left forearm, in metres.
     cross = {
         "bare": (1.477, -.070, .024, .026),
-        "jacket": (1.482, -.075, .056, .056) if female else (1.478, -.073, .031, .032),
+        "jacket": (1.479, -.072, .040, .041) if female else (1.478, -.073, .031, .032),
         "hoodie": (1.477, -.077, .041, .042) if female else (1.476, -.070, .035, .037),
     }
     cy,cz,ry,rz = cross[layer]

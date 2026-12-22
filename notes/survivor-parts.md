@@ -431,3 +431,7 @@ bash tools/run_tests.sh --files=survivor_parts_test,survivor_rig_test,modular_ch
 - 임시 가정 docs/15 §47 L5-01~06: 죽은 몸은 다음 캐릭터까지 입은 모습 유지(그 옷 아이템은 바닥에 떨어져 같은 자리에 셋이 보임), 시체와 좀비 겹침(기존 동작), 혈흔은 죽는 순간 단계로 고정.
 - 테스트: player_zombie_detail_test 8건, player_zombie_detail_net_test 2건(ENet 3인과 headless ClientView). 빨간 검사: 사망 직전 연결을 빼면 2건 실패(build/parts/test 로그 s6/red.log), event_arriving을 빼면 zombie_added 검사 실패(s6/red2.log). 관련 회귀 148건 통과.
 - 실제 창(1600x900, 같은 프로세스의 실제 ServerWorld와 ENet, GameBootstrap 관전 클라이언트, 격리 저장 smoke_saves/zombie_detail_*): build/parts/stage5/zombie_detail/20261218-004314(생존·좀비·저장 재시작 뒤 남녀 앞·뒤·얼굴·관전·창, capture.jsonl, compare-*.jpg), 20261218-004444(같은 흐름과 러너 색·쓰러짐·죽음 음영 4단계). 기록에서 같은 부위·같은 크기, 클라이언트 외형이 서버와 같음, 이름표 0, 재시작 뒤 같은 외형을 확인했다. 임시 촬영 스크립트 build/parts/test/probe_zd/capture_zd.gd는 런타임 코드가 아니다.
+
+## 2026-12-22 손 교체와 손목 이음새 (Claude, 조정자)
+
+- 사용자 지시: "손을 바꿔서 진행해". 스캔한 손을 손가락뼈 가중치가 있는 CC0 손으로 바꾸고 장갑 두 종을 다시 맞췄다. 결정, 검사, 남은 한계는 `notes/survivor-hands.md`에 있다. 위쪽 기록의 손목 연장부와 여성 후드 오른쪽 소매 보정은 새 손목으로 대체됐다.

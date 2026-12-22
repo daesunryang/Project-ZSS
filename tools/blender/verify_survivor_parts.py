@@ -156,7 +156,10 @@ def check_wrists(src, sex):
 
 
 def check_sleeves(glb, sex, clip, poses):
-    """No hand through a sleeve end, and no open ring between the scanned sleeve and the wrist."""
+    """No hand through a sleeve end, and no open ring between the scanned sleeve and the wrist.
+
+    The man's sleeves are rolled up, so his scanned forearm is skin: its whole end stays in the hand.
+    """
     meshes = {m["name"]:m for m in glb.doc["meshes"]}
     def posed(names, pose, field=None):
         rest,moved,faces = [],[],[]
@@ -181,20 +184,25 @@ def check_sleeves(glb, sex, clip, poses):
             tri = tri[abs(rest[tri,0]).min(axis=1)>.55]
             if not len(tri):
                 raise ValueError(f"{sex} {names[0]} has no sleeve end")
+            bare = field is None and sex=="male"
             # The knit cuff turns in and is meant to sink into the wrist.
-            if field is None and hand.overlap(BVHTree.FromPolygons(q.tolist(),tri.tolist(),all_triangles=True)):
+            if field is None and not bare and hand.overlap(BVHTree.FromPolygons(q.tolist(),tri.tolist(),all_triangles=True)):
                 raise ValueError(f"{sex} {clip} hand through {names[0]} at key {step}")
             # In each direction around the wrist bone, the part of the sleeve end
             # nearest the skin closes the ring. Inside the wrist it is closed.
             end = np.unique(tri)
-            end = end[abs(rest[end,0])>.66]
+            end = end[abs(rest[end,0])>(.6835 if bare else .66)]
             side = np.sign(rest[end,0])
             turn = np.arctan2(rest[end,2]+.066+.004*side,rest[end,1]-1.474-.004*side)
-            sector = (side>0)*12+np.floor((turn+np.pi)/(np.pi/6.)).astype(int)%12
-            ring = np.full(24,np.inf)
+            turns = 6 if bare else 12
+            sector = (side>0)*turns+np.floor((turn+np.pi)/(2.*np.pi/turns)).astype(int)%turns
+            ring = np.full(2*turns,np.inf)
             for v,k in zip(q[end],sector):
                 place,normal,_,distance = hand.find_nearest(v.tolist())
-                ring[k] = min(ring[k],distance if (v-place) @ normal > 0. else 0.)
+                out = distance if (v-place) @ normal > 0. else 0.
+                if bare and out:
+                    raise ValueError(f"{sex} {clip} forearm end {out*1000:.1f} mm out of the hand at key {step}")
+                ring[k] = min(ring[k],out)
             if not np.isfinite(ring).all():
                 raise ValueError(f"{sex} {names[0]} sleeve end missing")
             widest = max(widest,ring.max())

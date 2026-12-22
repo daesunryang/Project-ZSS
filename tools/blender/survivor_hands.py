@@ -2,6 +2,7 @@
 
 The scanned hands follow the wrist bone only, so no clip can close them.
 """
+import bpy
 from mathutils.bvhtree import BVHTree
 from mathutils.interpolate import poly_3d_calc
 import numpy as np
@@ -15,8 +16,8 @@ from survivor_wardrobe import LEGACY, _read
 OUTSIDE = .6
 # The scanned sleeve is fitted from here to the place where it meets the wrist.
 SLEEVE, MEET = .58, .665
-# Share of its light the scanned forearm gives up where it meets the hand.
-FADE = .28
+# Mean linear colour of the donor skin texture at the wrist.
+WRIST_SKIN = np.array([.682,.541,.436])
 
 
 def hands(sex):
@@ -70,6 +71,9 @@ def sleeve_fit(scan, hand, wrist, gap):
         ends = np.unique(boundary(part))
         ends = set(rows if abs(p[:,0]).min() > .5*(SLEEVE+MEET) else ends[abs(p[ends,0]) > MEET])
         own = dense(part["j"][rows].astype(int),part["w"][rows])
+        # Rolled sleeves leave the scanned forearm bare. Skin runs into skin:
+        # it follows the hand's surface and ends inside it, with the same light.
+        bare = part["name"] == "arm_original" and abs(p[:,0]).min() < SLEEVE
         for k,i in enumerate(rows):
             side = np.sign(p[i,0])
             # Centre of the scanned sleeve end on this side, and the wrist bone.
@@ -79,23 +83,43 @@ def sleeve_fit(scan, hand, wrist, gap):
             out = p[i,1:]-old
             radius = np.linalg.norm(out)
             out /= radius
+            ax = wrist if i in ends else min(abs(p[i,0]),wrist)
             # The widest the hand gets under the sleeve end, seen from outside.
             reach = [.2-hit[3] for hit in (surface.ray_cast((side*x,*(new+.2*out)),(0.,*-out),.2)
-                                           for x in (.662,.672,.682)) if hit[0] is not None]
+                                           for x in ((max(ax,.664),.676,.682) if bare else (.662,.672,.682)))
+                     if hit[0] is not None]
             if not reach:
                 raise ValueError("No wrist under the sleeve end")
             t = smooth(abs(p[i,0]),SLEEVE,MEET)
-            p[i,1:] = old+(new-old)*t+out*(radius+t*(max(reach)+gap-radius))
-            p[i,0] = side*(wrist if i in ends else min(abs(p[i,0]),wrist))
+            fit = reach[0]+gap-(gap+.002)*smooth(ax,.666,wrist) if bare else max(reach)+gap
+            p[i,1:] = old+(new-old)*t+out*(radius+t*(fit-radius))
+            p[i,0] = side*ax
             # Where the two meet they bend as one, or the wrist comes through.
             place,_,face,_ = surface.find_nearest(p[i])
             corners = hand["tri"][face]
             mix = poly_3d_calc(hand["p"][corners].tolist(),place)
             own[k] += t*(np.dot(mix,skin[corners])-own[k])
+            if bare:
+                part["n"][i] = unit((part["n"][i]+t*(np.dot(mix,hand["n"][corners])-part["n"][i]))[None])[0]
         best = np.argsort(-own,axis=1)[:,:4]
         part["j"][rows] = best
         part["w"][rows] = np.take_along_axis(own,best,axis=1)
-        if part["name"] == "arm_original":
-            # The scan lit this forearm brighter than the head. The hand has the head's tone.
-            part["rgb"] = part["rgb"]*(1.-FADE*smooth(abs(p[:,0]),.56,wrist))[:,None]
     return move
+
+
+def match_skin(arm, hand, picture):
+    """Bring the scanned forearm to the hand's colour where they meet.
+
+    The scan has its own light baked in, so each vertex is measured in `picture`.
+    """
+    image = bpy.data.images.load(str(picture.resolve()),check_existing=True)
+    width,height = image.size
+    pixels = np.empty(width*height*4,np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(height,width,4)[::-1,:,:3]
+    u,v = (arm["uv"]*[width,height]).astype(int).T
+    # A 9 pixel box, so one freckle does not set the colour of a whole vertex.
+    seen = np.mean([pixels[(v+b)%height,(u+a)%width] for a in (-4,0,4) for b in (-4,0,4)],axis=0)
+    seen = np.where(seen<=.04045,seen/12.92,((seen+.055)/1.055)**2.4)
+    gain = np.clip(hand["rgb"][0]*WRIST_SKIN/seen,.3,1.)
+    arm["rgb"] = arm["rgb"]*(1.+(gain-1.)*smooth(abs(arm["p"][:,0]),.56,MEET)[:,None])

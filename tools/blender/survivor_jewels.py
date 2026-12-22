@@ -46,7 +46,7 @@ def _band(female,layer):
     # The wrap reaches farther up the tapered bare forearm with gloves on.
     cross = {
         "bare": (1.479,-.072,.027,.027) if female else (1.478,-.070,.026,.027),
-        "jacket": (1.482,-.075,.056,.056) if female else (1.478,-.073,.031,.032),
+        "jacket": (1.479,-.072,.040,.041) if female else (1.478,-.073,.031,.032),
         "hoodie": (1.477,-.077,.041,.042) if female else (1.476,-.070,.035,.037),
     }
     cy,cz,ry,rz = cross[layer]
