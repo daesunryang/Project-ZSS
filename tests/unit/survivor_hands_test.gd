@@ -18,6 +18,8 @@ const HANDLE_REACH_M: float = 0.05
 const HAND_REACH_M: float = 0.25
 ## Rest skin farther than this from every finger axis is not a fingertip.
 const FINGER_RADIUS_M: float = 0.02
+## Palm to gun, against the plain body: up to 0.122 before the gun followed.
+const GUN_M: float = 0.006
 ## Skin in the weapon: 0.004..0.022 before the grips were fitted.
 const SINK_M: float = 0.006
 ## The palm touches the handle.
@@ -27,9 +29,17 @@ const SLICE_M: float = 0.005
 const HAND_SLICES: int = 80
 ## No weapon in the hand, and one that is held by its body instead of a handle.
 const NOT_GRIPPED: PackedStringArray = ["unarmed", "melee_chainsaw"]
+## The sliders that reach the hand, one by one, together, and the plain body
+## again. All together move the hand by 0.098.
+const BODIES: Array[Dictionary] = [{}, {"arms": 1.0}, {"arms": -1.0}, {"shoulders": 1.0}, {"frame": -1.0}, {"muscle": 1.0},
+	{"arms": 1.0, "shoulders": 1.0, "frame": 1.0, "muscle": 1.0}, {"arms": -1.0, "shoulders": -1.0, "frame": -1.0}, {}]
+## The model's own muscle and shoulder sliders bend the fingers by 0.007 and the
+## wrist and thumb base, which are not measured, by 0.018.
+const SHAPE_M: float = 0.01
 
 var _outline_cache: Dictionary[String, Dictionary] = {}
 var _owner_cache: Dictionary[Mesh, PackedStringArray] = {}
+var _shape_cache: Dictionary[Mesh, Array] = {}
 
 
 func test_bare_hands_follow_every_finger_joint() -> void:
@@ -87,6 +97,60 @@ func test_the_hand_keeps_its_grip_and_lets_go() -> void:
 	_pose(parts, &"idle", 0.5)
 	assert_true(_largest_turn(idle, _right_fingers(rig)) < 0.01, "the idle hand after the axe")
 	parts.actor.free()
+
+
+## The body sliders move the skin of the hand along the arm. Its joints go with
+## it, or the fingers bend beside them and the weapon stays behind.
+func test_the_fingers_close_alike_on_every_body() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		var rig := parts.actor._skeleton
+		for id: String in ["hands", "gloves_work", "gloves_half"]:
+			var part := _part(parts, id)
+			var owners := _owners(part, rig)
+			var plain: Dictionary[String, PackedVector3Array] = {}
+			for body: Dictionary in BODIES:
+				var look := body.duplicate()
+				look["gloves"] = id.trim_prefix("gloves_") if id != "hands" else "none"
+				parts.apply(look, false)
+				for side: String in SIDES:
+					if side == "Right":
+						_swing_contact(parts, "unarmed")
+					else:
+						_pose(parts, &"run", 0.5)
+					var hand := "mixamorig_%sHand" % side
+					var skin := rig.get_bone_global_pose(rig.find_bone(hand)).affine_inverse() * _skinned(part, rig, true)
+					if not plain.has(side):
+						plain[side] = skin
+					var widest := 0.0
+					for v: int in skin.size():
+						if owners[v].begins_with(hand) and owners[v] != hand and not owners[v].ends_with("Thumb1"):
+							widest = maxf(widest, skin[v].distance_to(plain[side][v]))
+					assert_true(widest < SHAPE_M, "%s %s %s, %s: a finger is %.1f mm from that of the plain body" % [sex, id, side, body, widest * 1000.0])
+		parts.actor.free()
+
+
+## A wide body holds its arms further out in the idle clip: the skin moves, the
+## bones do not, and the gun hangs on a bone.
+func test_a_gun_stays_in_the_hand_on_every_body() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		parts.actor.show_firearm(FirearmCatalog.load_directory().firearm_ids()[0])
+		var rig := parts.actor._skeleton
+		var part := _part(parts, "hands")
+		var palm: Array = Array(range(part.mesh.surface_get_array_len(0))).filter(
+				func(v: int) -> bool: return _owners(part, rig)[v] == "mixamorig_RightHand")
+		for clip: StringName in [&"idle", &"walk"]:
+			var plain := Vector3.INF
+			for body: Dictionary in [{}, {"fat": 1.0, "hips": 1.0, "waist": 1.0}, {"arms": 1.0, "fat": 0.5}, {"arms": -1.0}]:
+				parts.apply(body, clip == &"idle")
+				_pose(parts, clip, 0.5)
+				var hand := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE))
+				var at := (hand * parts.actor._firearm_pivot.transform).affine_inverse() * _mean(_skinned(part, rig, true), palm)
+				if not plain.is_finite():
+					plain = at
+				assert_true(at.distance_to(plain) < GUN_M, "%s %s %s: the palm is %.1f mm from its place at the gun" % [sex, clip, body, at.distance_to(plain) * 1000.0])
+		parts.actor.free()
 
 
 func test_hands_and_gloves_stay_at_the_wrist_in_ordinary_clips() -> void:
@@ -313,7 +377,8 @@ func _rest(part: MeshInstance3D, rig: Skeleton3D) -> PackedVector3Array:
 	return _skinned(part, rig)
 
 
-func _skinned(part: MeshInstance3D, rig: Skeleton3D) -> PackedVector3Array:
+## `shaped` adds the blend shapes the part shows.
+func _skinned(part: MeshInstance3D, rig: Skeleton3D, shaped: bool = false) -> PackedVector3Array:
 	var binds: Array[Transform3D] = []
 	for bind: int in part.skin.get_bind_count():
 		binds.append(rig.get_bone_global_pose(_bone(part, rig, bind)) * part.skin.get_bind_pose(bind))
@@ -322,11 +387,29 @@ func _skinned(part: MeshInstance3D, rig: Skeleton3D) -> PackedVector3Array:
 	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
 	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
 	var each: int = bones.size() / skin.size()
+	if shaped:
+		skin = _with_shapes(part, skin)
 	for v: int in skin.size():
 		var at := Vector3.ZERO
 		for i: int in range(v * each, (v + 1) * each):
 			at += weights[i] * (binds[bones[i]] * skin[v])
 		skin[v] = at
+	return skin
+
+
+## A blend shape of the import holds whole positions, not offsets.
+func _with_shapes(part: MeshInstance3D, plain: PackedVector3Array) -> PackedVector3Array:
+	var mesh := part.mesh as ArrayMesh
+	assert_eq(mesh.blend_shape_mode, Mesh.BLEND_SHAPE_MODE_NORMALIZED)
+	if not _shape_cache.has(mesh):
+		_shape_cache[mesh] = mesh.surface_get_blend_shape_arrays(0)
+	var skin := plain.duplicate()
+	for index: int in mesh.get_blend_shape_count():
+		var weight := part.get_blend_shape_value(index)
+		if weight != 0.0:
+			var moved: PackedVector3Array = _shape_cache[mesh][index][Mesh.ARRAY_VERTEX]
+			for v: int in skin.size():
+				skin[v] += (moved[v] - plain[v]) * weight
 	return skin
 
 

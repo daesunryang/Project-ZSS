@@ -18,6 +18,12 @@ const TINTS: Dictionary[String, Color] = {
 }
 const FEMALE_SCALE: float = 1.68 / 1.80
 const HEIGHT_RANGE: float = 0.05
+## How far the top end of a slider moves the hand skin out along the arm, metres
+## (tools/blender/survivor_shapes.py; measured on both models).
+const HAND_SLIDE_M: Dictionary[String, float] = {"frame": 0.016, "muscle": 0.0211, "shoulders": 0.0267, "arms": 0.0339}
+## How far arm_room at 1 moves the skin of the palm outwards in the idle clip, metres
+## (tools/blender/survivor_idle.py; measured on both models).
+const PALM_ROOM_M: float = 0.163
 # Extra room for the longer athletic shirt at maximum hip and waist width.
 const BASE_ARM_LIMIT: float = 1.07
 const SKIN_PARTS: PackedStringArray = ["face", "arm_original", "hands", "wrist_bridge", "neck_liner"]
@@ -50,6 +56,9 @@ var _moving := false
 var _values: Dictionary = {}
 var _at_rest := true
 var _crouched := false
+var _skin: Skin
+var _hand_slide := 0.0
+var _room := 0.0
 # The visible wear (a SurvivorGrooming document, {} = clean); kept across
 # looks and clips like _values.
 var _wear: Dictionary = {}
@@ -159,8 +168,40 @@ func _arm_room(values: Dictionary) -> float:
 	return clampf(room, -0.14, BASE_ARM_LIMIT if long_hem else 1.0)
 
 
+## Moves the joints of both hands with their skin, along the forearm (its y axis).
+func _slide_hands(values: Dictionary) -> void:
+	var slide := 0.0
+	for key: String in HAND_SLIDE_M:
+		slide += HAND_SLIDE_M[key] * _amount(values, key)
+	if is_equal_approx(slide, _hand_slide):
+		return
+	var rig := actor._skeleton
+	# All parts share one imported skin: this actor needs its own.
+	if _skin == null:
+		_skin = actor._parts[0].skin.duplicate() as Skin
+		for part: MeshInstance3D in actor._parts:
+			part.skin = _skin
+	for hand: String in ["mixamorig_LeftHand", "mixamorig_RightHand"]:
+		var bone := rig.find_bone(hand)
+		var rest := rig.get_bone_rest(bone)
+		rest.origin.y += slide - _hand_slide
+		rig.set_bone_rest(bone, rest)
+		rig.set_bone_pose_position(bone, rest.origin)
+	for bind: int in _skin.get_bind_count():
+		var bone := _skin.get_bind_bone(bind)
+		if bone < 0:
+			bone = rig.find_bone(_skin.get_bind_name(bind))
+		_skin.set_bind_pose(bind, rig.get_bone_global_rest(bone).affine_inverse())
+	_hand_slide = slide
+
+
 func _fit_grip() -> void:
 	WeaponGrip.fit(actor, _values.get("gloves", "none") != "none")
+	# The gun hangs on the bone, which arm_room leaves in place.
+	if actor._firearm_pivot != null:
+		var rig := actor._skeleton
+		var hand := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE)).basis
+		actor._firearm_pivot.position = hand.inverse() * (Vector3.LEFT * PALM_ROOM_M * _room)
 
 
 ## Follow the actual animation time. A seek, pause or loop needs no simulation history.
@@ -199,7 +240,7 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 	var names := visible_names(sex, values, beard_growth)
 	var fold_hem: bool = crouched and not at_rest and values.get("bottom", "original") == "shorts" \
 			and values.get("outer", "original") == "none"
-	var room := _arm_room(values) if at_rest else 0.0
+	_room = _arm_room(values) if at_rest else 0.0
 	var style := str(values.get("hair", "original"))
 	var covered: bool = values.get("hat", "none") != "none"
 	var packed: bool = values.get("bag", "none") == "pack"
@@ -208,6 +249,7 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 	var thin := not jacket and not hood
 	var factor := FEMALE_SCALE if sex == "female" else 1.0
 	actor.scale = Vector3.ONE * factor * (1.0 + HEIGHT_RANGE * _amount(values, "height"))
+	_slide_hands(values)
 	_moving_parts.clear()
 	_shape_indices.clear()
 	_channels.clear()
@@ -248,7 +290,7 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 			elif key == "under_hat":
 				weight = 1.0 if covered else 0.0
 			elif key == "arm_room":
-				weight = room
+				weight = _room
 			elif key == "crouch_fit":
 				weight = 1.0 if fold_hem else 0.0
 			elif key == "bare_wrist" or key == "neck_fit":
