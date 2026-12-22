@@ -781,21 +781,13 @@ func shown_firearm_id() -> String:
 
 
 static func firearm_model(firearm_id: String) -> Node3D:
-	# CC0 piece (own textures and sockets), then the shared-layer pilot piece.
+	# The CC0 piece keeps its sockets.
 	var cc0: PackedScene = StyleAModels.cc0_scene_for("items/" + firearm_id)
 	if cc0 != null:
 		return cc0.instantiate() as Node3D
-	var pilot: Mesh = RealPilotEnv.mesh_for("items/" + firearm_id) if StyleAModels.environment_is_pilot() else null
-	if pilot != null:
-		var held := MeshInstance3D.new()
-		held.mesh = pilot
+	var held: MeshInstance3D = _held_mesh(firearm_id)
+	if held != null:
 		return held
-	var scene: PackedScene = StyleAModels.actor_scene_for("items/" + firearm_id)
-	if scene != null:
-		var instance: Node = scene.instantiate()
-		if instance is Node3D and (instance is MeshInstance3D or not instance.find_children("*", "MeshInstance3D", true, false).is_empty()):
-			return instance as Node3D
-		instance.free()
 	var box := BoxMesh.new()
 	box.size = FIREARM_BOX_SIZE
 	var fallback := MeshInstance3D.new()
@@ -838,15 +830,20 @@ func _show_weapon(weapon_id: String) -> void:
 	_weapon = model
 
 
+## The mesh the ground shows for the item, colours included; null without a model.
+static func _held_mesh(definition_id: String) -> MeshInstance3D:
+	var mesh: Mesh = StyleAModels.mesh_for("items/" + definition_id)
+	if mesh == null:
+		return null
+	var held := MeshInstance3D.new()
+	held.mesh = mesh
+	return held
+
+
 static func _weapon_model(definition_id: String) -> Node3D:
-	var scene: PackedScene = StyleAModels.cc0_scene_for("items/" + definition_id)
-	if scene == null:
-		scene = StyleAModels.actor_scene_for("items/" + definition_id)
-	if scene != null:
-		var instance: Node = scene.instantiate()
-		if instance is Node3D and (instance is MeshInstance3D or not instance.find_children("*", "MeshInstance3D", true, false).is_empty()):
-			return instance as Node3D
-		instance.free()
+	var held: MeshInstance3D = _held_mesh(definition_id)
+	if held != null:
+		return held
 	var representative: String = REPRESENTATIVES.get(definition_id, "")
 	if representative.is_empty():
 		return null
