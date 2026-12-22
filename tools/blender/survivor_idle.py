@@ -112,7 +112,9 @@ def arm_clearance(p, joints, weights, rest):
     span = np.clip((abs(p[use,0])-.22)/.245,0.,1.)
     strength = span*span*(3.-2.*span)
     length = np.clip((abs(p[use,0])-.19)/.49,0.,1.)
-    shift = .15*np.sign(p[use,0])*strength*(.49+.51*length)
+    # Fingers that follow their bones curl in past the wrist. Open them out with the arm.
+    reach = np.clip((abs(p[use,0])-.70)/.14,0.,1.)
+    shift = np.sign(p[use,0])*(.15*strength*(.49+.51*length)+.04*reach*reach*(3.-2.*reach))
     out[use] = np.linalg.inv(m)[:,:,0]*shift[:,None]
     return out
 

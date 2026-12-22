@@ -10,6 +10,7 @@ from survivor_rig import Glb, OUTPUT
 from survivor_ground import minimum_y, transforms_for
 from survivor_sway import CHANNELS, PACK_GAIN, samples
 from survivor_straps import pad_faces
+from survivor_finish import boundary
 
 
 def elevations(src, mesh, poses):
@@ -114,35 +115,99 @@ def check_stride(src, sex, clip, poses, curves):
     print(sex,clip,"shorts clear at",len(shorts),"keys")
 
 
+# A wider ring between the sleeve end and the wrist shows the inside of the sleeve.
+SLEEVE_GAP = .010
+
+
 def check_wrists(src, sex):
-    """Test the shared rim and winding of the loft independently of UV splits."""
-    def attrs(name):
+    """The bare hand and the forearm share one loop: the same place, light and skin."""
+    def attrs(name, field=None):
         mesh = next(m for m in src.doc["meshes"] if m["name"]==name)
         a = mesh["primitives"][0]
-        return [src.array(a["attributes"][k]) for k in
-                ("POSITION","NORMAL","JOINTS_0","WEIGHTS_0")]+[src.array(a["indices"]).reshape(-1,3)]
+        p,n,j,w = [src.array(a["attributes"][k]) for k in ("POSITION","NORMAL","JOINTS_0","WEIGHTS_0")]
+        if field:
+            p = p+src.array(a["targets"][mesh["extras"]["targetNames"].index(field)]["POSITION"])
+        skin = np.zeros((len(p),53))
+        np.add.at(skin,(np.arange(len(p))[:,None],j),w)
+        return p,n,skin,src.array(a["indices"]).reshape(-1,3)
 
     arm = attrs("body_forearm")
-    wrist = attrs("wrist_bridge")
-    p = wrist[0]
-    rim = np.flatnonzero(np.isclose(abs(p[:,0]),.67))
-    if not len(rim):
+    hand = attrs("hands","bare_wrist")
+    rim = np.unique(boundary(dict(p=hand[0],tri=hand[3])))
+    rim = rim[abs(hand[0][rim,0])<.70]
+    if len(rim)<40:
         raise ValueError(f"{sex} wrist seam missing")
     for i in rim:
-        shared = np.where((arm[0]==p[i]).all(axis=1))[0]
-        if not len(shared) or any(not np.allclose(a[shared],b[i]) for a,b in zip(arm[1:4],wrist[1:4])):
+        # The stump is stored tucked. One micrometre covers the float sum that restores it.
+        shared = np.flatnonzero(abs(arm[0]-hand[0][i]).max(axis=1)<1.e-6)
+        if not len(shared) or any(not np.allclose(a[shared],b[i]) for a,b in zip(arm[1:3],hand[1:3])):
             raise ValueError(f"{sex} wrist seam mismatch at {i}")
-    # Check the outward direction against the centreline of each ring.
-    radial = p.copy()
-    for x in np.unique(p[:,0]):
-        sel = p[:,0]==x
-        radial[sel] -= p[sel].mean(axis=0)
-    tri = wrist[-1]
+    # Check the outward direction against the centreline of each side.
+    p,_,_,tri = attrs("wrist_bridge")
+    radial = p*[0,1,1]
+    for side in (-1,1):
+        sel = p[:,0]*side>0
+        radial[sel] -= radial[sel].mean(axis=0)
     a,b,c = p[tri].transpose(1,0,2)
     projected = (np.cross(b-a,c-a)*radial[tri].mean(axis=1)).sum(axis=1)
     if np.any(projected<=0.):
         raise ValueError(f"{sex} wrist fold on {np.count_nonzero(projected<=0.)} triangles")
     print(sex,len(rim),"shared wrist vertices,",len(tri),"outward triangles")
+
+
+def check_sleeves(glb, sex, clip, poses):
+    """No hand through a sleeve end, and no open ring between the scanned sleeve and the wrist."""
+    meshes = {m["name"]:m for m in glb.doc["meshes"]}
+    def posed(names, pose, field=None):
+        rest,moved,faces = [],[],[]
+        for name in names:
+            mesh = meshes[name]
+            a = mesh["primitives"][0]
+            p,j,w = [glb.array(a["attributes"][k]) for k in ("POSITION","JOINTS_0","WEIGHTS_0")]
+            q = p.copy()
+            if field:
+                q += glb.array(a["targets"][mesh["extras"]["targetNames"].index(field)]["POSITION"])
+            faces.append(glb.array(a["indices"]).reshape(-1,3).astype(int)+sum(map(len,rest)))
+            rest.append(p)
+            moved.append(np.einsum("vj,vjki,vi->vk",w,pose[j],np.column_stack([q,np.ones(len(q))]))[:,:3])
+        return np.vstack(rest),np.vstack(moved),np.vstack(faces)
+
+    widest = 0.
+    for step in (0,len(poses)//3,2*len(poses)//3):
+        for field,names in ((None,("outer_original","arm_original")),("bare_wrist",("top_hoodie",))):
+            _,q,tri = posed(["hands"],poses[step],field)
+            hand = BVHTree.FromPolygons(q.tolist(),tri.tolist(),all_triangles=True)
+            rest,q,tri = posed(names,poses[step])
+            tri = tri[abs(rest[tri,0]).min(axis=1)>.55]
+            if not len(tri):
+                raise ValueError(f"{sex} {names[0]} has no sleeve end")
+            # The knit cuff turns in and is meant to sink into the wrist.
+            if field is None and hand.overlap(BVHTree.FromPolygons(q.tolist(),tri.tolist(),all_triangles=True)):
+                raise ValueError(f"{sex} {clip} hand through {names[0]} at key {step}")
+            # In each direction around the wrist bone, the part of the sleeve end
+            # nearest the skin closes the ring. Inside the wrist it is closed.
+            end = np.unique(tri)
+            end = end[abs(rest[end,0])>.66]
+            side = np.sign(rest[end,0])
+            turn = np.arctan2(rest[end,2]+.066+.004*side,rest[end,1]-1.474-.004*side)
+            sector = (side>0)*12+np.floor((turn+np.pi)/(np.pi/6.)).astype(int)%12
+            ring = np.full(24,np.inf)
+            for v,k in zip(q[end],sector):
+                place,normal,_,distance = hand.find_nearest(v.tolist())
+                ring[k] = min(ring[k],distance if (v-place) @ normal > 0. else 0.)
+            if not np.isfinite(ring).all():
+                raise ValueError(f"{sex} {names[0]} sleeve end missing")
+            widest = max(widest,ring.max())
+            if field:
+                # The skin inside the sleeve stays inside the hand and the forearm.
+                _,q,tri = posed(["wrist_bridge"],poses[step])
+                stub = BVHTree.FromPolygons(q.tolist(),tri.tolist(),all_triangles=True)
+                _,q,tri = posed(["body_forearm"],poses[step])
+                if stub.overlap(hand) or stub.overlap(BVHTree.FromPolygons(q.tolist(),tri.tolist(),all_triangles=True)):
+                    raise ValueError(f"{sex} {clip} wrist stub shows at key {step}")
+    if widest>SLEEVE_GAP:
+        raise ValueError(f"{sex} {clip} open sleeve end, {widest*1000:.1f} mm from the wrist")
+    print(sex,clip,"sleeve ends closed, widest ring mm",round(widest*1000,1))
 
 
 def check_crowns(glb,sex):
@@ -334,6 +399,7 @@ def verify(sex):
     required = {"idle","walk","run","crouch_walk"}
     for clip in glb.doc["animations"]:
         name = clip["name"]
+        check_sleeves(glb,sex,name,transforms_for(glb,clip))
         if name not in required:
             continue
         required.remove(name)

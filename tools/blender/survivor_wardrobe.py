@@ -140,14 +140,6 @@ def _upper(legacy, sex, role):
         tone = [.58,.295,.12]
         stripe = _smooth(width,.604,.629)
         trim = [.19,.093,.053]
-        # The approved female shell has its left cuff set further back
-        # than the donor wrist. Enclose that cuff inside the fleece.
-        if sex == "female":
-            cuff = _smooth(width,.542,.678)
-            cy = 1.474+.004*np.sign(x)
-            y += .23*(y-cy)*cuff
-            z += (.21*(z+.066)-np.where(x<0.,.021,.008))*cuff
-            piece["n"] = _normals(piece["p"],piece["tri"])
         x += .024*np.sign(x)*_smooth(width,.587,.68)
     else:
         tone = [.163,.306,.40]
@@ -174,12 +166,6 @@ def _upper(legacy, sex, role):
     # the hem return. This clears the opposite thigh at full stride.
     x,y,z = piece["p"].T
     z += .022*(1.-_smooth(y,.912,1.052))*_smooth(z,.012,.062)
-    if role=="hoodie" and sex=="female":
-        # The right wrist swings forward inside the fleece. Ease the front
-        # and underside across the seam, tapering back to the cuff opening.
-        band = _smooth(-x,.54,.625)*(1.-_smooth(-x,.69,.72))
-        z += .012*band*_smooth(z,-.077,-.045)
-        y -= .005*band*(1.-_smooth(y,1.434,1.465))
     piece["n"] = _normals(piece["p"],piece["tri"])
     return piece
 
@@ -521,60 +507,28 @@ def _bridges(sex, points, joints, weights, triangles):
     yield _sock_cuff(lining,sex)
 
 
-def _wrists(sex, arm):
-    """Extend the donor's actual open loops. Both sides of the joint share skin weights and normals."""
-    p = arm["p"]
-    seam = boundary(arm)
-    seam = seam[(abs(p[seam,0])>.60).all(axis=1)]
-    # Weld UV splits, then redistribute the uneven steps of the cut along
-    # each directed edge loop. A polar sort would flip the short return edges.
-    _,source,weld = np.unique(p.round(6),axis=0,return_index=True,return_inverse=True)
-    border,local = np.unique(weld.ravel()[seam],return_inverse=True)
-    ids = source[border]
-    x,y,z = p[ids].T
-    side = np.sign(x)
-    cy,cz = 1.474+.004*side,-.066-.004*side
-    angle = np.arctan2((z-cz)/.025,(y-cy)/.021)
-    nxt = dict(local.reshape(-1,2))
-    for sign in [-1,1]:
-        ring = np.flatnonzero(side==sign)
-        order = [ring[0]]
-        for _ in range(1,len(ring)):
-            order.append(nxt[order[-1]])
-        if len(set(order))!=len(ring) or nxt[order[-1]]!=order[0]:
-            raise ValueError("Unexpected wrist boundary")
-        phase = np.unwrap(angle[order])
-        steps = np.sign(phase[-1]-phase[0])*np.arange(len(order))*2.*np.pi/len(order)
-        angle[order] = steps+np.mean(phase-steps)
-    rim = np.column_stack([.67*side,cy+.021*np.cos(angle),cz+.025*np.sin(angle)])
-    for key,xyz in zip(border,rim):
-        p[weld.ravel()==key] = xyz
-    if sex=="female":
-        end_y,end_z = np.where(side<0,1.455,1.474),np.where(side<0,-.084,-.071)
-    else:
-        end_y,end_z = np.where(side<0,1.477,1.482),np.where(side<0,-.062,-.075)
-    points,joints,weights,tri = [p[ids]],[arm["j"][ids]],[arm["w"][ids]],[]
-    profile = [(.682,.021,.025),(.690,.020,.026),(.699,.020,.027),
-               (.705,.020,.028),(.711,.020,.029),(.718,.020,.030),
-               (.724,.019,.027),(.730,.015,.021)]
-    for r,(pos,ry,rz) in enumerate(profile):
-        mix = _smooth(pos,.662,.722)
-        bump = .002*np.exp(-((pos-.69)/.011)**2)*np.maximum(0.,-np.sin(angle))**10
-        points.append(np.column_stack([side*pos,cy+(end_y-cy)*mix+ry*np.cos(angle),
-                                       cz+(end_z-cz)*mix+(rz+bump)*np.sin(angle)]))
-        palm = np.interp(pos,[.659,.688,.708,.73],[.12,.51,.78,.97])
-        elbow = np.where(side<0,35,14)
-        joints.append(np.column_stack([elbow,elbow+1,np.zeros((len(ids),2),int)]))
-        weights.append(np.tile([1.-palm,palm,0.,0.],(len(ids),1)))
-        a,b = local.reshape(-1,2).T+r*len(ids)
-        tri.extend([np.column_stack([b,a,a+len(ids)]),np.column_stack([b,a+len(ids),b+len(ids)])])
+def _wrists(sex):
+    """Skin from inside each hand up the sleeve. The hoodie hides the forearm itself."""
+    count = 24
+    angle = 2.*np.pi*np.arange(count)/count
+    points,joints,weights,tri = [],[],[],[]
+    for side in (-1,1):
+        # Station along the arm, half height and half depth about the wrist
+        # bone. Narrower than the hand and forearm that cover this piece.
+        for row,(pos,ry,rz,palm) in enumerate([(.68,.012,.016,.35),(.645,.012,.016,0.),(.60,.011,.014,0.)]):
+            first = len(points)*count
+            points.append(np.column_stack([np.full(count,side*pos),1.474+.004*side+ry*np.cos(angle),
+                                           -.066-.004*side+rz*np.sin(angle)]))
+            elbow = 14 if side>0 else 35
+            joints.append(np.tile([elbow,elbow+1,0,0],(count,1)))
+            weights.append(np.tile([1.-palm,palm,0.,0.],(count,1)))
+            if row:
+                a = first+np.arange(count)
+                b = first+(np.arange(count)-side)%count
+                tri.extend([np.column_stack([a-count,b-count,a]),np.column_stack([b-count,b,a])])
     pts,t = np.vstack(points),np.vstack(tri)
-    # Average all UV splits at the common border before exporting the two pieces.
-    combined = np.vstack([arm["tri"],t+len(p)])
-    normal = _normals(np.vstack([p,pts]),combined)
-    arm["n"] = normal[:len(p)]
     return dict(name="wrist_bridge",p=pts,tri=t,j=np.vstack(joints),w=np.vstack(weights),
-                rgb=np.tile(_skin(sex),(len(pts),1)),n=normal[len(p):])
+                rgb=np.tile(_skin(sex),(len(pts),1)),n=_normals(pts,t))
 
 
 def wardrobe(sex, points, joints, weights, triangles):
@@ -583,7 +537,7 @@ def wardrobe(sex, points, joints, weights, triangles):
         raise ValueError("Unrecognized survivor: "+str(sex))
     legacy = Glb(LEGACY)
     parts = [_body(legacy,sex,name) for name in BODY]
-    parts.append(_wrists(sex,next(v for v in parts if v["name"]=="body_forearm")))
+    parts.append(_wrists(sex))
     parts += [_upper(legacy,sex,name) for name in ("tee","hoodie","base")]
     parts += [_lower(legacy,sex,name) for name in ("shorts","base")]
     parts += [_trainers(points,joints,weights,triangles),_neck(sex)]

@@ -3,6 +3,13 @@ import numpy as np
 from survivor_rig import smooth
 
 
+def wrist_tuck(p):
+    """Wrist bone axis and the scale about it that keeps a hand's cut end under a sleeve."""
+    side = np.sign(p[:,0])
+    centre = np.column_stack((1.474+.004*side,-.066-.004*side))
+    return centre, 1.-.04*(1.-smooth(abs(p[:,0]),.655,.684))
+
+
 def shapes(p, sex, name):
     """Signed one-unit deltas in metres. The eye surface uses the face's exact field."""
     x,y,z = p.T
@@ -110,19 +117,11 @@ def shapes(p, sex, name):
         behind = 1.-smooth(z,.056,.087)
         join = np.maximum(below*behind,1.-smooth(y,1.518,1.547))
         put('neck_fit',-dx*.31*join,b=.007*join,c=(-.008-z)*.48*join)
-    # Smooth the scanned jacket cuffs into the arm when bare hands are shown.
-    # The tapered geometry sits inside the separate wrist surface.
+    # Without a sleeve the stump returns to the exact loop of the bare forearm.
     if name == "hands":
-        cy = 1.474+.004*side
-        if female:
-            cy += np.where(side<0.,-.014,-.002)*smooth(ax,.657,.723)
-        cz = -.079+.006*side if female else -.066-.004*side
-        dy,dz = y-cy,z-cz
-        radius = np.maximum(.001,np.hypot(dy,dz))
-        zone = smooth(ax,.645,.674)*(1.-smooth(ax,.703,.732))
-        fit = .014+.013*smooth(ax,.698,.719)
-        scale = (np.minimum(fit/radius,1.55)-1.)*zone
-        put('bare_wrist',b=dy*scale,c=dz*scale)
+        centre,scale = wrist_tuck(p)
+        back = (p[:,1:]-centre)*(1./scale-1.)[:,None]
+        put('bare_wrist',b=back[:,0],c=back[:,1])
     # Short hair follows the scalp. Shrink the bound ponytail into the nape.
     if name == 'hair_original':
         top = smooth(y,1.64,1.774)
