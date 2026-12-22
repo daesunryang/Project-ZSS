@@ -83,6 +83,7 @@ static func create(model: String) -> SurvivorParts:
 			palette.vertex_color_use_as_albedo = true
 			part.set_surface_override_material(0, palette)
 	instance.actor._animation.mixer_applied.connect(instance._sample_sway)
+	instance.actor._animation.mixer_applied.connect(instance._fit_grip)
 	instance.apply({})
 	return instance
 
@@ -156,6 +157,10 @@ func _arm_room(values: Dictionary) -> float:
 	var long_hem: bool = sex == "female" and values.get("outer", "original") == "none" \
 			and values.get("top", "tee") == "base"
 	return clampf(room, -0.14, BASE_ARM_LIMIT if long_hem else 1.0)
+
+
+func _fit_grip() -> void:
+	WeaponGrip.fit(actor, _values.get("gloves", "none") != "none")
 
 
 ## Follow the actual animation time. A seek, pause or loop needs no simulation history.

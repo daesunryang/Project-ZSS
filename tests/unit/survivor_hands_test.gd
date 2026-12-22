@@ -10,14 +10,26 @@ const MIN_FOLLOWERS: int = 3
 ## Distance from fingertip to palm, against the rest pose: 0.30..0.76 on a
 ## closed hand, 0.91..0.95 on a relaxed one, 1.00 on a rigid one.
 const CLOSED_RATIO: float = 0.85
-## Across the handle, metres: the knuckles sit 0.018..0.035 behind its axis, a
-## closed fingertip 0.020..0.027 in front of it and 0.023..0.034 away from it.
-const HANDLE_SIDE_M: float = 0.01
+## Across the handle, metres: a fingertip that goes round it is 0.036..0.061 in
+## front of its knuckle (0 on an open hand) and 0.013..0.046 from its axis.
+const WRAP_M: float = 0.03
 const HANDLE_REACH_M: float = 0.05
 ## Farthest skin from the wrist: 0.20 on the hand, 0.21 on the work glove.
 const HAND_REACH_M: float = 0.25
 ## Rest skin farther than this from every finger axis is not a fingertip.
 const FINGER_RADIUS_M: float = 0.02
+## Skin in the weapon: 0.004..0.022 before the grips were fitted.
+const SINK_M: float = 0.006
+## The palm touches the handle.
+const FLOAT_M: float = 0.003
+const SLICE_M: float = 0.005
+## Slices from the end of the handle to above the hand on a shovel.
+const HAND_SLICES: int = 80
+## No weapon in the hand, and one that is held by its body instead of a handle.
+const NOT_GRIPPED: PackedStringArray = ["unarmed", "melee_chainsaw"]
+
+var _outline_cache: Dictionary[String, Dictionary] = {}
+var _owner_cache: Dictionary[Mesh, PackedStringArray] = {}
 
 
 func test_bare_hands_follow_every_finger_joint() -> void:
@@ -40,12 +52,41 @@ func test_work_gloves_close() -> void:
 	_check_closing("gloves_work")
 
 
-func test_bare_fingers_go_round_the_weapon_handle() -> void:
-	_check_grip("hands")
+func test_bare_hands_hold_every_weapon() -> void:
+	_check_hold("none", ["hands"])
 
 
-func test_work_glove_fingers_go_round_the_weapon_handle() -> void:
-	_check_grip("gloves_work")
+func test_work_gloves_hold_every_weapon() -> void:
+	_check_hold("work", ["gloves_work"])
+
+
+func test_half_gloves_hold_every_weapon() -> void:
+	_check_hold("half", ["hands", "gloves_half"])
+
+
+## The opened fingers belong to the weapon: they do not open more with every
+## frame, and the hand is as before in the clip after the swing.
+func test_the_hand_keeps_its_grip_and_lets_go() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	var parts := _spawn("male")
+	var rig := parts.actor._skeleton
+	_pose(parts, &"idle", 0.5)
+	var idle := _right_fingers(rig)
+	_swing_contact(parts, "unarmed")
+	var fist := _right_fingers(rig)
+	_swing_contact(parts, "melee_fire_axe")
+	var grip := _right_fingers(rig)
+	assert_true(_largest_turn(fist, grip) > 0.2, "the axe opens the fist by %.2f rad" % _largest_turn(fist, grip))
+	parts.actor.set_combat_hitstop(true)
+	for i: int in 3:
+		await tree.process_frame
+	assert_true(_largest_turn(grip, _right_fingers(rig)) < 0.01, "the grip moves %.3f rad in a hitstop" % _largest_turn(grip, _right_fingers(rig)))
+	parts.actor.set_combat_hitstop(false)
+	_swing_contact(parts, "unarmed")
+	assert_true(_largest_turn(fist, _right_fingers(rig)) < 0.01, "a fist after the axe")
+	_pose(parts, &"idle", 0.5)
+	assert_true(_largest_turn(idle, _right_fingers(rig)) < 0.01, "the idle hand after the axe")
+	parts.actor.free()
 
 
 func test_hands_and_gloves_stay_at_the_wrist_in_ordinary_clips() -> void:
@@ -103,7 +144,7 @@ func _check_closing(id: String) -> void:
 			for finger: String in FINGERS:
 				open[finger] = _palm_gap(rest, tips[finger], rig, side)
 			if side == "Right":
-				_swing_contact(parts)
+				_swing_contact(parts, "unarmed")
 			else:
 				_pose(parts, &"run", 0.5)
 			var skin := _skinned(part, rig)
@@ -113,26 +154,123 @@ func _check_closing(id: String) -> void:
 		parts.actor.free()
 
 
-## The little finger is short and only reaches the side of the handle.
-func _check_grip(id: String) -> void:
+## The right hand on each weapon: how deep it is in it, whether the palm touches
+## it and the fingers go round it (the little one is too short). Every SLICE_M
+## along the handle the weapon counts as the convex outline of its cross-section.
+func _check_hold(gloves: String, ids: PackedStringArray) -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
 	for sex: String in VIEW.SEXES:
 		var parts := _spawn(sex)
+		parts.set_look({"outer": "none", "top": "tee", "gloves": gloves})
 		var rig := parts.actor._skeleton
-		var part := _part(parts, id)
-		var rest := _rest(part, rig)
-		var tips := _fingertips(rest, rig, "Right")
-		_swing_contact(parts)
-		assert_not_null(parts.actor._weapon, sex + " holds the weapon")
-		var hand := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE))
-		# The handle runs along y; +z is the palm side of the hand.
-		var to_handle := (hand * parts.actor._weapon_pivot.transform).affine_inverse()
-		var skin := _skinned(part, rig)
-		for finger: String in ["Index", "Middle", "Ring"]:
-			var knuckle := to_handle * _joint(rig, "Right", finger + "1")
-			var tip := to_handle * _mean(skin, tips[finger])
-			assert_true(knuckle.z < -HANDLE_SIDE_M and tip.z > HANDLE_SIDE_M and Vector2(tip.x, tip.z).length() < HANDLE_REACH_M,
-					"%s %s %s knuckle %s, tip %s from the handle" % [sex, id, finger, knuckle.snappedf(0.001), tip.snappedf(0.001)])
+		var first := _part(parts, ids[0])
+		var tips := _fingertips(_rest(first, rig), rig, "Right")
+		for weapon: String in MeleeWeaponCatalog.load_directory().weapon_ids():
+			if weapon in NOT_GRIPPED:
+				continue
+			_swing_contact(parts, weapon)
+			assert_not_null(parts.actor._weapon, sex + " holds " + weapon)
+			var outlines := _outlines(weapon, parts.actor._weapon)
+			var hand := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE))
+			var to_weapon := (hand * parts.actor._weapon_pivot.transform * parts.actor._weapon.transform).affine_inverse()
+			var deepest := -INF
+			var palm := -INF
+			for id: String in ids:
+				var part := _part(parts, id)
+				var owners := _owners(part, rig)
+				var skin := _skinned(part, rig)
+				for finger: String in (["Index", "Middle", "Ring"] if part == first else []):
+					# The handle runs along y; +z is the palm side of the hand.
+					var tip := to_weapon * _mean(skin, tips[finger])
+					var wrap := tip.z - (to_weapon * _joint(rig, "Right", finger + "1")).z
+					assert_true(wrap > WRAP_M and Vector2(tip.x, tip.z).length() < HANDLE_REACH_M,
+							"%s gloves %s, %s: %s tip %s, %.1f mm round the handle" % [sex, gloves, weapon, finger, tip.snappedf(0.001), wrap * 1000.0])
+				for v: int in skin.size():
+					if not owners[v].begins_with("mixamorig_RightHand"):
+						continue
+					var at := to_weapon * skin[v]
+					var outline: PackedVector2Array = outlines.get(roundi(at.y / SLICE_M), PackedVector2Array())
+					if outline.is_empty():
+						continue
+					var depth := _depth(Vector2(at.x, at.z), outline)
+					deepest = maxf(deepest, depth)
+					if owners[v] == "mixamorig_RightHand":
+						palm = maxf(palm, depth)
+			assert_true(deepest < SINK_M and palm > -FLOAT_M,
+					"%s gloves %s, %s: %.1f mm deep, palm %.1f mm" % [sex, gloves, weapon, deepest * 1000.0, palm * 1000.0])
 		parts.actor.free()
+
+
+## Positive inside the outline.
+func _depth(at: Vector2, outline: PackedVector2Array) -> float:
+	var nearest := INF
+	for i: int in outline.size() - 1:
+		nearest = minf(nearest, at.distance_to(Geometry2D.get_closest_point_to_segment(at, outline[i], outline[i + 1])))
+	return nearest if Geometry2D.is_point_in_polygon(at, outline) else -nearest
+
+
+## Slice number along the handle -> closed convex outline (x, z), as far up as a hand can be.
+func _outlines(id: String, weapon: Node3D) -> Dictionary:
+	if _outline_cache.has(id):
+		return _outline_cache[id]
+	var points: Dictionary[int, PackedVector2Array] = {}
+	for node: Node in [weapon] + weapon.find_children("*", "MeshInstance3D", true, false):
+		if not node is MeshInstance3D:
+			continue
+		var place := Transform3D.IDENTITY
+		var at: Node3D = node as MeshInstance3D
+		while at != weapon:
+			place = at.transform * place
+			at = at.get_parent_node_3d()
+		var faces: PackedVector3Array = place * (node as MeshInstance3D).mesh.get_faces()
+		for i: int in faces.size():
+			var a := faces[i]
+			var b := faces[i + 1 if i % 3 < 2 else i - 2]
+			for slice: int in range(ceili(minf(a.y, b.y) / SLICE_M), mini(floori(maxf(a.y, b.y) / SLICE_M), HAND_SLICES) + 1):
+				var cut := a.lerp(b, 0.0 if is_equal_approx(a.y, b.y) else (slice * SLICE_M - a.y) / (b.y - a.y))
+				if not points.has(slice):
+					points[slice] = PackedVector2Array()
+				points[slice].append(Vector2(cut.x, cut.z))
+	for slice: int in points:
+		points[slice] = Geometry2D.convex_hull(points[slice])
+	_outline_cache[id] = points
+	return points
+
+
+## The bone that moves each vertex most.
+func _owners(part: MeshInstance3D, rig: Skeleton3D) -> PackedStringArray:
+	if _owner_cache.has(part.mesh):
+		return _owner_cache[part.mesh]
+	var arrays := part.mesh.surface_get_arrays(0)
+	var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+	var count: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var each: int = bones.size() / count
+	var owners := PackedStringArray()
+	for v: int in count:
+		var first := v * each
+		var best := first
+		for i: int in range(first, first + each):
+			if weights[i] > weights[best]:
+				best = i
+		owners.append(rig.get_bone_name(_bone(part, rig, bones[best])))
+	_owner_cache[part.mesh] = owners
+	return owners
+
+
+func _right_fingers(rig: Skeleton3D) -> Array[Quaternion]:
+	var turns: Array[Quaternion] = []
+	for finger: String in FINGERS + PackedStringArray(["Thumb"]):
+		for joint: int in range(1, 4):
+			turns.append(rig.get_bone_pose_rotation(rig.find_bone("mixamorig_RightHand%s%d" % [finger, joint])))
+	return turns
+
+
+func _largest_turn(from: Array[Quaternion], to: Array[Quaternion]) -> float:
+	var largest := 0.0
+	for i: int in from.size():
+		largest = maxf(largest, from[i].angle_to(to[i]))
+	return largest
 
 
 func _spawn(sex: String) -> SurvivorParts:
@@ -155,9 +293,9 @@ func _pose(parts: SurvivorParts, clip: StringName, phase: float) -> void:
 
 
 ## As CombatFeel shows a confirmed hit.
-func _swing_contact(parts: SurvivorParts) -> void:
+func _swing_contact(parts: SurvivorParts, weapon: String) -> void:
 	var feel := load(CombatFeelSettings.DEFAULT_PATH) as CombatFeelSettings
-	parts.actor.play_attack(StyleAActor.SWING, 0.0, "melee_wooden_bat")
+	parts.actor.play_attack(StyleAActor.SWING, 0.0, weapon)
 	parts.actor.seek_swing_contact(feel.swing_contact_sec)
 
 
