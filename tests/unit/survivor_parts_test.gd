@@ -231,6 +231,26 @@ func test_survivor_idle_arm_spacing_clears_the_coat_and_resets_for_motion() -> v
 		parts.actor.free()
 
 
+func test_the_idle_arm_spacing_comes_back_after_a_swing() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := SurvivorParts.create(sex)
+		tree.root.add_child(parts.actor)
+		parts.follow_clips()
+		parts.set_look({"frame": 1.0, "muscle": 1.0})
+		var hand := _part(parts, "hands")
+		var room := hand.find_blend_shape_by_name("arm_room")
+		var standing := hand.get_blend_shape_value(room)
+		assert_true(standing > 0.1, "%s stands with room %f" % [sex, standing])
+		var player := parts.actor._animation
+		parts.actor.play_attack(StyleAActor.SWING, 0.0, "melee_wooden_bat")
+		player.advance(0.1)
+		assert_eq(hand.get_blend_shape_value(room), 0.0, "%s swings" % sex)
+		player.advance(player.current_animation_length)
+		assert_eq(String(player.current_animation), "idle")
+		assert_eq(hand.get_blend_shape_value(room), standing, "%s stands again" % sex)
+		parts.actor.free()
+
+
 func test_survivor_straps_and_hair_follow_every_outfit_and_restore() -> void:
 	for sex: String in VIEW.SEXES:
 		var parts := SurvivorParts.create(sex)

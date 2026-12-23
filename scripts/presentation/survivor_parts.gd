@@ -452,6 +452,9 @@ func set_look(values: Dictionary, wear: Dictionary = {}) -> void:
 
 
 func _on_clip_changed(clip: StringName) -> void:
+	# A clip that ends says so with "", after the next clip has already started.
+	if clip == &"":
+		return
 	var at_rest: bool = clip == StyleAActor.IDLE
 	var crouched: bool = clip == CROUCH_CLIP
 	if at_rest != _at_rest or crouched != _crouched:
