@@ -320,8 +320,10 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 				weight = 1.0 if values.get("mask", "none") == "cloth" else 0.0
 			elif key in ["band_glove", "watch_glove"]:
 				weight = 1.0 if values.get("gloves", "none") in ["work", "half"] else 0.0
-			# On a thin body the full length of these fits sinks the strap in the shirt.
-			if key.begins_with("hip_") or key.begins_with("sling_"):
+			# These fits are lengths of the plain body. The sling crosses the chest, which grows less.
+			if key.begins_with("hip_"):
+				weight *= girth
+			elif key.begins_with("sling_"):
 				weight *= minf(girth, 1.0)
 			part.set_blend_shape_value(index, weight)
 		_tint(part, id, values)

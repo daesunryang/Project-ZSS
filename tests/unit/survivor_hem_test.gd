@@ -40,6 +40,12 @@ const SINK_M: float = 0.004
 ## Share of a strap that may lie under the shirt on the thinnest body, above that of the plain body.
 ## Before the repair .13 to .20 on the men.
 const SUNK_MORE: float = 0.065
+## Mean distance of the hip belt at the back, its own thickness included. Before the repair up to
+## 0.052 over a shirt of the largest body.
+const BELT_REST_M: float = 0.025
+## It may stand off this much more in a crouch.
+const BELT_OFF_M: float = 0.010
+const BACK_M: float = -0.05
 const TOUCH_M: float = 0.001
 const REACH_M: float = 0.3
 const HIPS_M: float = 0.25
@@ -179,6 +185,27 @@ func test_the_straps_lie_on_the_shirt_of_a_thin_body() -> void:
 		parts.actor.free()
 
 
+func test_the_hip_belt_lies_on_the_back_at_rest_and_in_a_crouch() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		for body: String in BODIES:
+			for top: String in ["", "tee", "hoodie", "base"]:
+				var look := {"bag": "hip"} if top.is_empty() else _look(top, "original").merged({"bag": "hip"})
+				look.merge(BODIES[body])
+				var cover := "outer_original" if top.is_empty() else "top_" + top
+				parts.apply(look)
+				_rig._pose(parts, &"idle", 0.0)
+				var rest := _stand_off(parts, cover)
+				assert_true(rest < BELT_REST_M, "%s %s, %s: %.3f m off at rest" % [sex, cover, body, rest])
+				parts.apply(look, false, true)
+				var worst := 0.0
+				for step: int in 4:
+					_rig._pose(parts, SurvivorParts.CROUCH_CLIP, step / 4.0)
+					worst = maxf(worst, _stand_off(parts, cover))
+				assert_true(worst < rest + BELT_OFF_M, "%s %s, %s: %.3f m off, %.3f at rest" % [sex, cover, body, worst, rest])
+		parts.actor.free()
+
+
 func _look(top: String, bottom: String) -> Dictionary:
 	return {"outer": "none", "top": top, "bottom": bottom}
 
@@ -309,3 +336,34 @@ func _sunk(parts: SurvivorParts, cover: String, bag: String) -> float:
 		if not surface.intersect_segment(at + away * SINK_M, at + away * HIPS_M).is_empty():
 			under += 1
 	return float(under) / strap.size()
+
+
+## Mean distance from the belt at the back to the cloth, along the line to the spine.
+func _stand_off(parts: SurvivorParts, cover: String) -> float:
+	var bones := parts.actor._skeleton
+	var shirt := _rig._part(parts, cover)
+	var cloth := _rig._skinned(shirt, bones, true)
+	var arrays := shirt.mesh.surface_get_arrays(0)
+	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var faces := PackedVector3Array()
+	var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for i: int in range(0, order.size(), 3):
+		if absf(rest[order[i]].x) < REACH_M:
+			faces.append_array([cloth[order[i]], cloth[order[i + 1]], cloth[order[i + 2]]])
+	var surface := TriangleMesh.new()
+	surface.create_from_faces(faces)
+	var hips := bones.get_bone_global_pose(bones.find_bone("mixamorig_Hips")).origin
+	var up := (bones.get_bone_global_pose(bones.find_bone("mixamorig_Spine1")).origin - hips).normalized()
+	var bag := _rig._part(parts, "bag_hip")
+	var flat: PackedVector3Array = bag.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var skin := _rig._skinned(bag, bones, true)
+	var sum := 0.0
+	var count := 0
+	for v: int in skin.size():
+		if flat[v].z > BACK_M:
+			continue
+		var centre := hips + up * (skin[v] - hips).dot(up)
+		var hit := surface.intersect_segment(skin[v], centre)
+		sum += skin[v].distance_to(hit["position"]) if not hit.is_empty() else 0.0
+		count += 1
+	return sum / count

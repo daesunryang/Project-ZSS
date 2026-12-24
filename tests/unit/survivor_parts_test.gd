@@ -321,10 +321,12 @@ func test_survivor_crouch_folds_every_shirt_and_resets() -> void:
 func test_survivor_waist_fits_follow_the_body() -> void:
 	for sex: String in VIEW.SEXES:
 		var parts := SurvivorParts.create(sex)
-		var thin := {"outer": "none", "bag": "hip", "waist": -1.0}
-		var fat := {"outer": "none", "bag": "hip", "fat": 1.0}
-		for key: Array in [["bag_hip", "hip_tee", 0.84, 1.0], ["bottom_original", "draw_in", 1.0, 1.25],
-				["top_tee", "crouch_fit", 0.84, 1.25]]:
+		var thin := {"outer": "none", "waist": -1.0}
+		var fat := {"outer": "none", "fat": 1.0}
+		for key: Array in [["bag_hip", "hip_tee", 0.84, 1.25], ["bag_sling", "sling_tee", 0.84, 1.0],
+				["bottom_original", "draw_in", 1.0, 1.25], ["top_tee", "crouch_fit", 0.84, 1.25], ["bag_hip", "crouch_fit", 0.84, 1.25]]:
+			thin["bag"] = "sling" if key[0] == "bag_sling" else "hip"
+			fat["bag"] = thin["bag"]
 			var part := _part(parts, key[0])
 			var index := part.find_blend_shape_by_name(key[1])
 			parts.apply(thin, false, true)

@@ -103,6 +103,10 @@ def shapes(p, sex, name):
     elif name in ("bottom_original","waist_bridge","bottom_base","bottom_shorts","body_shin"):
         put('crouch_fit',c=-.5*z*smooth(z,-.05,.02)*smooth(y,.72,.82)
             +.015*smooth(-z,.01,.085)*smooth(y,.67,.84))
+    elif name == "bag_hip":
+        # The belt follows the spine as the jacket does. The shirts' waists follow
+        # the hips, which tip forward in a crouch.
+        put('crouch_fit',b=.24*(z+.014))
     # The trousers were cut level with the shirts' hems. Draw them and the tights
     # in there, so that they stay under the cloth when a thigh swings. Only the
     # jacket over its own trousers needs them wide.
