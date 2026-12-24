@@ -110,7 +110,7 @@ def shapes(p, sex, name):
     # The trousers were cut level with the shirts' hems. Draw them and the tights
     # in there, so that they stay under the cloth when a thigh swings. Only the
     # jacket over its own trousers needs them wide.
-    if name in ("bottom_original","waist_bridge","bottom_base"):
+    if name in ("bottom_original","waist_bridge","bottom_base","body_shin"):
         rise = .10*smooth(y,.80,.85)+.08*smooth(y,.85,.88)
         put('draw_in',-x*rise,c=-z*rise)
     # Return the lower edge of the original neck into the new liner under

@@ -64,8 +64,21 @@ def _read(legacy, name, sex):
                 j=j, w=w/w.sum(axis=1,keepdims=True))
 
 
+def _leg(legacy, sex):
+    """The donor's shin and the thigh above it as one piece.
+
+    The shin alone ends in a ragged edge just above the hem of the short
+    trousers. A raised thigh showed that edge and the empty trouser leg.
+    """
+    shin,thigh = (_read(legacy,"body_"+name,sex) for name in ("shin","thigh"))
+    shin["tri"] = np.concatenate((shin["tri"],thigh["tri"]+len(shin["p"])))
+    for key in ("p","n","uv","j","w"):
+        shin[key] = np.concatenate((shin[key],thigh[key]))
+    return shin
+
+
 def _body(legacy, sex, region):
-    piece = _read(legacy, "body_"+region, sex)
+    piece = _leg(legacy,sex) if region == "shin" else _read(legacy, "body_"+region, sex)
     p = piece["p"]
     # Legacy skin texture is neutral peach. Match the approved head's warmth.
     tone = [.55,.305,.20] if sex == "male" else [.66,.395,.316]
@@ -79,8 +92,13 @@ def _body(legacy, sex, region):
         # calf and ankle intact. The upper leg is shared with the base shorts.
         x,y,z = p.T
         covered = _smooth(y,.574,.612) if sex=="female" else _smooth(y,.486,.531)
-        x -= (x-.098*np.sign(x))*(.15*covered+.22*_smooth(y,.755,.82))
-        z -= (z-.003)*(.16*covered+.18*_smooth(y,.755,.82))
+        # Farther up it closes like a dome, below the waist of the trousers.
+        close = .05*_smooth(y,.80,.84)+.58*_smooth(y,.86,.98)
+        x -= (x-.098*np.sign(x))*(.15*covered+.22*_smooth(y,.755,.82)+close)
+        z -= (z-.003)*(.16*covered+.18*_smooth(y,.755,.82)+close)
+        y -= .6*np.maximum(y-.88,0.)
+        # As in the trousers over it, or the middle comes through their front in stride.
+        _share_legs(piece,_smooth(y,.80,.84))
         piece["n"] = _normals(p,piece["tri"])
     return piece
 

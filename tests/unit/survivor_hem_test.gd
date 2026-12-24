@@ -46,6 +46,16 @@ const BELT_REST_M: float = 0.025
 ## It may stand off this much more in a crouch.
 const BELT_OFF_M: float = 0.010
 const BACK_M: float = -0.05
+## Of the two open ends of a bare leg the ankle is below this, the thigh above.
+const LEG_M: float = 0.45
+## Skin this far above the hem belongs under the trousers. Cloth this close behind it has let it through.
+const COVERED_M: float = 0.03
+## An end drawn together this close to the middle of the thigh is closed.
+const THIGH_X_M: float = 0.098
+const CLOSED_M: float = 0.03
+## Points of skin that may show in a crouch, which the game does not use yet. Elsewhere none.
+const CROUCH_SIGHT: int = 2
+const LEG_CLIPS: Dictionary[StringName, int] = {&"idle": 1, &"walk": 2, &"run": 4, &"crouch_walk": 4}
 const TOUCH_M: float = 0.001
 const REACH_M: float = 0.3
 const HIPS_M: float = 0.25
@@ -206,6 +216,25 @@ func test_the_hip_belt_lies_on_the_back_at_rest_and_in_a_crouch() -> void:
 		parts.actor.free()
 
 
+## The scanned legs ended in a ragged edge just inside the short trousers. A raised thigh showed it.
+func test_the_bare_leg_fills_the_trouser_leg() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		var edge := _leg_edge(_rig._part(parts, "body_shin"))
+		for bottom: String in ["shorts", "base"]:
+			for body: String in BODIES:
+				for clip: StringName in LEG_CLIPS:
+					var most := Vector2i.ZERO
+					parts.apply(_look("tee", bottom).merged(BODIES[body]), clip == &"idle", clip == SurvivorParts.CROUCH_CLIP)
+					for step: int in LEG_CLIPS[clip]:
+						_rig._pose(parts, clip, (step + 0.5) / LEG_CLIPS[clip])
+						most = most.max(_leg_seen(parts, "bottom_" + bottom, edge))
+					var bound := CROUCH_SIGHT if clip == SurvivorParts.CROUCH_CLIP else 0
+					assert_true(most.x <= bound and most.y <= bound, "%s %s, %s, %s: %d points of the cut end in sight, %d of the leg outside"
+							% [sex, bottom, body, clip, most.x, most.y])
+		parts.actor.free()
+
+
 func _look(top: String, bottom: String) -> Dictionary:
 	return {"outer": "none", "top": top, "bottom": bottom}
 
@@ -278,6 +307,75 @@ func _poke(parts: SurvivorParts, cover: String, lower: PackedStringArray, scraps
 			if not hit.is_empty():
 				deepest = maxf(deepest, at.distance_to(hit["position"]))
 	return deepest
+
+
+## Vertices on the open upper end of the bare legs.
+func _leg_edge(part: MeshInstance3D) -> PackedInt32Array:
+	var arrays := part.mesh.surface_get_arrays(0)
+	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var sides: Dictionary[Array, int] = {}
+	for i: int in order.size():
+		var pair := [rest[order[i]].snappedf(0.00001), rest[order[i + 1 if i % 3 < 2 else i - 2]].snappedf(0.00001)]
+		pair.sort()
+		sides[pair] = sides.get(pair, 0) + 1
+	var open: Dictionary[Vector3, bool] = {}
+	for pair: Array in sides:
+		if sides[pair] == 1:
+			open[pair[0]] = true
+			open[pair[1]] = true
+	var edge := PackedInt32Array()
+	for v: int in rest.size():
+		if rest[v].y > LEG_M and open.has(rest[v].snappedf(0.00001)) \
+				and Vector2(absf(rest[v].x) - THIGH_X_M, rest[v].z).length() > CLOSED_M:
+			edge.append(v)
+	return edge
+
+
+func _surface(parts: SurvivorParts, ids: PackedStringArray) -> TriangleMesh:
+	var faces := PackedVector3Array()
+	for id: String in ids:
+		var part := _rig._part(parts, id)
+		var skin := _rig._skinned(part, parts.actor._skeleton, true)
+		for v: int in part.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX] as PackedInt32Array:
+			faces.append(skin[v])
+	var surface := TriangleMesh.new()
+	surface.create_from_faces(faces)
+	return surface
+
+
+## Points of the bare legs in sight from any side at their own height:
+## x on the cut end, y in front of the trousers that should cover them.
+func _leg_seen(parts: SurvivorParts, trousers: String, edge: PackedInt32Array) -> Vector2i:
+	var leg := _rig._part(parts, "body_shin")
+	var arrays := leg.mesh.surface_get_arrays(0)
+	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var skin := _rig._skinned(leg, parts.actor._skeleton, true)
+	var facing := PackedVector3Array()
+	facing.resize(skin.size())
+	var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for i: int in range(0, order.size(), 3):
+		var side := (skin[order[i + 2]] - skin[order[i]]).cross(skin[order[i + 1]] - skin[order[i]])
+		for k: int in 3:
+			facing[order[i + k]] += side
+	var hem := INF
+	for at: Vector3 in _rig._part(parts, trousers).mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array:
+		hem = minf(hem, at.y)
+	var cloth := _surface(parts, [trousers])
+	var all := _surface(parts, [trousers, "body_shin", "top_tee"])
+	var seen := Vector2i.ZERO
+	for v: int in skin.size():
+		if rest[v].y < hem + COVERED_M:
+			continue
+		var end := edge.has(v)
+		for turn: int in 8:
+			var away := Vector3.BACK.rotated(Vector3.UP, turn * TAU / 8.0)
+			var out := facing[v].normalized().dot(away) > 0.5 \
+					and not cloth.intersect_segment(skin[v], skin[v] - away * COVERED_M).is_empty()
+			if (end or out) and all.intersect_segment(skin[v] + away * TOUCH_M, skin[v] + away * 2.0).is_empty():
+				seen += Vector2i(int(end), int(out))
+				break
+	return seen
 
 
 ## 1 for each vertex that the shape draw_in moves.
