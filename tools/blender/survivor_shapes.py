@@ -94,31 +94,21 @@ def shapes(p, sex, name):
     put('legs',b=.032*foot)
     put('waist',x*.149*trunk,c=z*.175*trunk)
     put('hips',x*.138*seat,c=z*.128*seat)
-    # A lifted thigh pushes the front hem up. The rear remains long enough
-    # to cover the seat. This corrective is only used with walking shorts.
+    # In a crouch both thighs carry the front hem up, and it curled out. Fold it
+    # into the lap instead, and keep the top of the trousers behind the belly.
     if name in ("top_tee","top_hoodie","top_base"):
-        front = smooth(z,-.019,.078)*(1.-smooth(y,.926,1.196))
+        front = smooth(z,-.05,.05)*(1.-smooth(y,.86,1.06))
         rear = smooth(-z,.025,.09)*(1.-smooth(y,.88,1.064))
-        centre = 1.-smooth(ax,.04,.134)
-        side_lift = .034 if name=="top_base" else .009
-        lift = .122 if name=="top_base" else .111
-        put('crouch_fit',b=(side_lift+(lift-side_lift)*centre)*front,
-            c=(.045*centre-.012)*front-.010*rear)
-    elif name in ("bottom_shorts","body_shin"):
-        fold = smooth(y,.645,.789)*(1.-.52*smooth(y,.852,1.0))
-        put('crouch_fit',c=.015*smooth(-z,.01,.085)*smooth(y,.67,.84)
-            -.052*smooth(z,.0,.085)*fold)
-    elif name.startswith("webbing_"):
-        # Make space for the folds under the webbing only. The luggage stays put.
-        web = smooth(z,-.14,-.045)*smooth(y,.99,1.069)*(1.-smooth(y,1.18,1.34))
-        put('crouch_fit',side*.014*web*smooth(ax,.10,.162),
-            b=.012*web,c=.024*web*smooth(z,-.01,.08))
+        put('crouch_fit',b=.05*front,c=-.7*(z+.05)*front-.010*rear)
+    elif name in ("bottom_original","waist_bridge","bottom_base","bottom_shorts","body_shin"):
+        put('crouch_fit',c=-.5*z*smooth(z,-.05,.02)*smooth(y,.72,.82)
+            +.015*smooth(-z,.01,.085)*smooth(y,.67,.84))
     # The trousers were cut level with the shirts' hems. Draw them and the tights
-    # in there, so that they stay under the cloth when a thigh swings. The jacket
-    # needs them wide.
+    # in there, so that they stay under the cloth when a thigh swings. Only the
+    # jacket over its own trousers needs them wide.
     if name in ("bottom_original","waist_bridge","bottom_base"):
         rise = .10*smooth(y,.80,.85)+.08*smooth(y,.85,.88)
-        put('under_shirt',-x*rise,c=-z*rise)
+        put('draw_in',-x*rise,c=-z*rise)
     # Return the lower edge of the original neck into the new liner under
     # the jaw. Leave the chin profile, ears and jacketed head untouched.
     if name == "face":

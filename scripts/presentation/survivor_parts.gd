@@ -35,7 +35,7 @@ const CROUCH_CLIP: StringName = &"crouch_walk"
 ## 2 cloth, shoes and gloves); every other part shows no wear.
 const WEAR_SKIN: PackedStringArray = ["face", "arm_original", "hands", "wrist_bridge", "body_forearm", "neck_liner", "body_shin"]
 const WEAR_CLOTH: PackedStringArray = ["outer_original", "top_tee", "top_hoodie", "top_base", "top_hood",
-		"bottom_original", "bottom_shorts", "bottom_base", "ankle_bridge", "waist_bridge", "hem_bridge",
+		"bottom_original", "bottom_shorts", "bottom_base", "ankle_bridge", "waist_bridge",
 		"shoes_original", "shoes_sneakers", "gloves_half", "gloves_work"]
 ## The crop trim left at the longest growth (1 = freshly cut).
 const CROP_TRIM_GROWN: float = 0.35
@@ -109,8 +109,6 @@ static func visible_names(model: String, values: Dictionary, beard_growth: float
 			"bottom_" + bottom, "shoes_" + shoes])
 	if outer:
 		names.append_array(PackedStringArray(["outer_original", "arm_original"]))
-		if not trousers:
-			names.append("hem_bridge")
 	else:
 		names.append_array(PackedStringArray(["neck_liner", "wrist_bridge", "top_" + top]))
 		if top == "hoodie":
@@ -166,6 +164,12 @@ func _arm_room(values: Dictionary) -> float:
 	var long_hem: bool = sex == "female" and values.get("outer", "original") == "none" \
 			and values.get("top", "tee") == "base"
 	return clampf(room, -0.14, BASE_ARM_LIMIT if long_hem else 1.0)
+
+
+## Size of the waist against the plain body. The automatic fits there are lengths.
+func _girth(values: Dictionary) -> float:
+	return 1.0 + 0.09 * _amount(values, "frame") + 0.25 * _amount(values, "fat") \
+			+ 0.05 * _amount(values, "muscle") + 0.16 * _amount(values, "waist") + 0.07 * _amount(values, "hips")
 
 
 ## Moves the joints of both hands with their skin, along the forearm (its y axis).
@@ -238,8 +242,8 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 	var hair_growth := SurvivorGrooming.hair_growth(_wear)
 	var beard_growth := SurvivorGrooming.beard_growth(_wear) if sex == "male" else 0.0
 	var names := visible_names(sex, values, beard_growth)
-	var fold_hem: bool = crouched and not at_rest and values.get("bottom", "original") == "shorts" \
-			and values.get("outer", "original") == "none"
+	var fold_hem: bool = crouched and not at_rest and values.get("outer", "original") == "none"
+	var girth := _girth(values)
 	_room = _arm_room(values) if at_rest else 0.0
 	var style := str(values.get("hair", "original"))
 	var covered: bool = values.get("hat", "none") != "none"
@@ -292,8 +296,10 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 			elif key == "arm_room":
 				weight = _room
 			elif key == "crouch_fit":
-				weight = 1.0 if fold_hem else 0.0
-			elif key in ["bare_wrist", "neck_fit", "under_shirt"]:
+				weight = girth if fold_hem else 0.0
+			elif key == "draw_in":
+				weight = 0.0 if jacket and values.get("bottom", "original") == "original" else maxf(girth, 1.0)
+			elif key in ["bare_wrist", "neck_fit"]:
 				weight = 1.0 if values.get("outer", "original") == "none" else 0.0
 			elif key == "hair_bundle" or key == "pack_press":
 				weight = 1.0 if packed else 0.0
@@ -314,6 +320,9 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 				weight = 1.0 if values.get("mask", "none") == "cloth" else 0.0
 			elif key in ["band_glove", "watch_glove"]:
 				weight = 1.0 if values.get("gloves", "none") in ["work", "half"] else 0.0
+			# On a thin body the full length of these fits sinks the strap in the shirt.
+			if key.begins_with("hip_") or key.begins_with("sling_"):
+				weight *= minf(girth, 1.0)
 			part.set_blend_shape_value(index, weight)
 		_tint(part, id, values)
 	_sample_sway()
@@ -364,7 +373,7 @@ func _tint(part: MeshInstance3D, id: String, values: Dictionary) -> void:
 	var slot := ""
 	if hair:
 		slot = id.get_slice("_", 0) + "_color"
-	elif id.begins_with("top_") or id in ["outer_original", "hem_bridge", "hood_inset"]:
+	elif id.begins_with("top_") or id in ["outer_original", "hood_inset"]:
 		slot = "top_color"
 	elif id.begins_with("bottom_") or id == "waist_bridge":
 		slot = "bottom_color"

@@ -70,10 +70,10 @@ def bake_motion(sources):
 
 def hem_fields(name,p):
     """Use the same field on both sides of each scanned jacket seam."""
-    if name not in ("top_tee","top_base","top_hoodie","outer_original","hem_bridge","bottom_original"):
+    if name not in ("top_tee","top_base","top_hoodie","outer_original","bottom_original"):
         return {}
     x,y,z = p.T
-    stiff = name in ("outer_original","hem_bridge","bottom_original")
+    stiff = name in ("outer_original","bottom_original")
     scale = .48 if stiff else (.52 if name=="top_base" else .81 if name=="top_hoodie" else 1.)
     low = scale*(1.-smooth(y,.855,1.034))
     if stiff:

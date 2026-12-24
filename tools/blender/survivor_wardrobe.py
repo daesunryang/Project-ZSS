@@ -117,18 +117,18 @@ def _remove_legacy_hood(piece):
         piece[key] = piece[key][indices]
 
 
-def _share_legs(piece, amount):
+def _share_legs(piece, amount, wide=.09):
     """Pass the cloth from one thigh to the other across the middle.
 
     The donors switch thighs at x=0, which tears the cloth apart in stride.
     """
     left,right = 1,5
-    x = piece["p"][:,0]
-    rows = np.flatnonzero((amount>0.)&(abs(x)<.09))
+    x = piece["p"][:,0]/wide
+    rows = np.flatnonzero((amount>0.)&(abs(x)<1.))
     share = np.zeros((len(rows),53))
     np.add.at(share,(np.arange(len(rows))[:,None],piece["j"][rows]),piece["w"][rows])
     both = share[:,left]+share[:,right]
-    share[:,left] += (both*_smooth(x[rows],-.09,.09)-share[:,left])*amount[rows]
+    share[:,left] += (both*_smooth(x[rows],-1.,1.)-share[:,left])*amount[rows]
     share[:,right] = both-share[:,left]
     j = np.argsort(-share,axis=1)[:,:4]
     w = np.take_along_axis(share,j,axis=1)
@@ -186,8 +186,8 @@ def _upper(legacy, sex, role):
     x,y,z = piece["p"].T
     z += .022*(1.-_smooth(y,.912,1.052))*_smooth(z,.012,.062)
     piece["n"] = _normals(piece["p"],piece["tri"])
-    # The front keeps the donor's switch: a shared front lags behind a raised thigh.
-    _share_legs(piece,1.-_smooth(z,-.09,0.))
+    # The tight undershirt has no room for a front that lags behind a raised thigh.
+    _share_legs(piece,np.ones(len(z)),np.where(z>0.,.06,.09) if role=="base" else .09)
     return piece
 
 
@@ -499,21 +499,12 @@ def _bridges(sex, points, joints, weights, triangles):
     pants = [.021,.022,.025] if sex=="male" else [.041,.036,.026]
     yield _strip("waist_bridge",source,seam,[
         # Up along the cloth first: a lip here shows as light teeth below the hem.
-        # The shape under_shirt draws all rows in.
+        # The shape draw_in draws all rows in.
         (waist(1.,y+.030),None),
         (waist(.878,.926,.032),None),
         (waist(.852,.966,.030),0),
         (waist(.771,1.009,.027),0),
     ],pants,[1.,1.,1.08,.76,.60])
-
-    # Conversely turn the edge of the approved shell inward into new shorts.
-    # The neutral inner hem remains shaded beneath the coloured outer layer.
-    seam = _border(points,triangles,WAIST_Y,1,True)
-    x,y,z = points[seam[0]].T
-    yield _strip("hem_bridge",source,seam,[
-        (waist(.94,y+.006),None),
-        (waist(.76,y+.041),None),
-    ],[.07,.073,.072],[1.,.74,.5])
 
     # Recreate each trouser-to-shoe interface as a sock, fitted separately
     # to the different ankle centre lines on the left and right.

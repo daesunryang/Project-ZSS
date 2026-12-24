@@ -94,6 +94,9 @@ def check_stride(src, sex, clip, poses, curves):
         if crouched:
             select = (centre[:,1]>.58)&(centre[:,1]<1.24)
             target = mesh["extras"]["targetNames"].index("crouch_fit")
+            if mesh["name"].startswith("top_"):
+                # The front hem folds into the lap on purpose. The rest stays clear.
+                select &= ~((p[:,2]>-.05)&(p[:,1]<1.06))[tri].any(axis=1)
             p = p+src.array(a["targets"][target]["POSITION"])
         ids,local = np.unique(tri[select],return_inverse=True)
         points = np.tile(np.column_stack([p[ids],np.ones(len(ids))]),(len(poses),1,1))
@@ -383,7 +386,7 @@ def verify(sex):
             print(sex,name,"max growth travel mm",round(float(length.max())*1000,2))
         if name.startswith(("top_", "shoes_", "gloves_", "bottom_")) or name in (
                 "face","outer_original","hands","wrist_bridge","body_forearm","neck_liner",
-                "arm_original","body_shin","ankle_bridge","waist_bridge","hem_bridge"):
+                "arm_original","body_shin","ankle_bridge","waist_bridge"):
             attr = mesh["primitives"][0]["attributes"]
             xy = glb.array(attr["TEXCOORD_1"])*.1+[0,1.6]
             if not np.allclose(xy,glb.array(attr["POSITION"])[:,:2],atol=1e-6,rtol=0):

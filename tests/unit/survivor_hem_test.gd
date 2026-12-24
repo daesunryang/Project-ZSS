@@ -22,9 +22,24 @@ const BELLY_M: float = 1.0
 ## Before the repair up to 0.062 of one side stood on the other, and 0.140 between neighbours.
 const CROSS_M: float = 0.003
 const PULL_M: float = 0.105
+## At the very middle of a shirt each thigh carries at least this share of the hem.
+const CENTRE_M: float = 0.015
+const BOTH_SHARE: float = 0.3
 ## Before the repair the trousers stood up to 0.023 outside a shirt on the plain body, 0.060 on others.
 const PLAIN_POKE_M: float = 0.006
 const POKE_M: float = 0.025
+const CUT_POKE_M: float = 0.003
+## A raised thigh of a big body shows this much of the tights below the jacket.
+const JACKET_POKE_M: float = 0.045
+## The front edge of a shirt.
+const FRONT_M: float = 0.03
+const EDGE_M: float = 0.03
+## In a crouch the front edge stays behind the belly.
+const CURL_M: float = 0.0
+const SINK_M: float = 0.004
+## Share of a strap that may lie under the shirt on the thinnest body, above that of the plain body.
+## Before the repair .13 to .20 on the men.
+const SUNK_MORE: float = 0.065
 const TOUCH_M: float = 0.001
 const REACH_M: float = 0.3
 const HIPS_M: float = 0.25
@@ -69,6 +84,33 @@ func test_neighbours_at_the_middle_stay_together_in_stride() -> void:
 		parts.actor.free()
 
 
+## A hem that changes thighs at one line folds over there when a thigh is raised.
+func test_both_thighs_carry_the_middle_of_the_shirts() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		for top: String in TOPS:
+			var part := _rig._part(parts, "top_" + top)
+			var arrays := part.mesh.surface_get_arrays(0)
+			var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+			var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+			var each: int = bones.size() / rest.size()
+			var least := 1.0
+			for v: int in rest.size():
+				if absf(rest[v].x) > CENTRE_M:
+					continue
+				var thigh: Dictionary[String, float] = {"mixamorig_LeftUpLeg": 0.0, "mixamorig_RightUpLeg": 0.0}
+				for i: int in range(v * each, (v + 1) * each):
+					var bone := parts.actor._skeleton.get_bone_name(_rig._bone(part, parts.actor._skeleton, bones[i]))
+					if thigh.has(bone):
+						thigh[bone] += weights[i]
+				var both: float = thigh.values()[0] + thigh.values()[1]
+				if both > 0.05:
+					least = minf(least, minf(thigh.values()[0], thigh.values()[1]) / both)
+			assert_true(least > BOTH_SHARE, "%s %s: one thigh carries only %.2f" % [sex, top, least])
+		parts.actor.free()
+
+
 func test_the_trousers_stay_inside_the_shirt() -> void:
 	for sex: String in VIEW.SEXES:
 		var parts := _spawn(sex)
@@ -83,9 +125,57 @@ func test_the_trousers_stay_inside_the_shirt() -> void:
 						parts.apply(_look(top, bottom).merged(BODIES[body]), clip == &"idle")
 						for step: int in CLIPS[clip]:
 							_rig._pose(parts, clip, (step + 0.5) / CLIPS[clip])
-							worst = maxf(worst, _poke(parts, top, bottom))
+							worst = maxf(worst, _poke(parts, "top_" + top,
+									["bottom_" + bottom, "waist_bridge" if bottom == "original" else "body_shin"]))
 					var bound := PLAIN_POKE_M if body == "plain" else POKE_M
 					assert_true(worst < bound, "%s %s over %s, %s: %.3f m out" % [sex, top, bottom, body, worst])
+		parts.actor.free()
+
+
+func test_the_jacket_covers_what_is_left_of_the_scanned_trousers() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		for body: String in BODIES:
+			for bottom: String in ["shorts", "base"]:
+				var cut := 0.0
+				var over := 0.0
+				for clip: StringName in CLIPS:
+					parts.apply({"bottom": bottom}.merged(BODIES[body]), clip == &"idle")
+					for step: int in CLIPS[clip]:
+						_rig._pose(parts, clip, (step + 0.5) / CLIPS[clip])
+						cut = maxf(cut, _poke(parts, "bottom_" + bottom, ["outer_original"], true))
+						over = maxf(over, _poke(parts, "outer_original", ["bottom_" + bottom]))
+				assert_true(cut < CUT_POKE_M, "%s %s, %s: the cut %.3f m out" % [sex, bottom, body, cut])
+				assert_true(over < (PLAIN_POKE_M if body == "plain" else JACKET_POKE_M), "%s jacket over %s, %s: %.3f m out" % [sex, bottom, body, over])
+		parts.actor.free()
+
+
+func test_the_front_hem_lies_in_the_lap_in_a_crouch() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		for body: String in ["plain", "largest"]:
+			for top: String in TOPS:
+				for bottom: String in ["original", "shorts"]:
+					parts.apply(_look(top, bottom).merged(BODIES[body]), false, true)
+					var worst := -INF
+					for step: int in 2:
+						_rig._pose(parts, SurvivorParts.CROUCH_CLIP, step * 0.5)
+						worst = maxf(worst, _curl(parts, top))
+					assert_true(worst < CURL_M, "%s %s over %s, %s: %.3f m off" % [sex, top, bottom, body, worst])
+		parts.actor.free()
+
+
+func test_the_straps_lie_on_the_shirt_of_a_thin_body() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		for bag: String in ["hip", "sling"]:
+			for top: String in TOPS:
+				var sunk := PackedFloat32Array()
+				for body: String in ["plain", "smallest"]:
+					parts.apply(_look(top, "original").merged({"bag": bag}).merged(BODIES[body]))
+					_rig._pose(parts, &"idle", 0.0)
+					sunk.append(_sunk(parts, "top_" + top, "bag_" + bag))
+				assert_true(sunk[1] < sunk[0] + SUNK_MORE, "%s %s over %s: %.3f sunk, %.3f on the plain body" % [sex, bag, top, sunk[1], sunk[0]])
 		parts.actor.free()
 
 
@@ -119,16 +209,21 @@ func _middle_edges(part: MeshInstance3D) -> PackedInt32Array:
 	return edges
 
 
-## Deepest place where the trousers stand outside the shirt, along the line to the spine.
-func _poke(parts: SurvivorParts, top: String, bottom: String) -> float:
+## Deepest place where the lower clothes stand outside the cover, along the line to the spine.
+## `scraps`: only the vertices that draw_in moves count.
+func _poke(parts: SurvivorParts, cover: String, lower: PackedStringArray, scraps: bool = false) -> float:
 	var bones := parts.actor._skeleton
-	var shirt := _rig._part(parts, "top_" + top)
+	var shirt := _rig._part(parts, cover)
 	var cloth := _rig._skinned(shirt, bones, true)
 	var arrays := shirt.mesh.surface_get_arrays(0)
 	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	# What the jacket draws in is not part of its outside.
+	var drawn := _drawn_in(shirt) if cover == "outer_original" else PackedByteArray()
 	var faces := PackedVector3Array()
 	var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 	for i: int in range(0, order.size(), 3):
+		if not drawn.is_empty() and drawn[order[i]] + drawn[order[i + 1]] + drawn[order[i + 2]] > 0:
+			continue
 		# The sleeves hang beside the hips.
 		if absf(rest[order[i]].x) < REACH_M and rest[order[i]].y < BELLY_M + HIPS_M:
 			faces.append_array([cloth[order[i]], cloth[order[i + 1]], cloth[order[i + 2]]])
@@ -137,8 +232,14 @@ func _poke(parts: SurvivorParts, top: String, bottom: String) -> float:
 	var hips := bones.get_bone_global_pose(bones.find_bone("mixamorig_Hips")).origin
 	var up := (bones.get_bone_global_pose(bones.find_bone("mixamorig_Spine1")).origin - hips).normalized()
 	var deepest := 0.0
-	for id: String in ["bottom_" + bottom, "waist_bridge" if bottom == "original" else "body_shin"]:
-		for at: Vector3 in _rig._skinned(_rig._part(parts, id), bones, true):
+	for id: String in lower:
+		var part := _rig._part(parts, id)
+		var counted := _drawn_in(part) if scraps else PackedByteArray()
+		var skin := _rig._skinned(part, bones, true)
+		for v: int in skin.size():
+			if scraps and counted[v] == 0:
+				continue
+			var at := skin[v]
 			var along := (at - hips).dot(up)
 			if absf(along) > HIPS_M:
 				continue
@@ -150,3 +251,61 @@ func _poke(parts: SurvivorParts, top: String, bottom: String) -> float:
 			if not hit.is_empty():
 				deepest = maxf(deepest, at.distance_to(hit["position"]))
 	return deepest
+
+
+## 1 for each vertex that the shape draw_in moves.
+func _drawn_in(part: MeshInstance3D) -> PackedByteArray:
+	var rest: PackedVector3Array = part.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var moved: PackedVector3Array = part.mesh.surface_get_blend_shape_arrays(0)[part.find_blend_shape_by_name("draw_in")][Mesh.ARRAY_VERTEX]
+	var marks := PackedByteArray()
+	for v: int in rest.size():
+		marks.append(0 if rest[v].is_equal_approx(moved[v]) else 1)
+	return marks
+
+
+## How far the front edge of the shirt stands out from the belly, square to the spine.
+func _curl(parts: SurvivorParts, top: String) -> float:
+	var bones := parts.actor._skeleton
+	var shirt := _rig._part(parts, "top_" + top)
+	var rest: PackedVector3Array = shirt.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var low := INF
+	for at: Vector3 in rest:
+		if at.z > FRONT_M:
+			low = minf(low, at.y)
+	var up := (bones.get_bone_global_pose(bones.find_bone("mixamorig_Spine1")).origin
+			- bones.get_bone_global_pose(bones.find_bone("mixamorig_Hips")).origin).normalized()
+	var out := (Vector3.BACK - up * up.z).normalized()
+	var cloth := _rig._skinned(shirt, bones, true)
+	var hem := -INF
+	var belly := -INF
+	for v: int in rest.size():
+		if rest[v].z < FRONT_M or absf(rest[v].x) > REACH_M:
+			continue
+		if rest[v].y < low + EDGE_M:
+			hem = maxf(hem, cloth[v].dot(out))
+		elif rest[v].y > BELLY_M and rest[v].y < BELLY_M + HIPS_M:
+			belly = maxf(belly, cloth[v].dot(out))
+	return hem - belly
+
+
+## Share of the strap's vertices that lie under the shirt.
+func _sunk(parts: SurvivorParts, cover: String, bag: String) -> float:
+	var bones := parts.actor._skeleton
+	var shirt := _rig._part(parts, cover)
+	var cloth := _rig._skinned(shirt, bones, true)
+	var arrays := shirt.mesh.surface_get_arrays(0)
+	var rest: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var faces := PackedVector3Array()
+	var order: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for i: int in range(0, order.size(), 3):
+		if absf(rest[order[i]].x) < REACH_M:
+			faces.append_array([cloth[order[i]], cloth[order[i + 1]], cloth[order[i + 2]]])
+	var surface := TriangleMesh.new()
+	surface.create_from_faces(faces)
+	var strap := _rig._skinned(_rig._part(parts, bag), bones, true)
+	var under := 0
+	for at: Vector3 in strap:
+		var away := (at * Vector3(1.0, 0.0, 1.0)).normalized()
+		if not surface.intersect_segment(at + away * SINK_M, at + away * HIPS_M).is_empty():
+			under += 1
+	return float(under) / strap.size()

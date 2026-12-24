@@ -60,6 +60,29 @@ def tangent_frame(p, n, uv, tri):
     return np.column_stack((u,sign))
 
 
+def trouser_scraps(p, triangles, cloth):
+    """Vertices above the cut at HEM that hold only the scanned trousers.
+
+    They stay on the jacket piece: a dark ragged edge above any other bottoms.
+    """
+    _,weld = np.unique(np.round(p,6),axis=0,return_inverse=True)
+    t = weld.reshape(-1)[triangles]
+    y = p[triangles][:,:,1].mean(axis=1)
+    reach = np.zeros(t.max()+1,bool)
+    reach[t[(y<HEM)&(y>HEM-.07)]] = True
+    scrap = np.zeros(len(t),bool)
+    while True:
+        more = cloth&(y>=HEM)&~scrap&reach[t].any(axis=1)
+        if not more.any():
+            break
+        scrap |= more
+        reach[t[more]] = True
+    free = np.zeros_like(reach)
+    free[t[scrap]] = True
+    free[t[(y>=HEM)&~scrap]] = False
+    return free[weld.reshape(-1)]
+
+
 def original_parts(source, sex):
     """Partition the source triangles once. No remeshing at shared edges."""
     first,eyes = source.doc["meshes"][0]["primitives"]
@@ -83,6 +106,7 @@ def original_parts(source, sex):
     hair = (y>1.59)&(abs(x)<.136)&((y>1.719)|((r<.41)&(z<.045))|((y>1.66)&(r<.34)))
     if sex=="female":
         hair |= (z<-.064)&(y>1.495)&(abs(x)<.094)&(r<.33)&(g>b*.93)&(b<g*1.22)
+    scraps = trouser_scraps(p,triangles,~jacket&(np.maximum(r,g)<.36)&(abs(x)<.25)&(y<.955))
     parts = np.full(len(y),"outer_original",dtype="U28")
     parts[y<HEM] = "bottom_original"
     parts[y<ANKLE] = "shoes_original"
@@ -97,8 +121,12 @@ def original_parts(source, sex):
     tangents = source.array(first["attributes"]["TANGENT"])
     for name in np.unique(parts):
         index,local = np.unique(triangles[parts==name],return_inverse=True)
-        yield dict(name=str(name),p=p[index],tri=local.reshape(-1,3),rgb=rgb[index],
-                   n=n[index],uv=uv[index],j=j[index],w=w[index],material="study",tangent=tangents[index])
+        part = dict(name=str(name),p=p[index],tri=local.reshape(-1,3),rgb=rgb[index],
+                    n=n[index],uv=uv[index],j=j[index],w=w[index],material="study",tangent=tangents[index])
+        if name=="outer_original":
+            # In and up, so that the cloth from the hem to them slants out of sight.
+            part["fields"] = {"draw_in":(p[index]*[-.6,0.,-.6]+[0.,.06,0.])*scraps[index,None]}
+        yield part
     a = eyes["attributes"]
     yield dict(name="eyes",p=source.array(a["POSITION"]),n=source.array(a["NORMAL"]),
                rgb=source.array(a["COLOR_0"]),j=source.array(a["JOINTS_0"]),
@@ -199,7 +227,7 @@ class Assembly(Writer):
         if name in ("face","outer_original","hands","wrist_bridge","body_forearm","neck_liner",
                     "top_tee","top_base","top_hoodie","top_hood","bottom_base","bottom_shorts",
                     "arm_original","bottom_original","body_shin","ankle_bridge","waist_bridge",
-                    "hem_bridge","shoes_original","shoes_sneakers","gloves_work","gloves_half"):
+                    "shoes_original","shoes_sneakers","gloves_work","gloves_half"):
             attrs["TEXCOORD_1"] = self.add((p[:,:2]-[0,1.6])*10,"VEC2",target=34962)
             # These skins and clothes are opaque. Carry bind-space depth in
             # the unused fourth colour component so a chest mark cannot also

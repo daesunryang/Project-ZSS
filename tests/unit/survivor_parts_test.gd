@@ -94,7 +94,7 @@ func test_survivor_parts_extreme_morphs_reset_and_share_eye_controls() -> void:
 						assert_eq(node.get_blend_shape_value(index), 0.0, sex + node.name + key)
 						continue
 					if key in ["trim", "tuck", "under_hat", "over_mask", "arm_room", "hair_bundle",
-							"hair_flat", "hair_bundle_hat", "pack_tee", "pack_hoodie", "bare_wrist", "neck_fit", "under_shirt", "crouch_fit"]:
+							"hair_flat", "hair_bundle_hat", "pack_tee", "pack_hoodie", "bare_wrist", "neck_fit", "draw_in", "crouch_fit"]:
 						continue
 					found[key] = true
 					var expected := maxf(amount, 0.0) if VIEW.NONNEGATIVE.has(key) else amount
@@ -302,34 +302,41 @@ func test_survivor_straps_and_hair_follow_every_outfit_and_restore() -> void:
 		parts.actor.free()
 
 
-func test_survivor_crouch_adjusts_only_short_outfits_and_resets() -> void:
+func test_survivor_crouch_folds_every_shirt_and_resets() -> void:
 	for sex: String in VIEW.SEXES:
 		var parts := SurvivorParts.create(sex)
 		for top: String in ["tee", "hoodie", "base"]:
-			var look := {"outer": "none", "top": top, "bottom": "shorts", "bag": "pack"}
-			for crouch: bool in [false, true, false]:
-				parts.apply(look, false, crouch)
-				assert_true(_part(parts, "bag_pack").visible)
-				for id: String in ["top_" + top, "bottom_shorts", "body_shin", "webbing_" + top]:
-					var part := _part(parts, id)
-					var index := part.find_blend_shape_by_name("crouch_fit")
-					# The male shin ends below the fold, so no corrective is exported.
-					if id == "body_shin" and sex == "male":
-						assert_eq(index, -1)
-						continue
-					assert_true(index >= 0 and part.visible)
-					if index >= 0:
-						assert_eq(part.get_blend_shape_value(index), 1.0 if crouch else 0.0)
-			parts.apply(look, false, true)
-			look["bottom"] = "original"
-			parts.apply(look, false, true)
-			var shirt := _part(parts, "top_" + top)
-			assert_eq(shirt.get_blend_shape_value(shirt.find_blend_shape_by_name("crouch_fit")), 0.0)
-			look["bottom"] = "shorts"
-			look["outer"] = "original"
-			parts.apply(look, false, true)
-			var shorts := _part(parts, "bottom_shorts")
-			assert_eq(shorts.get_blend_shape_value(shorts.find_blend_shape_by_name("crouch_fit")), 0.0)
+			for bottom: String in ["original", "shorts", "base"]:
+				var look := {"outer": "none", "top": top, "bottom": bottom}
+				for crouch: bool in [false, true, false]:
+					parts.apply(look, false, crouch)
+					_check_fit(_part(parts, "top_" + top), "crouch_fit", crouch)
+					_check_fit(_part(parts, "bottom_" + bottom), "crouch_fit", crouch)
+				look["outer"] = "original"
+				parts.apply(look, false, true)
+				_check_fit(_part(parts, "bottom_" + bottom), "crouch_fit", false)
+		parts.actor.free()
+
+
+func test_survivor_waist_fits_follow_the_body() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := SurvivorParts.create(sex)
+		var thin := {"outer": "none", "bag": "hip", "waist": -1.0}
+		var fat := {"outer": "none", "bag": "hip", "fat": 1.0}
+		for key: Array in [["bag_hip", "hip_tee", 0.84, 1.0], ["bottom_original", "draw_in", 1.0, 1.25],
+				["top_tee", "crouch_fit", 0.84, 1.25]]:
+			var part := _part(parts, key[0])
+			var index := part.find_blend_shape_by_name(key[1])
+			parts.apply(thin, false, true)
+			assert_true(is_equal_approx(part.get_blend_shape_value(index), key[2]), key[1])
+			parts.apply(fat, false, true)
+			assert_true(is_equal_approx(part.get_blend_shape_value(index), key[3]), key[1])
+		# The jacket needs its own trousers wide. Over others it hides what is left of them.
+		parts.apply({"fat": 1.0})
+		_check_fit(_part(parts, "bottom_original"), "draw_in", false)
+		_check_fit(_part(parts, "outer_original"), "draw_in", false)
+		parts.apply({"bottom": "shorts"})
+		_check_fit(_part(parts, "outer_original"), "draw_in", true)
 		parts.actor.free()
 
 
