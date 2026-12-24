@@ -72,7 +72,10 @@ def shapes(p, sex, name):
     trunk = np.exp(-((y-1.009)/.19)**2)*(1-limb)
     seat = np.exp(-((y-.86)/.17)**2)
     hip = smooth(y,.16,.70)*(1-smooth(y,.80,.98))
-    leg = x-.103*side
+    # Each thigh grows about its own axis. Above the crotch both share the cloth
+    # at the middle, which stays there: a step at x=0 pushed the halves across.
+    shared = (1-smooth(ax,0.,.09))*smooth(y,.74,.80)
+    leg = x-.103*side*(1-shared)
     sleeve = limb*(1-smooth(ax,.57,.69))
     bicep = sleeve*np.exp(-((ax-.332)/.18)**2)
     chest = np.exp(-((y-1.318)/.13)**2)*(1-limb)
@@ -110,6 +113,12 @@ def shapes(p, sex, name):
         web = smooth(z,-.14,-.045)*smooth(y,.99,1.069)*(1.-smooth(y,1.18,1.34))
         put('crouch_fit',side*.014*web*smooth(ax,.10,.162),
             b=.012*web,c=.024*web*smooth(z,-.01,.08))
+    # The trousers were cut level with the shirts' hems. Draw them and the tights
+    # in there, so that they stay under the cloth when a thigh swings. The jacket
+    # needs them wide.
+    if name in ("bottom_original","waist_bridge","bottom_base"):
+        rise = .10*smooth(y,.80,.85)+.08*smooth(y,.85,.88)
+        put('under_shirt',-x*rise,c=-z*rise)
     # Return the lower edge of the original neck into the new liner under
     # the jaw. Leave the chin profile, ears and jacketed head untouched.
     if name == "face":

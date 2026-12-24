@@ -293,7 +293,7 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 				weight = _room
 			elif key == "crouch_fit":
 				weight = 1.0 if fold_hem else 0.0
-			elif key == "bare_wrist" or key == "neck_fit":
+			elif key in ["bare_wrist", "neck_fit", "under_shirt"]:
 				weight = 1.0 if values.get("outer", "original") == "none" else 0.0
 			elif key == "hair_bundle" or key == "pack_press":
 				weight = 1.0 if packed else 0.0

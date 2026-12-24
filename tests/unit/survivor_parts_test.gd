@@ -94,7 +94,7 @@ func test_survivor_parts_extreme_morphs_reset_and_share_eye_controls() -> void:
 						assert_eq(node.get_blend_shape_value(index), 0.0, sex + node.name + key)
 						continue
 					if key in ["trim", "tuck", "under_hat", "over_mask", "arm_room", "hair_bundle",
-							"hair_flat", "hair_bundle_hat", "pack_tee", "pack_hoodie", "bare_wrist", "neck_fit", "crouch_fit"]:
+							"hair_flat", "hair_bundle_hat", "pack_tee", "pack_hoodie", "bare_wrist", "neck_fit", "under_shirt", "crouch_fit"]:
 						continue
 					found[key] = true
 					var expected := maxf(amount, 0.0) if VIEW.NONNEGATIVE.has(key) else amount

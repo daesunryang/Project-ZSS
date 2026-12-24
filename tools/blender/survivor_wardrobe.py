@@ -117,6 +117,25 @@ def _remove_legacy_hood(piece):
         piece[key] = piece[key][indices]
 
 
+def _share_legs(piece, amount):
+    """Pass the cloth from one thigh to the other across the middle.
+
+    The donors switch thighs at x=0, which tears the cloth apart in stride.
+    """
+    left,right = 1,5
+    x = piece["p"][:,0]
+    rows = np.flatnonzero((amount>0.)&(abs(x)<.09))
+    share = np.zeros((len(rows),53))
+    np.add.at(share,(np.arange(len(rows))[:,None],piece["j"][rows]),piece["w"][rows])
+    both = share[:,left]+share[:,right]
+    share[:,left] += (both*_smooth(x[rows],-.09,.09)-share[:,left])*amount[rows]
+    share[:,right] = both-share[:,left]
+    j = np.argsort(-share,axis=1)[:,:4]
+    w = np.take_along_axis(share,j,axis=1)
+    piece["j"][rows] = np.where(w>0.,j,0)
+    piece["w"][rows] = w/w.sum(axis=1,keepdims=True)
+
+
 def _upper(legacy, sex, role):
     """Long fleece, jersey shirt and fitted athletic undershirt."""
     piece = _read(legacy, "top_hoodie" if role == "hoodie" else "top_tee", sex)
@@ -167,6 +186,8 @@ def _upper(legacy, sex, role):
     x,y,z = piece["p"].T
     z += .022*(1.-_smooth(y,.912,1.052))*_smooth(z,.012,.062)
     piece["n"] = _normals(piece["p"],piece["tri"])
+    # The front keeps the donor's switch: a shared front lags behind a raised thigh.
+    _share_legs(piece,1.-_smooth(z,-.09,0.))
     return piece
 
 
@@ -219,6 +240,7 @@ def _lower(legacy, sex, role):
         x *= 1.-.152*_smooth(abs(x),.086,.158)*_smooth(y,.763,.846)*(1.-_smooth(y,.91,.991))
         z -= .013*_smooth(y,.752,.846)*_smooth(z,.019,.083)
     piece["n"] = _normals(piece["p"],piece["tri"])
+    _share_legs(piece,_smooth(piece["p"][:,1],.80,.84))
     return piece
 
 
@@ -476,10 +498,12 @@ def _bridges(sex, points, joints, weights, triangles):
         return np.column_stack((x*factor,np.broadcast_to(h,x.shape),z*factor+dz))
     pants = [.021,.022,.025] if sex=="male" else [.041,.036,.026]
     yield _strip("waist_bridge",source,seam,[
-        (waist(.887,y+.020,.023),None),
-        (waist(.79,.926,.032),None),
-        (waist(.767,.966,.030),0),
-        (waist(.694,1.009,.027),0),
+        # Up along the cloth first: a lip here shows as light teeth below the hem.
+        # The shape under_shirt draws all rows in.
+        (waist(1.,y+.030),None),
+        (waist(.878,.926,.032),None),
+        (waist(.852,.966,.030),0),
+        (waist(.771,1.009,.027),0),
     ],pants,[1.,1.,1.08,.76,.60])
 
     # Conversely turn the edge of the approved shell inward into new shorts.
