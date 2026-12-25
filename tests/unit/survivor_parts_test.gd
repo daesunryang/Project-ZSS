@@ -94,7 +94,7 @@ func test_survivor_parts_extreme_morphs_reset_and_share_eye_controls() -> void:
 						assert_eq(node.get_blend_shape_value(index), 0.0, sex + node.name + key)
 						continue
 					if key in ["trim", "tuck", "under_hat", "over_mask", "arm_room", "hair_bundle",
-							"hair_flat", "hair_bundle_hat", "pack_tee", "pack_hoodie", "bare_wrist", "neck_fit", "draw_in", "crouch_fit"]:
+							"hair_flat", "hair_bundle_hat", "pack_tee", "pack_hoodie", "bare_wrist", "neck_fit", "draw_in", "draw_up", "crouch_fit"]:
 						continue
 					found[key] = true
 					var expected := maxf(amount, 0.0) if VIEW.NONNEGATIVE.has(key) else amount
@@ -337,8 +337,12 @@ func test_survivor_waist_fits_follow_the_body() -> void:
 		parts.apply({"fat": 1.0})
 		_check_fit(_part(parts, "bottom_original"), "draw_in", false)
 		_check_fit(_part(parts, "outer_original"), "draw_in", false)
+		_check_fit(_part(parts, "outer_original"), "draw_up", false)
 		parts.apply({"bottom": "shorts"})
 		_check_fit(_part(parts, "outer_original"), "draw_in", true)
+		# Its lining goes up by the same height on every body.
+		parts.apply({"bottom": "shorts", "fat": 1.0})
+		_check_fit(_part(parts, "outer_original"), "draw_up", true)
 		parts.actor.free()
 
 

@@ -124,8 +124,11 @@ def original_parts(source, sex):
         part = dict(name=str(name),p=p[index],tri=local.reshape(-1,3),rgb=rgb[index],
                     n=n[index],uv=uv[index],j=j[index],w=w[index],material="study",tangent=tangents[index])
         if name=="outer_original":
-            # In and up, so that the cloth from the hem to them slants out of sight.
-            part["fields"] = {"draw_in":(p[index]*[-.6,0.,-.6]+[0.,.06,0.])*scraps[index,None]}
+            # In and up, so that the cloth from the hem to them slants out of sight: into the
+            # waist of the other bottoms. Lower, it crosses their legs, where a raised thigh
+            # shows it. Higher, it comes through the back of the jacket.
+            part["fields"] = {"draw_in":p[index]*[-.65,0.,-.65]*scraps[index,None],
+                              "draw_up":np.array([0.,.27,0.])*scraps[index,None]}
         yield part
     a = eyes["attributes"]
     yield dict(name="eyes",p=source.array(a["POSITION"]),n=source.array(a["NORMAL"]),

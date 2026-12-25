@@ -297,8 +297,11 @@ func apply(values: Dictionary, at_rest: bool = true, crouched: bool = false) -> 
 				weight = _room
 			elif key == "crouch_fit":
 				weight = girth if fold_hem else 0.0
-			elif key == "draw_in":
-				weight = 0.0 if jacket and values.get("bottom", "original") == "original" else maxf(girth, 1.0)
+			elif key == "draw_in" or key == "draw_up":
+				# The jacket's lining goes in with the waist, but up to the same height on every body.
+				weight = maxf(girth, 1.0) if key == "draw_in" else 1.0
+				if jacket and values.get("bottom", "original") == "original":
+					weight = 0.0
 			elif key in ["bare_wrist", "neck_fit"]:
 				weight = 1.0 if values.get("outer", "original") == "none" else 0.0
 			elif key == "hair_bundle" or key == "pack_press":

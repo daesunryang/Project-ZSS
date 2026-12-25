@@ -56,6 +56,15 @@ const CLOSED_M: float = 0.03
 ## Points of skin that may show in a crouch, which the game does not use yet. Elsewhere none.
 const CROUCH_SIGHT: int = 2
 const LEG_CLIPS: Dictionary[StringName, int] = {&"idle": 1, &"walk": 2, &"run": 4, &"crouch_walk": 4}
+## The thighs are highest at a quarter and three quarters of a walk.
+const STRIDES: Dictionary[StringName, int] = {&"idle": 1, &"walk": 2, &"run": 4}
+## Cells of the view that may show the lining at the edge of the cloth. Before the repair up to 50.
+const LINING_SIGHT: int = 3
+## Cells of the view on the hips, to either side and up and down, and their size.
+const GRID: Vector2i = Vector2i(20, 17)
+const GRID_M: float = 0.015
+## A swinging jacket shows its hem from below up to here above the hips.
+const LIFT_M: float = 0.05
 const TOUCH_M: float = 0.001
 const REACH_M: float = 0.3
 const HIPS_M: float = 0.25
@@ -235,6 +244,24 @@ func test_the_bare_leg_fills_the_trouser_leg() -> void:
 		parts.actor.free()
 
 
+## The lining from the hem of the jacket inwards crossed the legs of the short trousers,
+## where a raised thigh showed it. Too high, it comes through the back of the jacket.
+func test_the_lining_of_the_jacket_stays_out_of_the_trouser_legs() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		for bottom: String in ["shorts", "base"]:
+			for body: String in BODIES:
+				var most := Vector2i.ZERO
+				for clip: StringName in STRIDES:
+					parts.apply({"bottom": bottom}.merged(BODIES[body]), clip == &"idle")
+					for step: int in STRIDES[clip]:
+						_rig._pose(parts, clip, (step + 0.5) / STRIDES[clip])
+						most = most.max(_lining_seen(parts, "bottom_" + bottom))
+				assert_true(most.x <= LINING_SIGHT and most.y == 0, "%s jacket over %s, %s: %d cells of the lining in sight inside the trousers, %d outside the jacket"
+						% [sex, bottom, body, most.x, most.y])
+		parts.actor.free()
+
+
 func _look(top: String, bottom: String) -> Dictionary:
 	return {"outer": "none", "top": top, "bottom": bottom}
 
@@ -376,6 +403,52 @@ func _leg_seen(parts: SurvivorParts, trousers: String, edge: PackedInt32Array) -
 				seen += Vector2i(int(end), int(out))
 				break
 	return seen
+
+
+## Where the lining of the jacket is the first thing to see around the hips, looking from eight sides
+## through a grid: x inside the trousers, y outside the jacket. The next cloth behind it tells which.
+func _lining_seen(parts: SurvivorParts, trousers: String) -> Vector2i:
+	var jacket := _rig._part(parts, "outer_original")
+	var drawn := _drawn_in(jacket)
+	var skin := _rig._skinned(jacket, parts.actor._skeleton, true)
+	var order: PackedInt32Array = jacket.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX]
+	var lining := PackedVector3Array()
+	var shell := PackedVector3Array()
+	for i: int in range(0, order.size(), 3):
+		var face := PackedVector3Array([skin[order[i]], skin[order[i + 1]], skin[order[i + 2]]])
+		if drawn[order[i]] + drawn[order[i + 1]] + drawn[order[i + 2]] > 0:
+			lining.append_array(face)
+		else:
+			shell.append_array(face)
+	var outside := TriangleMesh.new()
+	outside.create_from_faces(shell)
+	var cloth := _surface(parts, [trousers])
+	var legs := cloth.get_faces()
+	var all := TriangleMesh.new()
+	all.create_from_faces(lining + shell + _surface(parts, [trousers, "body_shin"]).get_faces())
+	var hips := parts.actor._skeleton.get_bone_global_pose(parts.actor._skeleton.find_bone("mixamorig_Hips")).origin
+	var seen := Vector2i.ZERO
+	for turn: int in 8:
+		var away := Vector3.BACK.rotated(Vector3.UP, turn * TAU / 8.0)
+		var across := Vector3.UP.cross(away)
+		for column: int in range(-GRID.x, GRID.x + 1):
+			for row: int in range(-GRID.y, GRID.y + 1):
+				var at := hips + (across * column + Vector3.UP * row) * GRID_M
+				var hit := all.intersect_segment(at + away, at - away)
+				if not hit.is_empty() and hit["face_index"] * 3 < lining.size():
+					seen.x += int(_behind(cloth, legs, hit["position"], away) < 0.0)
+					seen.y += int(hit["position"].y > hips.y + LIFT_M and _behind(outside, shell, hit["position"], away) > 0.0)
+	return seen
+
+
+## Above 0 when the next cloth behind the point shows its outside to the viewer, below 0 its inside.
+## The normal of the hit itself always points to the viewer.
+func _behind(cloth: TriangleMesh, faces: PackedVector3Array, at: Vector3, away: Vector3) -> float:
+	var hit := cloth.intersect_segment(at - away * TOUCH_M, at - away * REACH_M)
+	if hit.is_empty():
+		return 0.0
+	var first: int = hit["face_index"] * 3
+	return away.dot((faces[first + 2] - faces[first]).cross(faces[first + 1] - faces[first]))
 
 
 ## 1 for each vertex that the shape draw_in moves.
