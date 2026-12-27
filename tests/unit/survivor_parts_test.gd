@@ -31,6 +31,16 @@ func test_survivor_parts_retain_bones_clips_and_vertex_pigment() -> void:
 		parts.actor.free()
 
 
+## Reading a model takes over half a second. It used to go with the last person
+## of its sex, and the next one stopped the game again.
+func test_a_model_stays_in_memory_when_the_last_person_is_gone() -> void:
+	for sex: String in VIEW.SEXES:
+		var parts := SurvivorParts.create(sex)
+		parts.actor.free()
+		parts = null
+		assert_true(ResourceLoader.has_cached(SurvivorParts.MODELS[sex]), sex)
+
+
 func test_survivor_parts_clothing_coverage_and_joint_motion() -> void:
 	for sex: String in VIEW.SEXES:
 		var parts := SurvivorParts.create(sex)

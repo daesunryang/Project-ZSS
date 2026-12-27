@@ -11,6 +11,9 @@ const MODELS: Dictionary[String, String] = {
 const DETAIL: Shader = preload("res://scripts/presentation/survivor_detail.gdshader")
 const SWAY = preload("res://scripts/presentation/survivor_sway_data.gd")
 const PACKED_HAIR_GAIN := 0.28
+## A model is read once and kept. Without a holder it went with the last person
+## of its sex, and reading it again takes over half a second.
+static var _scenes: Dictionary[String, PackedScene] = {}
 const TINTS: Dictionary[String, Color] = {
 	"olive": Color("727949"), "red": Color("b13534"), "blue": Color("487aa2"),
 	"black": Color("2e333a"), "gray": Color("bab9b4"), "blond": Color("c19a65"),
@@ -70,14 +73,32 @@ var _turned_runner := false
 var apply_count: int = 0
 
 
+## Starts reading both models on another thread, so that the first person of a
+## sex to come by does not stop the game. Without a window it reads here: the
+## engine's headless renderer breaks when two threads make meshes.
+static func read_ahead() -> void:
+	for model: String in MODELS:
+		if DisplayServer.get_name() == "headless":
+			_scene(model)
+		elif not _scenes.has(model) and ResourceLoader.load_threaded_get_status(MODELS[model]) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+			ResourceLoader.load_threaded_request(MODELS[model])
+
+
+## Waits for the rest of a reading that has begun; reads here when none has.
+static func _scene(model: String) -> PackedScene:
+	if not _scenes.has(model):
+		var begun: bool = ResourceLoader.load_threaded_get_status(MODELS[model]) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE
+		_scenes[model] = (ResourceLoader.load_threaded_get(MODELS[model]) if begun else load(MODELS[model])) as PackedScene
+	return _scenes[model]
+
+
 ## Reject an unknown model before any resource path lookup.
 static func create(model: String) -> SurvivorParts:
 	if not MODELS.has(model):
 		return null
-	var scene := load(MODELS[model]) as PackedScene
 	var instance := SurvivorParts.new()
 	instance.sex = model
-	instance.actor = StyleAActor._instantiate_scene(scene, false)
+	instance.actor = StyleAActor._instantiate_scene(_scene(model), false)
 	if instance.actor == null:
 		push_error("[survivor] cannot instantiate " + model)
 		return null

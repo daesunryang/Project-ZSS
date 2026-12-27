@@ -286,6 +286,7 @@ func _ready() -> void:
 	if not shared_keys.is_empty():
 		GameLogger.error("presentation", "presentation keys are also movement, pickup or camera-height keys", {"settings": ", ".join(shared_keys), "operation": "client_view_ready"})
 	ClientInputActions.register(_settings, _presentation)
+	SurvivorParts.read_ahead()
 	_prepare_player_resources()
 	_prepare_zombie_resources()
 	_creation_screen.create_requested.connect(_on_create_requested)

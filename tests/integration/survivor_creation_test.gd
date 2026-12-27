@@ -367,6 +367,18 @@ func _look(sex: String, values: Dictionary) -> Dictionary:
 	return checked.event["look"] if checked.ok else {}
 
 
+## The preview shows a man, so only reading ahead brings the woman in. Without
+## it the first woman who came by stopped the game for over half a second.
+func test_opening_the_game_reads_both_models_ahead() -> void:
+	assert_true(_start_server(), "server started")
+	SurvivorParts._scenes.clear()
+	if _start_session("viewer") == null:
+		return
+	for sex: String in SurvivorParts.MODELS:
+		assert_true(await _wait(func() -> bool: return ResourceLoader.has_cached(SurvivorParts.MODELS[sex])), sex + " is in memory before anybody needs it")
+	assert_not_null(SurvivorParts._scene("female"), "and is taken from there")
+
+
 func test_created_looks_show_in_the_world_and_follow_the_character() -> void:
 	assert_true(_start_server(), "server started")
 	var bootstrap := _start_session("viewer")
