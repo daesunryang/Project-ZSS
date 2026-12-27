@@ -85,7 +85,7 @@ func _zombie_batches(root: Node3D) -> void:
 func _structure_fragment() -> Dictionary:
 	var rows: Array = []
 	for index: int in range(STRUCTURES):
-		rows.append(["structure_%06d" % index, BuildPresentation.FLOOR_ID, index % 20, index / 20, 0, "completed", false, 1.0, 1.0, {"dev_wood": 4}, {"dev_wood": 4}])
+		rows.append(["structure_%06d" % index, BuildPresentation.FLOOR_ID, index % 20, index / 20, 0, "completed", false, 1.0, 1.0, {"dev_wood": 4}, {"dev_wood": 4}, 0])
 	return {ClientStructureState.KEY_SCHEMA_VERSION: ClientStructureState.SCHEMA_VERSION, ClientStructureState.KEY_STRUCTURES: rows, ClientStructureState.KEY_WORKERS: []}
 
 

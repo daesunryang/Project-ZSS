@@ -255,7 +255,7 @@ func test_a_placement_makes_a_blueprint_that_takes_its_slot_and_nothing_else() -
 	# What everybody may see of it.
 	assert_eq(service.public_row(structure), {
 		"structure_id": structure.structure_id, "definition_id": WALL, "x": 5, "z": 5, "rotation": EAST, "state": "blueprint", "door_open": false,
-		"health_fraction": 0.0, "progress": 0.0, "delivered": {}, "required": {PLANK: 4, NAIL: 2},
+		"health_fraction": 0.0, "progress": 0.0, "delivered": {}, "required": {PLANK: 4, NAIL: 2}, "fuel": 0,
 	})
 	var events: Array[Dictionary] = service.drain_events()
 	assert_eq(events.size(), 1)

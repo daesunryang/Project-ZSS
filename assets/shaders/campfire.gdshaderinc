@@ -2,13 +2,15 @@
 // camera about the vertical and leans halfway towards a camera looking down.
 // Picture layout and sampling are changed from the playback shader exported by Eteru-ThreeJS-VFX
 // (SunneV, SPDX-License-Identifier: Apache-2.0, see CREDITS.md). The quad's origin is the foot of the
-// picture; the instance has no rotation or scale.
+// picture; the instance has no rotation or scale (its size is fire_size).
 
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
 uniform float loop_sec = 5.0;
 uniform float gain = 1.0;
 // Seconds this fire is ahead of the others.
 instance uniform float phase_sec = 0.0;
+// How large this fire is: 1 = the quad as it is.
+instance uniform float fire_size = 1.0;
 
 const int FRAMES = 64;
 const int COLUMNS = 8;
@@ -21,7 +23,7 @@ vec3 facing_quad(vec3 foot, vec3 eye, vec3 eye_up, vec2 corner) {
 	vec3 to_eye = eye - foot;
 	vec3 right = normalize(vec3(to_eye.z, 0.0, -to_eye.x) + vec3(1e-5, 0.0, 0.0));
 	vec3 up = normalize(mix(vec3(0.0, 1.0, 0.0), eye_up, LEAN));
-	return foot + right * corner.x + up * corner.y;
+	return foot + (right * corner.x + up * corner.y) * fire_size;
 }
 
 vec4 picture(int index, vec2 at) {

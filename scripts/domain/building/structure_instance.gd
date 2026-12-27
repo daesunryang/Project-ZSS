@@ -23,7 +23,7 @@ extends RefCounted
 ##                       P3-4a; rooms and support come later)
 ##   last_modified_at    calendar world time (WorldClock.world_time_sec) of
 ##                       the last change (docs/14 §2)
-## and four more:
+## and five more:
 ##   placed_by           player id of whoever placed it ("" = a server rule).
 ##                       Decides who may cancel or demolish it until shelters
 ##                       exist.
@@ -35,6 +35,11 @@ extends RefCounted
 ##                       into the piece (never more than inventory_costs).
 ##                       What a cancel or a demolition refunds is a share of
 ##                       this, so nothing is ever returned that was not paid.
+##   burns_until_sec     pieces that burn only (StructureDefinition.burns):
+##                       the calendar time at which the last firewood in it
+##                       is burnt up, whole seconds; 0 = never lit. A time,
+##                       not a count: a fire burns on while its cell is not
+##                       in memory.
 ##
 ## Construction (docs/04 §3, docs/00 ADR-025): blueprint (placed, no work
 ## yet) -> constructing (work has begun) -> completed.
@@ -50,6 +55,7 @@ const KEY_ROTATION: String = "rotation"
 const KEY_PROGRESS: String = "construction_progress"
 const KEY_DELIVERED: String = "delivered_materials"
 const KEY_CONTAINER_ID: String = "container_id"
+const KEY_BURNS_UNTIL: String = "burns_until_sec"
 const NO_PROGRESS: float = 0.0
 const FULL_PROGRESS: float = 1.0
 
@@ -73,6 +79,7 @@ var delivered_materials: Dictionary[String, int] = {}
 ## owns the lifecycle link; empty while it is a blueprint or for ordinary
 ## structures.
 var container_id: String = ""
+var burns_until_sec: int = 0
 
 
 ## True while the piece stands in the world as built: completed or damaged.
@@ -140,7 +147,7 @@ func to_dict() -> Dictionary:
 	var delivered: Dictionary = {}
 	for item_id: String in delivered_materials:
 		delivered[item_id] = delivered_materials[item_id]
-	return {
+	var data: Dictionary = {
 		"structure_id": structure_id,
 		"definition_id": definition_id,
 		"owner_shelter_id": owner_shelter_id,
@@ -158,6 +165,10 @@ func to_dict() -> Dictionary:
 		KEY_DELIVERED: delivered,
 		KEY_CONTAINER_ID: container_id,
 	}
+	# Only a fire has it: the documents of all other pieces stay as they were.
+	if burns_until_sec > 0:
+		data[KEY_BURNS_UNTIL] = burns_until_sec
+	return data
 
 
 ## A structure entry saved before P3-5 (building document schema 1) in the
@@ -229,6 +240,9 @@ static func from_dict(data: Dictionary) -> StructureInstance:
 	var linked_container: Variant = data.get(KEY_CONTAINER_ID, "")
 	if typeof(linked_container) != TYPE_STRING or (not str(linked_container).is_empty() and not ContainerInstance.is_valid_container_id(str(linked_container))):
 		return null
+	var burns_until: Variant = data.get(KEY_BURNS_UNTIL, 0)
+	if not ItemInstance.is_integer_value(burns_until) or int(burns_until) < 0:
+		return null
 	var structure: StructureInstance = StructureInstance.new()
 	for item_id: Variant in (costs as Dictionary):
 		var quantity: Variant = (costs as Dictionary)[item_id]
@@ -260,4 +274,5 @@ static func from_dict(data: Dictionary) -> StructureInstance:
 	structure.placed_by = str(data["placed_by"])
 	structure.door_open = bool(data["door_open"])
 	structure.container_id = str(linked_container)
+	structure.burns_until_sec = int(burns_until)
 	return structure

@@ -91,6 +91,8 @@ P3-5 임시안(docs/00 ADR-025, docs/09 §15.5): `systems.building` 문서의 �
 
 P3-3b의 `container_id`는 기존 스키마 2 문서와 호환되는 선택 필드다. 없으면 `""`로 읽고 다음 저장부터 쓴다. 전선 구조물 행에는 넣지 않는다.
 
+campfire-cook의 `burns_until_sec`(정수, 월드 시각 초, 0보다 클 때만 저장)도 스키마 2와 호환되는 선택 필드다. 장작이 다 타는 때다. 없으면 0(꺼짐)으로 읽으므로, 이 필드가 생기기 전에 지은 모닥불은 꺼진 채로 불러오고 목재를 넣으면 붙는다. 정수가 아니거나 음수면 깨진 구조물로 본다. 전선에는 이 값 대신 남은 장작 수(`fuel`)를 보낸다.
+
 ### ContainerInstance (보관함, P3-3 임시안)
 docs/00 ADR-026, docs/09 §15.3. 보관함 하나(셀 문서와 world_state의 `systems.containers.containers[]` 항목):
 

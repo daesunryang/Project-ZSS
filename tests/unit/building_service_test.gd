@@ -220,7 +220,7 @@ func test_a_placed_structure_has_the_required_fields_and_is_completed_at_once() 
 	var required: Dictionary = {}
 	for item_id: String in structure.inventory_costs:
 		required[item_id] = structure.inventory_costs[item_id]
-	assert_eq(service.public_row(structure), {"structure_id": structure_id, "definition_id": WALL, "x": 6, "z": 5, "rotation": 1, "state": "completed", "door_open": false, "health_fraction": 1.0, "progress": 1.0, "delivered": {}, "required": required})
+	assert_eq(service.public_row(structure), {"structure_id": structure_id, "definition_id": WALL, "x": 6, "z": 5, "rotation": 1, "state": "completed", "door_open": false, "health_fraction": 1.0, "progress": 1.0, "delivered": {}, "required": required, "fuel": 0})
 	assert_true(SaveService.is_json_safe(events[0]) and SaveService.is_json_safe(structure.to_dict()))
 	assert_eq(service.drain_events().size(), 0)
 

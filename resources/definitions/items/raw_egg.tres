@@ -9,4 +9,6 @@ display_name = "달걀"
 max_stack = 12
 consume_hunger_reduction = 6.0
 consume_thirst_reduction = 0.0
+cooked_item_id = "boiled_egg"
+cook_sec = 8.0
 consume_sickness_chance = 0.15

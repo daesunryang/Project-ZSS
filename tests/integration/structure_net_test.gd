@@ -162,7 +162,7 @@ func _server_view() -> Dictionary:
 			"health_fraction": row["health_fraction"],
 			"progress": row["progress"],
 			"delivered": row["delivered"],
-			"required": row["required"],
+			"required": row["required"], "fuel": row["fuel"],
 		}
 	return view
 
@@ -238,7 +238,7 @@ func test_a_wall_placed_by_one_player_is_seen_by_both() -> void:
 	var required: Dictionary = {}
 	for item_id: String in _config.structures.get_definition(WALL).build_costs:
 		required[item_id] = _config.structures.get_definition(WALL).build_costs[item_id]
-	var expected: Dictionary = {"definition_id": WALL, "tile": Vector2i(6, 5), "rotation": 1, "state": "completed", "door_open": false, "health_fraction": 1.0, "progress": 1.0, "delivered": {}, "required": required}
+	var expected: Dictionary = {"definition_id": WALL, "tile": Vector2i(6, 5), "rotation": 1, "state": "completed", "door_open": false, "health_fraction": 1.0, "progress": 1.0, "delivered": {}, "required": required, "fuel": 0}
 	assert_eq(_mirror(a).get_structure(wall_id), expected)
 	assert_eq(_mirror(b).get_structure(wall_id), _mirror(a).get_structure(wall_id), "two players see the same structure")
 	assert_true(_matches_server(a) and _matches_server(b), "and it is what the server has")
@@ -696,7 +696,7 @@ func test_default_settings_rpc_table_and_request_validation() -> void:
 	broken.deliver_intent_rate_per_sec = -1.0
 	broken.work_intent_burst = 0
 	assert_eq(broken.validate().size(), 5, "the new rates are checked by the same two rules")
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 37, "the structure RPCs are a protocol change (12, P3-4a); 13 since the replication scope by cell (P3-2), 14 since the construction RPCs and the longer structure rows (P3-5), 15 since the container RPCs (P3-3)")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 38, "the structure RPCs are a protocol change (12, P3-4a); 13 since the replication scope by cell (P3-2), 14 since the construction RPCs and the longer structure rows (P3-5), 15 since the container RPCs (P3-3)")
 	# Every message is on the reliable ordered channel (docs/09 §15.4).
 	var module: StructureNetModule = StructureNetModule.new(settings, StructureCatalog.load_directory())
 	assert_eq(str(module.name), StructureNetModule.MODULE_NAME)

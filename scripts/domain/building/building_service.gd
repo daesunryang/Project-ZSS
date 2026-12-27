@@ -114,6 +114,18 @@ extends ServerSystem
 ##     was not delivered, so a piece completed by the dev switch or by a
 ##     server rule returns nothing.
 ##   - any living player may place, deliver, work and open or close any door.
+##   - a piece that burns (StructureDefinition.burns: the campfire; docs/09
+##     §15.5.1) is lit when it is completed, with the fuel it was built of.
+##     From then on try_deliver puts fuel into it: one unit a request unless
+##     a quantity is named, never more than fits (fire_full), and nothing of
+##     it is ever refunded. Each unit burns fuel_unit_sec of calendar time;
+##     with the last one the fire is out until somebody brings more.
+##     try_set_work(.., true) at a burning fire cooks (refusals: fire_out,
+##     nothing_to_cook): one unit of raw food after the other, each for its
+##     ItemDefinition.cook_sec of action time, becomes its cooked_item_id.
+##     The cook stops for the reasons a worker does, when the fire goes out
+##     (fire_out) and when nothing raw is left (cooking_finished); a unit
+##     that was not done stays raw.
 ##   - only a standing piece (completed or damaged) blocks movement.
 ##
 ## Movement (ServerSystem.resolve_movement_step): completed walls and
@@ -140,7 +152,8 @@ extends ServerSystem
 ##                        it on (recorded when it became `constructing`,
 ##                        every BuildingSettings.progress_event_step, when
 ##                        the last worker stopped and when it is finished but
-##                        waits for a clear edge); "completed"
+##                        waits for a clear edge); "completed"; "fuel" one
+##                        more unit in a fire is burnt up
 ##   structure_removed    {cause: "cancelled" / "demolished" / "" (server
 ##                        rule), refund: {item id: units},
 ##                        refund_item_instance_ids} the row is its last state
@@ -182,6 +195,7 @@ const CAUSE_DOOR: String = "door"
 const CAUSE_MATERIALS: String = "materials"
 const CAUSE_PROGRESS: String = "progress"
 const CAUSE_COMPLETED: String = "completed"
+const CAUSE_FUEL: String = "fuel"
 const CAUSE_CANCELLED: String = "cancelled"
 const CAUSE_DEMOLISHED: String = "demolished"
 
@@ -221,6 +235,11 @@ const REASON_MATERIALS_MISSING: String = "materials_missing"
 const REASON_ALREADY_WORKING: String = "already_working"
 const REASON_NOT_WORKING: String = "not_working"
 const REASON_TOO_MANY_WORKERS: String = "too_many_workers"
+## A fire: no more fuel fits / it does not burn (also a reason a cook
+## stops) / the player carries nothing raw.
+const REASON_FIRE_FULL: String = "fire_full"
+const REASON_FIRE_OUT: String = "fire_out"
+const REASON_NOTHING_TO_COOK: String = "nothing_to_cook"
 ## The materials to return could not be put into the world (nothing changed).
 const REASON_REFUND_FAILED: String = "refund_failed"
 ## Why a worker stopped, besides the refusal reasons above (too_far,
@@ -228,6 +247,7 @@ const REASON_REFUND_FAILED: String = "refund_failed"
 const STOP_REQUESTED: String = "stopped"
 const STOP_SWITCHED: String = "switched"
 const STOP_FINISHED: String = "work_finished"
+const STOP_COOKED: String = "cooking_finished"
 const STOP_REMOVED: String = "structure_removed"
 const STOP_UNLOADED: String = "structure_unloaded"
 ## try_deliver: "" as the item = every carried stack of a needed kind;
@@ -252,6 +272,8 @@ const KEY_HEALTH_FRACTION: String = "health_fraction"
 const KEY_PROGRESS: String = "progress"
 const KEY_DELIVERED: String = "delivered"
 const KEY_REQUIRED: String = "required"
+## Units of fuel that still burn (0 = out, or a piece that does not burn).
+const KEY_FUEL: String = "fuel"
 
 ## The building grid of this world (module size from the settings).
 var grid: StructureGrid
@@ -298,6 +320,12 @@ var _announced: Dictionary[String, float] = {}
 ## Structures whose work is done but whose edge was not clear: structure id
 ## -> true. Looked at again every completion_retry_interval_sec.
 var _awaiting: Dictionary[String, bool] = {}
+## The fires that burn: structure id -> units of fuel in the last event.
+var _burning: Dictionary[String, int] = {}
+## What each cook has over the fire (not saved): player id -> the kind of
+## raw food, and the seconds it was cooked so far.
+var _cooking_kind: Dictionary[String, String] = {}
+var _cooking_sec: Dictionary[String, float] = {}
 var _retry_elapsed: float = 0.0
 
 
@@ -352,14 +380,15 @@ func try_deliver(world: ServerWorld, player_id: String, structure_id: String, it
 	var structure: StructureInstance = _structures.get(structure_id, null)
 	if structure == null:
 		return ActionResult.failure(REASON_UNKNOWN_STRUCTURE)
-	if not structure.is_under_construction():
+	var feeds_fire: bool = _is_fire(structure)
+	if not feeds_fire and not structure.is_under_construction():
 		return ActionResult.failure(REASON_NOT_UNDER_CONSTRUCTION)
 	var player: PlayerState = world.get_player(player_id)
 	if StructureGrid.flat_distance(player.position, grid.slot_anchor(_slot_of(structure))) > _settings.deliver_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
-	var missing: Dictionary[String, int] = structure.missing_materials()
+	var missing: Dictionary[String, int] = _missing_fuel(structure, quantity) if feeds_fire else structure.missing_materials()
 	if missing.is_empty():
-		return ActionResult.failure(REASON_MATERIALS_COMPLETE)
+		return ActionResult.failure(REASON_FIRE_FULL if feeds_fire else REASON_MATERIALS_COMPLETE)
 	var takes: Array = []
 	if item_instance_id == ANY_CARRIED_ITEM:
 		if quantity != AS_MUCH_AS_NEEDED:
@@ -395,7 +424,10 @@ func try_deliver(world: ServerWorld, player_id: String, structure_id: String, it
 	for entry: Dictionary in taken.event["taken"]:
 		var item_id: String = entry["definition_id"]
 		var units: int = entry["quantity"]
-		structure.delivered_materials[item_id] = int(structure.delivered_materials.get(item_id, 0)) + units
+		if feeds_fire:
+			_add_fuel(structure, _catalog.get_definition(structure.definition_id), units)
+		else:
+			structure.delivered_materials[item_id] = int(structure.delivered_materials.get(item_id, 0)) + units
 		delivered_now[item_id] = int(delivered_now.get(item_id, 0)) + units
 	structure.last_modified_at = _clock.world_time_sec
 	GameLogger.info("building", "materials delivered", {"entity_id": structure_id, "player_id": player_id, "materials": str(delivered_now), "material_share": structure.material_share()})
@@ -421,17 +453,23 @@ func try_set_work(world: ServerWorld, player_id: String, structure_id: String, w
 	var structure: StructureInstance = _structures.get(structure_id, null)
 	if structure == null:
 		return ActionResult.failure(REASON_UNKNOWN_STRUCTURE)
-	if not structure.is_under_construction():
+	var cooks: bool = _is_fire(structure)
+	if not cooks and not structure.is_under_construction():
 		return ActionResult.failure(REASON_NOT_UNDER_CONSTRUCTION)
 	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(_slot_of(structure))) > _settings.work_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
 	if _work_of.get(player_id, "") == structure_id:
 		return ActionResult.failure(REASON_ALREADY_WORKING)
-	if structure.construction_progress >= StructureInstance.FULL_PROGRESS:
+	if cooks:
+		if fuel_units(structure) == 0:
+			return ActionResult.failure(REASON_FIRE_OUT)
+		if _raw_stack(world, player_id) == null:
+			return ActionResult.failure(REASON_NOTHING_TO_COOK)
+	elif structure.construction_progress >= StructureInstance.FULL_PROGRESS:
 		# The work is done: it only waits for whoever stands in its edge.
 		return ActionResult.failure(REASON_BLOCKED_BY_ENTITY)
 	# (The slack: a saved progress comes back a few float bits smaller.)
-	if structure.construction_progress >= structure.material_share() - PROGRESS_TOLERANCE:
+	elif structure.construction_progress >= structure.material_share() - PROGRESS_TOLERANCE:
 		return ActionResult.failure(REASON_MATERIALS_MISSING)
 	var crew: PackedStringArray = _crews.get(structure_id, PackedStringArray())
 	if crew.size() >= _settings.max_workers_per_structure:
@@ -772,10 +810,19 @@ func awaiting_clearance_count() -> int:
 	return _awaiting.size()
 
 
+## Units of fuel that still burn in a structure, one that just began to burn
+## up included. 0 = the fire is out, or the piece is no standing fire.
+func fuel_units(structure: StructureInstance) -> int:
+	if structure.burns_until_sec <= 0 or not _is_fire(structure):
+		return 0
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	return clampi(ceili((float(structure.burns_until_sec) - _clock.world_time_sec) / float(definition.fuel_unit_sec)), 0, definition.fuel_capacity)
+
+
 ## What everybody may know about a structure (replication row):
 ##   {structure_id, definition_id, x, z, rotation, state, door_open,
 ##    health_fraction (0..1), progress (0..1), delivered: {item definition
-##    id: units}, required: {item definition id: units}}
+##    id: units}, required: {item definition id: units}, fuel: units}
 ## A structure and what is in it is something anybody standing there can
 ## see (docs/00 ADR-009). Not in it: who placed it, the shelter.
 func public_row(structure: StructureInstance) -> Dictionary:
@@ -799,6 +846,7 @@ func public_row(structure: StructureInstance) -> Dictionary:
 		KEY_PROGRESS: structure.construction_progress,
 		KEY_DELIVERED: delivered,
 		KEY_REQUIRED: required,
+		KEY_FUEL: fuel_units(structure),
 	}
 
 
@@ -844,6 +892,8 @@ func on_registered(world: ServerWorld) -> void:
 func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 	if action_delta <= 0.0:
 		return
+	if not _burning.is_empty():
+		_advance_fires()
 	if not _crews.is_empty():
 		_advance_work(world, action_delta)
 	if _awaiting.is_empty():
@@ -1041,6 +1091,7 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 			world.cell_index.remove(structure_id)
 			_registry.remove(structure_id)
 			return ActionResult.failure(linked.reason)
+		_light(structure, definition)
 	# (A map cell places hundreds of completed pieces: their line is at debug
 	# level, and its context is only put together when that level is written.)
 	if not completed or GameLogger.get_min_level() <= GameLogger.Level.DEBUG:
@@ -1123,6 +1174,7 @@ func _forget(structure: StructureInstance) -> void:
 	_structures.erase(structure.structure_id)
 	_announced.erase(structure.structure_id)
 	_awaiting.erase(structure.structure_id)
+	_burning.erase(structure.structure_id)
 
 
 ## Registers restored structures and brings them into memory: those of
@@ -1168,6 +1220,8 @@ func _adopt_decoded(world: ServerWorld, decoded: Dictionary, accepted: PackedInt
 		# for a clear edge.
 		if structure.is_under_construction() and structure.construction_progress >= StructureInstance.FULL_PROGRESS:
 			_awaiting[structure_id] = true
+		if structure.burns_until_sec > 0 and fuel_units(structure) > 0:
+			_burning[structure_id] = fuel_units(structure)
 	if not in_last_cell.is_empty():
 		cell_index.put_new_in_cell(in_last_cell, ENTITY_KIND_STRUCTURE, last_cell_id)
 
@@ -1390,6 +1444,9 @@ func _advance_work(world: ServerWorld, action_delta: float) -> void:
 	var survival: SurvivalService = world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
 	for structure_id: String in _crews.keys():
 		var structure: StructureInstance = _structures.get(structure_id, null)
+		if structure != null and _is_fire(structure):
+			_advance_cooking(world, structure, action_delta)
+			continue
 		if structure == null or not structure.is_under_construction():
 			_release_crew(structure_id, STOP_REMOVED)
 			continue
@@ -1503,6 +1560,7 @@ func _complete(structure: StructureInstance, definition: StructureDefinition) ->
 	structure.health = definition.max_health
 	structure.last_modified_at = _clock.world_time_sec
 	_refresh_blocking(structure, definition)
+	_light(structure, definition)
 	GameLogger.info("building", "structure completed", {"entity_id": structure.structure_id, "definition_id": structure.definition_id, "cell_id": structure.cell_id})
 	return _push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_COMPLETED})
 
@@ -1526,6 +1584,8 @@ func _stop_work(player_id: String, reason: String) -> Dictionary:
 	if structure_id.is_empty():
 		return {}
 	_work_of.erase(player_id)
+	_cooking_kind.erase(player_id)
+	_cooking_sec.erase(player_id)
 	var crew: PackedStringArray = _crews.get(structure_id, PackedStringArray())
 	var index: int = crew.find(player_id)
 	if index >= 0:
@@ -1540,6 +1600,104 @@ func _stop_work(player_id: String, reason: String) -> Dictionary:
 		_push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_PROGRESS})
 	GameLogger.info("building", "work stopped", {"entity_id": structure_id, "player_id": player_id, "reason": reason})
 	return _push_work_event(EVENT_WORK_STOPPED, player_id, structure_id, structure.cell_id if structure != null else "", reason)
+
+
+# ------------------------------------------------------------ fires (docs/09 §15.5.1)
+
+func _is_fire(structure: StructureInstance) -> bool:
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	return definition != null and definition.burns() and structure.is_standing()
+
+
+## What one request may put into a fire: {fuel item: units}, {} = it is full.
+func _missing_fuel(structure: StructureInstance, quantity: int) -> Dictionary[String, int]:
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	var room: int = definition.fuel_capacity - fuel_units(structure)
+	if room <= 0:
+		return {}
+	return {definition.fuel_item_id: mini(room, 1 if quantity == AS_MUCH_AS_NEEDED else quantity)}
+
+
+func _add_fuel(structure: StructureInstance, definition: StructureDefinition, units: int) -> void:
+	# (Rounded down: one unit in a cold fire is never counted as two.)
+	structure.burns_until_sec = maxi(structure.burns_until_sec, floori(_clock.world_time_sec)) + units * definition.fuel_unit_sec
+	_burning[structure.structure_id] = fuel_units(structure)
+
+
+## A finished fire burns the fuel it was built of.
+func _light(structure: StructureInstance, definition: StructureDefinition) -> void:
+	if definition.burns():
+		_add_fuel(structure, definition, mini(int(structure.inventory_costs.get(definition.fuel_item_id, 0)), definition.fuel_capacity))
+
+
+## Tells what burnt up since the last tick; nobody cooks at a cold fire.
+func _advance_fires() -> void:
+	for structure_id: String in _burning.keys():
+		var structure: StructureInstance = _structures[structure_id]
+		var units: int = fuel_units(structure)
+		if units == _burning[structure_id]:
+			continue
+		_burning[structure_id] = units
+		_push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_FUEL})
+		if units == 0:
+			_burning.erase(structure_id)
+			_release_crew(structure_id, REASON_FIRE_OUT)
+			GameLogger.info("building", "a fire went out", {"entity_id": structure_id, "cell_id": structure.cell_id})
+
+
+func _advance_cooking(world: ServerWorld, structure: StructureInstance, action_delta: float) -> void:
+	for player_id: String in workers_of(structure.structure_id):
+		var reason: String = _work_block_reason(world, player_id, structure)
+		if reason.is_empty():
+			reason = _cook(world, player_id, action_delta)
+		if not reason.is_empty():
+			_stop_work(player_id, reason)
+
+
+## One tick of one cook. "" while it goes on, else why it stops.
+func _cook(world: ServerWorld, player_id: String, action_delta: float) -> String:
+	var raw: ItemInstance = _raw_stack(world, player_id)
+	if raw == null:
+		return STOP_COOKED
+	if _cooking_kind.get(player_id, "") != raw.definition_id:
+		_cooking_kind[player_id] = raw.definition_id
+		_cooking_sec[player_id] = 0.0
+	_cooking_sec[player_id] += action_delta
+	var definition: ItemDefinition = world.inventory.definition_of(raw.item_instance_id)
+	if _cooking_sec[player_id] < definition.cook_sec:
+		return ""
+	_cooking_sec[player_id] = 0.0
+	var player: PlayerState = world.get_player(player_id)
+	# Made in a pot of its own, not on the ground: a pickup by a server rule is
+	# told to nobody (NetworkService announces requested pickups only), so the
+	# other clients would keep seeing the food lie there.
+	var pot: String = world.inventory.create_detached_inventory(1)
+	var cooked: String = world.inventory.spawn_detached_item(pot, definition.cooked_item_id, 1)
+	if cooked.is_empty():
+		GameLogger.error("building", "cooked food could not be made", {"player_id": player_id, "definition_id": definition.cooked_item_id, "operation": "cook"})
+		world.inventory.release_detached_inventory(pot)
+		return STOP_COOKED
+	world.inventory.take_items(player.inventory_id, [{InventoryService.OFFER_ITEM_ID: raw.item_instance_id, InventoryService.OFFER_QUANTITY: 1}])
+	if not world.inventory.transfer_item(pot, cooked, player.inventory_id, 1).ok:
+		# No free slot: it lies at the feet of the cook.
+		world.inventory.drop_item(pot, cooked, world.cell_id_at(player.position), player.position)
+	world.inventory.release_detached_inventory(pot)
+	return ""
+
+
+## The carried stack a player cooks from: of the kind it has over the fire,
+## else the first that can be cooked (null = none).
+func _raw_stack(world: ServerWorld, player_id: String) -> ItemInstance:
+	var first: ItemInstance = null
+	for item: ItemInstance in world.inventory.items_in_inventory(world.get_player(player_id).inventory_id):
+		var definition: ItemDefinition = world.inventory.definition_of(item.item_instance_id)
+		if definition == null or not definition.can_be_cooked():
+			continue
+		if item.definition_id == _cooking_kind.get(player_id, ""):
+			return item
+		if first == null:
+			first = item
+	return first
 
 
 ## Stops everybody who works on one structure.

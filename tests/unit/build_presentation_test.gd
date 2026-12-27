@@ -14,9 +14,9 @@ func _catalog() -> StructureCatalog:
 	return StructureCatalog.load_directory()
 
 
-func _row(definition_id: String = "dev_wall", tile: Vector2i = Vector2i.ZERO, rotation: int = 0, state: String = "blueprint") -> Array:
+func _row(definition_id: String = "dev_wall", tile: Vector2i = Vector2i.ZERO, rotation: int = 0, state: String = "blueprint", fuel: int = 0) -> Array:
 	var definition: StructureDefinition = _catalog().get_definition(definition_id)
-	return [STRUCTURE_ID, definition_id, tile.x, tile.y, rotation, state, false, 0.0, 0.35, {}, definition.build_costs.duplicate()]
+	return [STRUCTURE_ID, definition_id, tile.x, tile.y, rotation, state, false, 0.0, 0.35, {}, definition.build_costs.duplicate(), fuel]
 
 
 func test_development_structure_display_names_are_korean() -> void:
@@ -400,7 +400,7 @@ func test_material_progress_and_every_building_reason_have_korean_text() -> void
 	assert_true(summary.contains("35%"))
 	assert_true(summary.contains("작업자 2명"))
 	var reasons: PackedStringArray = PackedStringArray([
-		"unknown_structure_definition", "bad_rotation", "out_of_bounds", "too_far", "cell_not_loaded", "slot_occupied", "blocked_by_entity", "structure_limit", "structure_id_failed", "unknown_structure", "not_owner", "not_a_door", "structure_not_usable", "door_already_in_state", "building_unavailable", "structure_not_under_construction", "structure_under_construction", "materials_complete", "material_not_needed", "no_materials_carried", "item_not_in_inventory", "unknown_inventory", "nothing_to_move", "bad_offer", "duplicate_item", "unknown_item", "materials_missing", "already_working", "not_working", "too_many_workers", "refund_failed", "container_not_empty",
+		"unknown_structure_definition", "bad_rotation", "out_of_bounds", "too_far", "cell_not_loaded", "slot_occupied", "blocked_by_entity", "structure_limit", "structure_id_failed", "unknown_structure", "not_owner", "not_a_door", "structure_not_usable", "door_already_in_state", "building_unavailable", "structure_not_under_construction", "structure_under_construction", "materials_complete", "material_not_needed", "no_materials_carried", "item_not_in_inventory", "unknown_inventory", "nothing_to_move", "bad_offer", "duplicate_item", "unknown_item", "materials_missing", "already_working", "not_working", "too_many_workers", "refund_failed", "container_not_empty", "fire_full", "fire_out", "nothing_to_cook",
 	])
 	for reason: String in reasons:
 		assert_true(StructurePresentationFormatter.REASONS.has(reason), reason)
@@ -463,7 +463,7 @@ func test_a_campfire_burns_only_while_it_stands_completed() -> void:
 	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID)]), 1)
 	visuals.flush()
 	assert_eq(_fires(root).size(), 0, "a blueprint does not burn")
-	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed")]), 1)
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 4)]), 1)
 	visuals.flush()
 	assert_eq(_fires(root).size(), 1, "the completed campfire burns")
 	var fire: Node3D = _fires(root)[0] as Node3D
@@ -483,6 +483,42 @@ func test_a_campfire_burns_only_while_it_stands_completed() -> void:
 	visuals.flush()
 	assert_eq(_fires(root).size(), 0, "a demolished campfire is out")
 	assert_eq(root.find_children("*", "OmniLight3D", true, false).size(), 0)
+	root.free()
+
+
+func test_a_campfire_is_as_large_as_the_wood_that_burns_in_it() -> void:
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	var capacity: int = catalog.get_definition(CampfireView.DEFINITION_ID).fuel_capacity
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 4)]), 1)
+	visuals.flush()
+	var fire: CampfireView = _fires(root)[0] as CampfireView
+	assert_eq(fire.shown_size(), 1.0, "the wood it is built of: the size it was shown at first")
+	for units: int in range(1, capacity + 1):
+		assert_true(CampfireView.size_for(units) > CampfireView.size_for(units - 1), "%d pieces" % units)
+	# Wood is added: the same fire grows, little by little.
+	var rebuilds: int = visuals.region_rebuild_total
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", capacity)]), 1)
+	visuals.flush()
+	assert_eq(visuals.region_rebuild_total, rebuilds, "nothing is built again for it")
+	assert_eq(_fires(root)[0], fire)
+	fire._process(0.1)
+	assert_true(fire.shown_size() > 1.0 and fire.shown_size() < CampfireView.size_for(capacity), "growing")
+	fire._process(10.0)
+	assert_eq(fire.shown_size(), CampfireView.size_for(capacity))
+	var light: OmniLight3D = fire.find_children("*", "OmniLight3D", false, false)[0] as OmniLight3D
+	assert_true(light.omni_range > CampfireView.LIGHT_RANGE_M, "a larger fire lights more ground")
+	# The wood is burnt up: it dies down and is out; new wood lights it again.
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 0)]), 1)
+	assert_true(fire.visible)
+	fire._process(10.0)
+	assert_false(fire.visible, "no flames, no smoke, no light")
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 1)]), 1)
+	fire._process(10.0)
+	assert_true(fire.visible)
+	assert_eq(fire.shown_size(), CampfireView.size_for(1))
 	root.free()
 
 
@@ -545,6 +581,34 @@ func test_build_hud_names_e_when_an_aimed_door_takes_it_from_the_pickup() -> voi
 	world.players[world.local_player_id] = {"position": anchor + Vector3(0.0, 0.0, settings.structure_door_target_range_m + 0.5), "yaw": 0.0}
 	presentation.tick(camera, null)
 	assert_false(hud.text.contains("[E]"), hud.text)
+	# A finished campfire: its wood, and what the two keys do there.
+	var fire: Array = _row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 5)
+	assert_eq(module.client_state.apply_removed([STRUCTURE_ID]), 1)
+	assert_eq(module.client_state.apply_rows([fire]), 1)
+	var home: Vector3 = StructureGrid.new(building.grid_module_m).slot_anchor(module.client_state.slot_of(STRUCTURE_ID))
+	camera.position = home + Vector3(0.0, 1.5, 1.5)
+	camera.look_at(home)
+	world.players[world.local_player_id] = {"position": home + Vector3(0.0, 0.0, 1.0), "yaw": 0.0}
+	presentation.tick(camera, null)
+	assert_true(hud.text.contains("대상: 모닥불 | 장작 5/12 | 굽는 사람 0명"), hud.text)
+	assert_true(hud.text.contains("굽기 [,] | 장작 넣기 [M] | 철거 [Delete]"), hud.text)
+	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, true, ""))
+	assert_true(hud.text.contains("굽는 중, 멈추기 [,]"), hud.text)
+	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, false, "fire_out"))
+	fire[ClientStructureState.ROW_FUEL] = 0
+	assert_eq(module.client_state.apply_rows([fire]), 1)
+	presentation.tick(camera, null)
+	assert_true(hud.text.contains("꺼짐 · 장작 0/12"), hud.text)
+	assert_true(hud.text.contains("모닥불이 꺼져 굽기를 멈췄습니다"), hud.text)
+	# Standing at it is enough for the wood and the food, not to take it down.
+	camera.look_at(camera.position + Vector3(0.0, 0.0, -1.0))
+	presentation.tick(camera, null)
+	assert_eq(presentation.target_id(), STRUCTURE_ID)
+	assert_true(hud.text.contains("굽기 [,] | 장작 넣기 [M]"), hud.text)
+	assert_false(hud.text.contains("철거"), hud.text)
+	world.players[world.local_player_id] = {"position": home + Vector3(0.0, 0.0, settings.structure_work_target_range_m + 0.1), "yaw": 0.0}
+	presentation.tick(camera, null)
+	assert_eq(presentation.target_id(), "", "too far away")
 	hud.free()
 	module.free()
 	root.free()

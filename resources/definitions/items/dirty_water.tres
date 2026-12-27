@@ -9,4 +9,6 @@ display_name = "더러운 물"
 max_stack = 5
 consume_hunger_reduction = 0.0
 consume_thirst_reduction = 35.0
+cooked_item_id = "boiled_water"
+cook_sec = 10.0
 consume_sickness_chance = 0.3

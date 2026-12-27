@@ -30,7 +30,7 @@ func after_each() -> void:
 
 ## A wall under construction: 3 of 4 wood delivered, 2 nails missing.
 func _row(structure_id: String, progress: Variant = 0.25, delivered: Variant = null, required: Variant = null, state: String = "constructing") -> Array:
-	return [structure_id, WALL, 1, 2, 1, state, false, 0.0, progress, {WOOD: 3} if delivered == null else delivered, {WOOD: 4, NAILS: 2} if required == null else required]
+	return [structure_id, WALL, 1, 2, 1, state, false, 0.0, progress, {WOOD: 3} if delivered == null else delivered, {WOOD: 4, NAILS: 2} if required == null else required, 0]
 
 
 func _fragment(rows: Array, workers: Array) -> Dictionary:
@@ -41,7 +41,7 @@ func test_a_row_carries_the_progress_and_the_materials_of_a_construction() -> vo
 	assert_eq(_state.apply_rows([_row(FIRST)]), 1)
 	assert_eq(_state.get_structure(FIRST), {
 		"definition_id": WALL, "tile": Vector2i(1, 2), "rotation": 1, "state": "constructing", "door_open": false, "health_fraction": 0.0,
-		"progress": 0.25, "delivered": {WOOD: 3}, "required": {WOOD: 4, NAILS: 2},
+		"progress": 0.25, "delivered": {WOOD: 3}, "required": {WOOD: 4, NAILS: 2}, "fuel": 0,
 	})
 	# A later row replaces it: more materials, more progress, then completed.
 	assert_eq(_state.apply_rows([_row(FIRST, 0.5, {WOOD: 4, NAILS: 2})]), 1)
@@ -166,8 +166,8 @@ func test_a_join_fragment_carries_the_constructions_and_who_works_on_them() -> v
 	for index: int in range(ClientStructureState.MAX_WORKER_ROWS + 1):
 		too_many.append(["player_%06d" % (index + 1), FIRST])
 	var bad_fragments: Array[Dictionary] = [
-		{"schema_version": 2, "structures": [_row(FIRST)]},
-		{"schema_version": 1, "structures": [_row(FIRST)], "workers": []},
+		{"schema_version": 3, "structures": [_row(FIRST)]},
+		{"schema_version": 2, "structures": [_row(FIRST)], "workers": []},
 		_fragment([_row(FIRST)], [[ALICE, SECOND]]),
 		_fragment([_row(FIRST)], [[ALICE, FIRST], [ALICE, FIRST]]),
 		_fragment([_row(FIRST)], [[ALICE]]),
@@ -176,7 +176,7 @@ func test_a_join_fragment_carries_the_constructions_and_who_works_on_them() -> v
 		_fragment([_row(FIRST)], [[ALICE, 7]]),
 		_fragment([_row(FIRST)], ["alice"]),
 		_fragment([_row(FIRST)], too_many),
-		{"schema_version": 2, "structures": [_row(FIRST)], "workers": {}},
+		{"schema_version": 3, "structures": [_row(FIRST)], "workers": {}},
 		_fragment([_row(FIRST, 2.0)], []),
 	]
 	for fragment: Dictionary in bad_fragments:

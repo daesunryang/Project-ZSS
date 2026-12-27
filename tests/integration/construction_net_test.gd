@@ -275,6 +275,7 @@ func _server_view() -> Dictionary:
 			"progress": row["progress"],
 			"delivered": row["delivered"],
 			"required": row["required"],
+			"fuel": row["fuel"],
 		}
 	return view
 
@@ -338,7 +339,7 @@ func test_one_places_the_other_delivers_both_work_and_both_see_the_same_wall() -
 	assert_true(await _eventually(func() -> bool: return _mirror(b).has_structure(wall_id)), "bob got the blueprint")
 	var blueprint: Dictionary = {
 		"definition_id": WALL, "tile": SPAWN_TILE, "rotation": EAST, "state": "blueprint", "door_open": false, "health_fraction": 0.0,
-		"progress": 0.0, "delivered": {}, "required": {PLANK: 4, NAIL: 2},
+		"progress": 0.0, "delivered": {}, "required": {PLANK: 4, NAIL: 2}, "fuel": 0,
 	}
 	assert_eq(_mirror(a).get_structure(wall_id), blueprint)
 	assert_eq(_mirror(b).get_structure(wall_id), blueprint, "both see what it needs")
@@ -968,6 +969,54 @@ func test_built_storage_box_supports_put_take_interest_and_safe_demolition() -> 
 	assert_false(_building().has_structure(structure_id))
 	assert_false((_world.get_system(ContainerService.SYSTEM_ID) as ContainerService).has_container(container_id))
 	_clean([a, b, c])
+
+
+# ------------------------------------------------------------ the campfire (docs/09 §15.5.1)
+
+func test_firewood_and_cooking_at_a_campfire_reach_every_client() -> void:
+	const RAW: String = "test_raw"
+	var raw: ItemDefinition = ItemDefinition.new()
+	raw.definition_id = RAW
+	raw.display_name = RAW
+	raw.max_stack = 5
+	raw.cooked_item_id = "grilled_meat"
+	raw.cook_sec = 0.3
+	_config.catalog.add(raw)
+	_config.structures.add(load("res://resources/definitions/structures/campfire.tres") as StructureDefinition)
+	assert_true(_start(), "server started")
+	var wood: String = _lay("dev_wood", 3)
+	var food: String = _lay(RAW, 2)
+	var a: NetworkService = await _cluster.join_client("alice")
+	assert_true(a != null, "alice joined")
+	var placed: ActionResult = _building().place_completed_structure(_world, "campfire", Vector2i(6, 5), 0)
+	assert_true(placed.ok, placed.reason)
+	var fire_id: String = str(placed.event["structure_id"])
+	var b: NetworkService = await _cluster.join_client("bob")
+	assert_true(b != null, "bob joined")
+	assert_eq(_mirror(b).get_structure(fire_id)["fuel"], 4, "a joiner sees how much burns")
+	await _pick_up(a, [wood, food])
+	assert_eq(await _deliver(a, fire_id), [true, "", fire_id])
+	assert_eq(await _deliver(a, fire_id, wood, 2), [true, "", fire_id])
+	assert_true(await _eventually(func() -> bool: return _mirror(b).get_structure(fire_id)["fuel"] == 7), "both see the larger fire")
+	assert_eq(_mirrored_units(a, "dev_wood"), 0)
+	assert_eq(await _deliver(a, fire_id), [false, BuildingService.REASON_NO_MATERIALS, ""])
+	assert_eq(await _work(b, fire_id, true), [false, BuildingService.REASON_NOTHING_TO_COOK, ""])
+	# Cooking: the food arrives in the cook's own inventory, the others see who cooks.
+	var stops: Array[String] = []
+	_mirror(b).work_changed.connect(func(player_id: String, _structure_id: String, working: bool, reason: String) -> void: stops.append("%s %s %s" % [player_id == _id(a), working, reason]))
+	assert_eq(await _work(a, fire_id, true), [true, "", fire_id])
+	assert_true(await _eventually(func() -> bool: return _mirrored_units(a, "grilled_meat") == 2), "both pieces are done")
+	assert_eq(_mirrored_units(a, RAW), 0)
+	assert_true(await _eventually(func() -> bool: return stops.size() == 2))
+	assert_eq(stops, ["true true ", "true false cooking_finished"] as Array[String])
+	assert_eq(PackedStringArray(b.client_state.world_items.keys()), _world.inventory.world_item_ids(), "the others keep no item that is not there")
+	assert_eq(ConstructionTestKit.lying(_world, "grilled_meat"), 0, "nothing is left lying there")
+	# The wood burns up on the server: every client is told.
+	_world.clock.world_time_sec += 3600.0 * 20.0
+	assert_true(await _eventually(func() -> bool: return _mirror(a).get_structure(fire_id)["fuel"] == 0 and _mirror(b).get_structure(fire_id)["fuel"] == 0), "the fire is out")
+	assert_eq(await _work(a, fire_id, true), [false, BuildingService.REASON_FIRE_OUT, ""])
+	assert_true(_matches_server(a) and _matches_server(b))
+	_clean([a, b])
 
 
 # ------------------------------------------------------------ rules (no network)

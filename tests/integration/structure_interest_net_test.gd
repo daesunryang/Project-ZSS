@@ -215,7 +215,7 @@ func _server_view_for(client: NetworkService) -> Dictionary:
 			continue
 		view[structure_id] = {
 			"definition_id": row["definition_id"], "tile": Vector2i(int(row["x"]), int(row["z"])), "rotation": row["rotation"], "state": row["state"],
-			"door_open": row["door_open"], "health_fraction": row["health_fraction"], "progress": row["progress"], "delivered": row["delivered"], "required": row["required"],
+			"door_open": row["door_open"], "health_fraction": row["health_fraction"], "progress": row["progress"], "delivered": row["delivered"], "required": row["required"], "fuel": row["fuel"],
 		}
 	return view
 

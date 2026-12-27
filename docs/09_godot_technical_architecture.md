@@ -791,7 +791,7 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 
 #### 14.18.1 음식·음료 다양화(F-1, 2026-11-23)
 
-계획: `notes/feature-plan-2026-11-20.md` F-1과 "목록" 절(사용자 답 음식·음료 "그대로"). 임시 수치는 docs/15 §21 F1-001~F1-008. 조리 과정(F-8), 부패(F-14), 농사(F-7)는 이 절 범위가 아니다.
+계획: `notes/feature-plan-2026-11-20.md` F-1과 "목록" 절(사용자 답 음식·음료 "그대로"). 임시 수치는 docs/15 §21 F1-001~F1-008. 조리 과정(F-8), 부패(F-14), 농사(F-7)는 이 절 범위가 아니다. 날음식 하나를 모닥불에 굽는 것은 §15.5.1.
 
 - **데이터**: `ItemDefinition`에 먹기 효과 필드 5개를 더했다. `consume_fatigue_reduction`(피로 감소), `consume_health_restore`(체력 소량 회복), `consume_sickness_chance`(0~1, 탈 확률), `consume_mood_change`·`consume_causes_hand_tremor`(데이터만, 적용 안 함). `lowers_needs()`는 이제 허기·갈증·피로 중 하나라도 낮추면 참이다. 체력·탈·기분·손떨림은 먹기 효과의 일부라, 욕구를 하나도 낮추지 않는 정의에 있으면 `validate()`가 거부한다.
 - **아이템 28종**(`resources/definitions/items/`): 통조림(콩·참치·과일), 라면, 과자, 초콜릿, 빵, 쌀, 밀가루, 생고기, 생선, 달걀, 감자, 채소, 과일, 조리된 결과(구운 고기·구운 생선·삶은 달걀·구운 감자·끓인 물, 조리 과정 없이 아이템만), 더러운 물, 주스, 탄산음료, 커피, 차, 우유, 에너지 음료, 술. 생수는 기존 `dev_water_bottle`("생수")을 그대로 쓴다.
@@ -2795,6 +2795,31 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 6. 미러에는 여전히 누가 놓았는지가 없다: 취소·철거가 되는지는 요청해서 `not_owner`를 받아야 안다(§15.4와 같다).
 7. 사거리는 서버 값이다(자재·작업 2.5m, 취소·철거 4m). 클라이언트 표시는 `CompositionConfig.building`의 같은 리소스에서 읽으면 된다. 기준점은 §15.4의 `slot_anchor`다.
 8. 개발용 정의에는 아직 모델·재질이 없다(§15.4와 같다). 청사진을 반투명으로 그리는 것 등은 표시 쪽이 정한다.
+
+#### 15.5.1 타는 구조물: 장작과 요리(campfire-cook, 2026-12-27)
+
+모닥불 하나를 위한 규칙이지만 정의 데이터로 켠다. 새 RPC와 새 키는 없다. `request_deliver`와 `request_work`를 완공된 불에도 쓴다. 임시 수치는 docs/15 §52. `BuildInfo.PROTOCOL_VERSION` 37 → **38**(구조물 행의 열두 번째 값 `fuel`, 접속 조각 스키마 3).
+
+**정의**
+
+| 구성 요소 | 계약 |
+|---|---|
+| `StructureDefinition` | `fuel_item_id`(`""` = 타지 않는 조각), `fuel_capacity`(최대 개수), `fuel_unit_sec`(하나가 타는 월드 시간, 초). `burns()`가 참이면 타는 조각이다 |
+| `ItemDefinition` | `cooked_item_id`(한 개를 구우면 되는 것, `""` = 못 굽는다), `cook_sec`(행동 시간, 초). `can_be_cooked()` |
+
+**상태.** `StructureInstance.burns_until_sec`(정수 월드 시각, 0 = 꺼짐) 하나다. 남은 장작은 `BuildingService.fuel_units()`가 월드 시계에서 계산한다(타기 시작한 하나도 센다). 그래서 셀이 내려가 있는 동안에도, 서버가 저장하고 다시 켜진 뒤에도 월드 시계만큼 정확히 탄다. 저장 형식은 docs/14.
+
+**장작 넣기**(`try_deliver`, 서 있는 불일 때): 수량을 말하지 않으면 하나, 말하면 들어가는 만큼 넣는다. 가득 차면 `fire_full`. 거리·아이템 검사와 순서는 §15.5와 같다. 넣은 장작은 돌려받지 못한다. 완공되면 지을 때 쓴 목재가 첫 장작이 된다. 철거 환급(지은 목재의 절반)은 그대로다.
+
+**꺼짐.** 매 틱 타는 불만 본다(`_burning`). 장작 수가 바뀔 때만 `structure_changed`(`cause: "fuel"`)를 낸다. 0이 되면 굽던 사람을 `fire_out`으로 멈춘다.
+
+**요리**(`try_set_work(.., true)`, 타는 불일 때): 거부 사유가 둘 는다: `fire_out`, `nothing_to_cook`. 한 사람이 든 날음식을 묶음 차례대로 하나씩, 같은 종류를 끝낸 뒤 다음 종류를 굽는다. 하나가 `cook_sec`에 이르면 날것 하나가 없어지고 구운 것 하나가 그 사람 인벤토리에 들어간다. 칸이 없으면 발밑에 놓인다. 작업자가 멈추는 사유에 더해 `fire_out`과 `cooking_finished`(구울 것이 없음)로 멈춘다. 덜 구운 것은 날것 그대로 남고, 굽던 시간은 저장하지 않는다. 동시에 굽는 사람은 `max_workers_per_structure`(4)까지다.
+
+구운 것은 임시 분리 인벤토리(§15.3의 `create_detached_inventory`)에서 만들어 `transfer_item`으로 옮긴다. 바닥에 놓았다가 `try_pickup`으로 줍게 하면 안 된다: 월드 아이템이 사라졌다는 알림은 `NetworkService`의 줍기 요청만 보내므로, 다른 클라이언트의 바닥에 없는 음식이 남는다.
+
+**클라이언트.** 미러 항목에 `fuel`(0..`fuel_capacity`, 벗어나면 행을 버린다)이 있다. `CampfireView.fuel`이 불의 크기를 정한다(docs/11 §2.23). 건축 모드가 아니고 겨눈 조각이 없으면 2.5m 안에서 가장 가까운 불이 대상이 되어, 바닥을 겨누지 않아도 장작 넣기와 굽기가 된다. 철거는 겨눠야 한다.
+
+테스트: `campfire_fuel_cooking_test.gd`(규칙·저장), `construction_net_test.gd`(서버와 클라이언트 둘), `build_presentation_test.gd`(HUD·대상·불 크기), `structure_net_state_test.gd`(행 검사).
 
 ### 15.6 구조물 주위 좀비 내비게이션과 선 차단(P3-6, docs/00 ADR-027, system id `navigation`)
 

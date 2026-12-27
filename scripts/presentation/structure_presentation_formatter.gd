@@ -44,6 +44,9 @@ const REASONS: Dictionary[String, String] = {
 	"not_working": "현재 작업 중이 아닙니다",
 	"too_many_workers": "이 구조물의 작업자가 너무 많습니다",
 	"refund_failed": "자재를 돌려놓지 못했습니다",
+	"fire_full": "장작이 가득 찼습니다",
+	"fire_out": "모닥불이 꺼져 있습니다. 장작을 넣어 주세요",
+	"nothing_to_cook": "구울 재료를 들고 있지 않습니다",
 	"container_not_empty": "보관 상자 안에 물건이 남아 있습니다",
 	"player_dead": "사망한 상태에서는 할 수 없습니다",
 	"player_resting": "쉬는 중에는 할 수 없습니다",
@@ -62,6 +65,7 @@ static func work_stop_text(reason: String) -> String:
 		"stopped": "작업을 멈췄습니다", "switched": "다른 구조물로 작업을 옮겼습니다",
 		"work_finished": "작업이 끝났습니다", "structure_removed": "구조물이 없어져 작업을 멈췄습니다",
 		"structure_unloaded": "구조물이 보이는 범위에서 벗어났습니다",
+		"cooking_finished": "재료를 모두 구웠습니다", "fire_out": "모닥불이 꺼져 굽기를 멈췄습니다",
 	}
 	return labels.get(reason, REASONS.get(reason, reason))
 
@@ -85,6 +89,11 @@ static func structure_summary(entry: Dictionary, worker_count: int, items: ItemC
 	var progress: int = roundi(float(entry.get(ClientStructureState.KEY_PROGRESS, 0.0)) * 100.0)
 	var materials: String = material_text(entry.get(ClientStructureState.KEY_REQUIRED, {}), entry.get(ClientStructureState.KEY_DELIVERED, {}), items)
 	return "대상: %s | %s | %d%% | 작업자 %d명" % [state_label(state), materials, progress, worker_count]
+
+
+## The line of a finished campfire: how much wood burns, who cooks.
+static func fire_summary(fuel: int, capacity: int, cook_count: int) -> String:
+	return "대상: 모닥불 | %s %d/%d | 굽는 사람 %d명" % ["장작" if fuel > 0 else "꺼짐 · 장작", fuel, capacity, cook_count]
 
 
 static func state_label(state: String) -> String:

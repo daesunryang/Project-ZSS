@@ -14,8 +14,8 @@ extends RefCounted
 ##     (StructureInstance.STATE_NAMES), door_open: bool,
 ##     health_fraction: float 0..1, progress: float 0..1 (share of the work
 ##     done), delivered: {item definition id: units put into it},
-##     required: {item definition id: units it needs}}, in the order they
-##     arrived
+##     required: {item definition id: units it needs}, fuel: units of fuel
+##     that still burn (a campfire; 0 = out)}, in the order they arrived
 ##   slot_of(id), structure_id_at(slot): the building-grid slot a structure
 ##     takes and what stands in a slot (StructureGrid.slot_of)
 ##   workers / work_of(player_id) / workers_of(structure_id): who is working
@@ -35,11 +35,13 @@ extends RefCounted
 ## Wire format. One structure is a row, an Array of ROW_SIZE values:
 ##   [structure_id: String, definition_id: String, x: int, z: int,
 ##    rotation: int, state: String, door_open: bool, health_fraction: float,
-##    progress: float, delivered: Dictionary, required: Dictionary]
+##    progress: float, delivered: Dictionary, required: Dictionary,
+##    fuel: int]
 ## `required` maps item definition ids to units (1..StructureDefinition.
 ## MAX_COST_QUANTITY, at most MAX_COST_KINDS kinds); `delivered` is a part
-## of it (the same kinds or fewer, never more units).
-## Join fragment: {schema_version: 2, structures: [row, ...],
+## of it (the same kinds or fewer, never more units). `fuel` is 0..the
+## definition's fuel_capacity.
+## Join fragment: {schema_version: 3, structures: [row, ...],
 ## workers: [[player_id, structure_id], ...]}; {} = the server has no
 ## building system.
 ## Every payload is validated before anything changes; malformed input is
@@ -54,8 +56,8 @@ signal structure_removed(structure_id: String)
 ## "too_far", "materials_missing", "work_finished").
 signal work_changed(player_id: String, structure_id: String, working: bool, reason: String)
 
-## Join fragment format (2 since P3-5: longer rows, `workers`).
-const SCHEMA_VERSION: int = 2
+## Join fragment format (2 since P3-5: longer rows, `workers`; 3: `fuel`).
+const SCHEMA_VERSION: int = 3
 const KEY_SCHEMA_VERSION: String = "schema_version"
 const KEY_STRUCTURES: String = "structures"
 const KEY_WORKERS: String = "workers"
@@ -69,8 +71,9 @@ const KEY_HEALTH_FRACTION: String = "health_fraction"
 const KEY_PROGRESS: String = "progress"
 const KEY_DELIVERED: String = "delivered"
 const KEY_REQUIRED: String = "required"
+const KEY_FUEL: String = "fuel"
 ## Row layout.
-const ROW_SIZE: int = 11
+const ROW_SIZE: int = 12
 const ROW_ID: int = 0
 const ROW_DEFINITION: int = 1
 const ROW_X: int = 2
@@ -82,6 +85,7 @@ const ROW_HEALTH: int = 7
 const ROW_PROGRESS: int = 8
 const ROW_DELIVERED: int = 9
 const ROW_REQUIRED: int = 10
+const ROW_FUEL: int = 11
 ## A worker entry of the join fragment: [player_id, structure_id].
 const WORKER_ROW_SIZE: int = 2
 ## Workers a join fragment may list.
@@ -306,7 +310,7 @@ func apply_work_change(player_id: Variant, structure_id: Variant, working: Varia
 ## (BuildingService.public_row; events carry the same keys). [] when the
 ## row has no such keys.
 static func encode_row(row: Dictionary) -> Array:
-	for key: String in [BuildingService.KEY_STRUCTURE_ID, BuildingService.KEY_DEFINITION_ID, BuildingService.KEY_X, BuildingService.KEY_Z, BuildingService.KEY_ROTATION, BuildingService.KEY_STATE, BuildingService.KEY_DOOR_OPEN, BuildingService.KEY_HEALTH_FRACTION, BuildingService.KEY_PROGRESS, BuildingService.KEY_DELIVERED, BuildingService.KEY_REQUIRED]:
+	for key: String in [BuildingService.KEY_STRUCTURE_ID, BuildingService.KEY_DEFINITION_ID, BuildingService.KEY_X, BuildingService.KEY_Z, BuildingService.KEY_ROTATION, BuildingService.KEY_STATE, BuildingService.KEY_DOOR_OPEN, BuildingService.KEY_HEALTH_FRACTION, BuildingService.KEY_PROGRESS, BuildingService.KEY_DELIVERED, BuildingService.KEY_REQUIRED, BuildingService.KEY_FUEL]:
 		if not row.has(key):
 			return []
 	if typeof(row[BuildingService.KEY_DELIVERED]) != TYPE_DICTIONARY or typeof(row[BuildingService.KEY_REQUIRED]) != TYPE_DICTIONARY:
@@ -323,6 +327,7 @@ static func encode_row(row: Dictionary) -> Array:
 		float(row[BuildingService.KEY_PROGRESS]),
 		(row[BuildingService.KEY_DELIVERED] as Dictionary).duplicate(),
 		(row[BuildingService.KEY_REQUIRED] as Dictionary).duplicate(),
+		int(row[BuildingService.KEY_FUEL]),
 	]
 
 
@@ -356,6 +361,8 @@ func is_valid_row(value: Variant) -> bool:
 		return false
 	var progress: float = row[ROW_PROGRESS]
 	if not is_finite(progress) or progress < StructureInstance.NO_PROGRESS or progress > StructureInstance.FULL_PROGRESS:
+		return false
+	if typeof(row[ROW_FUEL]) != TYPE_INT or int(row[ROW_FUEL]) < 0 or int(row[ROW_FUEL]) > definition.fuel_capacity:
 		return false
 	var required: Dictionary = row[ROW_REQUIRED]
 	var delivered: Dictionary = row[ROW_DELIVERED]
@@ -400,6 +407,7 @@ func _entry_of(row: Array) -> Dictionary:
 		KEY_PROGRESS: float(row[ROW_PROGRESS]),
 		KEY_DELIVERED: (row[ROW_DELIVERED] as Dictionary).duplicate(),
 		KEY_REQUIRED: (row[ROW_REQUIRED] as Dictionary).duplicate(),
+		KEY_FUEL: int(row[ROW_FUEL]),
 	}
 
 

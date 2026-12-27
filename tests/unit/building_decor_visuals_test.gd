@@ -208,7 +208,7 @@ func test_hand_map_roof_hides_across_cell_boundary_and_missing_art_is_safe() -> 
 	var tile: Vector2i = door[MapBuildingPlan.KEY_TILE]
 	var row: Array = ["structure_000001", store.door_definition_id, tile.x, tile.y,
 		int(door[MapBuildingPlan.KEY_ROTATION]), "completed", false, 1.0, 1.0, {},
-		catalog.get_definition(store.door_definition_id).build_costs.duplicate()]
+		catalog.get_definition(store.door_definition_id).build_costs.duplicate(), 0]
 	assert_eq(mirror.apply_rows([row]), 1)
 	_settle(visuals, focus)
 	assert_eq(visuals.hidden_roof_id(), store.building_id)

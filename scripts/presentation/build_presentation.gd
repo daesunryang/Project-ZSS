@@ -26,6 +26,8 @@ var _rotation_steps: int = 0
 var _candidate: Dictionary = BuildModePolicy.NO_HIT
 var _candidate_valid: bool = false
 var _target_id: String = ""
+## False when the target is only the fire the player stands at (_nearest_fire).
+var _aimed: bool = false
 var _result_text: String = ""
 var _ghost_key: String = ""
 ## F-9: the local building level, so the shown cost is what the server will
@@ -108,7 +110,7 @@ func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 	if Input.is_action_just_pressed(ClientInputActions.BUILD_WORK) and _target_in_range(_settings.structure_work_target_range_m):
 		var me: String = _world.local_player_id
 		_module.request_work(_target_id, _mirror.work_of(me) != _target_id)
-	if Input.is_action_just_pressed(ClientInputActions.BUILD_REMOVE) and _target_in_range(_settings.structure_remove_target_range_m):
+	if Input.is_action_just_pressed(ClientInputActions.BUILD_REMOVE) and _aimed and _target_in_range(_settings.structure_remove_target_range_m):
 		var entry: Dictionary = _mirror.get_structure(_target_id)
 		if str(entry.get(ClientStructureState.KEY_STATE, "")) == "completed":
 			_module.request_demolish(_target_id)
@@ -160,6 +162,28 @@ func _local_position() -> Vector3:
 func _update_target(camera: Camera3D) -> void:
 	var maximum_reach: float = maxf(maxf(_settings.structure_deliver_target_range_m, _settings.structure_work_target_range_m), maxf(_settings.structure_remove_target_range_m, _settings.structure_door_target_range_m))
 	_target_id = BuildModePolicy.target_structure(GroundHeight.flattened(camera.global_position, _local_position()), -camera.global_basis.z, _local_position(), _mirror, _grid, _settings.build_ray_length_m, maximum_reach, _settings.structure_target_radius_m)
+	_aimed = not _target_id.is_empty()
+	if not _aimed and not _build_mode:
+		_target_id = _nearest_fire(minf(_settings.structure_deliver_target_range_m, _settings.structure_work_target_range_m))
+
+
+## The finished fire closest to the player within `reach_m`, "" when none.
+## Whoever stands at a fire can feed it and cook without aiming at the ground
+## under it; taking it down still needs the aim.
+func _nearest_fire(reach_m: float) -> String:
+	var here: Vector3 = _local_position()
+	var low: Vector2i = _grid.tile_of(here - Vector3(reach_m, 0.0, reach_m)) - Vector2i.ONE
+	var high: Vector2i = _grid.tile_of(here + Vector3(reach_m, 0.0, reach_m)) + Vector2i.ONE
+	var nearest: String = ""
+	var nearest_m: float = reach_m
+	for tile_z: int in range(low.y, high.y + 1):
+		for tile_x: int in range(low.x, high.x + 1):
+			var slot: Vector3i = Vector3i(tile_x, tile_z, StructureGrid.Layer.TILE)
+			var away_m: float = StructureGrid.flat_distance(here, _grid.slot_anchor(slot))
+			if away_m <= nearest_m and _fire_definition(_mirror.structure_id_at(slot)) != null:
+				nearest = _mirror.structure_id_at(slot)
+				nearest_m = away_m
+	return nearest
 
 
 func _update_preview(camera: Camera3D, map: ClientWorldMap) -> void:
@@ -216,6 +240,13 @@ func _target_is_usable_door() -> bool:
 	return StructureGrid.flat_distance(_local_position(), anchor) <= _settings.structure_door_target_range_m
 
 
+## The definition of a piece when it is a finished fire, else null.
+func _fire_definition(structure_id: String) -> StructureDefinition:
+	var entry: Dictionary = _mirror.get_structure(structure_id) if not structure_id.is_empty() else {}
+	var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
+	return definition if definition != null and definition.burns() and str(entry[ClientStructureState.KEY_STATE]) in ["completed", "damaged"] else null
+
+
 func _target_in_range(reach_m: float) -> bool:
 	if _target_id.is_empty():
 		return false
@@ -237,14 +268,18 @@ func _refresh_hud() -> void:
 	var height_down: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_DOWN, _camera_key_defaults.camera_height_down_key))
 	var pickup: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.PICKUP, _camera_key_defaults.pickup_key))
 	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key), _key(_settings.build_campfire_key)]))
+	var fire: StructureDefinition = _fire_definition(_target_id)
 	var lines: PackedStringArray = PackedStringArray([
 		"카메라: 휠 줌 | 높이 [%s/%s]" % [height_up, height_down],
 		"건축 모드 [%s]: %s | %s [%s] | 회전 %d [%s]" % [_key(_settings.build_mode_key), mode, piece, pieces, shown_rotation, _key(_settings.build_rotate_key)],
 		"비용: %s" % cost,
-		StructurePresentationFormatter.structure_summary(entry, _mirror.workers_of(_target_id).size(), _items),
+		StructurePresentationFormatter.structure_summary(entry, _mirror.workers_of(_target_id).size(), _items) if fire == null else StructurePresentationFormatter.fire_summary(int(entry[ClientStructureState.KEY_FUEL]), fire.fuel_capacity, _mirror.workers_of(_target_id).size()),
 	])
 	var work_keys: Array = [_key(_settings.build_work_key), _key(_settings.build_deliver_key), _key(_settings.build_remove_key)]
-	if not _world.local_player_id.is_empty() and not _mirror.work_of(_world.local_player_id).is_empty():
+	var working_on: String = _mirror.work_of(_world.local_player_id) if not _world.local_player_id.is_empty() else ""
+	if fire != null:
+		lines.append(("굽는 중, 멈추기 [%s]" if working_on == _target_id else "굽기 [%s]") % work_keys[0] + " | 장작 넣기 [%s]" % work_keys[1] + (" | 철거 [%s]" % work_keys[2] if _aimed else ""))
+	elif not working_on.is_empty():
 		lines.append("작업 중 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)
 	else:
 		lines.append("작업 시작 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)

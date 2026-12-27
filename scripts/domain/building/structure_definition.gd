@@ -65,10 +65,22 @@ const FULL_PERCENT: int = 100
 ## delivered; the rest is gone. PROVISIONAL (docs/15 P3-133, P3-134).
 @export_range(0, 100) var cancel_refund_percent: int = 100
 @export_range(0, 100) var demolish_refund_percent: int = 50
+## A piece that burns once it stands (a campfire; docs/09 §15.5.1): the item
+## it burns ("" = it does not burn), how many units it holds at most, and how
+## long one unit burns, seconds of calendar time. The units still burning
+## decide how large the fire is, and raw food is cooked at it
+## (ItemDefinition.cooked_item_id). PROVISIONAL (docs/15 §52).
+@export var fuel_item_id: String = ""
+@export_range(0, 1000) var fuel_capacity: int = 0
+@export_range(1, 10000000) var fuel_unit_sec: int = 3600
 
 
 func is_edge() -> bool:
 	return placement == Placement.EDGE
+
+
+func burns() -> bool:
+	return not fuel_item_id.is_empty()
 
 
 func validate() -> PackedStringArray:
@@ -99,6 +111,10 @@ func validate() -> PackedStringArray:
 		if percent < 0 or percent > FULL_PERCENT:
 			errors.append("%s: refund percents must be 0..%d" % [definition_id, FULL_PERCENT])
 			break
+	if burns() and not ItemInstance.is_valid_definition_id(fuel_item_id):
+		errors.append("%s: fuel_item_id must be snake_case or empty" % definition_id)
+	if burns() != (fuel_capacity > 0) or fuel_unit_sec < 1:
+		errors.append("%s: a piece that burns, and only such a piece, needs fuel_capacity > 0; fuel_unit_sec must be >= 1" % definition_id)
 	return errors
 
 

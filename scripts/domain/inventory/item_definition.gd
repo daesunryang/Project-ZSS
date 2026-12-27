@@ -43,6 +43,11 @@ extends Resource
 ## (SurvivalSettings.infection_treatment_max_stage), not item data.
 ## PROVISIONAL (docs/15 P2-146).
 @export var cures_infection: bool = false
+## Cooking at a fire (docs/09 §15.5.1): what one unit becomes ("" = it cannot
+## be cooked) and how long one cook takes for it, seconds of action time.
+## PROVISIONAL (docs/15 §52).
+@export var cooked_item_id: String = ""
+@export_range(0.0, 3600.0) var cook_sec: float = 0.0
 
 
 ## True when using one unit has any effect (food, drink, bandage, cure).
@@ -64,6 +69,10 @@ func may_sicken() -> bool:
 ## True when one unit stops bleeding wounds.
 func stops_bleeding() -> bool:
 	return treat_bleeding_wound_count > 0
+
+
+func can_be_cooked() -> bool:
+	return not cooked_item_id.is_empty()
 
 
 ## True when one unit treats something (bandage, cure). Treatments are what
@@ -92,4 +101,6 @@ func validate() -> PackedStringArray:
 		errors.append("health, sickness, mood and tremor effects need an eating / drinking effect (hunger, thirst or fatigue)")
 	if treat_bleeding_wound_count < 0:
 		errors.append("treat_bleeding_wound_count must be >= 0")
+	if can_be_cooked() and (not ItemInstance.is_valid_definition_id(cooked_item_id) or not is_finite(cook_sec) or cook_sec <= 0.0):
+		errors.append("%s: cooked_item_id must be snake_case and cook_sec > 0" % definition_id)
 	return errors

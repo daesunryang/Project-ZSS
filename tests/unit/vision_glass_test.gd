@@ -31,7 +31,7 @@ func _shop(building_id: String = "test_shop") -> MapBuildingDefinition:
 
 func _wall_row(tile: Vector2i, rotation: int) -> Array:
 	var definition: StructureDefinition = StructureCatalog.load_directory().get_definition(StructureVisuals.WALL_DEFINITION_ID)
-	return [STRUCTURE_ID, StructureVisuals.WALL_DEFINITION_ID, tile.x, tile.y, rotation, "completed", false, 0.0, 0.35, {}, definition.build_costs.duplicate()]
+	return [STRUCTURE_ID, StructureVisuals.WALL_DEFINITION_ID, tile.x, tile.y, rotation, "completed", false, 0.0, 0.35, {}, definition.build_costs.duplicate(), 0]
 
 
 func _visuals(root: Node3D, look: int) -> StructureVisuals:

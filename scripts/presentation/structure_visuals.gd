@@ -57,8 +57,8 @@ class RegionLook:
 	## Ids that were given a pose or a door node at the last rebuild.
 	var drawn: PackedStringArray = []
 	var storage: Array[Vector3] = []
-	## The flames, smoke and light of the completed campfires.
-	var fires: Array[CampfireView] = []
+	## The flames, smoke and light of the completed campfires, by id.
+	var fires: Dictionary[String, CampfireView] = {}
 	var unfinished: PackedStringArray = []
 	var door_total: int = 0
 	var dressed_total: int = 0
@@ -139,6 +139,11 @@ func _on_row(structure_id: String) -> void:
 	_rows_seen = true
 	_stale = true
 	var region: Vector2i = _region_of_slot(_mirror.slot_of(structure_id))
+	var entry: Dictionary = _mirror.get_structure(structure_id)
+	if _regions.has(region) and _regions[region].fires.has(structure_id) and _is_complete(entry):
+		# Only its wood changed: the fire grows or dies down, nothing is rebuilt.
+		_regions[region].fires[structure_id].fuel = int(entry[ClientStructureState.KEY_FUEL])
+		return
 	if _region_of_id.has(structure_id) and _region_of_id[structure_id] != region:
 		_forget(structure_id)
 	_region_of_id[structure_id] = region
@@ -309,7 +314,7 @@ func _free_region(look: RegionLook) -> void:
 		batch.free()
 	look.batches.clear()
 	look.cut_looks.clear()
-	for fire: CampfireView in look.fires:
+	for fire: CampfireView in look.fires.values():
 		fire.free()
 	look.fires.clear()
 	for structure_id: String in look.drawn:
@@ -390,10 +395,10 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 		if complete and not definition.container_definition_id.is_empty():
 			look.storage.append(_grid.slot_home(slot))
 		if complete and definition.definition_id == CampfireView.DEFINITION_ID:
-			var fire: CampfireView = CampfireView.new(Vector2i(slot.x, slot.y))
+			var fire: CampfireView = CampfireView.new(Vector2i(slot.x, slot.y), int(entry[ClientStructureState.KEY_FUEL]))
 			fire.position = GroundHeight.lifted(_grid.slot_anchor(slot))
 			_root.add_child(fire)
-			look.fires.append(fire)
+			look.fires[structure_id] = fire
 		look.drawn.append(structure_id)
 		if definition.is_door:
 			look.door_total += 1

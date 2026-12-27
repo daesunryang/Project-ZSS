@@ -204,7 +204,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    protocol 35 client refuses.
 ## 37: campfire. A structure row may name the piece "campfire", which a
 ##    protocol 36 client does not know and drops.
-const PROTOCOL_VERSION: int = 37
+## 38: campfire-cook. A structure row has a twelfth value, the units of fuel
+##    that still burn, and the structure join fragment is schema 3, which a
+##    protocol 37 client refuses.
+const PROTOCOL_VERSION: int = 38
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

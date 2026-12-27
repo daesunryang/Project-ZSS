@@ -383,7 +383,7 @@ func _server_entry(structure_id: String) -> Dictionary:
 	var row: Dictionary = _building().public_row(_building().get_structure(structure_id))
 	return {
 		"definition_id": row["definition_id"], "tile": Vector2i(int(row["x"]), int(row["z"])), "rotation": row["rotation"], "state": row["state"],
-		"door_open": row["door_open"], "health_fraction": row["health_fraction"], "progress": row["progress"], "delivered": row["delivered"], "required": row["required"],
+		"door_open": row["door_open"], "health_fraction": row["health_fraction"], "progress": row["progress"], "delivered": row["delivered"], "required": row["required"], "fuel": row["fuel"],
 	}
 
 
