@@ -282,6 +282,7 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 @export var build_wall_key: Key = KEY_2
 @export var build_door_key: Key = KEY_3
 @export var build_storage_box_key: Key = KEY_4
+@export var build_campfire_key: Key = KEY_5
 @export var build_rotate_key: Key = KEY_PERIOD
 @export var build_deliver_key: Key = KEY_M
 @export var build_work_key: Key = KEY_COMMA
@@ -476,7 +477,7 @@ func validate() -> PackedStringArray:
 		if digit_key == npc_talk_key or digit_key == npc_talk_end_key:
 			errors.append("npc_talk_key and npc_talk_end_key must not be number keys (they choose the answers)")
 			break
-	var build_keys: Dictionary[String, Key] = {"build_mode_key": build_mode_key, "build_floor_key": build_floor_key, "build_wall_key": build_wall_key, "build_door_key": build_door_key, "build_storage_box_key": build_storage_box_key, "build_rotate_key": build_rotate_key, "build_deliver_key": build_deliver_key, "build_work_key": build_work_key, "build_remove_key": build_remove_key}
+	var build_keys: Dictionary[String, Key] = {"build_mode_key": build_mode_key, "build_floor_key": build_floor_key, "build_wall_key": build_wall_key, "build_door_key": build_door_key, "build_storage_box_key": build_storage_box_key, "build_campfire_key": build_campfire_key, "build_rotate_key": build_rotate_key, "build_deliver_key": build_deliver_key, "build_work_key": build_work_key, "build_remove_key": build_remove_key}
 	for key_name: String in build_keys:
 		if build_keys[key_name] == KEY_NONE:
 			errors.append("%s must not be KEY_NONE" % key_name)
@@ -532,6 +533,7 @@ func assigned_keys() -> Dictionary[String, Key]:
 		"build_wall_key": build_wall_key,
 		"build_door_key": build_door_key,
 		"build_storage_box_key": build_storage_box_key,
+		"build_campfire_key": build_campfire_key,
 		"build_rotate_key": build_rotate_key,
 		"build_deliver_key": build_deliver_key,
 		"build_work_key": build_work_key,

@@ -26,6 +26,7 @@ func test_development_structure_display_names_are_korean() -> void:
 		"dev_wall": "벽",
 		"dev_door": "문",
 		"dev_storage_box": "보관 상자",
+		"campfire": "모닥불",
 	}
 	for definition_id: String in expected:
 		assert_eq(catalog.get_definition(definition_id).display_name, expected[definition_id], definition_id)
@@ -130,12 +131,13 @@ func test_build_keys_ranges_and_actions_come_from_the_presentation_resource() ->
 		ClientInputActions.BUILD_WALL: shipped.build_wall_key,
 		ClientInputActions.BUILD_DOOR: shipped.build_door_key,
 		ClientInputActions.BUILD_STORAGE_BOX: shipped.build_storage_box_key,
+		ClientInputActions.BUILD_CAMPFIRE: shipped.build_campfire_key,
 		ClientInputActions.BUILD_ROTATE: shipped.build_rotate_key,
 		ClientInputActions.BUILD_DELIVER: shipped.build_deliver_key,
 		ClientInputActions.BUILD_WORK: shipped.build_work_key,
 		ClientInputActions.BUILD_REMOVE: shipped.build_remove_key,
 	}
-	assert_eq(keys.values(), [KEY_L, KEY_1, KEY_2, KEY_3, KEY_4, KEY_PERIOD, KEY_M, KEY_COMMA, KEY_DELETE])
+	assert_eq(keys.values(), [KEY_L, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_PERIOD, KEY_M, KEY_COMMA, KEY_DELETE])
 	ClientInputActions.register(CameraSettings.new(), shipped)
 	for action: StringName in keys:
 		var events: Array[InputEvent] = InputMap.action_get_events(action)
@@ -444,6 +446,43 @@ func test_storage_box_visual_uses_its_data_size_and_blueprint_transparency() -> 
 	assert_true((batch.multimesh.mesh.get_aabb().size * body.basis.get_scale()).is_equal_approx(definition.visual_size_m))
 	assert_eq(body.origin, Vector3(0.5, 0.0, 0.5))
 	assert_null(visuals.label_of(STRUCTURE_ID))
+	root.free()
+
+
+## The fires StructureVisuals keeps under `root`.
+func _fires(root: Node3D) -> Array[Node]:
+	return root.find_children("Campfire_*", "CampfireView", false, false)
+
+
+func test_a_campfire_burns_only_while_it_stands_completed() -> void:
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	var definition: StructureDefinition = catalog.get_definition(CampfireView.DEFINITION_ID)
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID)]), 1)
+	visuals.flush()
+	assert_eq(_fires(root).size(), 0, "a blueprint does not burn")
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed")]), 1)
+	visuals.flush()
+	assert_eq(_fires(root).size(), 1, "the completed campfire burns")
+	var fire: Node3D = _fires(root)[0] as Node3D
+	assert_eq(fire.position, Vector3(0.5, 0.0, 0.5), "in the middle of its tile")
+	assert_eq(fire.find_children("*", "MeshInstance3D", false, false).size(), 2, "flames and smoke")
+	assert_eq(fire.find_children("*", "OmniLight3D", false, false).size(), 1, "one light")
+	var body: MultiMeshInstance3D = root.get_node(StructureVisuals.BATCH_PREFIX + CampfireView.DEFINITION_ID + "_solid") as MultiMeshInstance3D
+	assert_eq(body.multimesh.mesh, StyleAModels.mesh_for(CampfireView.DEFINITION_ID), "stones and logs")
+	assert_true(body.multimesh.mesh.get_aabb().size.distance_to(definition.visual_size_m) < 0.02, "the preview is as large as the model")
+	# Another piece of the region changes: the region is built again.
+	var wall: Array = _row("dev_wall", Vector2i(3, 3), 0, "completed")
+	wall[0] = "structure_000002"
+	assert_eq(mirror.apply_rows([wall]), 1)
+	visuals.flush()
+	assert_eq(_fires(root).size(), 1, "still one fire")
+	assert_eq(mirror.apply_removed([STRUCTURE_ID]), 1)
+	visuals.flush()
+	assert_eq(_fires(root).size(), 0, "a demolished campfire is out")
+	assert_eq(root.find_children("*", "OmniLight3D", true, false).size(), 0)
 	root.free()
 
 

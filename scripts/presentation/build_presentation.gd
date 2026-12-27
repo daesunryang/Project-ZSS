@@ -89,6 +89,8 @@ func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 			_select(DOOR_ID)
 		if Input.is_action_just_pressed(ClientInputActions.BUILD_STORAGE_BOX):
 			_select(STORAGE_BOX_ID)
+		if Input.is_action_just_pressed(ClientInputActions.BUILD_CAMPFIRE):
+			_select(CampfireView.DEFINITION_ID)
 		if Input.is_action_just_pressed(ClientInputActions.BUILD_ROTATE):
 			_rotation_steps = posmod(_rotation_steps + 1, StructureGrid.ROTATION_COUNT)
 	_update_target(camera)
@@ -234,7 +236,7 @@ func _refresh_hud() -> void:
 	var height_up: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_UP, _camera_key_defaults.camera_height_up_key))
 	var height_down: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_DOWN, _camera_key_defaults.camera_height_down_key))
 	var pickup: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.PICKUP, _camera_key_defaults.pickup_key))
-	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key)]))
+	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key), _key(_settings.build_campfire_key)]))
 	var lines: PackedStringArray = PackedStringArray([
 		"카메라: 휠 줌 | 높이 [%s/%s]" % [height_up, height_down],
 		"건축 모드 [%s]: %s | %s [%s] | 회전 %d [%s]" % [_key(_settings.build_mode_key), mode, piece, pieces, shown_rotation, _key(_settings.build_rotate_key)],

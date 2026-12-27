@@ -57,6 +57,8 @@ class RegionLook:
 	## Ids that were given a pose or a door node at the last rebuild.
 	var drawn: PackedStringArray = []
 	var storage: Array[Vector3] = []
+	## The flames, smoke and light of the completed campfires.
+	var fires: Array[CampfireView] = []
 	var unfinished: PackedStringArray = []
 	var door_total: int = 0
 	var dressed_total: int = 0
@@ -307,6 +309,9 @@ func _free_region(look: RegionLook) -> void:
 		batch.free()
 	look.batches.clear()
 	look.cut_looks.clear()
+	for fire: CampfireView in look.fires:
+		fire.free()
+	look.fires.clear()
 	for structure_id: String in look.drawn:
 		if _doors.has(structure_id):
 			_doors[structure_id].free()
@@ -384,6 +389,11 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 		var slot: Vector3i = _mirror.slot_of(structure_id)
 		if complete and not definition.container_definition_id.is_empty():
 			look.storage.append(_grid.slot_home(slot))
+		if complete and definition.definition_id == CampfireView.DEFINITION_ID:
+			var fire: CampfireView = CampfireView.new(Vector2i(slot.x, slot.y))
+			fire.position = GroundHeight.lifted(_grid.slot_anchor(slot))
+			_root.add_child(fire)
+			look.fires.append(fire)
 		look.drawn.append(structure_id)
 		if definition.is_door:
 			look.door_total += 1

@@ -210,3 +210,7 @@
 - 직접 만든 조각 8개(`tools/blender/realpilot_env_busan.py`, Blender 5.3 `-b --factory-startup`, 도형만 있고 GLB 안에 텍스처 없음) → `busan/shop_bay.glb`(18 삼각형), `shop_bay_shut.glb`(20), `shop_bay_half.glb`(26), `shop_door_frame.glb`(38), `awning.glb`(8), `awning_end.glb`(14), `a_frame_sign.glb`(20), `crate_stack.glb`(50). 쓰는 층은 이미 있던 `plastic`(텍스처 없는 단색)·`glass`·`shutter`·`fabric`·`cardboard` 뿐이고, 스크립트가 놓는 간판 띠·발판은 `enamel_aged`·`concrete` 층의 상자다(층의 텍스처와 출처는 위 절들에 있다).
 - 간판 띠는 `enamel_aged` 층(가구 3차 표의 CC BY 4.0 텍스처)을 건물 조각에도 쓴다. 표기 의무는 위 표 그대로다.
 - 길 바닥의 차선·횡단보도·정지선·주차선·맨홀·빗물받이는 그림 파일이 아니라 `assets/shaders/busan_ground_real.gdshader` 가 계산해 그린다. 보도는 이미 있던 `sidewalk` 층, 마당은 `dirty_conc`·`gravel`, 공터는 `gravel`·`dirt` 층이다. 새 층은 없다(불투명 53 + 오려내기 3 = 56 그대로).
+
+## 모닥불 받침 (2026-12-27, 브랜치 `campfire`)
+
+- `campfire.glb`: `tools/blender/campfire.py`(Blender 5.3 `-b --factory-startup`)가 도형으로 직접 만들었다(624 삼각형, GLB 안에 텍스처 없음). 받은 파일은 없다. 불꽃과 연기 그림의 출처는 `CREDITS.md`의 Eteru 절에 있다.

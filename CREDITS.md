@@ -20,3 +20,9 @@
 | Abandoned Room Interior | Jimbogies | https://www.fab.com/listings/f64db0d5-d098-412b-9a93-92114d915af2 | CC BY 4.0 | `assets/models/realpilot/env/textures/enamel_aged_albedo.jpg`, `art/samples/realpilot/furniture/layer_candidates_r3.png` | 모델은 쓰지 않음. 벽 칠 색 그림(4096px) 하나를 512px 로 줄이고 색을 빼고 대비를 올려 "갈라지고 벗겨진 칠" 층으로 씀. 후보 그림은 벽 칠 둘과 바닥을 512px 로 줄여 나란히 놓은 것 |
 
 `art/samples/realpilot/furniture/` 의 `*_r3_*` 그림에는 위 조각들이 찍혀 있다. 만드는 스크립트: `tools/blender/realpilot_env_furniture_fab.py`, `tools/blender/realpilot_env_textures_fab.py`. 자세한 기록: `assets/models/realpilot/env/LICENSES.md` 의 "가구 3차".
+
+## Campfire flames and smoke (Eteru-ThreeJS-VFX)
+
+- Eteru-ThreeJS-VFX, author SunneV, https://github.com/SunneV/Eteru-ThreeJS-VFX (commit 7bff263), Apache License 2.0. The license text: `assets/textures/campfire/LICENSE-Eteru-ThreeJS-VFX.txt`.
+- `assets/textures/campfire/flames.png` (effect 203 Campfire) and `smoke.png` (effect 113 Chimney Smoke) are pictures rendered with that editor. No music or sound of it is used.
+- `assets/shaders/campfire.gdshaderinc`, `campfire_flames.gdshader` and `campfire_smoke.gdshader` are changed from its exported Godot playback shader: the quad turns to the camera, every fire has its own phase, the top edge fades out and the smoke takes the light of the scene.

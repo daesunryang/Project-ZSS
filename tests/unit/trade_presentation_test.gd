@@ -93,8 +93,8 @@ func test_trade_keys_are_actions_driven_by_settings_and_clash_with_no_other_key(
 	# 32 since the NPC debug overlay key (P4-8, F4); 34 since the NPC talk and
 	# talk end keys (F-31, Enter and Escape); 36 since the wear and restore
 	# keys (C plan 3E-2, [ and ]); 38 since the trim and wash keys (C plan
-	# step 4, ; and ').
-	assert_eq(own.size(), 38, "every key of the presentation settings is in the list: %s" % ", ".join(PackedStringArray(own.keys())))
+	# step 4, ; and '); 39 since the campfire key (build_presentation_test.gd).
+	assert_eq(own.size(), 39, "every key of the presentation settings is in the list: %s" % ", ".join(PackedStringArray(own.keys())))
 	for changed: String in trade_keys:
 		assert_true(own.has(changed), changed)
 		for other: String in own:

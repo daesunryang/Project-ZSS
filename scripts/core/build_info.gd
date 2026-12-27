@@ -202,7 +202,9 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    zombie_spawned and zombie_entered of such a zombie "rise_elapsed", and
 ##    the zombie join fragment "rising" {zombie_id: seconds}, which a
 ##    protocol 35 client refuses.
-const PROTOCOL_VERSION: int = 36
+## 37: campfire. A structure row may name the piece "campfire", which a
+##    protocol 36 client does not know and drops.
+const PROTOCOL_VERSION: int = 37
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

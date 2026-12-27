@@ -36,6 +36,7 @@ const ACTION_ALIASES: Dictionary = {
 	"build_piece_2": "build_wall",
 	"build_piece_3": "build_door",
 	"build_piece_4": "build_storage_box",
+	"build_piece_5": "build_campfire",
 }
 
 var _path: String = ""
