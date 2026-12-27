@@ -229,10 +229,10 @@ func _matches_server(client: NetworkService, moving_id: String = "") -> bool:
 	var working: Dictionary = {}
 	for row: Array in _building().worker_rows():
 		if expected.has(row[1]):
-			working[row[0]] = row[1]
+			working[row[0]] = [row[1], row[2]]
 	var mirrored: Dictionary = {}
 	for player_id: String in _mirror(client).workers:
-		mirrored[player_id] = _mirror(client).workers[player_id]
+		mirrored[player_id] = [_mirror(client).workers[player_id], _mirror(client).food_of(player_id)]
 	return mirrored == working
 
 
@@ -334,6 +334,38 @@ func test_structures_and_their_workers_are_mirrored_only_around_them_and_follow_
 	assert_eq(_net(c).received_message_count, carol_messages, "carol hears nothing of it")
 	assert_eq(_mirror(c).structure_count(), 0)
 	_clean([a, b, c])
+
+
+func test_who_walks_up_to_a_fire_sees_what_is_cooked_there() -> void:
+	const RAW: String = "test_raw"
+	var raw: ItemDefinition = ItemDefinition.new()
+	raw.definition_id = RAW
+	raw.display_name = RAW
+	raw.cooked_item_id = PLANK
+	raw.cook_sec = 3600.0
+	_config.catalog.add(raw)
+	_config.structures.add(load("res://resources/definitions/structures/campfire.tres") as StructureDefinition)
+	assert_true(_start())
+	var a: NetworkService = await _join("alice")
+	var c: NetworkService = await _join("carol")
+	if a == null or c == null:
+		return
+	await _move(a, AT_A)
+	await _move(c, AT_B)
+	var placed: ActionResult = _building().place_completed_structure(_world, "campfire", TILE_A, 0)
+	assert_true(placed.ok, placed.reason)
+	var fire_id: String = str(placed.event["structure_id"])
+	assert_true(ConstructionTestKit.give(_world, _world.get_player(_id(a)), RAW, 1), "test setup: raw food")
+	assert_eq(await _work(a, fire_id, true), [true, "", fire_id])
+	await _settle()
+	assert_eq([_mirror(a).food_of(_id(a)), _mirror(c).food_of(_id(a))], [RAW, ""], "carol, eight cells away, is told nothing")
+	await _move(c, BESIDE_A)
+	assert_true(await _wait(func() -> bool: return _mirror(c).food_of(_id(a)) == RAW), "she sees it over the fire")
+	assert_true(_matches_server(c))
+	await _move(c, AT_C)
+	assert_true(await _wait(func() -> bool: return _mirror(c).structure_count() == 0))
+	assert_eq(_mirror(c).food_of(_id(a)), "", "and forgets it when she leaves")
+	_clean([a, c])
 
 
 # ------------------------------------------------------------ 2. late joiner

@@ -579,7 +579,7 @@ func test_every_refusal_to_start_or_stop_work_has_its_own_reason() -> void:
 	assert_true(service.try_set_work(world, bob.player_id, wall_id, true).ok)
 	assert_eq(service.try_set_work(world, carol.player_id, wall_id, true).reason, BuildingService.REASON_TOO_MANY_WORKERS)
 	assert_eq(service.workers_of(wall_id), PackedStringArray([alice_id, bob.player_id]))
-	assert_eq(service.worker_rows(), [[alice_id, wall_id], [bob.player_id, wall_id]])
+	assert_eq(service.worker_rows(), [[alice_id, wall_id, ""], [bob.player_id, wall_id, ""]])
 	# A dead character does not start.
 	_kill(world, carol)
 	assert_eq(service.try_set_work(world, carol.player_id, wall_id, true).reason, SurvivalService.REASON_PLAYER_DEAD)

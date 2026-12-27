@@ -29,11 +29,12 @@ extends NetModule
 ##   client -> server  _rpc_request_cancel(request_id:int, structure_id:String)
 ##                                                                           reliable, ch0
 ##   server -> clients _rpc_work_changed(player_id:String, structure_id:String,
-##                                       working:bool, reason:String)        reliable, ch0
+##                                       working:bool, reason:String,
+##                                       food:String)                        reliable, ch0
 ## Every request is answered with _rpc_structure_result.
 ## Initial state: join fragment {schema_version, structures: [row, ...],
-## workers: [[player_id, structure_id], ...]} with the structures of the
-## joining peer's cells and the players working on them.
+## workers: [[player_id, structure_id, food], ...]} with the structures of
+## the joining peer's cells and the players working on them.
 ##
 ## Construction (P3-5). Deliver: the client names the structure, one of its
 ## carried stacks ("" = whatever it carries that is needed) and how many
@@ -52,7 +53,8 @@ extends NetModule
 ## BuildingSettings.progress_event_step of progress, when its last worker
 ## stops and when it is completed, and each event is one row. Who is working
 ## is sent to the peers that see the structure (_rpc_work_changed): it is
-## something anybody standing there can see.
+## something anybody standing there can see. So is the one food a cook holds
+## over the fire (cook-food-kind); the rest of its bag is not sent.
 ##
 ## Intents. A client names what it wants: a definition, a tile and a
 ## rotation (whole numbers: a request cannot be off the grid); a structure
@@ -617,7 +619,7 @@ func _on_cell_gained(peer_id: int, cell_id: String) -> void:
 	_send_rows(peer_id, _encode_rows(_building.rows_in_cell(_world, cell_id)))
 	for structure_id: String in structure_ids:
 		for player_id: String in _building.workers_of(structure_id):
-			var operation: Array = _work_operation({"player_id": player_id, BuildingService.KEY_STRUCTURE_ID: structure_id}, true)
+			var operation: Array = _work_operation({"player_id": player_id, BuildingService.KEY_STRUCTURE_ID: structure_id, BuildingService.KEY_FOOD: _building.food_of(player_id)}, true)
 			if not operation.is_empty():
 				_send_work(peer_id, operation[1] as Array)
 
@@ -639,20 +641,21 @@ func _work_operation(event: Dictionary, working: bool) -> Array:
 	var player_id: String = str(event.get("player_id", ""))
 	var structure_id: String = str(event.get(BuildingService.KEY_STRUCTURE_ID, ""))
 	var reason: String = "" if working else str(event.get("reason", ""))
+	var food: String = str(event.get(BuildingService.KEY_FOOD, ""))
 	# The server holds its own output to the rule its clients apply.
-	if not PlayerState.is_valid_player_id(player_id) or not StructureInstance.is_valid_structure_id(structure_id) or working != reason.is_empty() or reason.length() > ClientStructureState.REASON_MAX_LENGTH:
+	if not PlayerState.is_valid_player_id(player_id) or not StructureInstance.is_valid_structure_id(structure_id) or working != reason.is_empty() or reason.length() > ClientStructureState.REASON_MAX_LENGTH or not ClientStructureState.is_valid_food(food):
 		unsendable_row_count += 1
 		GameLogger.error("net", "work change does not fit the wire format", {"entity_id": structure_id, "player_id": player_id, "module": MODULE_NAME, "operation": "work_operation"})
 		return []
-	return [OP_WORK, [player_id, structure_id, working, reason]]
+	return [OP_WORK, [player_id, structure_id, working, reason, food]]
 
 
 ## Tells one peer that a player started or stopped working on a structure:
-## `change` is [player_id, structure_id, working, reason].
+## `change` is [player_id, structure_id, working, reason, food].
 func _send_work(peer_id: int, change: Array) -> void:
 	if not network.can_send_to(peer_id):
 		return
-	_rpc_work_changed.rpc_id(peer_id, change[0], change[1], change[2], change[3])
+	_rpc_work_changed.rpc_id(peer_id, change[0], change[1], change[2], change[3], change[4])
 	sent_work_change_count += 1
 	sent_message_count += 1
 
@@ -843,12 +846,12 @@ func _rpc_structures_removed(structure_ids: Variant) -> void:
 
 
 @rpc("authority", "call_remote", "reliable", 0)
-func _rpc_work_changed(player_id: Variant, structure_id: Variant, working: Variant, reason: Variant) -> void:
+func _rpc_work_changed(player_id: Variant, structure_id: Variant, working: Variant, reason: Variant, food: Variant) -> void:
 	if network == null or not network.is_from_server():
 		return
 	received_message_count += 1
 	received_work_change_count += 1
-	client_state.apply_work_change(player_id, structure_id, working, reason)
+	client_state.apply_work_change(player_id, structure_id, working, reason, food)
 
 
 func _reject_result() -> void:

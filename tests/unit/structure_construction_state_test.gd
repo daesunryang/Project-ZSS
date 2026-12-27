@@ -121,6 +121,29 @@ func test_work_changes_say_who_is_working_on_what() -> void:
 	assert_eq(_state.workers.size(), 0)
 
 
+func test_the_mirror_knows_what_a_cook_has_over_the_fire() -> void:
+	assert_eq(_state.apply_rows([_row(FIRST), _row(SECOND, 0.1, {}, {})]), 2)
+	assert_true(_state.apply_work_change(ALICE, FIRST, true, "", "raw_fish"))
+	assert_true(_state.apply_work_change(BOB, FIRST, true, ""))
+	assert_eq(_state.food_of(ALICE), "raw_fish")
+	assert_eq(_state.food_of(BOB), "", "work without food")
+	assert_true(_state.apply_work_change(ALICE, FIRST, true, "", "raw_egg"), "the next kind, without a stop between them")
+	assert_eq(_state.food_of(ALICE), "raw_egg")
+	assert_eq(_state.workers_of(FIRST), PackedStringArray([ALICE, BOB]))
+	assert_true(_state.apply_work_change(ALICE, FIRST, false, "cooking_finished"))
+	assert_eq(_state.food_of(ALICE), "")
+	assert_true(_state.apply_work_change(ALICE, SECOND, true, "", "raw_egg"))
+	assert_true(_state.apply_work_change(ALICE, SECOND, true, ""))
+	assert_eq(_state.food_of(ALICE), "", "a start without food")
+	assert_true(_state.apply_work_change(ALICE, SECOND, true, "", "raw_egg"))
+	assert_eq(_state.apply_removed([SECOND]), 1)
+	assert_eq(_state.food_of(ALICE), "", "the fire is gone")
+	assert_true(_state.apply_join(_fragment([_row(FIRST)], [[ALICE, FIRST, "raw_meat"], [BOB, FIRST, ""]])))
+	assert_eq([_state.food_of(ALICE), _state.food_of(BOB)], ["raw_meat", ""])
+	assert_true(_state.apply_join({}))
+	assert_eq(_state.food_of(ALICE), "")
+
+
 func test_malformed_work_changes_are_refused() -> void:
 	assert_eq(_state.apply_rows([_row(FIRST)]), 1)
 	assert_true(_state.apply_work_change(ALICE, FIRST, true, ""))
@@ -142,9 +165,14 @@ func test_malformed_work_changes_are_refused() -> void:
 		[ALICE, FIRST, false, "r".repeat(ClientStructureState.REASON_MAX_LENGTH + 1)],
 		# Nobody can work on a structure the mirror does not have.
 		[BOB, SECOND, true, ""],
+		[BOB, FIRST, true, "", 7],
+		[BOB, FIRST, true, "", null],
+		[BOB, FIRST, true, "", "../raw_meat"],
+		[BOB, FIRST, true, "", "r".repeat(ClientStructureState.MAX_ID_LENGTH + 1)],
+		[ALICE, FIRST, false, "stopped", "raw_meat"],
 	]
 	for change: Array in bad:
-		assert_false(_state.apply_work_change(change[0], change[1], change[2], change[3]), str(change))
+		assert_false(_state.apply_work_change.callv(change), str(change))
 	assert_eq(_state.rejected_payload_count, bad.size())
 	assert_eq(heard[0], 0)
 	assert_eq(_state.workers, {ALICE: FIRST} as Dictionary[String, String], "the mirror is as it was")
@@ -153,7 +181,7 @@ func test_malformed_work_changes_are_refused() -> void:
 func test_a_join_fragment_carries_the_constructions_and_who_works_on_them() -> void:
 	assert_eq(_state.apply_rows([_row("structure_000009")]), 1)
 	assert_true(_state.apply_work_change(ALICE, "structure_000009", true, ""))
-	assert_true(_state.apply_join(_fragment([_row(FIRST), _row(SECOND, 0.0, {}, {WOOD: 2}, "blueprint")], [[ALICE, FIRST], [BOB, FIRST]])))
+	assert_true(_state.apply_join(_fragment([_row(FIRST), _row(SECOND, 0.0, {}, {WOOD: 2}, "blueprint")], [[ALICE, FIRST, ""], [BOB, FIRST, ""]])))
 	assert_eq(_state.structure_ids(), PackedStringArray([FIRST, SECOND]), "what was there before the join is gone")
 	assert_eq(_state.get_structure(FIRST)["progress"], 0.25)
 	assert_eq(_state.get_structure(SECOND)["required"], {WOOD: 2})
@@ -164,19 +192,21 @@ func test_a_join_fragment_carries_the_constructions_and_who_works_on_them() -> v
 	assert_eq(_state.structure_count() + _state.workers.size(), 0)
 	var too_many: Array = []
 	for index: int in range(ClientStructureState.MAX_WORKER_ROWS + 1):
-		too_many.append(["player_%06d" % (index + 1), FIRST])
+		too_many.append(["player_%06d" % (index + 1), FIRST, ""])
 	var bad_fragments: Array[Dictionary] = [
-		{"schema_version": 3, "structures": [_row(FIRST)]},
-		{"schema_version": 2, "structures": [_row(FIRST)], "workers": []},
-		_fragment([_row(FIRST)], [[ALICE, SECOND]]),
-		_fragment([_row(FIRST)], [[ALICE, FIRST], [ALICE, FIRST]]),
-		_fragment([_row(FIRST)], [[ALICE]]),
+		{"schema_version": 4, "structures": [_row(FIRST)]},
+		{"schema_version": 3, "structures": [_row(FIRST)], "workers": []},
+		_fragment([_row(FIRST)], [[ALICE, SECOND, ""]]),
+		_fragment([_row(FIRST)], [[ALICE, FIRST, ""], [ALICE, FIRST, ""]]),
+		_fragment([_row(FIRST)], [[ALICE, FIRST]]),
 		_fragment([_row(FIRST)], [[ALICE, FIRST, true]]),
-		_fragment([_row(FIRST)], [["zombie_000001", FIRST]]),
-		_fragment([_row(FIRST)], [[ALICE, 7]]),
+		_fragment([_row(FIRST)], [[ALICE, FIRST, "Raw Meat"]]),
+		_fragment([_row(FIRST)], [[ALICE, FIRST, "", ""]]),
+		_fragment([_row(FIRST)], [["zombie_000001", FIRST, ""]]),
+		_fragment([_row(FIRST)], [[ALICE, 7, ""]]),
 		_fragment([_row(FIRST)], ["alice"]),
 		_fragment([_row(FIRST)], too_many),
-		{"schema_version": 3, "structures": [_row(FIRST)], "workers": {}},
+		{"schema_version": 4, "structures": [_row(FIRST)], "workers": {}},
 		_fragment([_row(FIRST, 2.0)], []),
 	]
 	for fragment: Dictionary in bad_fragments:

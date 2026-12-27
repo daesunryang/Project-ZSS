@@ -2714,7 +2714,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 - 자재를 넣어도 상태는 `blueprint` 그대로다. 첫 작업 틱에 `constructing`이 된다.
 - 취소와 철거를 다른 의도로 나눈 이유: 한 박자 늦은 클라이언트가 "청사진 취소"를 보냈는데 그 사이 완공됐다면 완공된 벽을 반값에 허물게 된다. 문 요청이 토글이 아닌 것과 같은 이유다.
 - 서버 규칙(행위자·사거리 없음): `complete_structure(world, structure_id)`(자재·작업과 무관하게 완공, 전부 또는 전무: 변에 누가 있으면 `blocked_by_entity`로 거부하고 그대로 둔다. 건물 시드와 테스트용), `remove_structure(world, structure_id, refund_percent = 0)`, `stop_work(player_id, reason)`.
-- 조회: `work_of(player_id)`, `workers_of(structure_id)`(복사본), `worker_rows()`(`[[player_id, structure_id], ...]`, 시작한 순서), `worker_count()`, `awaiting_clearance_count()`.
+- 조회: `work_of(player_id)`, `workers_of(structure_id)`(복사본), `worker_rows()`(`[[player_id, structure_id, food], ...]`, 시작한 순서. `food`는 §15.5.1), `worker_count()`, `awaiting_clearance_count()`.
 
 **작업(`step`)**: `BuildingService`에 `step()`이 생겼다. 행동 시간만 쓴다(`action_delta`, ADR-006: 달력 배율이 1이든 24든 같은 속도이고, 접속자가 없어 시계가 멈추면 아무것도 진행하지 않는다).
 
@@ -2757,7 +2757,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 | C→S | `_rpc_request_deliver(request_id:int, structure_id:String, item_instance_id:String, quantity:int)` | 자재 배달 의도. `item_instance_id` `""` = 들고 있는 것 중 필요한 것 전부, `quantity` 0 = 모자란 만큼 |
 | C→S | `_rpc_request_work(request_id:int, structure_id:String, working:bool)` | 그 조각에서 일하겠다(true) / 그만두겠다(false) |
 | C→S | `_rpc_request_cancel(request_id:int, structure_id:String)` | 짓는 중인 조각 취소 |
-| S→관심 셀의 접속자 | `_rpc_work_changed(player_id:String, structure_id:String, working:bool, reason:String)` | 누가 어느 조각에서 일하기 시작했다 / 멈췄다. `reason`은 시작일 때만 `""` |
+| S→관심 셀의 접속자 | `_rpc_work_changed(player_id:String, structure_id:String, working:bool, reason:String, food:String)` | 누가 어느 조각에서 일하기 시작했다 / 멈췄다. `reason`은 시작일 때만 `""`. `food`는 불 위의 날음식(§15.5.1), 그 밖에는 `""` |
 | S→요청자 | `_rpc_structure_result`(P3-4a 그대로) | 새 의도 셋의 답도 이것으로 간다. `structure_id`는 승인일 때 그 조각 |
 | S→관심 셀의 접속자 | `_rpc_structure_rows`(**형식 바뀜**) | 행이 값 11개가 됐다. `_rpc_structures_removed`도 받는 사람이 같다(아래 "복제 범위") |
 
@@ -2817,9 +2817,11 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 구운 것은 임시 분리 인벤토리(§15.3의 `create_detached_inventory`)에서 만들어 `transfer_item`으로 옮긴다. 바닥에 놓았다가 `try_pickup`으로 줍게 하면 안 된다: 월드 아이템이 사라졌다는 알림은 `NetworkService`의 줍기 요청만 보내므로, 다른 클라이언트의 바닥에 없는 음식이 남는다.
 
+**무엇을 굽는지(cook-food-kind, 2026-12-28).** 불 위에 든 날음식의 정의 id를 불이 보이는 접속자 모두에게 보낸다. 가방의 나머지는 보내지 않는다(ADR-009: 거기 서 있으면 보이는 것만). `BuildingService.food_of(player_id)`가 정하고, 굽기 시작할 때와 다음 종류로 넘어갈 때만 `structure_work_started`(`food`)를 낸다. 넘어갈 때는 멈춤 없이 시작이 한 번 더 온다. `_rpc_work_changed`의 다섯째 값, 접속 조각 작업자 행의 셋째 값이다(스키마 4, `BuildInfo.PROTOCOL_VERSION` 38 → **39**). 굽는 본인의 화면도 가방을 보고 짐작하지 않고 이 값을 그린다. 클라이언트는 `""`이거나 올바른 정의 id가 아니면, 그리고 멈춤에 음식이 붙어 있으면 메시지를 버린다. 저장하지 않는다.
+
 **클라이언트.** 미러 항목에 `fuel`(0..`fuel_capacity`, 벗어나면 행을 버린다)이 있다. `CampfireView.fuel`이 불의 크기를 정한다(docs/11 §2.23). 건축 모드가 아니고 겨눈 조각이 없으면 2.5m 안에서 가장 가까운 불이 대상이 되어, 바닥을 겨누지 않아도 장작 넣기와 굽기가 된다. 철거는 겨눠야 한다.
 
-테스트: `campfire_fuel_cooking_test.gd`(규칙·저장), `construction_net_test.gd`(서버와 클라이언트 둘), `build_presentation_test.gd`(HUD·대상·불 크기), `structure_net_state_test.gd`(행 검사).
+테스트: `campfire_fuel_cooking_test.gd`(규칙·저장), `construction_net_test.gd`(서버와 클라이언트 셋), `structure_interest_net_test.gd`(불 있는 셀로 걸어 들어갈 때), `build_presentation_test.gd`(HUD·대상·불 크기), `structure_net_state_test.gd`(행 검사), `structure_construction_state_test.gd`(미러의 음식).
 
 ### 15.6 구조물 주위 좀비 내비게이션과 선 차단(P3-6, docs/00 ADR-027, system id `navigation`)
 

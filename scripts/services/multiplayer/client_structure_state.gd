@@ -20,6 +20,7 @@ extends RefCounted
 ##     takes and what stands in a slot (StructureGrid.slot_of)
 ##   workers / work_of(player_id) / workers_of(structure_id): who is working
 ##     on which structure right now (player_id -> structure_id)
+##   food_of(player_id): the raw food it has over a fire right now
 ##   signals changed, structure_added(id), structure_changed(id),
 ##     structure_removed(id), work_changed(player_id, structure_id, working,
 ##     reason)
@@ -41,9 +42,10 @@ extends RefCounted
 ## MAX_COST_QUANTITY, at most MAX_COST_KINDS kinds); `delivered` is a part
 ## of it (the same kinds or fewer, never more units). `fuel` is 0..the
 ## definition's fuel_capacity.
-## Join fragment: {schema_version: 3, structures: [row, ...],
-## workers: [[player_id, structure_id], ...]}; {} = the server has no
-## building system.
+## Join fragment: {schema_version: 4, structures: [row, ...],
+## workers: [[player_id, structure_id, food], ...]}; {} = the server has no
+## building system. `food` is the item definition id of what a cook has
+## over the fire, "" for any other work.
 ## Every payload is validated before anything changes; malformed input is
 ## counted, logged and leaves the mirror as it was.
 
@@ -53,11 +55,13 @@ signal structure_changed(structure_id: String)
 signal structure_removed(structure_id: String)
 ## A player started (`working` true, `reason` "") or stopped working on a
 ## structure (`reason`: BuildingService stop reasons, e.g. "stopped",
-## "too_far", "materials_missing", "work_finished").
+## "too_far", "materials_missing", "work_finished"). A cook that goes on
+## with another food starts again without a stop.
 signal work_changed(player_id: String, structure_id: String, working: bool, reason: String)
 
-## Join fragment format (2 since P3-5: longer rows, `workers`; 3: `fuel`).
-const SCHEMA_VERSION: int = 3
+## Join fragment format (2 since P3-5: longer rows, `workers`; 3: `fuel`;
+## 4: the food of a worker).
+const SCHEMA_VERSION: int = 4
 const KEY_SCHEMA_VERSION: String = "schema_version"
 const KEY_STRUCTURES: String = "structures"
 const KEY_WORKERS: String = "workers"
@@ -86,8 +90,8 @@ const ROW_PROGRESS: int = 8
 const ROW_DELIVERED: int = 9
 const ROW_REQUIRED: int = 10
 const ROW_FUEL: int = 11
-## A worker entry of the join fragment: [player_id, structure_id].
-const WORKER_ROW_SIZE: int = 2
+## A worker entry of the join fragment: [player_id, structure_id, food].
+const WORKER_ROW_SIZE: int = 3
 ## Workers a join fragment may list.
 const MAX_WORKER_ROWS: int = 4096
 ## Longest reason code accepted in a work change.
@@ -110,6 +114,8 @@ var rejected_payload_count: int = 0
 var unknown_removal_count: int = 0
 ## player_id -> structure_id it is working on. Observation, never authority.
 var workers: Dictionary[String, String] = {}
+## player_id -> what it has over a fire; only those of `workers` who cook.
+var _foods: Dictionary[String, String] = {}
 ## Diagnostics: "stopped working" messages for a player the mirror did not
 ## have at that structure.
 var unknown_work_stop_count: int = 0
@@ -161,6 +167,12 @@ func work_of(player_id: String) -> String:
 	return workers.get(player_id, "")
 
 
+## The raw food a player has over a fire (item definition id), "" when it
+## does not cook.
+func food_of(player_id: String) -> String:
+	return _foods.get(player_id, "")
+
+
 ## The players working on a structure, in the order the mirror learned it.
 func workers_of(structure_id: String) -> PackedStringArray:
 	var result: PackedStringArray = []
@@ -179,6 +191,7 @@ func apply_join(fragment: Dictionary) -> bool:
 	var had_any: bool = not structures.is_empty() or not workers.is_empty()
 	structures = {}
 	workers = {}
+	_foods = {}
 	_slots = {}
 	if fragment.is_empty():
 		if had_any:
@@ -198,15 +211,19 @@ func apply_join(fragment: Dictionary) -> bool:
 	if typeof(fragment[KEY_WORKERS]) != TYPE_ARRAY or (fragment[KEY_WORKERS] as Array).size() > MAX_WORKER_ROWS:
 		return _reject("join_workers")
 	var working: Dictionary[String, String] = {}
+	var foods: Dictionary[String, String] = {}
 	for value: Variant in fragment[KEY_WORKERS] as Array:
-		if typeof(value) != TYPE_ARRAY or (value as Array).size() != WORKER_ROW_SIZE or not _is_valid_player_id((value as Array)[0]) or typeof((value as Array)[1]) != TYPE_STRING:
+		if typeof(value) != TYPE_ARRAY or (value as Array).size() != WORKER_ROW_SIZE or not _is_valid_player_id((value as Array)[0]) or typeof((value as Array)[1]) != TYPE_STRING or not is_valid_food((value as Array)[2]):
 			return _reject("join_worker")
 		# Somebody works on a structure of the fragment, on one at a time.
 		if working.has(str((value as Array)[0])) or not loaded.has(str((value as Array)[1])):
 			return _reject("join_worker")
 		working[str((value as Array)[0])] = str((value as Array)[1])
+		if not str((value as Array)[2]).is_empty():
+			foods[str((value as Array)[0])] = str((value as Array)[2])
 	structures = loaded
 	workers = working
+	_foods = foods
 	for structure_id: String in structures:
 		_slots[StructureGrid.slot_key(_slot_of_entry(structures[structure_id]))] = structure_id
 	changed.emit()
@@ -269,6 +286,7 @@ func apply_removed(ids: Variant) -> int:
 		# "stopped" first; this keeps the mirror right if it did not).
 		for player_id: String in workers_of(structure_id):
 			workers.erase(player_id)
+			_foods.erase(player_id)
 			work_changed.emit(player_id, structure_id, false, REASON_STRUCTURE_REMOVED)
 		structure_removed.emit(structure_id)
 	if removed > 0:
@@ -277,25 +295,29 @@ func apply_removed(ids: Variant) -> int:
 
 
 ## Applies one work change: `player_id` started (`working` true, `reason`
-## "") or stopped (`reason` says why) working on `structure_id`. Returns
-## true when the message was well formed. A start names a structure the
-## mirror has; a stop for somebody the mirror does not have there is ignored
-## (counted).
-func apply_work_change(player_id: Variant, structure_id: Variant, working: Variant, reason: Variant) -> bool:
-	if not _is_valid_player_id(player_id) or typeof(structure_id) != TYPE_STRING or typeof(working) != TYPE_BOOL or typeof(reason) != TYPE_STRING:
+## "", `food` what it cooks or "") or stopped (`reason` says why, no food)
+## working on `structure_id`. Returns true when the message was well formed.
+## A start names a structure the mirror has; a stop for somebody the mirror
+## does not have there is ignored (counted).
+func apply_work_change(player_id: Variant, structure_id: Variant, working: Variant, reason: Variant, food: Variant = "") -> bool:
+	if not _is_valid_player_id(player_id) or typeof(structure_id) != TYPE_STRING or typeof(working) != TYPE_BOOL or typeof(reason) != TYPE_STRING or not is_valid_food(food):
 		return _reject("work_change")
 	var player: String = player_id
 	var structure: String = structure_id
 	var why: String = reason
-	# "" exactly when the work started.
-	if not _is_valid_id(structure) or why.length() > REASON_MAX_LENGTH or bool(working) != why.is_empty():
+	# "" exactly when the work started; who stops has nothing over the fire.
+	if not _is_valid_id(structure) or why.length() > REASON_MAX_LENGTH or bool(working) != why.is_empty() or not (bool(working) or str(food).is_empty()):
 		return _reject("work_change")
 	if bool(working):
 		if not structures.has(structure):
 			return _reject("work_unknown_structure")
 		workers[player] = structure
+		_foods.erase(player)
+		if not str(food).is_empty():
+			_foods[player] = food
 	elif workers.get(player, "") == structure:
 		workers.erase(player)
+		_foods.erase(player)
 	else:
 		unknown_work_stop_count += 1
 		return true
@@ -386,6 +408,11 @@ static func _is_valid_material(item_id: Variant, units: Variant, most: int) -> b
 	if str(item_id).length() > MAX_ID_LENGTH or not ItemInstance.is_valid_definition_id(str(item_id)):
 		return false
 	return int(units) >= 1 and int(units) <= most
+
+
+## True for "" and for an item definition id of bounded length.
+static func is_valid_food(food: Variant) -> bool:
+	return typeof(food) == TYPE_STRING and (str(food).is_empty() or _is_valid_material(food, 1, 1))
 
 
 func _is_valid_id(structure_id: String) -> bool:

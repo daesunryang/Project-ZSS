@@ -635,9 +635,11 @@ func test_build_hud_names_e_when_an_aimed_door_takes_it_from_the_pickup() -> voi
 	presentation.tick(camera, null)
 	assert_true(hud.text.contains("대상: 모닥불 | 장작 5/12 | 굽는 사람 0명"), hud.text)
 	assert_true(hud.text.contains("굽기 [,] | 장작 넣기 [M] | 철거 [Delete]"), hud.text)
-	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, true, ""))
+	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, true, "", "raw_egg"))
+	assert_true(module.client_state.apply_work_change("player_000002", STRUCTURE_ID, true, "", "raw_fish"))
 	assert_true(hud.text.contains("굽는 중, 멈추기 [,]"), hud.text)
 	assert_eq(presentation.cooking_place(world.local_player_id), home, "where the cook kneels")
+	assert_eq([presentation.food_over_fire(world.local_player_id), presentation.food_over_fire("player_000002")], ["raw_egg", "raw_fish"], "each cook its own food")
 	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, false, "fire_out"))
 	assert_eq(presentation.cooking_place(world.local_player_id), null)
 	fire[ClientStructureState.ROW_FUEL] = 0

@@ -71,13 +71,13 @@ func test_a_join_fragment_replaces_the_mirror_or_is_refused_as_a_whole() -> void
 	assert_true(_state.apply_join({}))
 	assert_eq(_state.structure_count(), 0)
 	var bad_fragments: Array[Dictionary] = [
-		{"schema_version": 3},
-		{"schema_version": 3, "structures": []},
-		{"schema_version": 2, "structures": [], "workers": []},
-		{"schema_version": 4, "structures": [], "workers": []},
-		{"schema_version": 3.0, "structures": [], "workers": []},
-		{"schema_version": 3, "structures": {}, "workers": []},
-		{"schema_version": 3, "structures": [], "workers": [], "extra": true},
+		{"schema_version": 4},
+		{"schema_version": 4, "structures": []},
+		{"schema_version": 3, "structures": [], "workers": []},
+		{"schema_version": 5, "structures": [], "workers": []},
+		{"schema_version": 4.0, "structures": [], "workers": []},
+		{"schema_version": 4, "structures": {}, "workers": []},
+		{"schema_version": 4, "structures": [], "workers": [], "extra": true},
 		_fragment([_row("structure_000001"), _row("structure_000001", FLOOR)]),
 		_fragment([_row("structure_000001"), "not a row"]),
 		_fragment([_row("structure_000001"), _row("structure_000002", "no_such_definition")]),

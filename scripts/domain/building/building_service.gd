@@ -30,8 +30,8 @@ extends ServerSystem
 ##   has_structure, get_structure (read-only), structure_ids,
 ##   structure_count, structure_id_at(slot), is_edge_blocked(slot),
 ##   public_row, rows, rows_in_cell, structure_ids_in_cell,
-##   work_of(player_id), workers_of(structure_id), worker_rows(),
-##   worker_count(), awaiting_clearance_count()
+##   work_of(player_id), food_of(player_id), workers_of(structure_id),
+##   worker_rows(), worker_count(), awaiting_clearance_count()
 ##   drain_events() -> Array[Dictionary]      (network read surface)
 ##
 ## Placement checks, in this order (the first that fails is the reason; a
@@ -157,8 +157,11 @@ extends ServerSystem
 ##   structure_removed    {cause: "cancelled" / "demolished" / "" (server
 ##                        rule), refund: {item id: units},
 ##                        refund_item_instance_ids} the row is its last state
-## Work events carry structure_id only:
-##   structure_work_started   the player works on the structure now
+## Work events carry structure_id and:
+##   structure_work_started   {food} the player works on the structure now;
+##                            at a fire, `food` is the item it cooks ("" at
+##                            any other piece). Recorded again when the cook
+##                            goes on with another food
 ##   structure_work_stopped   {reason} it no longer does
 ##
 ## Save: per cell document `systems.building` =
@@ -191,6 +194,7 @@ const EVENT_CHANGED: String = "structure_changed"
 const EVENT_REMOVED: String = "structure_removed"
 const EVENT_WORK_STARTED: String = "structure_work_started"
 const EVENT_WORK_STOPPED: String = "structure_work_stopped"
+const KEY_FOOD: String = "food"
 const CAUSE_DOOR: String = "door"
 const CAUSE_MATERIALS: String = "materials"
 const CAUSE_PROGRESS: String = "progress"
@@ -460,10 +464,11 @@ func try_set_work(world: ServerWorld, player_id: String, structure_id: String, w
 		return ActionResult.failure(REASON_TOO_FAR)
 	if _work_of.get(player_id, "") == structure_id:
 		return ActionResult.failure(REASON_ALREADY_WORKING)
+	var raw: ItemInstance = _raw_stack(world, player_id) if cooks else null
 	if cooks:
 		if fuel_units(structure) == 0:
 			return ActionResult.failure(REASON_FIRE_OUT)
-		if _raw_stack(world, player_id) == null:
+		if raw == null:
 			return ActionResult.failure(REASON_NOTHING_TO_COOK)
 	elif structure.construction_progress >= StructureInstance.FULL_PROGRESS:
 		# The work is done: it only waits for whoever stands in its edge.
@@ -476,6 +481,9 @@ func try_set_work(world: ServerWorld, player_id: String, structure_id: String, w
 		return ActionResult.failure(REASON_TOO_MANY_WORKERS)
 	if _work_of.has(player_id):
 		_stop_work(player_id, STOP_SWITCHED)
+	if raw != null:
+		_cooking_kind[player_id] = raw.definition_id
+		_cooking_sec[player_id] = 0.0
 	_work_of[player_id] = structure_id
 	crew.append(player_id)
 	_crews[structure_id] = crew
@@ -787,17 +795,23 @@ func work_of(player_id: String) -> String:
 	return _work_of.get(player_id, "")
 
 
+## The raw food a player has over a fire (item definition id), "" when it
+## does not cook.
+func food_of(player_id: String) -> String:
+	return _cooking_kind.get(player_id, "")
+
+
 ## The players working on a structure, in the order they started (a copy).
 func workers_of(structure_id: String) -> PackedStringArray:
 	return _crews.get(structure_id, PackedStringArray()).duplicate()
 
 
-## Everybody who is working: [player_id, structure_id] rows in the order
-## the work started (StructureNetModule: join fragment).
+## Everybody who is working: [player_id, structure_id, food] rows in the
+## order the work started (StructureNetModule: join fragment).
 func worker_rows() -> Array:
 	var result: Array = []
 	for player_id: String in _work_of:
-		result.append([player_id, _work_of[player_id]])
+		result.append([player_id, _work_of[player_id], food_of(player_id)])
 	return result
 
 
@@ -1397,6 +1411,8 @@ func _push_work_event(event_type: String, player_id: String, structure_id: Strin
 	var event: Dictionary = {"event_type": event_type, "world_time": _clock.world_time_sec, "player_id": player_id, "cell_id": cell_id, KEY_STRUCTURE_ID: structure_id}
 	if event_type == EVENT_WORK_STOPPED:
 		event["reason"] = reason
+	else:
+		event[KEY_FOOD] = food_of(player_id)
 	_record(event)
 	return event
 
@@ -1649,19 +1665,21 @@ func _advance_cooking(world: ServerWorld, structure: StructureInstance, action_d
 	for player_id: String in workers_of(structure.structure_id):
 		var reason: String = _work_block_reason(world, player_id, structure)
 		if reason.is_empty():
-			reason = _cook(world, player_id, action_delta)
+			reason = _cook(world, player_id, structure, action_delta)
 		if not reason.is_empty():
 			_stop_work(player_id, reason)
 
 
 ## One tick of one cook. "" while it goes on, else why it stops.
-func _cook(world: ServerWorld, player_id: String, action_delta: float) -> String:
+func _cook(world: ServerWorld, player_id: String, structure: StructureInstance, action_delta: float) -> String:
 	var raw: ItemInstance = _raw_stack(world, player_id)
 	if raw == null:
 		return STOP_COOKED
-	if _cooking_kind.get(player_id, "") != raw.definition_id:
+	if food_of(player_id) != raw.definition_id:
 		_cooking_kind[player_id] = raw.definition_id
 		_cooking_sec[player_id] = 0.0
+		# Whoever looks on sees the other food over the fire.
+		_push_work_event(EVENT_WORK_STARTED, player_id, structure.structure_id, structure.cell_id, "")
 	_cooking_sec[player_id] += action_delta
 	var definition: ItemDefinition = world.inventory.definition_of(raw.item_instance_id)
 	if _cooking_sec[player_id] < definition.cook_sec:
@@ -1693,7 +1711,7 @@ func _raw_stack(world: ServerWorld, player_id: String) -> ItemInstance:
 		var definition: ItemDefinition = world.inventory.definition_of(item.item_instance_id)
 		if definition == null or not definition.can_be_cooked():
 			continue
-		if item.definition_id == _cooking_kind.get(player_id, ""):
+		if item.definition_id == food_of(player_id):
 			return item
 		if first == null:
 			first = item

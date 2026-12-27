@@ -294,10 +294,10 @@ func _matches_server(client: NetworkService) -> bool:
 		return false
 	var working: Dictionary = {}
 	for row: Array in _building().worker_rows():
-		working[row[0]] = row[1]
+		working[row[0]] = [row[1], row[2]]
 	var mirrored: Dictionary = {}
 	for player_id: String in _mirror(client).workers:
-		mirrored[player_id] = _mirror(client).workers[player_id]
+		mirrored[player_id] = [_mirror(client).workers[player_id], _mirror(client).food_of(player_id)]
 	return mirrored == working
 
 
@@ -982,10 +982,16 @@ func test_firewood_and_cooking_at_a_campfire_reach_every_client() -> void:
 	raw.cooked_item_id = "grilled_meat"
 	raw.cook_sec = 0.3
 	_config.catalog.add(raw)
+	# This one is never done while the test runs.
+	var slow: ItemDefinition = raw.duplicate() as ItemDefinition
+	slow.definition_id = "test_slow"
+	slow.cook_sec = 3600.0
+	_config.catalog.add(slow)
 	_config.structures.add(load("res://resources/definitions/structures/campfire.tres") as StructureDefinition)
 	assert_true(_start(), "server started")
 	var wood: String = _lay("dev_wood", 3)
 	var food: String = _lay(RAW, 2)
+	var slow_food: String = _lay("test_slow", 1)
 	var a: NetworkService = await _cluster.join_client("alice")
 	assert_true(a != null, "alice joined")
 	var placed: ActionResult = _building().place_completed_structure(_world, "campfire", Vector2i(6, 5), 0)
@@ -1003,20 +1009,29 @@ func test_firewood_and_cooking_at_a_campfire_reach_every_client() -> void:
 	assert_eq(await _work(b, fire_id, true), [false, BuildingService.REASON_NOTHING_TO_COOK, ""])
 	# Cooking: the food arrives in the cook's own inventory, the others see who cooks.
 	var stops: Array[String] = []
-	_mirror(b).work_changed.connect(func(player_id: String, _structure_id: String, working: bool, reason: String) -> void: stops.append("%s %s %s" % [player_id == _id(a), working, reason]))
+	_mirror(b).work_changed.connect(func(player_id: String, _structure_id: String, working: bool, reason: String) -> void: stops.append("%s %s %s %s" % [player_id == _id(a), working, reason, _mirror(b).food_of(player_id)]))
 	assert_eq(await _work(a, fire_id, true), [true, "", fire_id])
 	assert_true(await _eventually(func() -> bool: return _mirrored_units(a, "grilled_meat") == 2), "both pieces are done")
 	assert_eq(_mirrored_units(a, RAW), 0)
 	assert_true(await _eventually(func() -> bool: return stops.size() == 2))
-	assert_eq(stops, ["true true ", "true false cooking_finished"] as Array[String])
+	assert_eq(stops, ["true true  " + RAW, "true false cooking_finished "] as Array[String])
+	# The next kind; who joins now sees it over the fire.
+	await _pick_up(a, [slow_food])
+	assert_eq(await _work(a, fire_id, true), [true, "", fire_id])
+	assert_true(await _eventually(func() -> bool: return _mirror(b).food_of(_id(a)) == "test_slow"))
+	var c: NetworkService = await _cluster.join_client("carol")
+	assert_true(c != null, "carol joined")
+	assert_eq(_mirror(c).food_of(_id(a)), "test_slow", "the join data says what is cooked")
+	assert_eq(_mirror(a).food_of(_id(a)), "test_slow", "the cook sees what the server takes")
 	assert_eq(PackedStringArray(b.client_state.world_items.keys()), _world.inventory.world_item_ids(), "the others keep no item that is not there")
 	assert_eq(ConstructionTestKit.lying(_world, "grilled_meat"), 0, "nothing is left lying there")
 	# The wood burns up on the server: every client is told.
 	_world.clock.world_time_sec += 3600.0 * 20.0
 	assert_true(await _eventually(func() -> bool: return _mirror(a).get_structure(fire_id)["fuel"] == 0 and _mirror(b).get_structure(fire_id)["fuel"] == 0), "the fire is out")
 	assert_eq(await _work(a, fire_id, true), [false, BuildingService.REASON_FIRE_OUT, ""])
-	assert_true(_matches_server(a) and _matches_server(b))
-	_clean([a, b])
+	assert_true(await _eventually(func() -> bool: return _matches_server(a) and _matches_server(b) and _matches_server(c)))
+	assert_eq(_mirror(c).food_of(_id(a)), "", "nothing hangs over a cold fire")
+	_clean([a, b, c])
 
 
 # ------------------------------------------------------------ rules (no network)

@@ -207,7 +207,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 38: campfire-cook. A structure row has a twelfth value, the units of fuel
 ##    that still burn, and the structure join fragment is schema 3, which a
 ##    protocol 37 client refuses.
-const PROTOCOL_VERSION: int = 38
+## 39: cook-food-kind. _rpc_work_changed has a fifth value and a worker of
+##    the structure join fragment (schema 4) a third, the food a cook has
+##    over the fire, which a protocol 38 client refuses.
+const PROTOCOL_VERSION: int = 39
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

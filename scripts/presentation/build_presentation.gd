@@ -253,6 +253,11 @@ func cooking_place(player_id: String) -> Variant:
 	return GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id))) if _fire_definition(structure_id) != null else null
 
 
+## What this player has over that fire (item definition id), as the server says.
+func food_over_fire(player_id: String) -> String:
+	return _mirror.food_of(player_id)
+
+
 func _target_in_range(reach_m: float) -> bool:
 	if _target_id.is_empty():
 		return false

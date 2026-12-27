@@ -205,6 +205,38 @@ func test_raw_food_is_cooked_one_after_the_other() -> void:
 	assert_eq(_building.try_set_work(_world, _alice.player_id, fire_id, true).reason, BuildingService.REASON_NOTHING_TO_COOK)
 
 
+func test_everybody_is_told_what_hangs_over_the_fire() -> void:
+	var fire_id: String = _fire()
+	_give("raw_potato", 1)
+	_give("raw_meat", 1)
+	_building.drain_events()
+	var started: ActionResult = _building.try_set_work(_world, _alice.player_id, fire_id, true)
+	assert_eq(started.event[BuildingService.KEY_FOOD], "raw_potato")
+	assert_eq(_building.food_of(_alice.player_id), "raw_potato")
+	assert_eq(_building.worker_rows(), [[_alice.player_id, fire_id, "raw_potato"]])
+	_run(_config.catalog.get_definition("raw_potato").cook_sec + 1.0)
+	assert_eq(_building.food_of(_alice.player_id), "raw_meat")
+	# Raw food that comes in meanwhile does not take the place of what is over the fire.
+	_give("raw_potato", 1)
+	_run(2.0)
+	var told: Array[String] = []
+	for event: Dictionary in _building.drain_events():
+		if event["event_type"] == BuildingService.EVENT_WORK_STARTED:
+			assert_eq(event[BuildingService.KEY_STRUCTURE_ID], fire_id)
+			assert_eq(event["cell_id"], _building.get_structure(fire_id).cell_id)
+			told.append(str(event[BuildingService.KEY_FOOD]))
+	assert_eq(told, ["raw_potato", "raw_meat"] as Array[String], "once for each kind, not every tick")
+	assert_true(_building.try_set_work(_world, _alice.player_id, fire_id, false).ok)
+	assert_eq(_building.food_of(_alice.player_id), "")
+	# Work on any other piece has no food.
+	var floor_id: String = str(_building.try_place(_world, _alice.player_id, "dev_floor", Vector2i(5, 6), 0).event[BuildingService.KEY_STRUCTURE_ID])
+	_give(WOOD, 4)
+	assert_true(_building.try_deliver(_world, _alice.player_id, floor_id).ok)
+	started = _building.try_set_work(_world, _alice.player_id, floor_id, true)
+	assert_true(started.ok, started.reason)
+	assert_eq(started.event[BuildingService.KEY_FOOD], "")
+
+
 func test_cooking_stops_when_the_cook_leaves_or_the_fire_goes_out() -> void:
 	var fire_id: String = _fire()
 	_give("raw_meat", 5)

@@ -36,8 +36,6 @@ const PLAYER_BODY_NODE: String = "Body"
 const PLAYER_TAG_NODE: String = "NameTag"
 ## CanvasLayer of the settings screen: above the HUD (layer 1).
 const SETTINGS_LAYER: int = 10
-## What is shown over the fire of the other players: their bags are not sent.
-const OTHERS_FOOD: String = "raw_meat"
 
 var _settings: CameraSettings = null
 var _presentation: ClientPresentationSettings = null
@@ -403,18 +401,7 @@ func _tend_fires() -> void:
 	if _build_presentation == null:
 		return
 	for player_id: String in _player_actors:
-		var fire: Variant = _build_presentation.cooking_place(player_id)
-		_player_actors[player_id].tend(fire, _food_over_fire(player_id) if fire != null else "")
-
-
-## The first raw food of the local player's bag, as the server takes it.
-func _food_over_fire(player_id: String) -> String:
-	if player_id == _state.local_player_id:
-		for row: Dictionary in _state.inventory:
-			var definition: ItemDefinition = _item_catalog.get_definition(str(row.get("definition_id", "")))
-			if definition != null and definition.can_be_cooked():
-				return definition.definition_id
-	return OTHERS_FOOD
+		_player_actors[player_id].tend(_build_presentation.cooking_place(player_id), _build_presentation.food_over_fire(player_id))
 
 
 func _physics_process(delta: float) -> void:
