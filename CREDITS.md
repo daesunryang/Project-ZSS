@@ -25,4 +25,5 @@
 
 - Eteru-ThreeJS-VFX, author SunneV, https://github.com/SunneV/Eteru-ThreeJS-VFX (commit 7bff263), Apache License 2.0. The license text: `assets/textures/campfire/LICENSE-Eteru-ThreeJS-VFX.txt`.
 - `assets/textures/campfire/flames.png` (effect 203 Campfire) and `smoke.png` (effect 113 Chimney Smoke) are pictures rendered with that editor. No music or sound of it is used.
+- The sounds in `assets/audio/campfire/` are made by this project (`tools/audio/campfire_sounds.mjs`, computed noise): no recording and nobody else's work.
 - `assets/shaders/campfire.gdshaderinc`, `campfire_flames.gdshader` and `campfire_smoke.gdshader` are changed from its exported Godot playback shader: the quad turns to the camera, every fire has its own phase, the top edge fades out and the smoke takes the light of the scene.

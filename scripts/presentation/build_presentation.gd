@@ -247,6 +247,12 @@ func _fire_definition(structure_id: String) -> StructureDefinition:
 	return definition if definition != null and definition.burns() and str(entry[ClientStructureState.KEY_STATE]) in ["completed", "damaged"] else null
 
 
+## Where the fire is (world place) at which this player cooks now, or null.
+func cooking_place(player_id: String) -> Variant:
+	var structure_id: String = _mirror.work_of(player_id)
+	return GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id))) if _fire_definition(structure_id) != null else null
+
+
 func _target_in_range(reach_m: float) -> bool:
 	if _target_id.is_empty():
 		return false

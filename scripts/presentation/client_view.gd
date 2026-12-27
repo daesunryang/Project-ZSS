@@ -36,6 +36,8 @@ const PLAYER_BODY_NODE: String = "Body"
 const PLAYER_TAG_NODE: String = "NameTag"
 ## CanvasLayer of the settings screen: above the HUD (layer 1).
 const SETTINGS_LAYER: int = 10
+## What is shown over the fire of the other players: their bags are not sent.
+const OTHERS_FOOD: String = "raw_meat"
 
 var _settings: CameraSettings = null
 var _presentation: ClientPresentationSettings = null
@@ -378,6 +380,7 @@ func _process(delta: float) -> void:
 		_sync_zombie_visuals()
 	_move_zombies(delta)
 	_simplify_zombies(delta)
+	_tend_fires()
 	_update_vision(in_world)
 	if _terrain_visuals.update_building_decor(_local_player_position(), in_world):
 		_item_surfaces_stale = true
@@ -393,6 +396,25 @@ func _process(delta: float) -> void:
 	if _dialogue_closed_until_sec > 0.0 and _now_sec() >= _dialogue_closed_until_sec:
 		_dialogue_closed_until_sec = 0.0
 		_refresh_dialogue_hud()
+
+
+## Whoever cooks kneels at the fire (docs/11 §2.23).
+func _tend_fires() -> void:
+	if _build_presentation == null:
+		return
+	for player_id: String in _player_actors:
+		var fire: Variant = _build_presentation.cooking_place(player_id)
+		_player_actors[player_id].tend(fire, _food_over_fire(player_id) if fire != null else "")
+
+
+## The first raw food of the local player's bag, as the server takes it.
+func _food_over_fire(player_id: String) -> String:
+	if player_id == _state.local_player_id:
+		for row: Dictionary in _state.inventory:
+			var definition: ItemDefinition = _item_catalog.get_definition(str(row.get("definition_id", "")))
+			if definition != null and definition.can_be_cooked():
+				return definition.definition_id
+	return OTHERS_FOOD
 
 
 func _physics_process(delta: float) -> void:

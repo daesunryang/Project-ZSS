@@ -59,6 +59,7 @@ var _moving := false
 var _values: Dictionary = {}
 var _at_rest := true
 var _crouched := false
+var _kneeling := false
 var _skin: Skin
 var _hand_slide := 0.0
 var _room := 0.0
@@ -477,6 +478,9 @@ func follow_clips() -> void:
 	actor._stride_mps = StyleAModels.pilot_stride_mps(StyleAModels.MODULAR_PERSON)
 	actor._run_from_mps = StyleAModels.pilot_run_from_mps("person")
 	actor._animation.current_animation_changed.connect(_on_clip_changed)
+	actor.kneeling_changed.connect(func(kneeling: bool) -> void:
+		_kneeling = kneeling
+		_on_clip_changed(actor._animation.current_animation))
 
 
 ## Shows another look with the flags of the clip that plays now. `wear` is
@@ -490,7 +494,7 @@ func _on_clip_changed(clip: StringName) -> void:
 	# A clip that ends says so with "", after the next clip has already started.
 	if clip == &"":
 		return
-	var at_rest: bool = clip == StyleAActor.IDLE
+	var at_rest: bool = clip == StyleAActor.IDLE and not _kneeling
 	var crouched: bool = clip == CROUCH_CLIP
 	if at_rest != _at_rest or crouched != _crouched:
 		apply(_values, at_rest, crouched)

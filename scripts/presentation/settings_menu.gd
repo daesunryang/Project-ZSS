@@ -424,7 +424,7 @@ func _build_sound() -> Control:
 		func(value: float) -> void: _change(UserSettings.Section.SOUND, func() -> void: _controller.current.effects_volume = value), percent)
 	_add_slider(rows, "music_volume", "배경음", 0.0, 1.0, _menu.volume_step,
 		func(value: float) -> void: _change(UserSettings.Section.SOUND, func() -> void: _controller.current.music_volume = value), percent)
-	rows.add_child(_note("아직 게임에 소리가 없어 바꿔도 들리는 차이가 없습니다. 소리가 들어오면 이 값을 따릅니다."))
+	rows.add_child(_note("지금은 모닥불 소리만 있습니다. 배경음은 아직 없어 바꿔도 들리는 차이가 없습니다."))
 	return rows
 
 

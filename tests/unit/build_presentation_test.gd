@@ -522,6 +522,47 @@ func test_a_campfire_is_as_large_as_the_wood_that_burns_in_it() -> void:
 	root.free()
 
 
+func test_a_campfire_is_heard_while_it_burns() -> void:
+	var root: Node3D = Node3D.new()
+	(Engine.get_main_loop() as SceneTree).root.add_child(root)
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 4)]), 1)
+	visuals.flush()
+	var fire: CampfireView = _fires(root)[0] as CampfireView
+	fire._process(0.1)
+	assert_true(fire._fire_sound.playing, "the fire")
+	assert_false(fire._sizzle_sound.playing or fire._wood_sound.playing, "nobody cooks, no wood was added")
+	assert_eq(fire._fire_sound.volume_db, CampfireView.FIRE_DB)
+	for player: AudioStreamPlayer3D in [fire._fire_sound, fire._sizzle_sound]:
+		assert_true((player.stream as AudioStreamOggVorbis).loop, "goes on for as long as it burns")
+	# Somebody cooks: heard at once, and also when the region is built again.
+	assert_true(mirror.apply_work_change("player_000001", STRUCTURE_ID, true, ""))
+	fire._process(0.1)
+	assert_true(fire._sizzle_sound.playing)
+	var wall: Array = _row("dev_wall", Vector2i(3, 3), 0, "completed")
+	wall[0] = "structure_000002"
+	assert_eq(mirror.apply_rows([wall]), 1)
+	visuals.flush()
+	fire = _fires(root)[0] as CampfireView
+	assert_true(fire.cooking)
+	assert_false(fire._wood_sound.playing, "no wood was added")
+	assert_true(mirror.apply_work_change("player_000001", STRUCTURE_ID, false, "stopped"))
+	fire._process(10.0)
+	assert_false(fire._sizzle_sound.playing)
+	# Wood: a knock, and a louder fire. Burnt up: silence.
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 12)]), 1)
+	assert_true(fire._wood_sound.playing)
+	fire._process(10.0)
+	assert_true(fire._fire_sound.volume_db > CampfireView.FIRE_DB)
+	fire._wood_sound.stop()
+	assert_eq(mirror.apply_rows([_row(CampfireView.DEFINITION_ID, Vector2i.ZERO, 0, "completed", 0)]), 1)
+	fire._process(10.0)
+	assert_false(fire._fire_sound.playing or fire._wood_sound.playing)
+	root.free()
+
+
 func test_structure_nodes_are_freed_when_removed_or_dropped_by_a_join() -> void:
 	var root: Node3D = Node3D.new()
 	var catalog: StructureCatalog = _catalog()
@@ -566,6 +607,8 @@ func test_build_hud_names_e_when_an_aimed_door_takes_it_from_the_pickup() -> voi
 	var presentation: BuildPresentation = BuildPresentation.new(root, hud, settings, building, catalog, ItemCatalog.load_directory(), module, world)
 	var door: Array = _row("dev_door", Vector2i.ZERO, 0, "completed")
 	assert_eq(module.client_state.apply_rows([door]), 1)
+	assert_true(module.client_state.apply_work_change("player_000002", STRUCTURE_ID, true, ""))
+	assert_eq(presentation.cooking_place("player_000002"), null, "work on another piece is not cooking")
 	var anchor: Vector3 = StructureGrid.new(building.grid_module_m).slot_anchor(module.client_state.slot_of(STRUCTURE_ID))
 	camera.position = anchor + Vector3(0.0, 1.5, 1.5)
 	camera.look_at(anchor)
@@ -594,7 +637,9 @@ func test_build_hud_names_e_when_an_aimed_door_takes_it_from_the_pickup() -> voi
 	assert_true(hud.text.contains("굽기 [,] | 장작 넣기 [M] | 철거 [Delete]"), hud.text)
 	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, true, ""))
 	assert_true(hud.text.contains("굽는 중, 멈추기 [,]"), hud.text)
+	assert_eq(presentation.cooking_place(world.local_player_id), home, "where the cook kneels")
 	assert_true(module.client_state.apply_work_change(world.local_player_id, STRUCTURE_ID, false, "fire_out"))
+	assert_eq(presentation.cooking_place(world.local_player_id), null)
 	fire[ClientStructureState.ROW_FUEL] = 0
 	assert_eq(module.client_state.apply_rows([fire]), 1)
 	presentation.tick(camera, null)

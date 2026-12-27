@@ -159,10 +159,13 @@ func _on_removed(structure_id: String) -> void:
 	_forget(structure_id)
 
 
-## Only the progress labels name the workers.
-func _on_work_changed(_player_id: String, _structure_id: String, _working: bool, _reason: String) -> void:
+## Only the progress labels name the workers; a fire is heard with its cooks.
+func _on_work_changed(_player_id: String, structure_id: String, _working: bool, _reason: String) -> void:
 	_rows_seen = true
 	_stale = true
+	var look: RegionLook = _regions.get(_region_of_id.get(structure_id, Vector2i.ZERO), null)
+	if look != null and look.fires.has(structure_id):
+		look.fires[structure_id].cooking = not _mirror.workers_of(structure_id).is_empty()
 
 
 ## The mirror's `changed`: with no row signal before it the mirror was
@@ -397,6 +400,7 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 		if complete and definition.definition_id == CampfireView.DEFINITION_ID:
 			var fire: CampfireView = CampfireView.new(Vector2i(slot.x, slot.y), int(entry[ClientStructureState.KEY_FUEL]))
 			fire.position = GroundHeight.lifted(_grid.slot_anchor(slot))
+			fire.cooking = not _mirror.workers_of(structure_id).is_empty()
 			_root.add_child(fire)
 			look.fires[structure_id] = fire
 		look.drawn.append(structure_id)

@@ -2,6 +2,9 @@ class_name StyleAActor
 extends Node3D
 ## A presentation-only actor. The mirror owns its metre-space position and yaw.
 
+## It leaves the standing pose for the one at a fire (CookPose), or is back.
+signal kneeling_changed(kneeling: bool)
+
 const MODEL_HEIGHT_M: float = 1.75
 const LOD_PREFIX: String = "lod_"
 # A shared bound lets all outfit parts switch at one distance and encloses floor poses.
@@ -152,6 +155,7 @@ var _weapon_id: String = ""
 var _firearm_pivot: Node3D
 var _firearm: Node3D
 var _firearm_id: String = ""
+var _cook: CookPose
 # Travel clips with a measured ground speed are played faster or slower to match
 # the actor's speed. Empty for Style A models, which keeps their timing as it was.
 var _stride_mps: Dictionary[StringName, float] = {}
@@ -448,6 +452,20 @@ func show_between(at: Vector3, yaw: float) -> void:
 	position = at
 	if _one_shot == &"" and not _combat_falling and not _combat_stopped:
 		rotation.y = yaw + PI
+
+
+## Kneels at the fire that stands at `fire` (a world place) and holds `food`
+## (an item definition id) over it; null = gets up again. May be called every
+## frame.
+func tend(fire: Variant, food: String = "") -> void:
+	if not is_instance_valid(_cook) or _cook.is_queued_for_deletion():
+		if fire == null:
+			return
+		_cook = CookPose.new(self)
+		add_child(_cook)
+	_cook.fire = fire
+	if fire != null:
+		_cook.set_food(food)
 
 
 func _process(delta: float) -> void:
