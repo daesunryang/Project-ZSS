@@ -1,5 +1,6 @@
 // One looping flipbook (8 x 8 pictures of 256 px) on a quad that turns to the
 // camera about the vertical and leans halfway towards a camera looking down.
+// explosion.gdshader uses the quad and the pictures too, without the loop.
 // Picture layout and sampling are changed from the playback shader exported by Eteru-ThreeJS-VFX
 // (SunneV, SPDX-License-Identifier: Apache-2.0, see CREDITS.md). The quad's origin is the foot of the
 // picture; the instance has no rotation or scale (its size is fire_size).
@@ -31,12 +32,16 @@ vec4 picture(int index, vec2 at) {
 	return textureLod(atlas, px / (TILE_PX * float(COLUMNS)), 0.0);
 }
 
-vec4 flipbook(vec2 at, float seconds) {
-	float cursor = fract(seconds / loop_sec) * float(FRAMES);
+// `cursor`: 0 to 64, the picture and how far it is on the way to the next one.
+vec4 blended(vec2 at, float cursor) {
 	int index = min(int(cursor), FRAMES - 1);
 	vec4 now = picture(index, at);
 	vec4 next = picture((index + 1) % FRAMES, at);
 	float opacity = mix(now.a, next.a, fract(cursor));
 	vec3 color = mix(now.rgb * now.a, next.rgb * next.a, fract(cursor)) / max(opacity, 1e-5);
 	return vec4(color * gain, opacity * smoothstep(0.0, TOP_FADE, at.y));
+}
+
+vec4 flipbook(vec2 at, float seconds) {
+	return blended(at, fract(seconds / loop_sec) * float(FRAMES));
 }

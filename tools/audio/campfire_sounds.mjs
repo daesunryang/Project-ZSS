@@ -1,12 +1,12 @@
-// Makes the sounds of the campfire (docs/11 §2.23) out of noise: no recording and no
-// outside service, the same files every time.
+// Makes the sounds of the campfire and of the explosion (docs/11 §2.23, §2.24) out of
+// noise: no recording and no outside service, the same files every time.
 //   node tools/audio/campfire_sounds.mjs [out_dir]     (needs ffmpeg with libvorbis)
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const RATE = 44100;
-const out = process.argv[2] ?? 'assets/audio/campfire';
+const out = process.argv[2] ?? 'assets/audio';
 let seed = 20261227;
 const rand = () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -106,6 +106,27 @@ function wood() {
   return track;
 }
 
+// A crack, the blow behind it, a rumble that rolls away, and what comes down again.
+function blast() {
+  const track = new Float64Array(seconds(3.6)), roll = breath(track.length, 7, 0.5);
+  const crack = filter('high', 900), blow = [filter('low', 240), filter('low', 240)], rumble = [filter('low', 95), filter('high', 28)], air = [filter('low', 900), filter('high', 160)];
+  let phase = 0;
+  for (let i = 0; i < track.length; i++) {
+    const t = i / RATE, rise = Math.min(1, t / 0.002);
+    phase += (2 * Math.PI * (34 + 70 * Math.exp(-t * 11))) / RATE;
+    const sum = 1.5 * crack(noise()) * Math.exp(-t / 0.028)
+      + 7 * blow[1](blow[0](noise())) * Math.exp(-t / 0.17)
+      + 1.5 * Math.sin(phase) * Math.exp(-t / 0.26)
+      + 6 * roll[i] * rumble[1](rumble[0](noise())) * Math.exp(-t / 0.85)
+      + 0.8 * roll[i] * air[1](air[0](noise())) * Math.exp(-t / 0.55);
+    track[i] = Math.tanh(1.6 * rise * sum);
+  }
+  for (let i = 0; i < 46; i++) pop(track, seconds(0.35 + 1.9 * rand() ** 1.4), between(0.05, 0.22), between(500, 3200), between(0.004, 0.014), 1.2);
+  const end = seconds(0.6);
+  for (let i = 0; i < end; i++) track[track.length - 1 - i] *= i / end;
+  return track;
+}
+
 function save(name, track, peakDb) {
   const top = track.reduce((m, v) => Math.max(m, Math.abs(v)), 0), gain = Math.pow(10, peakDb / 20) / top;
   const wav = Buffer.alloc(44 + track.length * 2);
@@ -122,7 +143,8 @@ function save(name, track, peakDb) {
   console.log(name, (track.length / RATE).toFixed(2) + ' s');
 }
 
-mkdirSync(out, { recursive: true });
-save('fire', fire(), -2);
-save('sizzle', sizzle(), -3);
-save('wood', wood(), -2);
+for (const folder of ['campfire', 'explosion']) mkdirSync(join(out, folder), { recursive: true });
+save('campfire/fire', fire(), -2);
+save('campfire/sizzle', sizzle(), -3);
+save('campfire/wood', wood(), -2);
+save('explosion/blast', blast(), -4);
