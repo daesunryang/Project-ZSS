@@ -149,7 +149,7 @@ func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_in
 		return _reject(player_id, item_instance_id, REASON_UNAVAILABLE, OPERATION)
 	if not MeleeHitRules.is_valid_aim_yaw(aim_yaw, _settings.max_abs_aim_yaw):
 		return _reject(player_id, item_instance_id, REASON_BAD_AIM_YAW, OPERATION)
-	var blocked: String = _player_block_reason(world, player_id)
+	var blocked: String = player_block_reason(world, player_id)
 	if not blocked.is_empty():
 		return _reject(player_id, item_instance_id, blocked, OPERATION)
 	var player: PlayerState = world.get_player(player_id)
@@ -201,7 +201,7 @@ func request_reload(world: ServerWorld, player_id: String, item_instance_id: Str
 	const OPERATION: String = "request_reload"
 	if world == null or world.get_system(ZombieService.SYSTEM_ID) == null or world.get_system(SurvivalService.SYSTEM_ID) == null:
 		return _reject(player_id, item_instance_id, REASON_UNAVAILABLE, OPERATION)
-	var blocked: String = _player_block_reason(world, player_id)
+	var blocked: String = player_block_reason(world, player_id)
 	if not blocked.is_empty():
 		return _reject(player_id, item_instance_id, blocked, OPERATION)
 	var player: PlayerState = world.get_player(player_id)
@@ -288,8 +288,9 @@ func restore_world_document(document: Dictionary) -> PackedStringArray:
 
 # ------------------------------------------------------------ internals
 
-## "" when the player exists, is connected, alive and may attack.
-func _player_block_reason(world: ServerWorld, player_id: String) -> String:
+## "" when the player exists, is connected, alive and may attack. Shared
+## with GrenadeService.
+static func player_block_reason(world: ServerWorld, player_id: String) -> String:
 	var survival: SurvivalService = world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
 	if world.get_player(player_id) == null:
 		return REASON_UNKNOWN_PLAYER
@@ -374,20 +375,21 @@ func _fly_pellets(world: ServerWorld, zombies: ZombieService, player: PlayerStat
 			end = FirearmHitRules.point_along(origin, yaw, FirearmHitRules.entry_distance(origin, yaw, firearm.range_m, positions[index], _settings.target_radius_m))
 			break
 		if end == Vector3.INF:
-			end = _miss_end(world, origin, yaw, firearm.range_m)
+			end = free_path_end(world, origin, yaw, firearm.range_m, _settings.wall_search_steps)
 		row["end"] = [end.x, end.z]
 		rows.append(row)
 	return rows
 
 
-## Where a pellet that hit nobody ends: at its range, or about where its
-## path is first blocked.
-func _miss_end(world: ServerWorld, origin: Vector3, yaw: float, range_m: float) -> Vector3:
+## Where something that flies from `origin` towards `yaw` ends when it hits
+## nobody (a pellet, a grenade): at `range_m`, or about where its path is
+## first blocked (`search_steps` halvings).
+static func free_path_end(world: ServerWorld, origin: Vector3, yaw: float, range_m: float, search_steps: int) -> Vector3:
 	if not world.is_line_blocked(origin, FirearmHitRules.point_along(origin, yaw, range_m)):
 		return FirearmHitRules.point_along(origin, yaw, range_m)
 	var free_m: float = 0.0
 	var blocked_m: float = range_m
-	for step_index: int in range(_settings.wall_search_steps):
+	for step_index: int in range(search_steps):
 		var middle: float = (free_m + blocked_m) * HALF
 		if world.is_line_blocked(origin, FirearmHitRules.point_along(origin, yaw, middle)):
 			blocked_m = middle
@@ -433,7 +435,7 @@ func _step_reload(world: ServerWorld, player_id: String) -> void:
 	var reload: Dictionary = _reloads[player_id]
 	var item_id: String = str(reload["item_id"])
 	var player: PlayerState = world.get_player(player_id)
-	var reason: String = REASON_UNKNOWN_PLAYER if player == null else _player_block_reason(world, player_id)
+	var reason: String = REASON_UNKNOWN_PLAYER if player == null else player_block_reason(world, player_id)
 	var item: ItemInstance = _firearm_item(world, player, item_id) if reason.is_empty() else null
 	if reason.is_empty() and item == null:
 		reason = REASON_FIREARM_GONE

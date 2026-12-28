@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="GrenadeSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/throwable/grenade_settings.gd" id="1_grenade"]
+
+[resource]
+script = ExtResource("1_grenade")
+item_id = "grenade"
+min_range_m = 3.0
+max_range_m = 20.0
+throw_interval_sec = 1.0
+fuse_sec = 3.0
+blast_radius_m = 6.0
+centre_damage = 180.0
+edge_damage = 20.0
+noise_loudness = 100.0
+noise_frequency_profile = "broadband"
+throw_intent_rate_per_sec = 4.0
+throw_intent_burst = 4

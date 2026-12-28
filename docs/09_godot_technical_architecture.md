@@ -2254,6 +2254,26 @@ row = {
 
 테스트: `tests/unit/firearm_definition_test.gd`(ID 표 계약, 종류별 범위, 정의 규칙, 조립, 희귀도 가중치), `firearm_hit_rules_test.gd`, `firearm_service_test.gd`(사유 하나하나, 탄·내구도, 간격, 연사, 반동, 장전·여러 묶음·취소, 벽, 플레이어 통과, NPC, 산탄 8알, 같은 시드, 저장→불러오기, 손상 문서), `firearm_item_state_test.gd`(`loaded_rounds`가 내려놓기·줍기·건네기·보관함·거래·셀 문서·월드 저장을 거쳐 남는지), `firearm_view_test.gd`(총 고르기, HUD 줄, 요청 간격, 섬광·궤적·손의 총, 조준 버튼 설정), `tests/integration/firearm_net_test.gd`(실제 ENet 서버 + 클라이언트 2: 장전→발사, 결과와 이벤트, 조작된 인자, 접속 전 요청, 한도, 위조 서버 RPC, 사칭 불가, 늦은 접속, 잘못된 서버 메시지).
 
+### 14.32 수류탄(grenade, system id `grenades`, 모듈 `GrenadeNet`)
+
+사용자 결정(2026-12-28, `notes/grenade.md`): "좀비, NPC, 던진 사람은 다치고 다른 플레이어는 다치지 않습니다.", "벽 뒤는 안전하고 건물은 부서지지 않습니다.", "총보다 소리가 크고, 경찰서와 무기고에서 아주 드물게 나옵니다." 수치는 전부 PROVISIONAL(docs/15 §55).
+
+**파일.** `scripts/domain/combat/throwable/`: `GrenadeSettings`(`data/tuning/grenade_settings.tres`, 규칙과 요청 빈도), `GrenadeService`(ServerSystem). 네트워크는 `scripts/services/multiplayer/grenade_net_module.gd`, 화면은 `scripts/presentation/grenade_view.gd`(docs/11 §2.26). `ServerComposition`이 `firearms` 바로 뒤에 `grenades`를, `FirearmNet` 뒤에 `GrenadeNet`을 등록하고 NPC 대상 공급원(`NpcMeleeTargets`)을 붙인다. 행동할 수 있는지(`FirearmService.player_block_reason`)와 날아가다 벽에 막히는 곳(`FirearmService.free_path_end`)은 총과 같은 함수다.
+
+**던지기.** 요청은 의도만 담는다: 방향, 바라는 거리, 어느 수류탄. 검증 순서(첫 실패가 이김, 실패하면 아무것도 바뀌지 않음): `grenade_unavailable`, `bad_aim_yaw`, `bad_throw_distance`(NaN·무한·음수), 총과 같은 사람 상태(`unknown_player`·`not_online`·`player_dead`·쉬는 중·엎드림), `no_grenade`(가진 수류탄이 아님), `throw_on_cooldown`. 받아들이면 하나를 쓰고, 거리는 3~20m 안으로 맞춘다. 총알을 막는 것이 길에 있으면 그 바로 앞에 떨어진다. 떨어지는 자리는 던진 순간 정해진다.
+
+**폭발.** 던지고 3초(행동 시간) 뒤, 던진 사람이 나갔거나 죽었어도 터진다. 6m 안에 있고 `ServerWorld.is_line_blocked`에 가리지 않은 좀비, NPC, 던진 사람이 다친다. 피해는 가운데 180에서 가장자리 20까지 거리에 비례해 줄고 난수는 없다. NPC와 던진 사람에게는 열상 하나가 생긴다. 다른 플레이어는 대상 목록에 없다. 구조물은 그대로다. 소음(크기 100, 가장 큰 총이 80)은 터진 자리에서 나므로 좀비는 던진 사람이 아니라 그 자리로 간다.
+
+**이벤트.** `grenade_thrown`·`grenade_exploded` `{event_type, attacker_id, position, landing, fuse_sec, world_time}`. 공개형은 `world_time`을 뺀 다섯 칸이고 위치는 Vector3다. 던진 사람과, 던진 자리나 떨어진 자리의 셀을 아는 사람에게 간다. 누가 얼마나 다쳤는지는 넣지 않는다(좀비·NPC·부상 복제가 이미 알린다). 나중에 들어온 사람은 타는 중인 수류탄을 모르고 폭발만 받는다.
+
+**프로토콜 변경 있음: `BuildInfo.PROTOCOL_VERSION` 39 → 40.** RPC 3개(채널 0, 신뢰성 순서): `_rpc_request_throw(request_id, aim_yaw, distance_m, item_instance_id)`, `_rpc_throw_result(request_id, ok, reason)`(요청자만), `_rpc_grenade_event(event)`. 요청은 피어마다 초당 4번(`rate_limited`).
+
+**저장.** 아이템은 인벤토리와 함께 저장된다. 타는 중인 수류탄은 저장하지 않는다: 던지고 3초 안에 서버가 꺼지면 터지지 않고 없어진다(docs/15 GR-06).
+
+**루팅.** `grenade`(한 칸 3개)를 `gen_police`(가중치 0.1)와 `gen_armory`(0.3)에만 넣었다.
+
+테스트: `tests/unit/grenade_service_test.gd`, `grenade_view_test.gd`, `tests/integration/grenade_net_test.gd`(서버 1 + 클라이언트 2).
+
 ## 15. Phase 3 구현 현황
 
 Phase 3(docs/13 §5, §15) 티켓의 계약을 티켓마다 한 절씩 적는다. 결정 기록은 docs/00, 임시 수치와 확인하지 못한 것은 docs/15 §15.

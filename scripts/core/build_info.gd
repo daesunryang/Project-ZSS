@@ -210,7 +210,9 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 39: cook-food-kind. _rpc_work_changed has a fifth value and a worker of
 ##    the structure join fragment (schema 4) a third, the food a cook has
 ##    over the fire, which a protocol 38 client refuses.
-const PROTOCOL_VERSION: int = 39
+## 40: grenade. New module GrenadeNet: the throw intent (_rpc_request_throw),
+##    its result to the requester and _rpc_grenade_event (thrown, exploded).
+const PROTOCOL_VERSION: int = 40
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

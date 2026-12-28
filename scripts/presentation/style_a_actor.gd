@@ -518,7 +518,8 @@ func play_zombie_attack(wound_type: String, yaw: float) -> void:
 		_animation.seek(ModularZombieLook.ATTACK_CONTACT_SEC, true)
 
 
-## Display a weapon only for a swing with a server-confirmed weapon ID.
+## Display a weapon only for a swing with a server-confirmed weapon ID (or the
+## ID of the item that is thrown).
 func play_attack(clip: StringName, yaw: float, weapon_id: String = "") -> void:
 	if _posture != &"" or not _animation.has_animation(_clip(clip)):
 		return
@@ -859,9 +860,9 @@ func _show_weapon(weapon_id: String) -> void:
 	if _weapons == null:
 		_weapons = MeleeWeaponCatalog.load_directory()
 	var definition: MeleeWeaponDefinition = _weapons.get_definition(weapon_id)
-	if definition == null or definition.item_definition_id.is_empty():
-		return
-	var model: Node3D = _weapon_model(definition.item_definition_id)
+	# What is thrown (a grenade) is no weapon of the catalog but an item.
+	var item_id: String = definition.item_definition_id if definition != null else weapon_id
+	var model: Node3D = _weapon_model(item_id) if not item_id.is_empty() else null
 	if model == null:
 		return
 	if _weapon_attachment == null:
@@ -907,6 +908,11 @@ static func _weapon_model(definition_id: String) -> Node3D:
 	fallback.basis = Basis(Vector3.BACK, PI * 0.5)
 	fallback.position = -(fallback.basis * grip_end)
 	return fallback
+
+
+## What the swing holds leaves the hand (a thrown grenade).
+func let_go() -> void:
+	_clear_weapon()
 
 
 func _clear_weapon() -> void:

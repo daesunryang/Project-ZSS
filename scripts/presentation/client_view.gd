@@ -54,6 +54,8 @@ var _combat_feel: CombatFeel
 var _firearm_module: FirearmNetModule = null
 var _firearm_view: FirearmView
 var _firearm_catalog: FirearmCatalog
+var _grenade_module: GrenadeNetModule = null
+var _grenade_view: GrenadeView
 var _intent_sender: MoveIntentSender = null
 var _attack_policy: AttackIntentPolicy = null
 var _yaw: float = 0.0
@@ -276,6 +278,8 @@ func _ready() -> void:
 	_firearm_catalog = FirearmCatalog.load_directory()
 	_firearm_view = FirearmView.new(_firearm_catalog, FirearmSettings.load_or_default(), _combat_actor)
 	add_child(_firearm_view)
+	_grenade_view = GrenadeView.new(GrenadeSettings.load_or_default(), _combat_actor)
+	add_child(_grenade_view)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
 	_talk_policy = AttackIntentPolicy.new(_presentation.npc_talk_min_interval_sec)
 	_container_catalog = ContainerCatalog.load_directory()
@@ -421,6 +425,7 @@ func _physics_process(delta: float) -> void:
 	# settings screen (docs/11 §22) is open; the settings screen stops a
 	# moving character.
 	if not is_game_input_enabled():
+		_grenade_view.clear_aim()
 		if _settings_menu_blocks_input():
 			_send_stop_intent()
 		return
@@ -488,13 +493,19 @@ func _physics_process(delta: float) -> void:
 		_change_trade_offer(_presentation.trade_offer_step)
 	if Input.is_action_just_pressed(ClientInputActions.TRADE_OFFER_REMOVE):
 		_change_trade_offer(-_presentation.trade_offer_step)
-	# F-17: while the aim button is held the attack button fires the gun and
-	# the rest key reloads it; otherwise both mean what they always meant.
+	# F-17: while the aim button is held the attack button fires the gun (or
+	# throws the grenade under the cursor) and the rest key reloads it;
+	# otherwise both mean what they always meant.
 	var aiming: bool = Input.is_action_pressed(ClientInputActions.AIM) and not (_build_presentation != null and _build_presentation.is_build_mode())
-	_update_firearm_aim(aiming)
-	if aiming:
+	var grenade_id: String = str(_selected_grenade().get("item_instance_id", ""))
+	_update_firearm_aim(aiming and grenade_id.is_empty())
+	if aiming and not grenade_id.is_empty():
+		_aim_grenade(grenade_id)
+	else:
+		_grenade_view.clear_aim()
+	if aiming and grenade_id.is_empty():
 		_firearm_input()
-	elif Input.is_action_just_pressed(ClientInputActions.ATTACK) and not bool(build_input["attack"]):
+	elif not aiming and Input.is_action_just_pressed(ClientInputActions.ATTACK) and not bool(build_input["attack"]):
 		_request_melee_attack()
 	for action: StringName in ClientInputActions.USE_ACTION_KINDS:
 		if Input.is_action_just_pressed(action):
@@ -569,6 +580,10 @@ func _bind_network() -> void:
 		_firearm_module.firearm_event.connect(_on_firearm_event)
 		_firearm_module.fire_result.connect(_on_firearm_result)
 		_firearm_module.reload_result.connect(_on_firearm_result)
+	_grenade_module = _network.get_module(GrenadeNetModule.MODULE_NAME) as GrenadeNetModule
+	if _grenade_module != null and not _grenade_module.grenade_event.is_connected(_on_grenade_event):
+		_grenade_module.grenade_event.connect(_on_grenade_event)
+		_grenade_module.throw_result.connect(_on_throw_result)
 	_inventory_module = _network.get_module(InventoryNetModule.MODULE_NAME) as InventoryNetModule
 	if _inventory_module != null and not _inventory_module.consume_result.is_connected(_on_consume_result):
 		_inventory_module.consume_result.connect(_on_consume_result)
@@ -900,7 +915,18 @@ func _on_firearm_event(event: Dictionary) -> void:
 ## The answer to a fire or reload request is shown where the attack results
 ## are shown; refusals of normal play (the interval) show nothing.
 func _on_firearm_result(_request_id: int, ok: bool, reason: String) -> void:
-	var text: String = FirearmView.result_text(ok, reason)
+	_show_attack_result(FirearmView.result_text(ok, reason))
+
+
+func _on_throw_result(_request_id: int, ok: bool, reason: String) -> void:
+	_show_attack_result(GrenadeView.result_text(ok, reason))
+
+
+func _on_grenade_event(event: Dictionary) -> void:
+	_grenade_view.on_event(event, _now_sec())
+
+
+func _show_attack_result(text: String) -> void:
 	if text.is_empty():
 		return
 	_attack_result_label.text = text
@@ -920,6 +946,22 @@ func _update_firearm_aim(aiming: bool) -> void:
 	_firearm_view.follow(_state.local_player_id if _state != null else "")
 	var firearm: FirearmDefinition = _aimed_firearm() if aiming and _state != null and _state.players.has(_state.local_player_id) else null
 	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec())
+
+
+## The row of the grenade under the inventory cursor ({} = something else).
+func _selected_grenade() -> Dictionary:
+	if _state == null or not _state.players.has(_state.local_player_id):
+		return {}
+	return _grenade_view.selected_row(_state.inventory, _selected_item_id)
+
+
+## Aiming a grenade: the camera's pitch says how far, the attack button asks
+## for the throw. Where it lands and whom it hurts is the server's.
+func _aim_grenade(grenade_id: String) -> void:
+	var distance_m: float = _grenade_view.distance_for(_pitch, _settings.min_pitch_rad)
+	_grenade_view.set_aim(_state.position_of(_state.local_player_id), _yaw, distance_m)
+	if _grenade_module != null and Input.is_action_just_pressed(ClientInputActions.ATTACK):
+		_grenade_module.request_throw(_yaw, distance_m, grenade_id)
 
 
 ## Aiming: the attack button asks for a shot (held: one per interval of an
@@ -1541,7 +1583,7 @@ func _refresh_inventory_hud() -> void:
 	_selected_item_id = InventorySelectionPolicy.resolve(_state.inventory, _selected_item_id, _selected_index)
 	_selected_index = maxi(InventorySelectionPolicy.index_of(_state.inventory, _selected_item_id), 0)
 	var candidate: Dictionary = _state.world_items.get(_pickup_candidate, {})
-	var gun_text: String = FirearmView.hud_text(_state.inventory, _selected_item_id, _firearm_catalog, _item_catalog, _firearm_view.is_reloading())
+	var gun_text: String = GrenadeView.HUD_TEXT if not _selected_grenade().is_empty() else FirearmView.hud_text(_state.inventory, _selected_item_id, _firearm_catalog, _item_catalog, _firearm_view.is_reloading())
 	var worn: Dictionary = _character_state.own_worn() if _character_state != null else {}
 	# The wardrobe keys: a rebind in the settings screen shows at once.
 	var wear: Dictionary = _character_state.grooming(_state.local_player_id) if _character_state != null else {}
