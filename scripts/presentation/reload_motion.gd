@@ -7,7 +7,8 @@ extends RefCounted
 ## A magazine is changed by the left hand. The gun is opened and closed after
 ## that only when its last round was fired: with one left in the chamber nobody
 ## touches the bolt. Rounds that go in one by one are brought by the handful.
-## With no rounds at all it is the hand that works a gun between two shots.
+## With no rounds at all it is the hand that works a gun between two shots, or
+## one that puts something on the gun or takes it off (docs/11 §2.29).
 
 ## In whose space a place is. AIM: where that hand is on the aimed gun; PART:
 ## the moving part of the gun; AIM_PART: the aiming hand rides on it (a pump).
@@ -47,6 +48,13 @@ const BACK: float = 0.49
 const SEATED: float = 0.68
 ## The end when nothing has to be done after that.
 const DONE: float = 0.87
+## Putting something on the muzzle, or farther from the grip than FAR_M: the gun is
+## held lower and upright, a long one under the arm, for the other hand to reach
+## it; and when it is on.
+const FAR_M: float = 0.41
+const UPRIGHT_LONG: Array[Vector3] = [Vector3(-0.10, -0.40, -0.36), Vector3(0.90, -0.05, -0.20)]
+const UPRIGHT_SHORT: Array[Vector3] = [Vector3(-0.12, -0.10, -0.10), Vector3(0.90, -0.05, -0.20)]
+const PUT_ON: float = 0.52
 
 ## [the middle of what the hand holds, where the fingers and where the palm look].
 const HOLD_LONG: Array[Vector3] = [Vector3(0.35, 0.35, -0.85), Vector3(1.0, 0.0, 0.3)]
@@ -88,17 +96,23 @@ var _id: String
 var _action: GunParts.Action
 var _knob: Vector3
 var _between_shots: bool = false
+var _fitting: bool = false
 
 
 ## The reload of the gun `firearm_id`. `emptied`: its last round was fired;
 ## `rounds`: how many go in (0: it is only worked, for a gun of GunParts.BY_HAND).
-func _init(firearm_id: String, long: bool, emptied: bool, rounds: int) -> void:
+## `place` (gun space): nothing goes in, something is put on there, `on_muzzle` or
+## somewhere nearer.
+func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Vector3 = Vector3.INF, on_muzzle: bool = false) -> void:
 	_id = firearm_id
 	_action = GunParts.action_of(firearm_id)
 	_knob = GunParts.GUNS[firearm_id].get(GunParts.KNOB, Vector3.ZERO)
 	part = [[0.0, GunParts.at_rest(firearm_id, emptied)]]
 	var end: float
-	if rounds == 0:
+	if place.is_finite():
+		_fitting = true
+		end = _put_on(long, place, on_muzzle)
+	elif rounds == 0:
 		_between_shots = true
 		end = _work_by_hand()
 	elif GunParts.GUNS[firearm_id].has(GunParts.MAGAZINE):
@@ -135,6 +149,28 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int) -> void:
 ## Only worked, nothing goes in.
 func is_between_shots() -> bool:
 	return _between_shots
+
+
+## Something is put on the gun or taken off, no round goes in.
+func is_fitting() -> bool:
+	return _fitting
+
+
+## The left hand brings it from the belt and works on it there.
+func _put_on(long: bool, place: Vector3, on_muzzle: bool) -> float:
+	var held: Array = (LOWERED_LONG if long else LOWERED_SHORT)[1].slice(1)
+	if on_muzzle or place.z < -FAR_M:
+		held = UPRIGHT_LONG if long else UPRIGHT_SHORT
+	gun = [[0.0, Vector3.ZERO, Vector3.ZERO], [0.22, held[0], held[1]], [0.80, held[0], held[1]], [1.0, Vector3.ZERO, Vector3.ZERO]]
+	left = [[0.0, From.AIM], [0.15, From.BELT] + AT_BELT, [0.25, From.BELT] + AT_BELT]
+	var ways: Array[Vector3] = HOLD_LONG
+	left.append([0.40, From.GUN, place + Vector3(-0.06, -0.02, 0.0), ways[0], ways[1], 0.4])
+	for step: int in 5:
+		# To and fro about the barrel, as one turns a screw.
+		var turn: Basis = Basis(Vector3.FORWARD, 0.45 if step % 2 == 1 else 0.0)
+		left.append([PUT_ON - 0.06 + 0.07 * step, From.GUN, place, turn * ways[0], turn * ways[1]])
+	left.append([1.0, From.AIM])
+	return 1.0
 
 
 # ------------------------------------------------------------- magazines

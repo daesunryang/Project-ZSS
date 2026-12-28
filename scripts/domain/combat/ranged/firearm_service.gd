@@ -332,6 +332,7 @@ func request_fit(world: ServerWorld, player_id: String, item_instance_id: String
 	_fits[player_id] = {"gun_id": gun.item_instance_id, "firearm_id": gun.definition_id, "attachment_item_id": attachment_item_id, "attachment_id": attachment_id, "done_at": _clock.action_time_sec + duration_sec}
 	var event: Dictionary = _reload_event(EVENT_FIT_STARTED, player, gun.definition_id, gun.item_instance_id, gun, "")
 	event["duration_sec"] = duration_sec
+	event["attachment_id"] = attachment_id
 	_push_event(event)
 	GameLogger.info("firearms", "fitting started", {"player_id": player_id, "entity_id": gun.item_instance_id, "attachment_id": attachment_id, "off": attachment_item_id.is_empty(), "operation": OPERATION})
 	return ActionResult.success(event)

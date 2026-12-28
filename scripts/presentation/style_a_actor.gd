@@ -157,6 +157,9 @@ var _weapon_id: String = ""
 var _firearm_pivot: Node3D
 var _firearm: Node3D
 var _firearm_id: String = ""
+var _attachments: PackedStringArray = []
+## The end of the barrel or of what is on it, in the space of the gun.
+var _muzzle: Vector3 = Vector3.ZERO
 var _cook: CookPose
 var _aim: AimPose
 # Travel clips with a measured ground speed are played faster or slower to match
@@ -768,8 +771,14 @@ func _on_animation_finished(clip: StringName) -> void:
 ## Puts the gun `firearm_id` into the right hand (F-17); a detailed survivor
 ## raises it (AimPose). The model is items/<firearm_id>.glb (origin = grip,
 ## muzzle -Z, up +Y); a box until that exists.
-func show_firearm(firearm_id: String) -> void:
+## `attachments`: what is on it (GunAttachments); others on the same gun change
+## nothing else about it.
+func show_firearm(firearm_id: String, attachments: PackedStringArray = []) -> void:
 	if firearm_id == _firearm_id:
+		if _firearm != null and attachments != _attachments:
+			_put_on(attachments)
+			if is_instance_valid(_aim):
+				_aim.set_attachments(attachments)
 		return
 	hide_firearm()
 	var hand: int = _skeleton.find_bone(RIGHT_HAND_BONE) if _skeleton != null else -1
@@ -793,13 +802,20 @@ func show_firearm(firearm_id: String) -> void:
 	_firearm.name = FIREARM_MODEL_NAME
 	_firearm_pivot.add_child(_firearm)
 	_firearm_id = firearm_id
+	_put_on(attachments)
 	if not is_instance_valid(_aim) or _aim.is_queued_for_deletion():
 		_aim = AimPose.new(self)
 		if _aim._rig == null:
 			_aim.free()
 			return
 		add_child(_aim)
-	_aim.set_gun(_firearm)
+	_aim.set_gun(_firearm, attachments)
+
+
+func _put_on(attachments: PackedStringArray) -> void:
+	_attachments = attachments.duplicate()
+	GunAttachments.put_on(_firearm, attachments)
+	_muzzle = AimPose.shape_of(_firearm)[AimPose.MUZZLE]
 
 
 ## A shot with the gun in the hand (docs/11 §2.28); `emptied`: the last round.
@@ -815,10 +831,26 @@ func start_reload(sec: float, emptied: bool, rounds: int) -> void:
 		_aim.start_reload(sec, emptied, rounds)
 
 
+## The left hand works at `slot` of the gun for `sec` (docs/11 §2.29); `after`: what
+## is on the gun when it is done.
+func start_fitting(sec: float, slot: String, after: PackedStringArray = []) -> void:
+	if is_instance_valid(_aim) and _firearm != null:
+		_aim.start_fitting(sec, slot, after)
+
+
 ## No round is in the gun that is taken in the hand, or there are some.
 func set_firearm_emptied(emptied: bool) -> void:
 	if is_instance_valid(_aim) and _firearm != null:
 		_aim.set_emptied(emptied)
+
+
+## Its hands load a gun or put something on it.
+func is_reloading() -> bool:
+	return is_instance_valid(_aim) and _aim.is_reloading()
+
+
+func gun_kick_rad() -> float:
+	return _aim.kick_rad() if is_instance_valid(_aim) and _firearm != null else 0.0
 
 
 func stop_reload() -> void:
@@ -832,7 +864,7 @@ func gun_muzzle() -> Vector3:
 	if _firearm == null or not is_inside_tree():
 		return Vector3.INF
 	var hand: Transform3D = _skeleton.get_bone_global_pose(_skeleton.find_bone(RIGHT_HAND_BONE))
-	return _skeleton.global_transform * hand * _firearm_pivot.transform * (AimPose.shape_of(_firearm)[AimPose.MUZZLE] as Vector3)
+	return _skeleton.global_transform * hand * _firearm_pivot.transform * _muzzle
 
 
 ## A pose is laid over the clip now, so the arms do not hang.
@@ -845,11 +877,16 @@ func hide_firearm() -> void:
 		_firearm.free()
 		_firearm = null
 	_firearm_id = ""
+	_attachments = []
 
 
 ## The gun shown in the hand ("" = none).
 func shown_firearm_id() -> String:
 	return _firearm_id
+
+
+func shown_attachments() -> PackedStringArray:
+	return _attachments
 
 
 static func firearm_model(firearm_id: String) -> Node3D:

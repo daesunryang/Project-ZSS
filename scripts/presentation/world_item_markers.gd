@@ -215,6 +215,7 @@ func _make_label(item_id: String) -> Node3D:
 	var anchor: Node3D = Node3D.new()
 	anchor.name = MARKER_PREFIX + item_id
 	var label: Label3D = Label3D.new()
+	label.layers = ScopeView.LABEL_LAYERS
 	label.name = LABEL_NODE
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.pixel_size = _settings.world_item_label_pixel_size

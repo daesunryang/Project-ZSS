@@ -347,6 +347,7 @@ func test_an_attachment_and_who_aims_reach_both_clients() -> void:
 	assert_eq(a_results, [["fit", fit_id, true, ""]])
 	assert_eq(_column(b_events, ClientFirearmState.KEY_EVENT_TYPE), [ClientFirearmState.EVENT_FIT_STARTED, ClientFirearmState.EVENT_FITTED])
 	assert_eq(_column(b_events, ItemInstance.KEY_ATTACHMENTS), [null, [SIGHT]])
+	assert_eq(_column(b_events, ClientFirearmState.KEY_ATTACHMENT_ID), [SIGHT, null])
 	assert_eq(a.client_state.get_inventory_item(gun_id).get(ItemInstance.KEY_ATTACHMENTS), [SIGHT], "the owner's own row")
 	# Aiming.
 	_module(a).request_aim(true, gun_id)

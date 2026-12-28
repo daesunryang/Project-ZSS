@@ -368,6 +368,214 @@ func test_a_reload_moves_the_body_of_whoever_reloads() -> void:
 		assert_eq(actor.shown_firearm_id(), "", "%s: and is put away a moment after" % id)
 
 
+## What is on a gun counts in the line of the chosen gun, and the wear key is for it.
+func test_the_attachments_of_the_chosen_gun_are_worded() -> void:
+	var inventory: Array[Dictionary] = _inventory()
+	inventory[3][ItemInstance.KEY_ATTACHMENTS] = ["att_ext_mag_rifle", "att_red_dot"]
+	inventory.append(_row("item_000006", "att_suppressor_rifle", 5))
+	var bare: FirearmDefinition = _firearms.get_definition(RIFLE)
+	assert_true(FirearmView.hud_text(inventory, "item_000004", _firearms, _items, false).contains("탄창 12/%d " % ceili(bare.magazine_size * 1.5)), FirearmView.hud_text(inventory, "item_000004", _firearms, _items, false))
+	var line: String = FirearmView.fit_line(inventory, "item_000004", _firearms, _items, "K")
+	assert_true(line.contains(_items.get_definition("att_red_dot").display_name) and line.contains("떼기 K"), line)
+	# The other gun, a bolt rifle, has no thread for a suppressor.
+	assert_false(_firearms.can_fit("gun_c10_classic", "att_suppressor_rifle"), "test setup")
+	assert_eq(FirearmView.fit_target(inventory, "item_000006", "item_000003", _firearms), "item_000004")
+	inventory.append(_row("item_000007", "gun_cr7_carbine", 6))
+	assert_eq(FirearmView.fit_target(inventory, "item_000006", "", _firearms), "item_000004", "the first that takes it")
+	assert_eq(FirearmView.fit_target(inventory, "item_000006", "item_000007", _firearms), "item_000007", "the one that was chosen last")
+	line = FirearmView.fit_line(inventory, "item_000006", _firearms, _items, "K", "item_000007")
+	assert_true(line.contains("CR-7") and line.contains("붙이기 K"), line)
+	assert_eq(FirearmView.fit_target([_row("item_000006", "att_suppressor_rifle", 5)], "item_000006", "item_000007", _firearms), "")
+	assert_true(FirearmView.fit_line([_row("item_000006", "att_suppressor_rifle", 5)], "item_000006", _firearms, _items, "K").contains("맞는 총 없음"))
+	line = FirearmView.fit_line(inventory, "item_000001", _firearms, _items, "K")
+	assert_true(line.contains(_items.get_definition("att_red_dot").display_name) and not line.contains("K"), "the gun that would be aimed, no key for a bandage: %s" % line)
+	assert_eq(FirearmView.fit_line(_inventory(), "item_000004", _firearms, _items, "K"), "", "a bare gun")
+	for row: Array in [["item_000006", true], ["item_000004", true], ["item_000003", true], ["item_000001", false], ["item_000002", false], ["", false]]:
+		assert_eq(FirearmView.is_for_fitting(inventory, row[0], _firearms), row[1], row[0])
+	for reason: String in [FirearmService.REASON_FITTING, FirearmService.REASON_NO_ATTACHMENT, FirearmService.REASON_NOTHING_FITTED, FirearmService.REASON_NO_FITTING_GUN]:
+		assert_false(FirearmView.result_text(false, reason).contains(reason), "%s has words" % reason)
+
+
+func _handled(event_type: String, player_id: String, attachments: Array = []) -> Dictionary:
+	var event: Dictionary = _reload_event(event_type)
+	event[ClientFirearmState.KEY_ATTACKER_ID] = player_id
+	event[ClientFirearmState.KEY_DURATION] = 0.0
+	event[ClientFirearmState.KEY_ATTACHMENTS] = attachments
+	return event
+
+
+## Others see who aims: the gun comes up when they are told, is kept up by the
+## word that comes every second, and goes down with the last one.
+func test_somebody_who_aims_is_seen_aiming() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	for id: String in [LOCAL, OTHER]:
+		_actors[id] = SurvivorParts.create("male").actor
+		tree.root.add_child(_actors[id])
+	for second: int in 3:
+		_view.on_event(_handled(ClientFirearmState.EVENT_AIMED, OTHER, ["att_red_dot"]), NOW + second)
+		_view.update(NOW + second + 0.95)
+		assert_eq(_actors[OTHER].shown_firearm_id(), RIFLE)
+		assert_eq(_actors[OTHER].shown_attachments(), PackedStringArray(["att_red_dot"]))
+	_view.on_event(_handled(ClientFirearmState.EVENT_LOWERED, OTHER), NOW + 3.0)
+	_view.update(NOW + 3.0 + TICK)
+	assert_eq(_actors[OTHER].shown_firearm_id(), "", "lowered")
+	# The word that somebody aims is lost with them: the gun does not stay up.
+	_view.on_event(_handled(ClientFirearmState.EVENT_AIMED, OTHER), NOW + 10.0)
+	_view.update(NOW + 10.0 + FirearmView.AIMED_SEC + TICK)
+	assert_eq(_actors[OTHER].shown_firearm_id(), "")
+	# Lowering the gun does not end a reload.
+	var event: Dictionary = _handled(ClientFirearmState.EVENT_RELOAD_STARTED, OTHER)
+	event[ClientFirearmState.KEY_DURATION] = 2.0
+	_view.on_event(event, NOW + 20.0)
+	_view.on_event(_handled(ClientFirearmState.EVENT_LOWERED, OTHER), NOW + 20.5)
+	_view.update(NOW + 21.5)
+	assert_eq(_actors[OTHER].shown_firearm_id(), RIFLE)
+	# The own aim is shown at once, not when the server says it.
+	_view.on_event(_handled(ClientFirearmState.EVENT_AIMED, LOCAL), NOW + 30.0)
+	assert_eq(_actors[LOCAL].shown_firearm_id(), "")
+
+
+func test_fitting_moves_the_body_and_ends_with_the_new_gun() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	var actor: StyleAActor = SurvivorParts.create("male").actor
+	_actors[LOCAL] = actor
+	tree.root.add_child(actor)
+	_view.set_aim(_firearms.fitted(RIFLE, ["att_red_dot"]), Vector3.ZERO, 0.0, NOW, false, ["att_red_dot"])
+	var event: Dictionary = _handled(ClientFirearmState.EVENT_FIT_STARTED, LOCAL, ["att_red_dot"])
+	event[ClientFirearmState.KEY_DURATION] = 3.0
+	event[ClientFirearmState.KEY_ATTACHMENT_ID] = "att_scope_4x"
+	_view.on_event(event, NOW)
+	var aim: AimPose = actor.get_node("AimPose") as AimPose
+	assert_true(_view.is_fitting() and aim.is_reloading())
+	assert_eq(aim.reload_sec(), 3.0)
+	assert_eq(aim._attachments_after, PackedStringArray(["att_scope_4x"]), "it takes the place of the other")
+	_view.set_aim(_firearms.fitted(RIFLE, ["att_red_dot"]), Vector3.ZERO, 0.0, NOW + 1.0, false, ["att_red_dot"])
+	assert_true(aim.is_reloading(), "holding the aim changes nothing")
+	assert_false(_view.wants_shot(true, true, _firearms.get_definition(RIFLE), NOW + 1.0), "both hands are busy")
+	assert_eq(_view.scope_zoom(), 1.0)
+	_view.on_event(_handled(ClientFirearmState.EVENT_FITTED, LOCAL, ["att_scope_4x"]), NOW + 3.0)
+	assert_false(_view.is_fitting())
+	assert_eq(actor.shown_attachments(), PackedStringArray(["att_scope_4x"]))
+	_view.set_aim(_firearms.fitted(RIFLE, ["att_scope_4x"]), Vector3.ZERO, 0.0, NOW + 3.1, false, ["att_scope_4x"])
+	assert_eq(_view.scope_zoom(), 4.0, "now it can be looked through")
+	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOAD_STARTED), NOW + 4.0)
+	assert_eq(_view.scope_zoom(), 1.0, "not during a reload")
+	_view.on_event(_handled(ClientFirearmState.EVENT_AIMED, LOCAL, ["att_scope_4x"]), NOW + 4.5)
+	assert_true(_view.is_reloading(), "being told of the aim ends no reload")
+	# What is taken off is gone from the gun in the middle of it.
+	event = _handled(ClientFirearmState.EVENT_FIT_STARTED, LOCAL, ["att_scope_4x", "att_vertical_grip"])
+	event[ClientFirearmState.KEY_ATTACHMENT_ID] = "att_vertical_grip"
+	event[ClientFirearmState.KEY_DURATION] = 2.0
+	_view.on_event(event, NOW + 9.0)
+	assert_eq(aim._attachments_after, PackedStringArray(["att_scope_4x"]))
+	_view.on_event(_handled(ClientFirearmState.EVENT_FIT_CANCELLED, LOCAL, ["att_scope_4x", "att_vertical_grip"]), NOW + 9.5)
+	assert_false(aim.is_reloading() or _view.is_fitting())
+	assert_eq(actor.shown_attachments(), PackedStringArray(["att_scope_4x", "att_vertical_grip"]))
+
+
+func test_a_suppressor_hides_the_flame() -> void:
+	var shot: Dictionary = _shot(OTHER)
+	_view.on_event(shot, NOW)
+	var flame: Sprite3D = _view._flash.get_child(0) as Sprite3D
+	var bare: Vector2 = Vector2(flame.scale.x, _view._flash.light_energy)
+	shot[ClientFirearmState.KEY_ATTACHMENTS] = ["att_suppressor_rifle"]
+	_view.on_event(shot, NOW + 1.0)
+	assert_true(flame.scale.x < bare.x * 0.25 and _view._flash.light_energy < bare.y * 0.25, "%f %f" % [flame.scale.x, _view._flash.light_energy])
+	shot.erase(ClientFirearmState.KEY_ATTACHMENTS)
+	_view.on_event(shot, NOW + 2.0)
+	assert_eq(Vector2(flame.scale.x, _view._flash.light_energy), bare)
+
+
+## The gun the cursor was on last stays the one that is aimed while the cursor is
+## on its rounds or on something to put on it.
+func test_the_last_chosen_gun_is_the_one_in_use() -> void:
+	var client: ClientView = (load("res://scenes/main/client_view.tscn") as PackedScene).instantiate() as ClientView
+	tree.root.add_child(client)
+	client._state = ClientWorldState.new()
+	client._state.local_player_id = LOCAL
+	client._state.inventory = _inventory()
+	client._selected_item_id = "item_000001"
+	assert_eq(client._gun_cursor(), "", "never chosen one: the server takes the first")
+	assert_eq(client._aimed_firearm().firearm_id, RIFLE)
+	client._selected_item_id = "item_000003"
+	assert_eq(client._aimed_firearm().firearm_id, "gun_c10_classic")
+	client._selected_item_id = "item_000001"
+	assert_eq(client._aimed_firearm().firearm_id, "gun_c10_classic", "still")
+	assert_eq(client._gun_cursor(), "item_000003")
+	client._state.inventory.remove_at(2)
+	assert_eq(client._aimed_firearm().firearm_id, RIFLE, "it is gone")
+	client.free()
+
+
+## Whoever stands and aims points the gun where the view goes, without a step.
+func test_the_own_body_turns_with_the_aim() -> void:
+	var client: ClientView = (load("res://scenes/main/client_view.tscn") as PackedScene).instantiate() as ClientView
+	tree.root.add_child(client)
+	client._state = ClientWorldState.new()
+	client._state.local_player_id = LOCAL
+	client._state.players[LOCAL] = {"position": Vector3.ZERO, "yaw": 0.0}
+	client._state.inventory = _inventory()
+	client._sync_player_visuals()
+	var actor: StyleAActor = client._player_actors[LOCAL]
+	var before: Vector3 = actor.global_basis.z
+	client._yaw = 1.0
+	client._update_firearm_aim(false)
+	client._sync_player_visuals()
+	assert_true(actor.global_basis.z.is_equal_approx(before), "without a gun up the body keeps its facing")
+	client._update_firearm_aim(true)
+	# The body looks along +Z of its node, yaw 0 along -Z.
+	var way: Vector3 = Vector3.FORWARD.rotated(Vector3.UP, 1.0)
+	assert_true(actor.global_basis.z.normalized().angle_to(way) < 0.001, str(actor.global_basis.z))
+	client._sync_player_visuals()
+	assert_true(actor.global_basis.z.normalized().angle_to(way) < 0.001, "a snapshot with the old facing does not turn it back")
+	client.free()
+
+
+## Through a scope: the camera at the glass, along the aim, a narrower angle, the
+## own body out of the picture; and everything as before when the gun comes down.
+func test_a_scope_is_looked_through_while_its_gun_is_aimed() -> void:
+	var client: ClientView = (load("res://scenes/main/client_view.tscn") as PackedScene).instantiate() as ClientView
+	tree.root.add_child(client)
+	client._state = ClientWorldState.new()
+	client._state.local_player_id = LOCAL
+	client._player_visuals[LOCAL] = client._make_player_visual(LOCAL)
+	client._players_root.add_child(client._player_visuals[LOCAL])
+	client._firearm_view.follow(LOCAL)
+	client._yaw = 0.7
+	client._update_camera(TICK)
+	var camera: Camera3D = client._camera
+	var before: Transform3D = camera.global_transform
+	var fov: float = camera.fov
+	client._firearm_view.set_aim(_firearms.fitted("gun_h7_bolt", ["att_scope_4x"]), Vector3.ZERO, client._yaw, NOW, false, ["att_scope_4x"])
+	client._update_camera(TICK)
+	assert_false(client._scope.visible, "the gun has to come up first")
+	for _tick: int in 30:
+		client._update_camera(TICK)
+	assert_true(client._scope.visible)
+	assert_true(is_equal_approx(tan(deg_to_rad(camera.fov) * 0.5), tan(deg_to_rad(fov) * 0.5) / 4.0), "%f, before %f" % [camera.fov, fov])
+	var ahead: Vector3 = -camera.global_basis.z
+	assert_true(Vector2(ahead.x, ahead.z).angle_to(Vector2(-sin(0.7), -cos(0.7))) < 0.001 and absf(ahead.y) < 0.03, "along the aim: %s" % ahead)
+	assert_true(camera.global_position.y > 1.2 and camera.global_position.y < 1.8 and Vector2(camera.global_position.x, camera.global_position.z).length() < 0.5, str(camera.global_position))
+	for drawn: GeometryInstance3D in client._player_visuals[LOCAL].find_children("*", "GeometryInstance3D", true, false):
+		assert_eq(drawn.layers & camera.cull_mask, 0, "%s is not in the picture" % drawn.name)
+	# The mouse turns it that much slower, up and down as well.
+	var step: float = client._settings.mouse_sensitivity_rad_per_pixel
+	assert_true(is_equal_approx(client._mouse_step_rad(), step / 4.0))
+	client._pitch += 0.02
+	client._update_camera(TICK)
+	assert_true(absf((-camera.global_basis.z).y - ahead.y - 0.02) < 0.001, "it can be raised")
+	client._firearm_view.set_aim(null, Vector3.ZERO, 0.0, NOW + 1.0)
+	for _tick: int in 60:
+		client._update_camera(TICK)
+	assert_false(client._scope.visible)
+	assert_true(is_equal_approx(camera.fov, fov))
+	assert_true(camera.global_transform.is_equal_approx(before), "back where it was")
+	assert_true(is_equal_approx(client._mouse_step_rad(), step))
+	for drawn: GeometryInstance3D in client._player_visuals[LOCAL].find_children("*", "GeometryInstance3D", true, false):
+		assert_true(drawn.layers & camera.cull_mask != 0, "%s is seen again" % drawn.name)
+	client.free()
+
+
 func test_the_aim_button_is_a_setting_and_an_action() -> void:
 	var presentation: ClientPresentationSettings = ClientPresentationSettings.new()
 	assert_eq(presentation.aim_mouse_button, MOUSE_BUTTON_RIGHT, "user: right button aims")

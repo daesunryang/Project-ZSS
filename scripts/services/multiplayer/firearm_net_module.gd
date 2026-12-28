@@ -137,6 +137,8 @@ static func to_public_event(server_event: Dictionary, sequence: int, include_dam
 		public[ClientFirearmState.KEY_DURATION] = _number(server_event.get("duration_sec", null))
 		if server_event.has("rounds"):
 			public[ClientFirearmState.KEY_ROUNDS] = int(server_event["rounds"])
+		if server_event.has("attachment_id"):
+			public[ClientFirearmState.KEY_ATTACHMENT_ID] = str(server_event["attachment_id"])
 		return public
 	public[ClientFirearmState.KEY_AIM_YAW] = _number(server_event.get("aim_yaw", null))
 	var pellets: Array = []

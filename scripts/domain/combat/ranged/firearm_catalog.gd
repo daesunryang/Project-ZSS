@@ -78,6 +78,22 @@ func fitted(firearm_id: String, attachments: PackedStringArray) -> FirearmDefini
 	return _fitted[key]
 
 
+## How much nearer the target looks through what is on a gun (1: no scope).
+func zoom_of(attachments: PackedStringArray) -> float:
+	var zoom: float = 1.0
+	for attachment_id: String in attachments:
+		if _attachments.has(attachment_id):
+			zoom = maxf(zoom, _attachments[attachment_id].zoom)
+	return zoom
+
+
+func is_suppressed(attachments: PackedStringArray) -> bool:
+	for attachment_id: String in attachments:
+		if _attachments.has(attachment_id) and _attachments[attachment_id].noise_share < 1.0:
+			return true
+	return false
+
+
 func has(firearm_id: String) -> bool:
 	return _definitions.has(firearm_id)
 

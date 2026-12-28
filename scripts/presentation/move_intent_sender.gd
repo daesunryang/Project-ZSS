@@ -2,6 +2,9 @@ class_name MoveIntentSender
 extends RefCounted
 ## Stateful, clock-independent movement send policy. Callers inject `now_sec`.
 
+## Turning on the spot while a gun is aimed is sent this often at most.
+const TURN_INTERVAL_SEC: float = 0.05
+
 var _resend_interval_sec: float
 var _direction_epsilon: float
 var _yaw_epsilon_rad: float
@@ -18,11 +21,13 @@ func _init(resend_interval_sec: float, direction_epsilon: float, yaw_epsilon_rad
 	_yaw_epsilon_rad = yaw_epsilon_rad
 
 
-## True once for stop, on moving changes, and periodically while held.
+## True once for stop, on moving changes, and periodically while held. Standing,
+## only while `aiming` and for another direction.
 ## A true result records the send at the injected time.
-func should_send(direction: Vector2, yaw: float, now_sec: float, sprinting: bool = false) -> bool:
+func should_send(direction: Vector2, yaw: float, now_sec: float, sprinting: bool = false, aiming: bool = false) -> bool:
 	if direction.is_zero_approx():
-		if _has_sent and not _last_direction.is_zero_approx():
+		var turned: bool = aiming and absf(angle_difference(_last_yaw, yaw)) > _yaw_epsilon_rad and now_sec - _last_sent_sec >= TURN_INTERVAL_SEC
+		if turned or (_has_sent and not _last_direction.is_zero_approx()):
 			_remember(Vector2.ZERO, yaw, false, now_sec)
 			return true
 		return false

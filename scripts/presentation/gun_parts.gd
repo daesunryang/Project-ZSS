@@ -32,6 +32,8 @@ const STAYS_OPEN: Array[Action] = [Action.CATCH, Action.SLIDE, Action.TOGGLE, Ac
 const BY_HAND: Array[Action] = [Action.BOLT, Action.PUMP, Action.LEVER]
 ## Keeps the empty cases until it is loaded.
 const KEEPS_CASES: Array[Action] = [Action.CYLINDER, Action.BREAK]
+## A magazine with half as many rounds again is this much longer.
+const LONG_MAGAZINE: float = 1.5
 ## Of the time one shot takes the gun by itself, how much it opens.
 const OPENING_SHARE: float = 0.4
 ## How a case leaves the gun, m/s in its space (the others: DOWN_THE_SIDE).
@@ -238,6 +240,36 @@ static func moved(firearm_id: String, part: int, amount: float) -> Transform3D:
 	return _about(GUNS[firearm_id][KNOB], Vector3.RIGHT, -BREAK_TURN_RAD * amount)
 
 
+## The moving part that what sits in `slot` at `at` (gun space) goes with, -1: it
+## stays with the gun.
+static func carrier_of(firearm_id: String, slot: String, at: Vector3) -> int:
+	match action_of(firearm_id):
+		Action.PUMP:
+			return 0 if slot == "under" else -1
+		Action.SLIDE:
+			return 0 if slot == "top" else -1
+		Action.BREAK:
+			return 0 if at.z < (GUNS[firearm_id][KNOB] as Vector3).z else -1
+	return -1
+
+
+## What makes the loose `magazine` a longer one: down along its own slant, its
+## mouth stays where the rounds go in.
+static func lengthened(magazine: Mesh) -> Transform3D:
+	var box: AABB = magazine.get_aabb()
+	# The sums of z and the numbers of the corners in the upper and the lower third.
+	var upper: Vector2 = Vector2.ZERO
+	var lower: Vector2 = Vector2.ZERO
+	for corner: Vector3 in magazine.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array:
+		var height: float = (corner.y - box.position.y) / box.size.y
+		if height > 2.0 / 3.0:
+			upper += Vector2(corner.z, 1.0)
+		elif height < 1.0 / 3.0:
+			lower += Vector2(corner.z, 1.0)
+	var slant: float = (upper.x / maxf(upper.y, 1.0) - lower.x / maxf(lower.y, 1.0)) / (box.size.y * 2.0 / 3.0)
+	return _about_top(Basis(Vector3.RIGHT, Vector3(0.0, LONG_MAGAZINE, slant * (LONG_MAGAZINE - 1.0)), Vector3.BACK), box.end.y)
+
+
 ## How far the gun is open while it is aimed: 0 or 1. The bolt of an open-bolt gun
 ## waits behind until there is nothing left to fire.
 static func at_rest(firearm_id: String, emptied: bool) -> float:
@@ -291,6 +323,10 @@ static func case_way(firearm_id: String) -> Vector3:
 
 static func _back(way_m: float) -> Transform3D:
 	return Transform3D(Basis.IDENTITY, Vector3.BACK * way_m)
+
+
+static func _about_top(turned: Basis, top_y: float) -> Transform3D:
+	return Transform3D(turned, Vector3.UP * top_y - turned * (Vector3.UP * top_y))
 
 
 static func _about(joint: Vector3, axis: Vector3, angle: float) -> Transform3D:

@@ -28,6 +28,8 @@ extends RefCounted
 ##   emptied: bool               (shot, reload started, aimed) no round is left in it
 ##   attachments: Array          the ids of what is on the gun (ItemInstance)
 ##   rounds: int >= 0            (reload started) how many go in
+##   attachment_id: String       (fit started) what is put on, or taken off when
+##                               it is one of `attachments`
 
 signal changed
 
@@ -55,6 +57,7 @@ const KEY_DURATION: String = "duration_sec"
 const KEY_EMPTIED: String = "emptied"
 const KEY_ROUNDS: String = "rounds"
 const KEY_ATTACHMENTS: String = ItemInstance.KEY_ATTACHMENTS
+const KEY_ATTACHMENT_ID: String = "attachment_id"
 const PELLET_END: String = "end"
 const PELLET_TARGET_ID: String = "target_id"
 const PELLET_TARGET_DIED: String = "target_died"
@@ -144,6 +147,8 @@ static func validate_event(payload: Variant) -> String:
 		return REASON_BAD_EVENT
 	if event.has(KEY_ATTACHMENTS) and not ItemInstance.are_attachments(event[KEY_ATTACHMENTS]):
 		return REASON_BAD_EVENT
+	if event.has(KEY_ATTACHMENT_ID) and not _is_id(event[KEY_ATTACHMENT_ID], false):
+		return REASON_BAD_EVENT
 	if not is_shot:
 		return "" if _is_amount(event.get(KEY_DURATION, null)) else REASON_BAD_EVENT
 	var aim_yaw: Variant = event.get(KEY_AIM_YAW, null)
@@ -188,7 +193,7 @@ static func _clean_copy(event: Dictionary) -> Dictionary:
 	var copy: Dictionary = {}
 	for key: String in COMMON_KEYS:
 		copy[key] = event[key]
-	for key: String in [KEY_EMPTIED, KEY_ROUNDS, KEY_ATTACHMENTS]:
+	for key: String in [KEY_EMPTIED, KEY_ROUNDS, KEY_ATTACHMENTS, KEY_ATTACHMENT_ID]:
 		if event.has(key):
 			copy[key] = event[key]
 	if str(event[KEY_EVENT_TYPE]) != EVENT_SHOT:

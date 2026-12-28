@@ -54,6 +54,13 @@ var _combat_feel: CombatFeel
 var _firearm_module: FirearmNetModule = null
 var _firearm_view: FirearmView
 var _firearm_catalog: FirearmCatalog
+var _scope: ScopeView = ScopeView.new()
+## The orbit pitch when the scope was taken to the eye.
+var _pitch_before_scope: float = 0.0
+## The gun the inventory cursor was on last: attachments go on that one.
+var _last_gun_id: String = ""
+## The gun the server was told is raised ("" = none).
+var _raised_gun_id: String = ""
 var _grenade_module: GrenadeNetModule = null
 var _grenade_view: GrenadeView
 var _intent_sender: MoveIntentSender = null
@@ -280,6 +287,7 @@ func _ready() -> void:
 	_firearm_catalog = FirearmCatalog.load_directory()
 	_firearm_view = FirearmView.new(_firearm_catalog, FirearmSettings.load_or_default(), _combat_actor)
 	add_child(_firearm_view)
+	add_child(_scope)
 	_grenade_view = GrenadeView.new(GrenadeSettings.load_or_default(), _combat_actor)
 	add_child(_grenade_view)
 	_container_policy = AttackIntentPolicy.new(_presentation.container_min_interval_sec)
@@ -357,7 +365,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_yaw,
 			_pitch,
 			_user_settings.mouse_look_delta(motion.relative),
-			_settings.mouse_sensitivity_rad_per_pixel,
+			_mouse_step_rad(),
 			_settings.min_pitch_rad,
 			_settings.max_pitch_rad
 		)
@@ -526,7 +534,7 @@ func _physics_process(delta: float) -> void:
 	var world_intent: Vector2 = InputIntentMath.camera_relative_direction(local_intent, _yaw)
 	var sprinting: bool = Input.is_action_pressed(ClientInputActions.SPRINT)
 	var now_sec: float = float(Time.get_ticks_msec()) / 1000.0
-	if _intent_sender.should_send(world_intent, _yaw, now_sec, sprinting):
+	if _intent_sender.should_send(world_intent, _yaw, now_sec, sprinting, _firearm_view.is_aiming()):
 		_network.send_move_intent(world_intent, _yaw, sprinting)
 	if Input.is_action_just_pressed(ClientInputActions.PICKUP) and not bool(build_input["pickup"]):
 		_request_nearest_pickup()
@@ -582,6 +590,7 @@ func _bind_network() -> void:
 		_firearm_module.firearm_event.connect(_on_firearm_event)
 		_firearm_module.fire_result.connect(_on_firearm_result)
 		_firearm_module.reload_result.connect(_on_firearm_result)
+		_firearm_module.fit_result.connect(_on_firearm_result)
 	_grenade_module = _network.get_module(GrenadeNetModule.MODULE_NAME) as GrenadeNetModule
 	if _grenade_module != null and not _grenade_module.grenade_event.is_connected(_on_grenade_event):
 		_grenade_module.grenade_event.connect(_on_grenade_event)
@@ -914,7 +923,7 @@ func _on_firearm_event(event: Dictionary) -> void:
 	_refresh_inventory_hud()
 
 
-## The answer to a fire or reload request is shown where the attack results
+## The answer to a fire, reload or fit request is shown where the attack results
 ## are shown; refusals of normal play (the interval) show nothing.
 func _on_firearm_result(_request_id: int, ok: bool, reason: String) -> void:
 	_show_attack_result(FirearmView.result_text(ok, reason))
@@ -936,19 +945,44 @@ func _show_attack_result(text: String) -> void:
 	_attack_result_until_sec = _now_sec() + _presentation.attack_result_duration_sec
 
 
-## The gun of the local mirror the next request means (null = none carried).
-func _aimed_firearm() -> FirearmDefinition:
+## The inventory cursor as the guns mean it: on something else, the gun it was on
+## last is still the one that is aimed, as long as it is carried.
+func _gun_cursor() -> String:
+	var chosen: String = FirearmView.request_item_id(_state.inventory, _selected_item_id, _firearm_catalog)
+	if not chosen.is_empty():
+		_last_gun_id = chosen
+	return FirearmView.request_item_id(_state.inventory, _last_gun_id, _firearm_catalog)
+
+
+## The row of the gun of the local mirror the next request means ({} = none).
+func _gun_row() -> Dictionary:
 	if _state == null or _state.local_player_id.is_empty():
-		return null
-	return _firearm_catalog.get_definition(str(FirearmView.gun_row(_state.inventory, _selected_item_id, _firearm_catalog).get("definition_id", "")))
+		return {}
+	return FirearmView.gun_row(_state.inventory, _gun_cursor(), _firearm_catalog)
+
+
+## That gun with what is on it (null = none carried).
+func _aimed_firearm() -> FirearmDefinition:
+	var row: Dictionary = _gun_row()
+	return _firearm_catalog.fitted(str(row.get("definition_id", "")), ItemInstance.attachments_of(row))
 
 
 ## Shows the aim line while the aim button is held and a gun is carried.
 func _update_firearm_aim(aiming: bool) -> void:
 	_firearm_view.follow(_state.local_player_id if _state != null else "")
 	var firearm: FirearmDefinition = _aimed_firearm() if aiming and _state != null and _state.players.has(_state.local_player_id) else null
-	var emptied: bool = firearm != null and int(FirearmView.gun_row(_state.inventory, _selected_item_id, _firearm_catalog).get(ItemInstance.KEY_LOADED_ROUNDS, 0)) == 0
-	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec(), emptied)
+	var row: Dictionary = _gun_row() if firearm != null else {}
+	var emptied: bool = firearm != null and int(row.get(ItemInstance.KEY_LOADED_ROUNDS, 0)) == 0
+	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec(), emptied, ItemInstance.attachments_of(row))
+	# The gun points where the view goes, not where the last snapshot says.
+	var actor: StyleAActor = _combat_actor(_state.local_player_id) if firearm != null else null
+	if actor != null:
+		actor.show_between(actor.position, _yaw)
+	# The others see it too.
+	var gun_id: String = str(row.get("item_instance_id", ""))
+	if gun_id != _raised_gun_id and _firearm_module != null and _network != null and _network.is_client():
+		_raised_gun_id = gun_id
+		_firearm_module.request_aim(not gun_id.is_empty(), gun_id)
 
 
 ## The row of the grenade under the inventory cursor ({} = something else).
@@ -973,7 +1007,7 @@ func _aim_grenade(grenade_id: String) -> void:
 func _firearm_input() -> void:
 	if _firearm_module == null or _network == null or not _network.is_client() or _state == null or _state.local_player_id.is_empty():
 		return
-	var item_id: String = FirearmView.request_item_id(_state.inventory, _selected_item_id, _firearm_catalog)
+	var item_id: String = FirearmView.request_item_id(_state.inventory, _gun_cursor(), _firearm_catalog)
 	if Input.is_action_just_pressed(ClientInputActions.REST):
 		_firearm_module.request_reload(item_id)
 	elif _firearm_view.wants_shot(Input.is_action_just_pressed(ClientInputActions.ATTACK), Input.is_action_pressed(ClientInputActions.ATTACK), _aimed_firearm(), _now_sec()):
@@ -1146,7 +1180,7 @@ func _sync_player_visuals() -> void:
 		var height: float = mesh.height
 		visual.visible = _player_shown(player_id)
 		visual.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
-		var yaw: float = float(entry.get("yaw", 0.0))
+		var yaw: float = _yaw if is_local and _firearm_view.is_aiming() else float(entry.get("yaw", 0.0))
 		if actor != null:
 			var clip: StringName = StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &"")
 			actor.sync_pose(visual.position, yaw, _state.last_snapshot_tick, _player_snapshot_hz, _player_run_threshold_mps, clip)
@@ -1218,6 +1252,7 @@ func _fit_player_actor(player_id: String, visual: Node3D, look: Dictionary) -> S
 	if actor != null and (parts.sex if parts != null else "") == model:
 		return actor
 	var firearm: String = actor.shown_firearm_id() if actor != null else ""
+	var attachments: PackedStringArray = actor.shown_attachments() if actor != null else PackedStringArray()
 	if actor != null:
 		visual.remove_child(actor)
 		actor.queue_free()
@@ -1238,7 +1273,7 @@ func _fit_player_actor(player_id: String, visual: Node3D, look: Dictionary) -> S
 	if next != null:
 		visual.add_child(next)
 		if not firearm.is_empty():
-			next.show_firearm(firearm)
+			next.show_firearm(firearm, attachments)
 	return next
 
 
@@ -1586,7 +1621,13 @@ func _refresh_inventory_hud() -> void:
 	_selected_item_id = InventorySelectionPolicy.resolve(_state.inventory, _selected_item_id, _selected_index)
 	_selected_index = maxi(InventorySelectionPolicy.index_of(_state.inventory, _selected_item_id), 0)
 	var candidate: Dictionary = _state.world_items.get(_pickup_candidate, {})
-	var gun_text: String = GrenadeView.HUD_TEXT if not _selected_grenade().is_empty() else FirearmView.hud_text(_state.inventory, _selected_item_id, _firearm_catalog, _item_catalog, _firearm_view.is_reloading())
+	var gun_text: String = GrenadeView.HUD_TEXT if not _selected_grenade().is_empty() else FirearmView.hud_text(_state.inventory, _gun_cursor(), _firearm_catalog, _item_catalog, _firearm_view.is_reloading(), _firearm_view.is_fitting())
+	var gun_id: String = _gun_cursor()
+	if gun_id != _selected_item_id and FirearmView.is_for_fitting(_state.inventory, _selected_item_id, _firearm_catalog):
+		gun_id = FirearmView.fit_target(_state.inventory, _selected_item_id, _last_gun_id, _firearm_catalog)
+	var fit_line: String = FirearmView.fit_line(_state.inventory, _selected_item_id, _firearm_catalog, _item_catalog, KeyBindingCatalog.key_label(_presentation.wear_toggle_key), gun_id)
+	if not fit_line.is_empty():
+		gun_text += ("" if gun_text.is_empty() else "\n") + fit_line
 	var worn: Dictionary = _character_state.own_worn() if _character_state != null else {}
 	# The wardrobe keys: a rebind in the settings screen shows at once.
 	var wear: Dictionary = _character_state.grooming(_state.local_player_id) if _character_state != null else {}
@@ -1652,8 +1693,9 @@ func _request_drop_selected() -> void:
 
 
 ## Wear key (C plan 3E-2): the stack under the inventory cursor is taken off
-## when the local character wears it, put on when it is clothing; anything
-## else is a local notice and nothing is sent. The server decides.
+## when the local character wears it, put on when it is clothing. An attachment is
+## put on a gun, from a gun the last one is taken off. Anything else is a local
+## notice and nothing is sent. The server decides.
 func press_wear_toggle() -> void:
 	if not _wardrobe_connected() or not _wear_policy.should_send(true, _now_sec()):
 		return
@@ -1665,6 +1707,10 @@ func press_wear_toggle() -> void:
 		if str(worn[slot]) == _selected_item_id:
 			_character_module.request_take_off(slot)
 			return
+	if FirearmView.is_for_fitting(_state.inventory, _selected_item_id, _firearm_catalog):
+		if _firearm_module != null:
+			_firearm_module.request_fit(_selected_item_id, FirearmView.fit_target(_state.inventory, _selected_item_id, _last_gun_id, _firearm_catalog))
+		return
 	var row: Dictionary = {}
 	for entry: Dictionary in _state.inventory:
 		if str(entry.get("item_instance_id", "")) == _selected_item_id:
@@ -1817,6 +1863,39 @@ func _update_camera(delta: float = 0.0) -> void:
 	# So near, the own name would cover what the player aims at.
 	if _state != null and _player_visuals.has(_state.local_player_id):
 		(_player_visuals[_state.local_player_id].get_node(PLAYER_TAG_NODE) as Label3D).transparency = near
+		_update_scope(player_position, _player_visuals[_state.local_player_id])
+
+
+## Once the gun is up, its scope is looked through; the orbit is left as it was.
+func _update_scope(player_position: Vector3, body: Node3D) -> void:
+	var zoom: float = _firearm_view.scope_zoom() if _firearm_view != null and _aim_share == 1.0 else 1.0
+	if zoom == 1.0:
+		if _scope.visible:
+			_scope.leave(_camera)
+			_show_scoped(false)
+			_pitch = _pitch_before_scope
+			_update_camera()
+		return
+	if not _scope.visible:
+		_pitch_before_scope = _pitch
+		_show_scoped(true)
+	var actor: StyleAActor = _combat_actor(_state.local_player_id)
+	var muzzle: Vector3 = actor.gun_muzzle() if actor != null else Vector3.INF
+	var muzzle_y: float = muzzle.y if muzzle.is_finite() else player_position.y + FirearmView.MUZZLE_HEIGHT_M
+	var kick_rad: float = actor.gun_kick_rad() if actor != null else 0.0
+	_scope.look(_camera, player_position, muzzle_y, _yaw, _pitch - _pitch_before_scope + kick_rad, zoom, body, FirearmView.hud_text(_state.inventory, _gun_cursor(), _firearm_catalog, _item_catalog, false))
+
+
+## The panels would cover the round picture.
+func _show_scoped(scoped: bool) -> void:
+	_firearm_view.scoped = scoped
+	for panel: Control in [_left_hud_panel, _right_hud_panel]:
+		panel.modulate.a = 0.0 if scoped else 1.0
+
+
+## How far a pixel of the mouse turns the view: through a scope that much less.
+func _mouse_step_rad() -> float:
+	return _settings.mouse_sensitivity_rad_per_pixel / (_firearm_view.scope_zoom() if _scope.visible else 1.0)
 
 
 ## Pickup key: asks the server for the candidate the HUD shows (the nearest
