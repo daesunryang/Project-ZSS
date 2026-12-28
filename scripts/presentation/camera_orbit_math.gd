@@ -34,6 +34,17 @@ static func target_height_offset(offset_m: float, steps_up: int, step_m: float, 
 	return clampf(offset_m + float(steps_up) * step_m, minimum_m, maximum_m)
 
 
+## What the camera looks at while the player aims by `share` (0 .. 1): moved to
+## the right of the picture, so that the view goes over the right shoulder.
+static func shoulder_target(target: Vector3, yaw: float, shoulder_m: float, share: float) -> Vector3:
+	return target + Vector3.RIGHT.rotated(Vector3.UP, yaw) * shoulder_m * share
+
+
+## The distance while the player aims by `share`: never farther than before.
+static func aim_distance(distance: float, aim_distance_m: float, share: float) -> float:
+	return lerpf(distance, minf(distance, aim_distance_m), share)
+
+
 ## Orbit position clamped above the local ground plane. The target is not
 ## moved, so the camera continues to look at the configured reference height.
 static func camera_position_above_ground(target: Vector3, yaw: float, pitch: float, distance: float, ground_y: float, clearance_m: float) -> Vector3:

@@ -60,6 +60,8 @@ var _yaw: float = 0.0
 var _pitch: float = 0.0
 var _camera_distance_m: float = 0.0
 var _target_height_offset_m: float = 0.0
+## How far the camera has come to the shoulder of an aiming player, 0 .. 1.
+var _aim_share: float = 0.0
 ## player_id -> Node3D "Player_<id>" with the children "Body" (the capsule,
 ## MeshInstance3D) and "NameTag" (Label3D).
 var _player_visuals: Dictionary[String, Node3D] = {}
@@ -1758,13 +1760,20 @@ func _update_camera(delta: float = 0.0) -> void:
 	if _state != null and not _state.local_player_id.is_empty():
 		player_position = GroundHeight.lifted(_state.position_of(_state.local_player_id))
 	var target: Vector3 = player_position + Vector3.UP * (_settings.target_height_m + _target_height_offset_m)
-	_camera.global_position = CameraOrbitMath.camera_position_above_ground(target, _yaw, _pitch, _camera_distance_m, player_position.y, _settings.minimum_ground_clearance_m)
+	_aim_share = move_toward(_aim_share, 1.0 if _firearm_view != null and _firearm_view.is_aiming() else 0.0, delta / _settings.aim_camera_sec)
+	var near: float = smoothstep(0.0, 1.0, _aim_share)
+	var looked_at: Vector3 = CameraOrbitMath.shoulder_target(target, _yaw, _settings.aim_shoulder_m, near)
+	_camera.global_position = CameraOrbitMath.camera_position_above_ground(looked_at, _yaw, _pitch, CameraOrbitMath.aim_distance(_camera_distance_m, _settings.aim_camera_distance_m, near), player_position.y, _settings.minimum_ground_clearance_m)
 	if not GroundHeight.is_flat():
 		_camera.global_position.y = maxf(_camera.global_position.y, GroundHeight.at(_camera.global_position) + _settings.minimum_ground_clearance_m)
+	var ahead: Vector3 = looked_at - _camera.global_position
 	if _vision != null:
 		# Not through the wall of a building the player is not in (docs/11 §2.22).
 		_camera.global_position = _vision.camera_position(target, _camera.global_position, delta)
-	_camera.look_at(target, Vector3.UP)
+	_camera.look_at(_camera.global_position + ahead, Vector3.UP)
+	# So near, the own name would cover what the player aims at.
+	if _state != null and _player_visuals.has(_state.local_player_id):
+		(_player_visuals[_state.local_player_id].get_node(PLAYER_TAG_NODE) as Label3D).transparency = near
 
 
 ## Pickup key: asks the server for the candidate the HUD shows (the nearest

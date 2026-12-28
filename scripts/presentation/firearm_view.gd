@@ -174,6 +174,11 @@ func follow(local_player_id: String) -> void:
 	_tracers.clear()
 
 
+## True while the local player aims a gun.
+func is_aiming() -> bool:
+	return not _aimed_firearm_id.is_empty()
+
+
 ## True while the server reloads the local player's gun.
 func is_reloading() -> bool:
 	return _reloading
@@ -232,6 +237,14 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 	if actor != null and event_type != ClientFirearmState.EVENT_RELOAD_CANCELLED:
 		actor.show_firearm(firearm_id)
 		_held_until_sec[shooter_id] = now_sec + HELD_SEC
+	if actor != null and event_type == ClientFirearmState.EVENT_RELOAD_STARTED:
+		var duration_sec: float = float(event.get(ClientFirearmState.KEY_DURATION, 0.0))
+		actor.start_reload(duration_sec)
+		_held_until_sec[shooter_id] += duration_sec
+	elif actor != null and event_type == ClientFirearmState.EVENT_RELOAD_CANCELLED:
+		actor.stop_reload()
+		if _held_until_sec.has(shooter_id):
+			_held_until_sec[shooter_id] = now_sec + HELD_SEC
 	if event_type != ClientFirearmState.EVENT_SHOT:
 		return
 	var firearm: FirearmDefinition = _firearms.get_definition(firearm_id)
@@ -293,12 +306,13 @@ func update(now_sec: float) -> void:
 		if actor != null and not (player_id == _local_player_id and not _aimed_firearm_id.is_empty()):
 			actor.hide_firearm()
 	_mesh.clear_surfaces()
-	if _tracers.is_empty() and _aim.is_empty():
+	var aimed: bool = not _aim.is_empty() and not _reloading
+	if _tracers.is_empty() and not aimed:
 		return
 	_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
 	for row: Array in _tracers:
 		_line(row[0], row[1], TRACER_COLOR)
-	if not _aim.is_empty():
+	if aimed:
 		var origin: Vector3 = _aim[0]
 		var from: Vector3 = _muzzle(_actor_of.call(_local_player_id) as StyleAActor, origin, _aim[1])
 		var half_rad: float = deg_to_rad(float(_aim[3])) * 0.5

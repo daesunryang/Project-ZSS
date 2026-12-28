@@ -10,6 +10,11 @@ const DEFAULT_PATH: String = "res://data/tuning/camera_settings.tres"
 @export_range(0.1, 100.0) var min_camera_distance_m: float = 3.0
 @export_range(0.1, 100.0) var max_camera_distance_m: float = 10.0
 @export_range(0.1, 10.0) var zoom_step_m: float = 1.0
+## While the player aims a gun (docs/11 §2.26): how near the camera comes, how
+## far it goes to the right, and how long that takes.
+@export_range(0.1, 100.0) var aim_camera_distance_m: float = 1.8
+@export_range(0.0, 5.0) var aim_shoulder_m: float = 0.5
+@export_range(0.01, 5.0) var aim_camera_sec: float = 0.25
 @export_range(0.0, 10.0) var target_height_m: float = 1.5
 @export_range(-10.0, 10.0) var min_target_height_offset_m: float = -1.0
 @export_range(-10.0, 10.0) var max_target_height_offset_m: float = 3.0
@@ -46,6 +51,8 @@ func validate() -> PackedStringArray:
 		errors.append("mouse_sensitivity_rad_per_pixel must be > 0")
 	if min_camera_distance_m <= 0.0 or max_camera_distance_m < min_camera_distance_m or camera_distance_m < min_camera_distance_m or camera_distance_m > max_camera_distance_m or zoom_step_m <= 0.0:
 		errors.append("camera distance range must contain camera_distance_m and zoom_step_m must be > 0")
+	if aim_camera_distance_m <= 0.0 or aim_shoulder_m < 0.0 or aim_camera_sec <= 0.0:
+		errors.append("aim_camera_distance_m and aim_camera_sec must be > 0, aim_shoulder_m >= 0")
 	if target_height_m < 0.0 or min_target_height_offset_m > 0.0 or max_target_height_offset_m < 0.0 or max_target_height_offset_m < min_target_height_offset_m or target_height_step_m <= 0.0:
 		errors.append("target height must be >= 0, its offset range must contain 0 and target_height_step_m must be > 0")
 	if minimum_ground_clearance_m < 0.0:

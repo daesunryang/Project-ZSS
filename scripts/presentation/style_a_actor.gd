@@ -805,6 +805,17 @@ func raise_firearm() -> void:
 		_aim.raise_now()
 
 
+## The hands change the magazine of the gun within `sec` (docs/11 §2.26).
+func start_reload(sec: float) -> void:
+	if is_instance_valid(_aim) and _firearm != null:
+		_aim.start_reload(sec)
+
+
+func stop_reload() -> void:
+	if is_instance_valid(_aim):
+		_aim.stop_reload()
+
+
 ## Where the muzzle of the gun in the hand is (world), by the pose of this
 ## frame; INF without a gun.
 func gun_muzzle() -> Vector3:

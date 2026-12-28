@@ -27,6 +27,7 @@ func before_each() -> void:
 
 
 func after_each() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A)
 	_view.free()
 	for actor: StyleAActor in _actors.values():
 		actor.free()
@@ -176,6 +177,19 @@ func test_a_shot_flashes_draws_its_pellets_and_widens_the_local_spread() -> void
 	assert_true(is_equal_approx(muzzle.x, 1.0) and is_equal_approx(muzzle.z, 2.0 - FirearmView.MUZZLE_FORWARD_M), str(muzzle))
 
 
+func test_no_aim_line_is_drawn_from_a_gun_that_is_being_reloaded() -> void:
+	var rifle: FirearmDefinition = _firearms.get_definition(RIFLE)
+	_view.set_aim(rifle, Vector3.ZERO, 0.0, NOW)
+	_view.update(NOW)
+	assert_eq(_view._mesh.get_surface_count(), 1, "test setup: the line")
+	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOAD_STARTED), NOW + 0.1)
+	_view.update(NOW + 0.1)
+	assert_eq(_view._mesh.get_surface_count(), 0)
+	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOADED), NOW + 2.1)
+	_view.update(NOW + 2.1)
+	assert_eq(_view._mesh.get_surface_count(), 1)
+
+
 func test_the_flame_of_a_shot_points_along_the_aim_and_goes_with_the_flash() -> void:
 	for yaw: float in [0.0, 0.9, -2.4]:
 		var shot: Dictionary = _shot(OTHER)
@@ -240,6 +254,65 @@ func test_the_gun_is_in_the_hand_for_a_shot_and_while_the_local_player_aims() ->
 	assert_eq(_actors[LOCAL].shown_firearm_id(), "")
 	# A shooter this view has no body for is no error.
 	_view.on_event(_shot("player_000099"), NOW + 40.0)
+
+
+## The view comes near over the right shoulder for as long as the aim is held,
+## and looks the same way all the time: the aim does not move with it.
+func test_the_camera_comes_near_while_the_local_player_aims() -> void:
+	var client: ClientView = (load("res://scenes/main/client_view.tscn") as PackedScene).instantiate() as ClientView
+	tree.root.add_child(client)
+	client._state = ClientWorldState.new()
+	client._state.local_player_id = LOCAL
+	client._player_visuals[LOCAL] = client._make_player_visual(LOCAL)
+	client._players_root.add_child(client._player_visuals[LOCAL])
+	client._firearm_view.follow(LOCAL)
+	client._update_camera(TICK)
+	var tag: Label3D = client._player_visuals[LOCAL].get_node(ClientView.PLAYER_TAG_NODE) as Label3D
+	assert_eq(tag.transparency, 0.0)
+	var camera: Camera3D = client._camera
+	var target: Vector3 = Vector3.UP * client._settings.target_height_m
+	var far: Transform3D = camera.global_transform
+	assert_true(absf(far.origin.distance_to(target) - client._settings.camera_distance_m) < 0.001, "test setup: the usual distance")
+	client._firearm_view.set_aim(_firearms.get_definition(RIFLE), Vector3.ZERO, 0.0, NOW)
+	client._update_camera(TICK)
+	assert_true(camera.global_position.distance_to(far.origin) < 0.6, "it moves, it does not jump: %s" % camera.global_position)
+	for _tick: int in 30:
+		client._update_camera(TICK)
+	var beside: Vector3 = target + far.basis.x * client._settings.aim_shoulder_m
+	assert_true(absf(camera.global_position.distance_to(beside) - client._settings.aim_camera_distance_m) < 0.001, str(camera.global_position))
+	assert_true(camera.global_basis.is_equal_approx(far.basis), "the same direction")
+	assert_eq(tag.transparency, 1.0, "the own name is not in the way of the aim")
+	client._firearm_view.set_aim(null, Vector3.ZERO, 0.0, NOW + 1.0)
+	for _tick: int in 60:
+		client._update_camera(TICK)
+	assert_eq(tag.transparency, 0.0)
+	assert_true(camera.global_transform.is_equal_approx(far), "back where it was: %s, before %s" % [camera.global_position, far.origin])
+	client.free()
+
+
+## Everybody near sees the reload, for exactly as long as the server takes.
+func test_a_reload_moves_the_body_of_whoever_reloads() -> void:
+	# The magazines are pieces of the CC0 models.
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	for id: String in [LOCAL, OTHER]:
+		var actor: StyleAActor = SurvivorParts.create("male").actor
+		_actors[id] = actor
+		tree.root.add_child(actor)
+		actor.sync_pose(Vector3.ZERO, 0.0, 1, 20.0, INF)
+		var event: Dictionary = _reload_event(ClientFirearmState.EVENT_RELOAD_STARTED)
+		event[ClientFirearmState.KEY_ATTACKER_ID] = id
+		_view.on_event(event, NOW)
+		var aim: AimPose = actor.get_node("AimPose") as AimPose
+		assert_true(aim.is_reloading(), id)
+		assert_eq(aim.reload_sec(), 2.0, "as long as the event says")
+		_view.update(NOW + 1.9)
+		assert_eq(actor.shown_firearm_id(), RIFLE, "%s: the gun stays in the hand to the end" % id)
+		event = _reload_event(ClientFirearmState.EVENT_RELOAD_CANCELLED)
+		event[ClientFirearmState.KEY_ATTACKER_ID] = id
+		_view.on_event(event, NOW + 1.9)
+		assert_false(aim.is_reloading(), id)
+		_view.update(NOW + 1.9 + FirearmView.HELD_SEC + TICK)
+		assert_eq(actor.shown_firearm_id(), "", "%s: and is put away a moment after" % id)
 
 
 func test_the_aim_button_is_a_setting_and_an_action() -> void:

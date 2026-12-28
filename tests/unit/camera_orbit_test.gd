@@ -41,6 +41,27 @@ func test_camera_position_never_drops_below_ground_clearance() -> void:
 	assert_eq(already_clear, CameraOrbitMath.camera_position(target, 0.0, -0.35, 6.0))
 
 
+## Aiming brings the camera near, over the right shoulder, and looks the same way.
+func test_the_camera_comes_over_the_right_shoulder_to_aim() -> void:
+	var settings: CameraSettings = CameraSettings.load_or_default()
+	var target: Vector3 = Vector3(2.0, 1.5, 4.0)
+	for yaw: float in [0.0, 1.1, -2.5]:
+		var right: Vector3 = Vector3.RIGHT.rotated(Vector3.UP, yaw)
+		assert_eq(CameraOrbitMath.shoulder_target(target, yaw, settings.aim_shoulder_m, 0.0), target, "nothing moves without an aim")
+		var over: Vector3 = CameraOrbitMath.shoulder_target(target, yaw, settings.aim_shoulder_m, 1.0)
+		assert_true(over.is_equal_approx(target + right * settings.aim_shoulder_m), str(over))
+	assert_eq(CameraOrbitMath.aim_distance(6.0, settings.aim_camera_distance_m, 0.0), 6.0)
+	assert_true(is_equal_approx(CameraOrbitMath.aim_distance(6.0, settings.aim_camera_distance_m, 1.0), settings.aim_camera_distance_m))
+	assert_eq(CameraOrbitMath.aim_distance(1.0, settings.aim_camera_distance_m, 1.0), 1.0, "never farther than it was")
+	assert_true(settings.aim_camera_distance_m < settings.min_camera_distance_m)
+	var invalid: CameraSettings = CameraSettings.new()
+	invalid.aim_camera_distance_m = 0.0
+	assert_eq(invalid.validate().size(), 1, "; ".join(invalid.validate()))
+	invalid.aim_camera_distance_m = 2.0
+	invalid.aim_camera_sec = 0.0
+	assert_eq(invalid.validate().size(), 1, "; ".join(invalid.validate()))
+
+
 func test_shipped_camera_settings_load_and_validate() -> void:
 	var settings: CameraSettings = CameraSettings.load_or_default()
 	assert_true(settings.validate().is_empty())
