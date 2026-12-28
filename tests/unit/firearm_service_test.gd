@@ -408,7 +408,7 @@ func test_every_refusal_has_its_reason_and_changes_nothing() -> void:
 	assert_eq(_fire(world, alice, junk_id).reason, FirearmService.REASON_NOT_A_FIREARM)
 	assert_eq(_reload(world, alice, junk_id).reason, FirearmService.REASON_NOT_A_FIREARM)
 	var gun_id: String = _give_gun(world, alice, RIFLE, 0)
-	var bobs_gun: String = _give_gun(world, bob)
+	var bobs_gun: String = _give_gun(world, bob, RIFLE, RIFLE_MAGAZINE + 1)
 	assert_eq(_fire(world, alice, bobs_gun).reason, FirearmService.REASON_NO_FIREARM, "another player's gun")
 	assert_eq(_reload(world, alice, bobs_gun).reason, FirearmService.REASON_NO_FIREARM)
 	assert_eq(_fire(world, alice, "item_999999").reason, FirearmService.REASON_NO_FIREARM, "no such item")
@@ -429,7 +429,7 @@ func test_every_refusal_has_its_reason_and_changes_nothing() -> void:
 	assert_eq(service.bloom_of(alice.player_id), 0.0)
 	assert_false(service.is_reloading(alice.player_id))
 	assert_eq(world.inventory.get_item(gun_id).condition, 1.0)
-	assert_eq(world.inventory.get_item(bobs_gun).loaded_rounds, RIFLE_MAGAZINE)
+	assert_eq(world.inventory.get_item(bobs_gun).loaded_rounds, RIFLE_MAGAZINE + 1)
 	assert_eq(_noise(world).active_count(), 0)
 
 
@@ -531,35 +531,119 @@ func test_a_reload_takes_its_time_and_fills_from_several_stacks() -> void:
 	assert_true(started.ok, started.reason)
 	assert_eq(started.event["event_type"], FirearmService.EVENT_RELOAD_STARTED)
 	assert_eq(started.event["attacker_id"], alice.player_id)
-	assert_eq(started.event["duration_sec"], RIFLE_RELOAD)
-	assert_eq(started.event["rounds"], 7, "how many go in")
+	assert_true(absf(float(started.event["duration_sec"]) - (RIFLE_RELOAD * _settings.kept_round_reload_share)) < TOLERANCE, "a round is left: nobody works the bolt")
+	assert_eq(started.event["rounds"], 8, "how many go in: a full magazine beside the one in the chamber")
 	assert_eq(started.event["firearm_id"], RIFLE)
 	assert_eq(started.event["item_instance_id"], gun_id)
 	assert_true(SaveService.is_json_safe(started.event))
 	assert_true(_service(world).is_reloading(alice.player_id))
 	assert_eq(_reload(world, alice).reason, FirearmService.REASON_RELOADING)
 	assert_eq(_fire(world, alice).reason, FirearmService.REASON_RELOADING, "no shot while reloading")
-	_run(world, RIFLE_RELOAD - TICK * 2.0)
+	_run(world, RIFLE_RELOAD * _settings.kept_round_reload_share - TICK * 2.0)
 	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 1, "not yet")
 	assert_eq(_carried(world, alice, AMMO), 9)
 	_run(world, TICK * 3.0)
-	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 8, "full")
-	assert_eq(_carried(world, alice, AMMO), 2, "seven rounds left the stacks")
+	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 9, "full, and one in the chamber")
+	assert_eq(_carried(world, alice, AMMO), 1, "eight rounds left the stacks")
 	assert_eq(_carried(world, alice, SHELLS), 2, "other ammunition is not touched")
 	assert_false(_service(world).is_reloading(alice.player_id))
 	var events: Array[Dictionary] = _service(world).drain_events()
 	assert_eq(events.size(), 2)
 	assert_eq(events[1]["event_type"], FirearmService.EVENT_RELOADED)
-	assert_eq(events[1]["loaded_rounds"], 8)
+	assert_eq(events[1]["loaded_rounds"], 9)
+	assert_eq(_reload(world, alice).reason, FirearmService.REASON_MAGAZINE_FULL)
 	assert_true(_fire(world, alice).ok, "and it fires again")
 	# Fewer rounds than the magazine holds: what is there is loaded.
 	_run(world, RIFLE_INTERVAL + TICK)
 	assert_true(world.inventory.set_item_firearm_state(alice.inventory_id, gun_id, 0, 1.0).ok)
-	assert_eq(_reload(world, alice).event["rounds"], 2, "no more than there are")
+	_give(world, alice, AMMO, 1)
+	var empty: Dictionary = _reload(world, alice).event
+	assert_eq(empty["rounds"], 2, "no more than there are")
+	assert_eq(empty["duration_sec"], RIFLE_RELOAD, "the bolt has to be closed too")
 	_run(world, RIFLE_RELOAD + TICK)
 	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 2)
 	assert_eq(_carried(world, alice, AMMO), 0)
 	assert_eq(_reload(world, alice).reason, FirearmService.REASON_NO_AMMO)
+
+
+func test_only_a_closed_bolt_keeps_a_round_in_the_chamber() -> void:
+	# [kind, open bolt, slots, loaded, how many it may hold then]
+	var kinds := FirearmDefinition.Kind
+	var magazine: PackedStringArray = ["magazine"]
+	for case: Array in [
+		[kinds.PISTOL, false, magazine, 0, 4], [kinds.PISTOL, false, magazine, 1, 5], [kinds.SMG, true, magazine, 1, 4],
+		[kinds.SNIPER_RIFLE, false, magazine, 1, 5], [kinds.SNIPER_RIFLE, false, PackedStringArray(), 1, 4],
+		[kinds.PUMP_SHOTGUN, false, PackedStringArray(), 1, 4], [kinds.REVOLVER, false, PackedStringArray(), 1, 4],
+		[kinds.DOUBLE_SHOTGUN, false, PackedStringArray(), 1, 4],
+	]:
+		_rifle.kind = case[0]
+		_rifle.open_bolt = case[1]
+		_rifle.slots = case[2]
+		assert_eq(_rifle.capacity(case[3]), case[4], str(case))
+
+
+func test_a_gun_loaded_round_by_round_takes_as_long_as_there_are_rounds() -> void:
+	var world: ServerWorld = _world()
+	var alice: PlayerState = world.join("alice")
+	_shotgun.kind = FirearmDefinition.Kind.PUMP_SHOTGUN
+	var fixed: float = RIFLE_RELOAD * _shotgun.reload_fixed_share
+	var each: float = (RIFLE_RELOAD - fixed) / RIFLE_MAGAZINE
+	var gun_id: String = _give_gun(world, alice, SHOTGUN, 1)
+	_give(world, alice, SHELLS, AMMO_STACK)
+	var started: Dictionary = _reload(world, alice).event
+	assert_eq(started["rounds"], 3)
+	assert_true(absf(float(started["duration_sec"]) - (fixed + each * 3.0)) < TOLERANCE)
+	_run(world, fixed * 0.5 + each + TICK)
+	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 2, "the first one is in")
+	assert_eq(_carried(world, alice, SHELLS), AMMO_STACK - 1)
+	assert_true(_service(world).is_reloading(alice.player_id))
+	_run(world, each * 2.0)
+	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 4, "all are in")
+	assert_true(_service(world).is_reloading(alice.player_id), "but it is not closed yet")
+	_run(world, fixed * 0.5 + TICK)
+	assert_false(_service(world).is_reloading(alice.player_id))
+	var events: Array[Dictionary] = _service(world).drain_events()
+	assert_eq(events.size(), 2)
+	assert_eq(events[1]["event_type"], FirearmService.EVENT_RELOADED)
+	assert_eq(events[1]["loaded_rounds"], 4)
+	# An empty one takes the whole time.
+	assert_true(world.inventory.set_item_firearm_state(alice.inventory_id, gun_id, 0, 1.0).ok)
+	_give(world, alice, SHELLS, 2)
+	assert_true(absf(float(_reload(world, alice).event["duration_sec"]) - (RIFLE_RELOAD)) < TOLERANCE)
+
+
+func test_the_trigger_ends_a_reload_round_by_round() -> void:
+	var world: ServerWorld = _world()
+	var alice: PlayerState = world.join("alice")
+	_shotgun.kind = FirearmDefinition.Kind.PUMP_SHOTGUN
+	var fixed: float = RIFLE_RELOAD * _shotgun.reload_fixed_share
+	var each: float = (RIFLE_RELOAD - fixed) / RIFLE_MAGAZINE
+	var gun_id: String = _give_gun(world, alice, SHOTGUN, 0)
+	_give(world, alice, SHELLS, AMMO_STACK)
+	assert_true(_reload(world, alice).ok)
+	assert_eq(_fire(world, alice).reason, FirearmService.REASON_RELOADING, "no round is in it yet")
+	assert_true(_service(world).is_reloading(alice.player_id), "so it goes on")
+	_run(world, fixed * 0.5 + each * 2.0 + TICK)
+	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 2)
+	_service(world).drain_events()
+	assert_eq(_fire(world, alice).reason, FirearmService.REASON_RELOADING, "the first pull closes the gun")
+	assert_false(_service(world).is_reloading(alice.player_id))
+	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 2, "what is in stays in")
+	assert_eq(_carried(world, alice, SHELLS), AMMO_STACK - 2)
+	var events: Array[Dictionary] = _service(world).drain_events()
+	assert_eq(events.size(), 1)
+	assert_eq(events[0]["event_type"], FirearmService.EVENT_RELOAD_CANCELLED)
+	assert_eq(events[0]["reason"], FirearmService.REASON_RELOAD_STOPPED)
+	assert_eq(_fire(world, alice).reason, FirearmService.REASON_ON_COOLDOWN, "that takes a moment")
+	_run(world, _settings.reload_stop_sec + TICK)
+	assert_true(_fire(world, alice).ok, "then it fires")
+	# A magazine is not left halfway.
+	_give_gun(world, alice, RIFLE, 1)
+	_give(world, alice, AMMO, 3)
+	var rifle_id: String = world.inventory.items_in_inventory(alice.inventory_id).filter(func(item: ItemInstance) -> bool: return item.definition_id == RIFLE)[0].item_instance_id
+	assert_true(_reload(world, alice, rifle_id).ok)
+	assert_eq(_fire(world, alice, rifle_id).reason, FirearmService.REASON_RELOADING)
+	assert_true(_service(world).is_reloading(alice.player_id))
 
 
 func test_a_reload_is_cancelled_when_its_conditions_are_gone() -> void:

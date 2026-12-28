@@ -15,6 +15,11 @@ const DEFAULT_PATH: String = "res://data/tuning/firearm_settings.tres"
 ## Bloom (recoil) taken off per real second, and its upper bound.
 @export_range(0.0, 1000.0) var bloom_recovery_per_sec: float = 1.5
 @export_range(0.0, 100.0) var max_bloom: float = 2.0
+## A magazine changed while a round is in the chamber: this much of reload_sec,
+## nobody works the bolt.
+@export_range(0.001, 1.0) var kept_round_reload_share: float = 0.8
+## Pulling the trigger ends a reload round by round; closing the gun takes this.
+@export_range(0.0, 100.0) var reload_stop_sec: float = 0.4
 ## Halvings of the pellet path when a miss is stopped by a wall: the end
 ## point drawn is within range / 2^steps of the wall.
 @export_range(1, 32) var wall_search_steps: int = 8
@@ -36,6 +41,10 @@ func validate() -> PackedStringArray:
 		errors.append("firearm damage rolls must satisfy 0 < damage_roll_min <= damage_roll_max")
 	if not is_finite(bloom_recovery_per_sec) or bloom_recovery_per_sec < 0.0 or not is_finite(max_bloom) or max_bloom < 0.0:
 		errors.append("firearm bloom_recovery_per_sec and max_bloom must be >= 0")
+	if not is_finite(kept_round_reload_share) or kept_round_reload_share <= 0.0 or kept_round_reload_share > 1.0:
+		errors.append("firearm kept_round_reload_share must be within ]0, 1]")
+	if not is_finite(reload_stop_sec) or reload_stop_sec < 0.0:
+		errors.append("firearm reload_stop_sec must be >= 0")
 	if wall_search_steps < 1:
 		errors.append("firearm wall_search_steps must be >= 1")
 	if not is_finite(max_abs_aim_yaw) or max_abs_aim_yaw <= 0.0:

@@ -17,6 +17,7 @@ spread_deg = 6.0
 recoil = 0.1
 magazine_size = 25
 reload_sec = 2.6
+open_bolt = true
 max_durability = 550
 noise_loudness = 64.0
 rarity = 2

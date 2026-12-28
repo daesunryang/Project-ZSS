@@ -7,6 +7,7 @@ extends RefCounted
 ## A magazine is changed by the left hand. The gun is opened and closed after
 ## that only when its last round was fired: with one left in the chamber nobody
 ## touches the bolt. Rounds that go in one by one are brought by the handful.
+## With no rounds at all it is the hand that works a gun between two shots.
 
 ## In whose space a place is. AIM: where that hand is on the aimed gun; PART:
 ## the moving part of the gun; AIM_PART: the aiming hand rides on it (a pump).
@@ -77,20 +78,30 @@ var carried: Array[Array] = []
 ## While the magazine is not in the gun.
 var out_from: float = INF
 var out_to: float = INF
+## The seconds the hands would like to have.
+var sec: float = 0.0
+## When empty cases leave the gun, and how many.
+var cases_at: float = INF
+var cases: int = 1
 
 var _id: String
 var _action: GunParts.Action
 var _knob: Vector3
+var _between_shots: bool = false
 
 
 ## The reload of the gun `firearm_id`. `emptied`: its last round was fired;
-## `rounds`: how many go in.
+## `rounds`: how many go in (0: it is only worked, for a gun of GunParts.BY_HAND).
 func _init(firearm_id: String, long: bool, emptied: bool, rounds: int) -> void:
 	_id = firearm_id
 	_action = GunParts.action_of(firearm_id)
 	_knob = GunParts.GUNS[firearm_id].get(GunParts.KNOB, Vector3.ZERO)
+	part = [[0.0, GunParts.at_rest(firearm_id, emptied)]]
 	var end: float
-	if GunParts.GUNS[firearm_id].has(GunParts.MAGAZINE):
+	if rounds == 0:
+		_between_shots = true
+		end = _work_by_hand()
+	elif GunParts.GUNS[firearm_id].has(GunParts.MAGAZINE):
 		end = _change_magazine(long, emptied)
 		if _knob.y < 0.0:
 			# The deep stock of a bullpup has to stay on this side of the forearm.
@@ -108,7 +119,9 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int) -> void:
 			GunParts.Action.BREAK:
 				end = _load_barrels(rounds)
 			_:
-				end = _load_bolt(rounds)
+				end = _load_bolt(emptied, rounds)
+	sec = end
+	cases_at /= end
 	for keys: Array[Array] in [gun, left, right, part]:
 		for key: Array in keys:
 			key[0] = float(key[0]) / end
@@ -117,6 +130,11 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int) -> void:
 		row[1] = float(row[1]) / end
 	out_from /= end
 	out_to /= end
+
+
+## Only worked, nothing goes in.
+func is_between_shots() -> bool:
+	return _between_shots
 
 
 # ------------------------------------------------------------- magazines
@@ -144,8 +162,7 @@ func _change_magazine(long: bool, emptied: bool) -> float:
 
 ## After the last round: the bolt has to go forward before the gun fires.
 func _close(long: bool) -> float:
-	var open: float = 1.0 if GunParts.STAYS_OPEN.has(_action) else 0.0
-	part = [[0.0, open]]
+	var open: float = part[0][1]
 	match _action:
 		GunParts.Action.CATCH:
 			_work_gun([[0.75, Vector3(-0.21, 0.01, -0.04), Vector3(0.42, -0.04, -0.25)], [0.83, Vector3(-0.16, 0.00, -0.03), Vector3(0.34, -0.03, -0.20)]], 1.0)
@@ -181,7 +198,7 @@ func _close(long: bool) -> float:
 			left.append([0.87, From.PART, _knob, AROUND_THE_TOP[0], AROUND_THE_TOP[1]])
 			left.append([0.91, From.GUN, _knob + Vector3(0.0, 0.06, 0.10), AROUND_THE_TOP[0], AROUND_THE_TOP[1], 0.5])
 			left.append([1.06, From.AIM])
-			part.append_array([[0.81, 0.0], [0.87, 1.0], [0.89, 0.0]])
+			part.append_array([[0.81, 0.0], [0.87, 1.0], [0.89, GunParts.at_rest(_id, false)]])
 			return 1.06
 	# The right hand works the bolt, the left one holds the gun meanwhile.
 	left.append([0.82, From.AIM])
@@ -200,6 +217,7 @@ func _close(long: bool) -> float:
 		_:
 			end = 1.16
 			part.append_array([[0.82, 0.0], [0.87, 1.0], [0.92, 2.0], [0.97, 1.0], [1.01, 0.0]])
+			cases_at = 0.92
 			_hold_knob([0.81, 1.02])
 	right.append([end, From.AIM])
 	_work_gun([[0.80, Vector3(-0.06, -0.05, -0.04), Vector3(0.16, 0.0, 0.10)], [end - 0.15, Vector3(-0.06, -0.05, -0.04), Vector3(0.16, 0.0, 0.10)]], end)
@@ -254,6 +272,7 @@ func _load_pump(emptied: bool, rounds: int) -> float:
 	if emptied:
 		end += 0.35
 		part.append_array([[at + 0.32, 0.0], [at + 0.46, 1.0], [at + 0.60, 0.0]])
+		cases_at = at + 0.46
 		left.append([at + 0.62, From.AIM_PART])
 		gun.append_array([[at + 0.30, Vector3(-0.10, -0.02, -0.03), Vector3(0.16, -0.02, -0.12)], [at + 0.60, Vector3(-0.10, -0.02, -0.03), Vector3(0.16, -0.02, -0.12)]])
 	left.append([end, From.AIM])
@@ -271,6 +290,7 @@ func _load_lever(emptied: bool, rounds: int) -> float:
 		end += 0.40
 		var grip: Array[Vector3] = [Vector3(-0.60, 0.10, -0.80), Vector3(-0.8, 0.0, 0.6)]
 		part.append_array([[at + 0.32, 0.0], [at + 0.48, 1.0], [at + 0.64, 0.0]])
+		cases_at = at + 0.48
 		for moment: float in [at + 0.30, at + 0.65]:
 			right.append([moment, From.PART, _knob] + grip)
 		gun.append_array([[at + 0.30, Vector3(-0.06, -0.05, -0.06), Vector3(0.10, 0.0, 0.05)], [at + 0.65, Vector3(-0.06, -0.05, -0.06), Vector3(0.10, 0.0, 0.05)]])
@@ -282,8 +302,10 @@ func _load_lever(emptied: bool, rounds: int) -> float:
 
 ## No magazine to take out: the bolt has to be open for the rounds to go in, so
 ## it is worked however many are left.
-func _load_bolt(rounds: int) -> float:
+func _load_bolt(emptied: bool, rounds: int) -> float:
 	var ways: Array[Vector3] = [Vector3(-0.55, -0.35, -0.80), Vector3(-0.35, -0.90, 0.0)]
+	if emptied:
+		cases_at = 0.56
 	right = [[0.0, From.AIM]]
 	part = [[0.0, 0.0], [0.30, 0.0], [0.42, 1.0], [0.56, 2.0]]
 	_hold_knob([0.28, 0.57])
@@ -305,6 +327,8 @@ func _load_cylinder(rounds: int) -> float:
 	left.append_array([[0.28] + beside, [0.62] + beside])
 	left.append([0.72, From.PART, Vector3(-0.012, 0.036, -0.020), beside[2], beside[3]])
 	part = [[0.0, 0.0], [0.30, 0.0], [0.45, 1.0]]
+	cases_at = 0.60
+	cases = rounds
 	var at: float = _feed(left, 0.74, rounds, rounds, true, [From.PART, Vector3(0.0, 0.036, 0.055)] + behind, [From.PART, Vector3(0.0, 0.036, -0.012)] + behind)
 	left.append_array([[at + 0.22] + beside, [at + 0.40] + beside])
 	part.append_array([[at + 0.24, 1.0], [at + 0.38, 0.0]])
@@ -328,6 +352,8 @@ func _load_barrels(rounds: int) -> float:
 	var mouth: Vector3 = _knob + Vector3(0.0, 0.028, -0.012)
 	left.append_array([[0.15, From.AIM_PART], [0.50, From.AIM_PART]])
 	part = [[0.0, 0.0], [0.18, 0.0], [0.45, 1.0]]
+	cases_at = 0.45
+	cases = rounds
 	var at: float = _feed(left, 0.50, rounds, rounds, true, [From.PART, mouth + Vector3(0.0, 0.01, 0.075)] + ways, [From.PART, mouth + Vector3(0.0, 0.0, 0.005)] + ways)
 	left.append_array([[at + 0.32, From.AIM_PART], [at + 0.55, From.AIM_PART]])
 	part.append_array([[at + 0.33, 1.0], [at + 0.52, 0.0]])
@@ -341,6 +367,33 @@ func _load_barrels(rounds: int) -> float:
 	]
 	left.append([end, From.AIM])
 	return end
+
+
+## Between two shots, the gun still at the shoulder.
+func _work_by_hand() -> float:
+	left = [[0.0, From.AIM]]
+	gun = [[0.0, Vector3.ZERO, Vector3.ZERO]]
+	if _action == GunParts.Action.PUMP:
+		left = [[0.0, From.AIM_PART], [0.70, From.AIM_PART]]
+		part.append_array([[0.20, 0.0], [0.38, 1.0], [0.56, 0.0]])
+		cases_at = 0.38
+		_work_gun([[0.36, Vector3(0.0, -0.01, -0.01), Vector3(0.05, -0.02, 0.06)]], 0.70)
+		return 0.70
+	left.append([1.0, From.AIM])
+	if _action == GunParts.Action.LEVER:
+		var grip: Array[Vector3] = [Vector3(-0.60, 0.10, -0.80), Vector3(-0.8, 0.0, 0.6)]
+		right = [[0.0, From.AIM], [0.10, From.AIM], [0.20, From.PART, _knob] + grip, [0.58, From.PART, _knob] + grip, [0.75, From.AIM]]
+		part.append_array([[0.21, 0.0], [0.38, 1.0], [0.56, 0.0]])
+		cases_at = 0.38
+		_work_gun([[0.36, Vector3(-0.03, -0.04, -0.01), Vector3(0.08, 0.0, 0.05)], [0.50, Vector3(-0.03, -0.04, -0.01), Vector3(0.08, 0.0, 0.05)]], 0.75)
+		return 0.75
+	right = [[0.0, From.AIM], [0.08, From.AIM]]
+	_hold_knob([0.28, 0.78])
+	right.append([1.0, From.AIM])
+	part.append_array([[0.30, 0.0], [0.40, 1.0], [0.53, 2.0], [0.66, 1.0], [0.76, 0.0]])
+	cases_at = 0.53
+	_work_gun([[0.28, Vector3(-0.05, -0.05, -0.02), Vector3(0.12, 0.02, 0.15)], [0.78, Vector3(-0.05, -0.05, -0.02), Vector3(0.12, 0.02, 0.15)]], 1.0)
+	return 1.0
 
 
 func _lower_gun(until: float, shift: Vector3, turn: Vector3) -> void:

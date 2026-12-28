@@ -11,7 +11,11 @@ enum Kind { PISTOL, REVOLVER, SMG, HUNTING_RIFLE, SNIPER_RIFLE, ASSAULT_RIFLE, P
 ## Save/network/contract names, indexed by Kind.
 const KIND_NAMES: PackedStringArray = ["pistol", "revolver", "smg", "hunting_rifle", "sniper_rifle", "assault_rifle", "pump_shotgun", "double_shotgun"]
 ## Where an attachment can go (stage 2, F-26). A model lists the ones it has.
-const SLOT_NAMES: PackedStringArray = ["muzzle", "top", "under", "magazine", "stock"]
+const SLOT_MAGAZINE: String = "magazine"
+const SLOT_NAMES: PackedStringArray = ["muzzle", "top", "under", SLOT_MAGAZINE, "stock"]
+## How the rounds go in: a full magazine, one after the other, or all at once
+## (the cylinder of a revolver, the barrels of a double gun).
+enum Loading { MAGAZINE, ONE_BY_ONE, TOGETHER }
 const FIREARM_ID_PREFIX: String = "gun_"
 const AMMO_ID_PREFIX: String = "ammo_"
 ## User (2026-12-11): "닳음, 발사 300~1000발". One shot = one use.
@@ -42,7 +46,13 @@ const HALF_TURN_DEG: float = 180.0
 ## Bloom added per shot: the spread of the next shot is spread_deg x (1 + bloom).
 @export_range(0.0, 100.0) var recoil: float = 0.0
 @export_range(1, 1000) var magazine_size: int = 1
+## From the last round fired to the full gun.
 @export_range(0.0, 1000.0) var reload_sec: float = 1.0
+## Of that, what a gun loaded ONE_BY_ONE needs however many go in: half of it to
+## open, half to close.
+@export_range(0.0, 1.0) var reload_fixed_share: float = 0.35
+## The bolt waits behind and no round lies in the chamber (submachine guns).
+@export var open_bolt: bool = false
 ## Shots the gun lasts when new. Kept per item as ItemInstance.condition =
 ## shots left / max (see uses_left), like a melee weapon's hits.
 @export_range(1, 100000) var max_durability: int = MIN_DURABILITY_SHOTS
@@ -78,6 +88,8 @@ func validate() -> PackedStringArray:
 		errors.append("firearm %s magazine_size must be >= 1" % firearm_id)
 	if not is_finite(reload_sec) or reload_sec < 0.0:
 		errors.append("firearm %s reload_sec must be >= 0" % firearm_id)
+	if not is_finite(reload_fixed_share) or reload_fixed_share < 0.0 or reload_fixed_share > 1.0:
+		errors.append("firearm %s reload_fixed_share must be within [0, 1]" % firearm_id)
 	if max_durability < MIN_DURABILITY_SHOTS or max_durability > MAX_DURABILITY_SHOTS:
 		errors.append("firearm %s max_durability must be within [%d, %d]" % [firearm_id, MIN_DURABILITY_SHOTS, MAX_DURABILITY_SHOTS])
 	if not is_finite(noise_loudness) or noise_loudness < 0.0:
@@ -90,6 +102,23 @@ func validate() -> PackedStringArray:
 			errors.append("firearm %s has an unknown or repeated slot '%s'" % [firearm_id, slot])
 		seen[slot] = true
 	return errors
+
+
+func loading() -> Loading:
+	match kind:
+		Kind.REVOLVER, Kind.DOUBLE_SHOTGUN:
+			return Loading.TOGETHER
+		Kind.PUMP_SHOTGUN:
+			return Loading.ONE_BY_ONE
+		Kind.HUNTING_RIFLE, Kind.SNIPER_RIFLE:
+			return Loading.MAGAZINE if slots.has(SLOT_MAGAZINE) else Loading.ONE_BY_ONE
+	return Loading.MAGAZINE
+
+
+## How many rounds fit while `loaded` are in it: a magazine changed with a round
+## left keeps that one in the chamber.
+func capacity(loaded: int) -> int:
+	return magazine_size + (1 if loaded > 0 and not open_bolt and loading() == Loading.MAGAZINE else 0)
 
 
 ## Shots left on an item of this gun whose ItemInstance.condition is

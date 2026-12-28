@@ -143,7 +143,7 @@ func test_definition_rules() -> void:
 	var cases: Dictionary = {
 		"firearm_id": "pistol", "ammo_item_id": "rounds", "base_damage": 0.0, "pellets": FirearmDefinition.MAX_PELLETS + 1,
 		"fire_interval_sec": 0.0, "range_m": 0.0, "spread_deg": 181.0, "recoil": -0.1, "magazine_size": 0, "reload_sec": -1.0,
-		"noise_loudness": -1.0, "rarity": 99, "kind": 99, "slots": PackedStringArray(["barrel"]),
+		"reload_fixed_share": 1.1, "noise_loudness": -1.0, "rarity": 99, "kind": 99, "slots": PackedStringArray(["barrel"]),
 	}
 	for property: String in cases:
 		var gun: FirearmDefinition = _gun()

@@ -1,6 +1,6 @@
 class_name GunParts
 extends RefCounted
-## What of a gun moves while it is reloaded (docs/11 §2.26): the magazine, and
+## What of a gun moves while it is reloaded or fired (docs/11 §2.26, §2.27): the magazine, and
 ## the slide, bolt, pump, lever, cylinder or barrels. In the CC0 models these are
 ## pieces of their own that touch nothing, inside the one mesh of the gun: they
 ## are cut out of it here. Presentation only.
@@ -28,6 +28,23 @@ const KNOB: String = "knob"
 const ROUNDS_APART: String = "rounds_apart"
 ## Open after the last round, until the reload is over.
 const STAYS_OPEN: Array[Action] = [Action.CATCH, Action.SLIDE, Action.TOGGLE, Action.OP_ROD]
+## Opened by a hand after every shot but the last.
+const BY_HAND: Array[Action] = [Action.BOLT, Action.PUMP, Action.LEVER]
+## Keeps the empty cases until it is loaded.
+const KEEPS_CASES: Array[Action] = [Action.CYLINDER, Action.BREAK]
+## Of the time one shot takes the gun by itself, how much it opens.
+const OPENING_SHARE: float = 0.4
+## How a case leaves the gun, m/s in its space (the others: DOWN_THE_SIDE).
+const DOWN_THE_SIDE: Vector3 = Vector3(1.9, 1.3, 0.4)
+const CASE_WAYS: Dictionary[Action, Vector3] = {
+	Action.HANDLE: Vector3(2.6, 1.0, -1.2),
+	Action.TOGGLE: Vector3(0.4, 2.2, 0.6),
+	Action.BOLT: Vector3(1.0, 0.8, 0.3),
+	Action.PUMP: Vector3(1.2, 0.5, 0.3),
+	Action.LEVER: Vector3(0.6, 1.4, 0.4),
+	Action.CYLINDER: Vector3(0.0, 0.0, 0.6),
+	Action.BREAK: Vector3(0.0, 0.5, 1.2),
+}
 
 const CATCH_BACK_M: float = 0.055
 const SLIDE_BACK_M: float = 0.032
@@ -219,6 +236,57 @@ static func moved(firearm_id: String, part: int, amount: float) -> Transform3D:
 		Action.CYLINDER:
 			return _about(CRANE_AXIS, Vector3.BACK, CRANE_TURN_RAD * amount)
 	return _about(GUNS[firearm_id][KNOB], Vector3.RIGHT, -BREAK_TURN_RAD * amount)
+
+
+## How far the gun is open while it is aimed: 0 or 1. The bolt of an open-bolt gun
+## waits behind until there is nothing left to fire.
+static func at_rest(firearm_id: String, emptied: bool) -> float:
+	if action_of(firearm_id) == Action.FINGER:
+		return 0.0 if emptied else 1.0
+	return 1.0 if emptied and STAYS_OPEN.has(action_of(firearm_id)) else 0.0
+
+
+## How far a gun that works by itself is open at `share` (0 .. 1) of its shot. The
+## handle of the KNOB guns does not move with the bolt.
+static func worked_by_the_shot(firearm_id: String, share: float, emptied: bool) -> float:
+	var action: Action = action_of(firearm_id)
+	if action == Action.KNOB or KEEPS_CASES.has(action) or BY_HAND.has(action):
+		return at_rest(firearm_id, emptied)
+	if share < OPENING_SHARE:
+		return share / OPENING_SHARE
+	return lerpf(1.0, at_rest(firearm_id, emptied), minf((share - OPENING_SHARE) / (1.0 - OPENING_SHARE), 1.0))
+
+
+## The cylinder on its way to the next of its `chambers`.
+static func turned_cylinder(firearm_id: String, share: float, chambers: int) -> Transform3D:
+	var middle: Vector3 = (GUNS[firearm_id][PARTS][0][0] as AABB).get_center()
+	return _about(middle, Vector3.BACK, TAU / float(chambers) * (minf(share, 1.0) - 1.0))
+
+
+## Where the cases come out, in the space of the gun.
+static func port(firearm_id: String) -> Vector3:
+	var gun: Dictionary = GUNS[firearm_id]
+	var parts: Array = gun.get(PARTS, [])
+	var box: AABB = parts[0][0] if not parts.is_empty() else AABB(Vector3(-0.015, 0.03, 0.0), Vector3(0.03, 0.02, 0.0))
+	var at: Vector3 = Vector3(box.end.x, box.get_center().y, box.get_center().z)
+	match action_of(firearm_id):
+		Action.CYLINDER:
+			return Vector3(0.0, box.get_center().y, box.end.z)
+		Action.BREAK:
+			return (gun[KNOB] as Vector3) + Vector3(0.0, 0.03, 0.03)
+		Action.PUMP:
+			return Vector3(0.02, 0.045, -0.15)
+		Action.LEVER:
+			return Vector3(0.01, 0.06, -0.10)
+		Action.SLIDE, Action.TOGGLE:
+			return Vector3(0.012, box.end.y, -0.05)
+	if gun.has(MAGAZINE):
+		at.z = (gun[HOLD] as Vector3).z
+	return at
+
+
+static func case_way(firearm_id: String) -> Vector3:
+	return CASE_WAYS.get(action_of(firearm_id), DOWN_THE_SIDE)
 
 
 static func _back(way_m: float) -> Transform3D:

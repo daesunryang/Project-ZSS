@@ -2189,7 +2189,7 @@ row = {
 | 4 | `player_resting` / `player_prone` 등 | `ServerWorld.player_attack_block_reason`(근접과 같다) |
 | 5 | `no_firearm` | 가진 총이 없음, 또는 이름 댄 아이템이 없거나 내 인벤토리에 없음(남의 총, 바닥의 총) |
 | 6 | `not_a_firearm` | 이름 댄 내 아이템이 총이 아님 |
-| 7 | `firearm_reloading` | 장전 중 |
+| 7 | `firearm_reloading` | 장전 중. 한 발씩 넣는 총에 탄이 하나라도 들어 있으면 이 요청이 장전을 끝낸다(아래) |
 | 8 | `fire_on_cooldown` | 그 플레이어의 마지막 발사에서 `fire_interval_sec`이 지나지 않음(행동 시간 `action_time_sec`, 달력 배속과 무관) |
 | 9 | `magazine_empty` | `loaded_rounds` < 1 |
 
@@ -2197,7 +2197,19 @@ row = {
 
 **한 발.** 승인되면 (1) 다음 발사 시각 = 지금 + `fire_interval_sec`. 연사 총(`automatic`)도 서버에는 같은 규칙 하나뿐이고, 누르고 있는 동안 간격마다 요청하는 것은 클라이언트다. (2) 이번 발의 퍼짐 = `spread_deg × (1 + 반동 쌓임)`. 그다음 쌓임에 `recoil`을 더하고(`max_bloom` 2.0까지) 쌓임은 초당 `bloom_recovery_per_sec` 1.5씩 줄어든다. (3) 알(`pellets`, 산탄총 8·나머지 1)마다 방향 = 조준 + 퍼짐 × U(−0.5, 0.5). 2D(XZ) 직선이고 높이는 보지 않는다. (4) 그 직선 위에서 사거리 안의 살아 있는 좀비와 공급원의 대상(NPC)을 반지름 `target_radius_m` 0.35m 원으로 보고 가까운 순서로 본다(같은 거리면 ID 순). 사수와 대상 중심 사이가 막혀 있으면(`ServerWorld.is_line_blocked`: 벽·닫힌 문) 건너뛴다. 처음 남는 대상 하나가 맞는다(관통 없음). **플레이어는 대상이 아니다**(PvP 꺼짐: 지나간다). 같은 발의 앞 알이 죽인 대상은 뒤 알을 막지 않는다. (5) 피해 = `base_damage × U(damage_roll_min, damage_roll_max)`(0.9~1.1, 알마다, 맞았을 때만 굴린다). 좀비는 `apply_damage_to_zombie`, NPC는 `apply_ranged_damage`(열상). (6) 알의 끝점: 맞았으면 대상 원에 들어간 점, 아니면 사거리 끝, 벽에 막히면 이분 탐색 8번(`wall_search_steps`, 사거리/256 정밀도)으로 찾은 벽 앞. 궤적 그림에만 쓴다. (7) 탄 1발과 내구도 1회를 뺀다(맞든 빗나가든). 0회가 되면 총은 부서져 인벤토리에서 사라진다(마지막 발은 나간다). (8) 소음 `noise_loudness`(모델마다, `broadband`)를 사수 자리에 낸다. (9) `StatusService.record_attack`.
 
-**장전.** 시작하면 `reload_sec` 뒤(행동 시간)에 끝난다. 끝날 때 인벤토리의 그 탄약 묶음에서 앞 칸부터 모자란 만큼(있는 만큼) 빼서 탄창에 넣는다(`take_items` 한 번 + `set_item_firearm_state` 한 번). 매 틱 조건을 다시 본다: 접속이 끊기거나 죽거나 눕거나 엎드리면 그 사유로, 총이 인벤토리를 떠나면 `firearm_gone`, 끝나는 순간 탄약이 없으면 `no_ammo`로 **취소**되고 탄은 줄지 않는다. 장전 중에는 쏠 수 없다. 여러 명의 장전은 플레이어 ID 순서로 처리한다.
+**장전.** 넣는 방식은 `FirearmDefinition.loading()`이 종류와 탄창 자리(`slots`의 `magazine`)로 정한다(2026-12-28 고증, 수치는 docs/15 F17-021~023).
+
+| 방식 | 총 | 걸리는 시간(행동 시간) | 탄이 들어가는 때 |
+|---|---|---|---|
+| `MAGAZINE` | 탄창이 있는 총 | 빈 총은 `reload_sec`, 약실에 탄이 남았으면 그 0.8배(`kept_round_reload_share`: 노리쇠를 만지지 않는다) | 끝날 때 한꺼번에 |
+| `ONE_BY_ONE` | 펌프 산탄총, 탄창 자리가 없는 사냥·저격 소총 | 여닫는 몫 `reload_sec × reload_fixed_share` + 넣는 탄 수 × 남은 시간/`magazine_size`. 빈 총을 가득 채우면 `reload_sec` | 여는 몫(절반)이 지난 뒤 한 발씩 |
+| `TOGETHER` | 리볼버, 쌍열 산탄총 | `reload_sec` | 끝날 때 한꺼번에 |
+
+**약실의 한 발.** 탄이 남은 채 탄창을 갈면 약실의 탄이 그대로라 `magazine_size` + 1발까지 들어간다(`FirearmDefinition.capacity(loaded)`, HUD는 "탄창 31/30"). 노리쇠가 뒤에서 기다리는 기관단총 셋(`open_bolt`: V9, C45, T9)과 한 발씩 넣는 총, 리볼버, 쌍열은 `magazine_size`까지다.
+
+**장전 멈추기.** 한 발씩 넣는 총에 탄이 하나라도 들어 있을 때 `request_fire`가 오면 장전이 끝난다(`firearm_reload_cancelled`, 사유 `reload_stopped`). 이미 들어간 탄은 남고, 총을 닫는 `reload_stop_sec` 0.4초 뒤부터 쏠 수 있다. 그 요청의 답은 `firearm_reloading`이고 발사는 다음 요청부터다.
+
+탄은 인벤토리의 그 탄약 묶음에서 앞 칸부터 모자란 만큼(있는 만큼) 뺀다(`take_items` 한 번 + `set_item_firearm_state` 한 번). 매 틱 조건을 다시 본다: 접속이 끊기거나 죽거나 눕거나 엎드리면 그 사유로, 총이 인벤토리를 떠나면 `firearm_gone`, 넣는 순간 탄약이 없으면 `no_ammo`로 **취소**되고 탄은 줄지 않는다(한 발씩 넣는 총은 그때까지 넣은 탄이 남는다). 장전 중에는 쏠 수 없다. 여러 명의 장전은 플레이어 ID 순서로 처리한다.
 
 **이벤트**(JSON-safe, `drain_events`, 최대 `max_pending_events` 256개):
 
@@ -2249,7 +2261,7 @@ row = {
 
 받는 사람(`_is_for`): 사수 본인, 사수가 서 있는 셀을 보고 있는 peer, 발사라면 맞은 좀비·NPC를 알고 있는 peer. 본인이 아직 모르는 좀비를 맞혔으면 그 좀비를 먼저 알려 준다(`ZombieNetModule.ensure_known`). 내용은 수신자마다 같아서, 모르는 대상의 ID가 다른 알에 들어 있을 수 있다(docs/15 F17-015). 늦게 접속한 클라이언트에게 지난 이벤트를 다시 보내지 않는다.
 
-**화면**(임시 모양, docs/11 키 표). `ClientPresentationSettings.aim_mouse_button`(오른쪽)을 누르고 있는 동안 조준이다(건축 모드에서는 꺼짐). 조준 중 공격 버튼(왼쪽)은 발사, 눕기 키(R)는 장전이고, 조준하지 않을 때는 둘 다 전과 같다(근접 공격, 눕기). 연사 총은 누르고 있으면 `FirearmView.wants_shot`이 간격마다 한 번 요청한다. 인벤토리 커서가 총을 가리키면 그 아이템 ID를, 아니면 ""을 보낸다(`FirearmView.request_item_id`). `FirearmView`(Node3D)가 조준선과 퍼짐의 양쪽 끝 선, 발사마다 총구 섬광(0.05초, 빛과 함께 조준 방향으로 뻗는 불꽃 그림 두 장을 엇갈려 세운다)과 알마다 궤적 선(0.1초)을 그리고, 사수 손에 총을 0.8초 보인다(로컬 플레이어는 조준하는 동안 계속). 총 모델은 `StyleAActor.show_firearm`이 `items/<총 ID>.glb`(원점 = 손잡이, 총구 −Z, 위 +Y)를 오른손 본에 붙이고, 없으면 상자다. 총이 보이는 동안 사수는 총을 겨누는 자세를 하고, 섬광과 선은 그 총의 총구에서 시작한다(docs/11 §2.25). 소지품 HUD 아래에 "총 이름 · 탄창 12/15 · 예비 30"(예비 = 그 탄약의 인벤토리 합계)과 장전 중 표시가 붙는다. 퍼짐 표시는 본인의 발사 이벤트로 서버 규칙을 따라 계산한 추정이다(서버의 쌓임은 복제하지 않는다). 거부 사유는 공격 결과 자리에 문장으로 나오고, 간격·장전 중 거부는 문구가 없다.
+**화면**(임시 모양, docs/11 키 표). `ClientPresentationSettings.aim_mouse_button`(오른쪽)을 누르고 있는 동안 조준이다(건축 모드에서는 꺼짐). 조준 중 공격 버튼(왼쪽)은 발사, 눕기 키(R)는 장전이고, 조준하지 않을 때는 둘 다 전과 같다(근접 공격, 눕기). 연사 총은 누르고 있으면 `FirearmView.wants_shot`이 간격마다 한 번 요청한다. 장전 중에는 한 발씩 넣는 총을 새로 당길 때만 요청한다(장전을 멈춘다). 인벤토리 커서가 총을 가리키면 그 아이템 ID를, 아니면 ""을 보낸다(`FirearmView.request_item_id`). `FirearmView`(Node3D)가 조준선과 퍼짐의 양쪽 끝 선, 발사마다 총구 섬광(0.05초, 빛과 함께 조준 방향으로 뻗는 불꽃 그림 두 장을 엇갈려 세운다)과 알마다 궤적 선(0.1초)을 그리고, 사수 손에 총을 0.8초 보인다(로컬 플레이어는 조준하는 동안 계속). 총 모델은 `StyleAActor.show_firearm`이 `items/<총 ID>.glb`(원점 = 손잡이, 총구 −Z, 위 +Y)를 오른손 본에 붙이고, 없으면 상자다. 총이 보이는 동안 사수는 총을 겨누는 자세를 하고, 섬광과 선은 그 총의 총구에서 시작한다(docs/11 §2.25). 소지품 HUD 아래에 "총 이름 · 탄창 12/15 · 예비 30"(예비 = 그 탄약의 인벤토리 합계)과 장전 중 표시가 붙는다. 퍼짐 표시는 본인의 발사 이벤트로 서버 규칙을 따라 계산한 추정이다(서버의 쌓임은 복제하지 않는다). 거부 사유는 공격 결과 자리에 문장으로 나오고, 간격·장전 중 거부는 문구가 없다.
 
 **루팅.** 하위 표 `firearms_civilian`(권총·리볼버·사냥 소총·펌프·쌍열 22정), `firearms_military`(기관단총·저격·돌격 13정), `firearms_police`(권총 3·기관단총 2·펌프 2), `ammo_civilian`, `ammo_military`, `ammo_police`. 총의 가중치는 희귀도에서 나온다(`MeleeWeaponDefinition.RARITY_LOOT_WEIGHTS`, 근접 F-3과 같은 값). `gen_gun_store`·`gen_police`·`gen_armory`에 하위 표 줄만 더했다(docs/15 F17-013).
 

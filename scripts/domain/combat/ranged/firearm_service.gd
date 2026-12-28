@@ -25,7 +25,8 @@ extends ServerSystem
 ##   player_resting ... - ServerWorld.player_attack_block_reason
 ##   no_firearm         - no gun is carried, or the named item is not carried
 ##   not_a_firearm      - the named carried item is no gun
-##   firearm_reloading  - the player is reloading (any gun)
+##   firearm_reloading  - the player is reloading (any gun); a gun loaded one
+##                        by one that has a round in it stops doing so then
 ##   fire_on_cooldown   - the previous shot's interval is still running
 ##   magazine_empty     - no round is loaded
 ## Reload: the same up to firearm_reloading, then
@@ -49,9 +50,11 @@ extends ServerSystem
 ## blocked point of its path is (wall_search_steps halvings).
 ##
 ## Bloom is per player, falls by bloom_recovery_per_sec (action time) and is
-## capped at max_bloom. A reload ends reload_sec after it was accepted, in
-## step(): rounds leave the carried stacks of the gun's ammunition (lowest
-## slot first) and enter the magazine. It is cancelled when by then the
+## capped at max_bloom. A reload goes on in step(): rounds leave the carried
+## stacks of the gun's ammunition (lowest slot first) and enter the gun, all
+## when it ends, or one after the other (FirearmDefinition.Loading). It takes
+## reload_sec from empty, less with a round left in the chamber, and one by one
+## as long as there are rounds to put in. It is cancelled when meanwhile the
 ## player is gone, dead, lying or otherwise may not attack, or does not carry
 ## the gun or any round any more.
 ##
@@ -90,6 +93,8 @@ const REASON_ON_COOLDOWN: String = "fire_on_cooldown"
 const REASON_MAGAZINE_EMPTY: String = "magazine_empty"
 const REASON_MAGAZINE_FULL: String = "magazine_full"
 const REASON_NO_AMMO: String = "no_ammo"
+## The player pulled the trigger while rounds went in one by one.
+const REASON_RELOAD_STOPPED: String = "reload_stopped"
 ## A running reload ended because the gun is not carried any more.
 const REASON_FIREARM_GONE: String = "firearm_gone"
 
@@ -108,7 +113,8 @@ var _clock: WorldClock
 var _ready_at: Dictionary[String, float] = {}
 ## player_id -> [bloom, action time it was that much].
 var _bloom: Dictionary[String, Array] = {}
-## player_id -> {item_id, firearm_id: String, done_at: float (action time)}.
+## player_id -> {item_id, firearm_id: String, done_at: float (action time)}, one
+## by one also {next_at, each_sec: float, rounds: int (still to go in)}.
 var _reloads: Dictionary[String, Dictionary] = {}
 var _events: Array[Dictionary] = []
 ## Spread and damage rolls. One RNG for all shots; its state is saved.
@@ -157,6 +163,7 @@ func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_in
 	if item == null:
 		return _reject(player_id, item_instance_id, _item_reason, OPERATION)
 	if _reloads.has(player_id):
+		_stop_loading(player, item)
 		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
 	var now: float = _clock.action_time_sec
 	if now < _ready_at.get(player_id, READY):
@@ -211,7 +218,8 @@ func request_reload(world: ServerWorld, player_id: String, item_instance_id: Str
 	if _reloads.has(player_id):
 		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
 	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
-	if item.loaded_rounds >= firearm.magazine_size:
+	var missing: int = firearm.capacity(item.loaded_rounds) - item.loaded_rounds
+	if missing < 1:
 		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_FULL, OPERATION)
 	var spare: int = 0
 	for stack: ItemInstance in _ammo_stacks(world, player, firearm):
@@ -219,10 +227,20 @@ func request_reload(world: ServerWorld, player_id: String, item_instance_id: Str
 	if spare < 1:
 		return _reject(player_id, item.item_instance_id, REASON_NO_AMMO, OPERATION)
 
-	_reloads[player_id] = {"item_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "done_at": _clock.action_time_sec + firearm.reload_sec}
+	var rounds: int = mini(missing, spare)
+	var duration_sec: float = firearm.reload_sec
+	_reloads[player_id] = {"item_id": item.item_instance_id, "firearm_id": firearm.firearm_id}
+	if firearm.loading() == FirearmDefinition.Loading.ONE_BY_ONE:
+		var fixed_sec: float = firearm.reload_sec * firearm.reload_fixed_share
+		var each_sec: float = (firearm.reload_sec - fixed_sec) / firearm.magazine_size
+		duration_sec = fixed_sec + each_sec * rounds
+		_reloads[player_id].merge({"next_at": _clock.action_time_sec + fixed_sec * HALF + each_sec, "each_sec": each_sec, "rounds": rounds})
+	elif firearm.loading() == FirearmDefinition.Loading.MAGAZINE and item.loaded_rounds > 0:
+		duration_sec *= _settings.kept_round_reload_share
+	_reloads[player_id]["done_at"] = _clock.action_time_sec + duration_sec
 	var event: Dictionary = _reload_event(EVENT_RELOAD_STARTED, player, firearm.firearm_id, item.item_instance_id, item.loaded_rounds, "")
-	event["duration_sec"] = firearm.reload_sec
-	event["rounds"] = mini(firearm.magazine_size - item.loaded_rounds, spare)
+	event["duration_sec"] = duration_sec
+	event["rounds"] = rounds
 	_push_event(event)
 	GameLogger.info("firearms", "reload started", {"player_id": player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": OPERATION})
 	return ActionResult.success(event)
@@ -442,28 +460,43 @@ func _step_reload(world: ServerWorld, player_id: String) -> void:
 	if reason.is_empty() and item == null:
 		reason = REASON_FIREARM_GONE
 	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id) if item != null else null
+	var one_by_one: bool = reload.has("next_at")
+	while reason.is_empty() and one_by_one and int(reload["rounds"]) > 0 and _clock.action_time_sec >= float(reload["next_at"]):
+		if _load_rounds(world, player, firearm, item, 1) < 1:
+			reason = REASON_NO_AMMO
+		reload["rounds"] = int(reload["rounds"]) - 1
+		reload["next_at"] = float(reload["next_at"]) + float(reload["each_sec"])
 	if reason.is_empty() and _clock.action_time_sec < float(reload["done_at"]):
 		return
 	_reloads.erase(player_id)
-	var loaded: int = 0
-	if reason.is_empty():
-		loaded = _load_rounds(world, player, firearm, item)
-		if loaded < 1:
-			reason = REASON_NO_AMMO
+	if reason.is_empty() and not one_by_one and _load_rounds(world, player, firearm, item, firearm.magazine_size) < 1:
+		reason = REASON_NO_AMMO
 	if not reason.is_empty():
 		if player != null:
 			_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item_id, item.loaded_rounds if item != null else 0, reason))
 		GameLogger.info("firearms", "reload cancelled", {"player_id": player_id, "entity_id": item_id, "reason": reason, "operation": "step_reload"})
 		return
 	_push_event(_reload_event(EVENT_RELOADED, player, firearm.firearm_id, item_id, item.loaded_rounds, ""))
-	GameLogger.info("firearms", "reloaded", {"player_id": player_id, "entity_id": item_id, "firearm_id": firearm.firearm_id, "loaded": loaded, "operation": "step_reload"})
+	GameLogger.info("firearms", "reloaded", {"player_id": player_id, "entity_id": item_id, "firearm_id": firearm.firearm_id, "loaded_rounds": item.loaded_rounds, "operation": "step_reload"})
 
 
-## Moves rounds from the carried ammunition into the magazine: as many as
-## fit and are there, from the lowest slot on. Returns how many (0 = none,
+## The trigger was pulled during a reload: one that goes round by round ends, if
+## the gun has something to fire. The next shot has to wait until it is closed.
+func _stop_loading(player: PlayerState, item: ItemInstance) -> void:
+	var reload: Dictionary = _reloads[player.player_id]
+	if not reload.has("next_at") or str(reload["item_id"]) != item.item_instance_id or item.loaded_rounds < 1:
+		return
+	_reloads.erase(player.player_id)
+	_ready_at[player.player_id] = _clock.action_time_sec + _settings.reload_stop_sec
+	_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item.item_instance_id, item.loaded_rounds, REASON_RELOAD_STOPPED))
+	GameLogger.info("firearms", "reload stopped", {"player_id": player.player_id, "entity_id": item.item_instance_id, "loaded": item.loaded_rounds, "operation": "request_fire"})
+
+
+## Moves rounds from the carried ammunition into the gun: as many as fit and are
+## there, `most` at most, from the lowest slot on. Returns how many (0 = none,
 ## nothing changed).
-func _load_rounds(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition, item: ItemInstance) -> int:
-	var wanted: int = firearm.magazine_size - item.loaded_rounds
+func _load_rounds(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition, item: ItemInstance, most: int) -> int:
+	var wanted: int = mini(firearm.capacity(item.loaded_rounds) - item.loaded_rounds, most)
 	var takes: Array = []
 	var loaded: int = 0
 	for stack: ItemInstance in _ammo_stacks(world, player, firearm):

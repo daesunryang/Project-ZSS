@@ -120,12 +120,14 @@ func test_the_bolt_is_worked_only_after_the_last_round() -> void:
 		var always: bool = ALWAYS_OPENED.has(action) and not _has_magazine(id)
 		for emptied: bool in [false, true]:
 			var plan: ReloadMotion = ReloadMotion.new(id, true, emptied, 2)
-			var widest: float = 0.0
+			var moved: float = 0.0
 			for step: int in 101:
-				widest = maxf(widest, plan.part_at(step / 100.0))
-			assert_eq(widest > 0.0, emptied or always, "%s emptied %s: opened %f" % [id, emptied, widest])
-			assert_eq(plan.part_at(1.0), 0.0, "%s: closed at the end" % id)
-			assert_eq(plan.part_at(0.0) > 0.0, emptied and GunParts.STAYS_OPEN.has(action), "%s: how the shot left it" % id)
+				moved = maxf(moved, absf(plan.part_at(step / 100.0) - plan.part_at(0.0)))
+			assert_eq(moved > 0.0, emptied or always, "%s emptied %s: moved %f" % [id, emptied, moved])
+			# An open bolt waits behind for as long as there is something to fire.
+			var waits: bool = action == GunParts.Action.FINGER
+			assert_eq(plan.part_at(1.0), 1.0 if waits else 0.0, "%s: ready to fire at the end" % id)
+			assert_eq(plan.part_at(0.0) > 0.0, GunParts.STAYS_OPEN.has(action) if emptied else waits, "%s: how the shot left it" % id)
 			if not emptied and _has_magazine(id):
 				assert_eq(plan.right.size(), 0, "%s: the right hand stays at the grip" % id)
 				assert_true(float(plan.left[-2][0]) < 0.83, "%s: the magazine is the last thing" % id)
@@ -180,7 +182,8 @@ func test_the_left_hand_takes_the_magazine_to_the_belt_and_back() -> void:
 			_go(actor, share * ((ReloadMotion.SEATED - ReloadMotion.BACK) + (ReloadMotion.BACK - ReloadMotion.AWAY) * 0.5) + STEP_SEC * 2.0)
 			assert_true(_aim(actor)._pieces[0].visible and not _magazine(actor).visible, "%s: it is in the gun again" % name)
 			_go(actor, share * (ReloadMotion.DONE - ReloadMotion.SEATED) + 0.1)
-			assert_true(held.mesh == whole and held.get_child_count() == children, "%s: the gun is one again" % name)
+			if GunParts.at_rest(id, false) == 0.0:
+				assert_true(held.mesh == whole and held.get_child_count() == children, "%s: the gun is one again" % name)
 			assert_true(_bone(actor, "LeftHand").origin.distance_to(before) < 0.03, "%s: aiming as before" % name)
 			assert_true((_gun(actor).basis * Vector3.FORWARD).normalized().angle_to(Vector3.BACK) < 0.02, name)
 		actor.free()

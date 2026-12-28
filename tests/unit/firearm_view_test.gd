@@ -139,7 +139,11 @@ func test_the_trigger_asks_once_per_pull_or_per_interval_when_held() -> void:
 	# Reloading: nothing is asked until it ended.
 	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOAD_STARTED), start + 200.0)
 	assert_true(_view.is_reloading())
-	assert_false(_view.wants_shot(true, true, single, start + 201.0))
+	assert_false(_view.wants_shot(true, true, automatic, start + 201.0))
+	# Rounds that go in one by one: a pull ends that, a held trigger does not.
+	assert_eq(single.loading(), FirearmDefinition.Loading.ONE_BY_ONE, "test setup")
+	assert_false(_view.wants_shot(false, true, single, start + 201.0))
+	assert_true(_view.wants_shot(true, true, single, start + 201.0))
 	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOADED), start + 202.0)
 	assert_false(_view.is_reloading())
 	assert_true(_view.wants_shot(true, true, single, start + 203.0))
@@ -313,6 +317,23 @@ func test_an_emptied_gun_is_seen_open() -> void:
 	assert_eq(aim._plan.part_at(0.0), 1.0, "the bolt waits for the magazine")
 	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOAD_STARTED), NOW + 9.0)
 	assert_eq(aim._plan.part_at(0.0), 0.0, "an event without the word: a round is left")
+
+
+## The case of somebody's shot lies on the ground they stand on.
+func test_a_shot_leaves_a_case_on_the_ground() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	_actors[OTHER] = SurvivorParts.create("male").actor
+	tree.root.add_child(_actors[OTHER])
+	_actors[OTHER].position = Vector3(4.0, 2.0, 1.0)
+	_actors[OTHER].sync_pose(_actors[OTHER].position, 0.0, 1, 20.0, INF)
+	for shot: int in 3:
+		_view.on_event(_shot(OTHER), NOW + shot)
+		(_actors[OTHER].get_node("AimPose") as AimPose)._process(0.05)
+	assert_eq(_view._cases.get_child_count(), 3, "one for every shot")
+	for _tick: int in 120:
+		_view._cases._process(TICK)
+	for case: Node3D in _view._cases.get_children():
+		assert_true(absf(case.position.y - 2.0) < 0.02 and case.position.distance_to(Vector3(4.0, 2.0, 1.0)) < 3.0, str(case.position))
 
 
 ## Everybody near sees the reload, for exactly as long as the server takes.

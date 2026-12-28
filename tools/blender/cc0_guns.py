@@ -811,13 +811,13 @@ def _make_patch_cyl(p0, p1, r0, r1, patch_rect, sides=16):
     return bm
 
 
-def _make_picatinny_rail(y0, y1, z_base, width, height, patch_rect, facing_up=True):
+def _make_picatinny_rail(y0, y1, z_base, width, height, patch_rect, facing_up=True, cx=0.0):
     """Low-profile sculpted Picatinny rail mapped into patch_rect."""
     bm = bmesh.new()
     z0 = z_base if facing_up else (z_base - height)
     z1 = (z_base + height) if facing_up else z_base
     # Base dovetail bar
-    bar = _make_patch_box(-width * 0.42, width * 0.42, y0, y1, z0, z1, patch_rect, bevel=0.0006)
+    bar = _make_patch_box(cx - width * 0.42, cx + width * 0.42, y0, y1, z0, z1, patch_rect, bevel=0.0006)
     _merge_bm_into(bm, bar)
     # Cross lugs
     step = 0.011
@@ -827,7 +827,7 @@ def _make_picatinny_rail(y0, y1, z_base, width, height, patch_rect, facing_up=Tr
     lz1 = z1 if facing_up else (z1 - height * 0.42)
     for i in range(n_lugs):
         ly = y0 + (i + 0.5) * (y1 - y0) / n_lugs
-        lug = _make_patch_box(-width * 0.5, width * 0.5, ly - lug_len * 0.5, ly + lug_len * 0.5,
+        lug = _make_patch_box(cx - width * 0.5, cx + width * 0.5, ly - lug_len * 0.5, ly + lug_len * 0.5,
                               lz0, lz1, patch_rect, bevel=0.0004)
         _merge_bm_into(bm, lug)
     return bm
@@ -1425,12 +1425,12 @@ def _build_luger_variant(bank, spec, cfg):
                                    barrel_z - 0.004, barrel_z + 0.006, patches["metal"], bevel=0.0010))
         top_y0, top_y1 = -0.020, 0.072
         top_z = 0.070
-        bms.append(_make_picatinny_rail(top_y0, top_y1, top_z - 0.003, 0.019, 0.0055, patches["dark"], facing_up=True))
+        bms.append(_make_picatinny_rail(top_y0, top_y1, top_z - 0.003, 0.019, 0.0055, patches["dark"], facing_up=True, cx=cx))
         top_socket_y = 0.5 * (top_y0 + top_y1)
         top_socket_z = top_z + 0.0025
         under_y0, under_y1 = 0.092, bar_max.y - 0.004
         under_base_z = barrel_z - 0.022
-        bms.append(_make_picatinny_rail(under_y0, under_y1, under_base_z, 0.018, 0.0055, patches["dark"], facing_up=False))
+        bms.append(_make_picatinny_rail(under_y0, under_y1, under_base_z, 0.018, 0.0055, patches["dark"], facing_up=False, cx=cx))
         under_socket_y = 0.5 * (under_y0 + under_y1)
         under_socket_z = under_base_z - 0.0055
     else:
@@ -1443,7 +1443,7 @@ def _build_luger_variant(bank, spec, cfg):
         under_base_z = bar_min.z + 0.006
         bms.append(_make_patch_box(cx - 0.0085, cx + 0.0085, under_y0, under_y1,
                                    under_base_z, bar_min.z + 0.012, patches["metal"], bevel=0.0008))
-        bms.append(_make_picatinny_rail(under_y0, under_y1, under_base_z, 0.015, 0.005, patches["metal"], facing_up=False))
+        bms.append(_make_picatinny_rail(under_y0, under_y1, under_base_z, 0.015, 0.005, patches["metal"], facing_up=False, cx=cx))
         under_socket_y = 0.5 * (under_y0 + under_y1)
         under_socket_z = under_base_z - 0.005
 

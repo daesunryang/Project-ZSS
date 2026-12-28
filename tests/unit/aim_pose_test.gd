@@ -69,6 +69,24 @@ func test_the_stock_of_a_long_gun_is_at_the_right_shoulder() -> void:
 	actor.free()
 
 
+## The triggers of the models are 3 to 6 cm ahead of the grip and at its height.
+func test_the_index_finger_is_on_the_trigger_and_the_others_around_the_grip() -> void:
+	for sex: String in ["male", "female"]:
+		var actor: StyleAActor = _standing(sex).actor
+		for id: String in [RIFLE, PISTOL]:
+			actor.show_firearm(id)
+			_frames(actor, 30)
+			var into: Transform3D = _gun(actor).affine_inverse()
+			var index: Vector3 = into * _at(actor, "RightHandIndex3")
+			assert_true(absf(index.x) < 0.03 and absf(index.y) < 0.025 and index.z < -0.045 and index.z > -0.075, "%s %s: the index finger is at %s" % [sex, id, index])
+			for finger: String in ["Middle", "Ring", "Pinky"]:
+				var knuckle: Vector3 = into * _at(actor, "RightHand%s1" % finger)
+				var end: Vector3 = into * _at(actor, "RightHand%s3" % finger)
+				assert_true(end.y < 0.0 and end.x < knuckle.x - 0.02, "%s %s: %s goes around the grip, %s to %s" % [sex, id, finger, knuckle, end])
+			actor.hide_firearm()
+		actor.free()
+
+
 ## A bag hangs on the hips and on the chest: what turns between them wrings it.
 func test_the_body_turns_from_the_hips_and_the_legs_do_not() -> void:
 	var actor: StyleAActor = _standing("male").actor
@@ -146,7 +164,7 @@ func test_a_shot_raises_the_gun_at_once() -> void:
 	var actor: StyleAActor = _standing("male").actor
 	_frames(actor, 1)
 	actor.show_firearm(PISTOL)
-	actor.raise_firearm()
+	actor.fire_firearm(FirearmCatalog.load_directory().get_definition(PISTOL), false)
 	assert_eq(_aim_of(actor).amount(), 1.0)
 	assert_true((-_gun(actor).basis.z.normalized()).angle_to(Vector3.BACK) < 0.02, "the bones follow in the same frame")
 	actor.free()
@@ -158,7 +176,7 @@ func test_another_model_keeps_its_arms() -> void:
 	tree.root.add_child(actor)
 	actor.sync_pose(Vector3.ZERO, 0.0, 1, 20.0, INF)
 	actor.show_firearm(PISTOL)
-	actor.raise_firearm()
+	actor.fire_firearm(FirearmCatalog.load_directory().get_definition(PISTOL), false)
 	if actor._skeleton.find_bone(BodyPose.BONE + "Hips") < 0:
 		assert_null(_aim_of(actor))
 	assert_true((actor.gun_muzzle() as Vector3).is_finite())

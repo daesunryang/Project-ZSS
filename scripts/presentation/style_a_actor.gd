@@ -4,6 +4,8 @@ extends Node3D
 
 ## It leaves the standing pose for one laid over the clip (BodyPose), or is back.
 signal pose_changed()
+## `count` empty cases leave the gun at `at` (world), `way` m/s in its space.
+signal cases_out(at: Transform3D, way: Vector3, count: int)
 
 const MODEL_HEIGHT_M: float = 1.75
 const LOD_PREFIX: String = "lod_"
@@ -799,10 +801,10 @@ func show_firearm(firearm_id: String) -> void:
 	_aim.set_gun(_firearm)
 
 
-## A shot: the gun is up in this very frame, not a moment later.
-func raise_firearm() -> void:
+## A shot with the gun in the hand (docs/11 §2.27); `emptied`: the last round.
+func fire_firearm(firearm: FirearmDefinition, emptied: bool) -> void:
 	if is_instance_valid(_aim) and _firearm != null:
-		_aim.raise_now()
+		_aim.fire(firearm, emptied)
 
 
 ## The hands load the gun within `sec` (docs/11 §2.26): `rounds` go in;
@@ -812,7 +814,7 @@ func start_reload(sec: float, emptied: bool, rounds: int) -> void:
 		_aim.start_reload(sec, emptied, rounds)
 
 
-## The last round of the gun was fired, or it has some again.
+## No round is in the gun that is taken in the hand, or there are some.
 func set_firearm_emptied(emptied: bool) -> void:
 	if is_instance_valid(_aim) and _firearm != null:
 		_aim.set_emptied(emptied)

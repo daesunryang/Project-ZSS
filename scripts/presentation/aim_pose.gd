@@ -5,7 +5,7 @@ extends BodyPose
 ## arms out in front. The legs go on with their clip. Presentation only
 ## (docs/11 §2.25); StyleAActor.show_firearm() makes it, hide_firearm() ends it.
 ## A reload goes on in between (docs/11 §2.26): ReloadMotion has the places,
-## GunParts what moves on the gun.
+## GunParts what moves on the gun. A shot (docs/11 §2.27) kicks and works the gun.
 ## All numbers PROVISIONAL.
 
 const RAISE_SEC: float = 0.18
@@ -59,6 +59,29 @@ const SHORT_PALM: Vector3 = Vector3(-1.0, 0.0, 0.0)
 const SHORT_LEFT_AT_M: Vector3 = Vector3(0.025, -0.035, 0.01)
 const FINGERS: PackedStringArray = ["Index", "Middle", "Ring", "Pinky"]
 const CURL_RAD: Array[float] = [0.75, 0.95, 0.6]
+## The right hand holds the gun this much lower than in the middle of its palm, so
+## that the index finger is at the height of the trigger. It pulls with the shot,
+## the others are around the grip. Farther from the grip than OFF_TRIGGER_M the
+## hand is closed as it was.
+const GRIP_BELOW_M: float = 0.022
+const GRIP_CURL_RAD: Array[float] = [1.15, 1.45, 0.80]
+const TRIGGER_CURL_RAD: Array[float] = [0.35, 0.80, 0.55]
+const TRIGGER_PULL_RAD: float = 0.25
+const OFF_TRIGGER_M: float = 0.05
+## A shot: the seconds until the kick is at its height, and that height for a
+## gun without recoil and for every 1 of FirearmDefinition.recoil: how far a long
+## or a short gun goes back, how far its muzzle rises, how far the chest leans.
+const KICK_SEC: float = 0.035
+const KICK_LEAST: float = 0.25
+const KICK_BACK_M: float = 0.032
+const LONG_RISE_RAD: float = 0.09
+const SHORT_RISE_RAD: float = 0.26
+const KICK_LEAN_RAD: float = 0.05
+## A gun that works by itself does it this fast, or faster if it fires faster.
+const CYCLE_SEC: float = 0.07
+## The hand that works a gun is done after this much of the time between shots.
+const BY_HAND_SHARE: float = 0.95
+const CYLINDER_SEC: float = 0.09
 
 var _shape: Dictionary[String, Variant] = {}
 var _reload_sec: float = 0.0
@@ -82,6 +105,14 @@ var _rounds: LooseRounds = LooseRounds.new()
 ## How the gun lies in the right hand, while that is away from the grip.
 var _pivot_rest: Transform3D = Transform3D.IDENTITY
 var _pivot_moved: bool = false
+## The kick, a spring that swings back once, and its speed.
+var _kick: float = 0.0
+var _kick_speed: float = 0.0
+## The gun works by itself: seconds since the shot and how long it takes (0: not).
+var _shot_clock_sec: float = 0.0
+var _cycle_sec: float = 0.0
+var _chambers: int = 1
+var _case_waits: bool = false
 
 
 func _init(actor: StyleAActor) -> void:
@@ -105,6 +136,13 @@ func set_gun(model: Node3D) -> void:
 	_shape = shape_of(model)
 	_gun_mesh = GunParts.mesh_of(model)
 	_gun_id = _actor.shown_firearm_id()
+	_kick = 0.0
+	_kick_speed = 0.0
+	_cycle_sec = 0.0
+	_case_waits = false
+	# Now, not at the first shot: it takes a moment.
+	if _gun_mesh != null:
+		GunParts.cut(_gun_id, _gun_mesh.mesh)
 	_end_reload()
 
 
@@ -115,9 +153,33 @@ func start_reload(sec: float, emptied: bool, rounds: int) -> void:
 	_end_reload()
 	if sec <= 0.0 or not _take_apart():
 		return
-	_plan = ReloadMotion.new(_gun_id, _is_long(), emptied, rounds)
+	_plan = ReloadMotion.new(_gun_id, _is_long(), emptied, maxi(rounds, 1))
 	_reload_sec = sec
 	_reload_share = 1.0
+
+
+## One shot: the gun is up in this very frame, kicks, and is worked, by itself or
+## by a hand. `emptied`: that was the last round.
+func fire(firearm: FirearmDefinition, emptied: bool) -> void:
+	raise_now()
+	if _case_waits:
+		_throw_cases(1)
+	_emptied = emptied
+	_kick_speed += (KICK_LEAST + firearm.recoil) * exp(1.0) / KICK_SEC
+	if not GunParts.knows(_gun_id) or not _take_apart():
+		return
+	_shot_clock_sec = 0.0
+	_chambers = firearm.magazine_size
+	var action: GunParts.Action = GunParts.action_of(_gun_id)
+	if GunParts.BY_HAND.has(action):
+		if not emptied:
+			_plan = ReloadMotion.new(_gun_id, _is_long(), false, 0)
+			_reload_sec = minf(firearm.fire_interval_sec * BY_HAND_SHARE, _plan.sec)
+			_reload_share = 1.0
+		return
+	_case_waits = not GunParts.KEEPS_CASES.has(action)
+	_cycle_sec = CYLINDER_SEC if action == GunParts.Action.CYLINDER else minf(CYCLE_SEC, firearm.fire_interval_sec * BY_HAND_SHARE)
+	_work_by_itself()
 
 
 ## Back to aiming, the gun as it was before.
@@ -126,7 +188,7 @@ func stop_reload() -> void:
 
 
 func is_reloading() -> bool:
-	return _reload_share > 0.0 and not _stopping
+	return _reload_share > 0.0 and not _stopping and not _plan.is_between_shots()
 
 
 func reload_sec() -> float:
@@ -157,7 +219,7 @@ func _end_reload() -> void:
 
 
 func _show_open() -> void:
-	if _emptied and GunParts.knows(_gun_id) and GunParts.STAYS_OPEN.has(GunParts.action_of(_gun_id)) and _take_apart():
+	if GunParts.knows(_gun_id) and GunParts.at_rest(_gun_id, _emptied) > 0.0 and _take_apart():
 		_place_pieces(1.0, true)
 		return
 	if is_instance_valid(_gun_mesh) and _whole != null:
@@ -198,6 +260,26 @@ func _place_pieces(open: float, magazine_in: bool) -> void:
 		_pieces[index].transform = GunParts.moved(_gun_id, index - 1, open)
 
 
+func _work_by_itself() -> void:
+	var share: float = minf(_shot_clock_sec / _cycle_sec, 1.0)
+	if _case_waits and share >= GunParts.OPENING_SHARE:
+		_throw_cases(1)
+	_place_pieces(GunParts.worked_by_the_shot(_gun_id, share, _emptied), true)
+	if GunParts.action_of(_gun_id) == GunParts.Action.CYLINDER and is_instance_valid(_gun_mesh):
+		_pieces[1].transform = GunParts.turned_cylinder(_gun_id, share, _chambers)
+
+
+func _throw_cases(count: int) -> void:
+	_case_waits = false
+	if not is_instance_valid(_gun_mesh) or not _rig.is_inside_tree():
+		return
+	var gun: Transform3D = _rig.global_transform * _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * _actor._firearm_pivot.transform
+	var port: Vector3 = GunParts.port(_gun_id)
+	if GunParts.KEEPS_CASES.has(GunParts.action_of(_gun_id)) and _pieces.size() > 1:
+		port = _pieces[1].transform * port
+	_actor.cases_out.emit(gun * Transform3D(Basis.IDENTITY, port), GunParts.case_way(_gun_id), count)
+
+
 func _empty_hands() -> void:
 	_magazine.visible = false
 	_rounds.visible = false
@@ -213,7 +295,8 @@ func _put_gun_back() -> void:
 func raise_now() -> void:
 	if _is_busy() or _is_cooking():
 		return
-	_end_reload()
+	if _plan != null:
+		_end_reload()
 	_move(true, 0.0001, LOWER_SEC, 1.0)
 	_actor._animation.advance(0.0)
 
@@ -249,9 +332,23 @@ func _process(delta: float) -> void:
 		_move(false, RAISE_SEC, 0.0001, 1.0)
 	else:
 		_move(held, RAISE_SEC, LOWER_SEC, delta)
+	_go_on_after_a_shot(delta)
 	_go_on_reloading(held, delta)
 	if not held and _amount == 0.0:
 		queue_free()
+
+
+func _go_on_after_a_shot(delta: float) -> void:
+	# A critically damped spring, exact for any length of a frame.
+	var fading: float = exp(-delta / KICK_SEC)
+	var pull: float = _kick_speed + _kick / KICK_SEC
+	_kick = (_kick + pull * delta) * fading
+	_kick_speed = (_kick_speed - pull * delta / KICK_SEC) * fading
+	if _cycle_sec > 0.0:
+		_shot_clock_sec += delta
+		_work_by_itself()
+		if _shot_clock_sec >= _cycle_sec:
+			_cycle_sec = 0.0
 
 
 func _go_on_reloading(held: bool, delta: float) -> void:
@@ -262,6 +359,9 @@ func _go_on_reloading(held: bool, delta: float) -> void:
 	if _stopping:
 		_reload_share = move_toward(_reload_share, 0.0, delta / LOWER_SEC)
 	else:
+		var cases_at_sec: float = _plan.cases_at * _reload_sec
+		if _reload_clock_sec < cases_at_sec and _reload_clock_sec + delta >= cases_at_sec:
+			_throw_cases(_plan.cases)
 		_reload_clock_sec += delta
 	if _reload_share > 0.0 and _reload_clock_sec >= _reload_sec:
 		_emptied = false
@@ -280,7 +380,7 @@ func _lay_over() -> void:
 	var long: bool = _is_long()
 	var moment: float = _reload_clock_sec / _reload_sec if _reload_share > 0.0 else 0.0
 	var reloading: float = smoothstep(0.0, 1.0, _reload_share)
-	var working: float = ReloadMotion.working(moment) * reloading * share
+	var working: float = 0.0 if _plan == null or _plan.is_between_shots() else ReloadMotion.working(moment) * reloading * share
 	var turn: float = (CHEST_TURN_RAD * share if long else 0.0) + RELOAD_CHEST_TURN_RAD * working
 	var hips_turn: float = (HIPS_TURN_RAD * share if long else 0.0) + RELOAD_HIPS_TURN_RAD * working
 	if turn > 0.0:
@@ -290,6 +390,8 @@ func _lay_over() -> void:
 			_turn_to(LEGS[leg], legs[leg])
 		for part: String in SPINE:
 			_turn_to(part, Basis(Vector3.UP, -(turn - hips_turn) / SPINE.size()) * _pose(part).basis)
+	if _kick > 0.0:
+		_turn_to(SPINE[0], Basis(Vector3.RIGHT, -KICK_LEAN_RAD * _kick * share) * _pose(SPINE[0]).basis)
 	_turn_to("Neck", Basis(Vector3.UP, turn * 0.5) * _pose("Neck").basis)
 	var head: Basis = Basis(Vector3.BACK, HEAD_TILT_RAD * share if long else 0.0) * Basis(Vector3.RIGHT, HEAD_NOD_RAD * share + RELOAD_NOD_RAD * working)
 	_turn_to("Head", head * Basis(Vector3.UP, turn * 0.5) * _pose("Head").basis)
@@ -302,8 +404,12 @@ func _lay_over() -> void:
 	var left: Transform3D = hand_around(grip + SHORT_LEFT_AT_M, SHORT_FINGERS, SHORT_PALM)
 	if long:
 		left = hand_around(gun * ((_shape[UNDER] as Vector3) + Vector3.UP * 0.015), LONG_FINGERS, LONG_PALM)
+	var kicked: Transform3D = Transform3D(gun.basis * Basis(Vector3.RIGHT, (LONG_RISE_RAD if long else SHORT_RISE_RAD) * _kick), gun.origin + Vector3.FORWARD * KICK_BACK_M * _kick)
+	left = kicked * gun.affine_inverse() * left
+	gun = kicked
 	if _plan == null:
 		_lay_right(gun, share)
+		_lay_on_grip(share)
 		_lay_left(left, share, 1.0)
 		return
 	var belt: Transform3D = Transform3D(Basis(Vector3.UP, -hips_turn), _pose("Hips").origin)
@@ -313,8 +419,10 @@ func _lay_over() -> void:
 	gun = gun.interpolate_with(moved, reloading)
 	_lay_right(gun, share)
 	_lay_left(left, share, lerpf(1.0, _plan.closed(false, moment), reloading))
+	var gripping: Vector3 = _pose("RightHand").origin
 	if not _plan.right.is_empty():
 		_take_right_away(gun, belt, moment, reloading * share)
+	_lay_on_grip(share * (1.0 - smoothstep(0.0, OFF_TRIGGER_M, gripping.distance_to(_pose("RightHand").origin))))
 	var on: bool = is_reloading()
 	_place_pieces(lerpf(_plan.part_at(0.0), _plan.part_at(moment), reloading), not (on and _plan.is_magazine_out(moment)))
 	_empty_hands()
@@ -363,12 +471,23 @@ func _lay_carried(moment: float) -> void:
 ## The hand so that the gun in it lies like `gun` (skeleton space).
 func _lay_right(gun: Transform3D, share: float) -> void:
 	var hand: Transform3D = _pose("RightHand")
-	var held: Transform3D = _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE))
-	var turn: Quaternion = (gun.basis * _actor._firearm_pivot.basis.inverse() * held.basis.inverse()).get_rotation_quaternion()
+	var held: Transform3D = _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * _actor._firearm_pivot.transform
+	var turn: Quaternion = (gun.basis * held.basis.inverse()).get_rotation_quaternion()
 	var wrist: Vector3 = gun.origin - Basis(turn) * (held.origin - hand.origin)
 	_bend("RightArm", "RightForeArm", "RightHand", hand.origin.lerp(wrist, share), _pose("RightForeArm").origin.lerp(_pose("RightArm").origin + RIGHT_ELBOW_M, share))
 	_turn_to("RightHand", Basis(Quaternion.IDENTITY.slerp(turn, share)) * hand.basis)
 	_close_hand(share)
+
+
+func _lay_on_grip(share: float) -> void:
+	for finger: String in FINGERS:
+		for joint: int in GRIP_CURL_RAD.size():
+			var curl: float = GRIP_CURL_RAD[joint]
+			if finger == FINGERS[0]:
+				curl = TRIGGER_CURL_RAD[joint] + (TRIGGER_PULL_RAD * minf(_kick, 1.0) if joint > 0 else 0.0)
+			var bone: int = _bone("RightHand%s%d" % [finger, joint + 1])
+			var bent: Quaternion = _rig.get_bone_rest(bone).basis.get_rotation_quaternion() * Quaternion(Vector3.BACK, curl)
+			_rig.set_bone_pose_rotation(bone, _rig.get_bone_pose_rotation(bone).slerp(bent, share))
 
 
 ## A hand around a thing whose middle is at `middle`, as its turn from the rest

@@ -227,7 +227,7 @@ func _fit_grip() -> void:
 	if actor._firearm_pivot != null:
 		var rig := actor._skeleton
 		var hand := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE)).basis
-		actor._firearm_pivot.position = hand.inverse() * (Vector3.LEFT * PALM_ROOM_M * _room)
+		actor._firearm_pivot.position = hand.inverse() * (Vector3.LEFT * PALM_ROOM_M * _room) + actor._firearm_pivot.basis * (Vector3.UP * AimPose.GRIP_BELOW_M)
 
 
 ## Follow the actual animation time. A seek, pause or loop needs no simulation history.

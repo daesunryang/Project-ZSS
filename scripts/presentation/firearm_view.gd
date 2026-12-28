@@ -1,8 +1,8 @@
 class_name FirearmView
 extends Node3D
 ## What a client shows of the guns (F-17, docs/09 §14.31): the aim line and
-## the spread while aiming, a muzzle flash and one tracer per pellet for
-## every shot it is told about, the gun in the shooter's hand, the HUD line
+## the spread while aiming, a muzzle flash, one tracer per pellet and the empty
+## case for every shot it is told about, the gun in the shooter's hand, the HUD line
 ## of the chosen gun, and the pace of the local fire requests.
 ##
 ## Presentation only, a temporary look. Nothing here decides anything: the
@@ -33,6 +33,8 @@ const FLAME_PICTURES: int = 4
 const FLAME_LENGTH_M: float = 0.8
 ## The dim foot of the pictures, inside the barrel: the bright part starts at the muzzle.
 const FLAME_FOOT_PX: float = 24.0
+## A stronger cartridge has a longer flame.
+const FLAME_SIZES: Dictionary[String, float] = {"ammo_9mm": 0.45, "ammo_45": 0.5, "ammo_357": 0.8, "ammo_556": 0.7, "ammo_762": 0.9, "ammo_12ga": 1.0}
 const HUD_SEPARATOR: String = " · "
 ## Refusals of normal play that need no text.
 const QUIET_REASONS: PackedStringArray = [FirearmService.REASON_ON_COOLDOWN, FirearmService.REASON_RELOADING]
@@ -51,6 +53,7 @@ var _rules: FirearmSettings
 var _actor_of: Callable
 var _mesh: ImmediateMesh = ImmediateMesh.new()
 var _flash: OmniLight3D = OmniLight3D.new()
+var _cases: SpentCases = SpentCases.new()
 ## Rows [from: Vector3, to: Vector3, until_sec: float].
 var _tracers: Array[Array] = []
 ## [origin: Vector3, yaw: float, range_m: float, spread_deg: float], or empty.
@@ -95,6 +98,7 @@ func _init(firearms: FirearmCatalog, rules: FirearmSettings, actor_of: Callable)
 		flame.rotation.y = PI * 0.5 * float(turn)
 		_flash.add_child(flame)
 	add_child(_flash)
+	add_child(_cases)
 
 
 # ------------------------------------------------------------ pure rules
@@ -186,11 +190,14 @@ func is_reloading() -> bool:
 
 ## True when a fire request should be sent now: the trigger was pulled this
 ## frame, or is held with an automatic gun, and the gun's interval has
-## passed since the last request this let through. `firearm` null (no gun in
+## passed since the last request this let through. During a reload only a pull
+## with a gun loaded one by one: that ends it. `firearm` null (no gun in
 ## the mirror) asks on every pull and lets the server answer.
 func wants_shot(pulled: bool, held: bool, firearm: FirearmDefinition, now_sec: float) -> bool:
-	if not (pulled or (held and firearm != null and firearm.automatic)) or now_sec < _next_shot_at_sec or _reloading:
+	if not (pulled or (held and firearm != null and firearm.automatic)) or now_sec < _next_shot_at_sec:
 		return false
+	if _reloading:
+		return firearm != null and firearm.loading() == FirearmDefinition.Loading.ONE_BY_ONE
 	_next_shot_at_sec = now_sec + (firearm.fire_interval_sec if firearm != null else 0.0)
 	return true
 
@@ -236,6 +243,8 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 		_reloading = event_type == ClientFirearmState.EVENT_RELOAD_STARTED
 	var actor: StyleAActor = _actor_of.call(shooter_id) as StyleAActor
 	if actor != null and event_type != ClientFirearmState.EVENT_RELOAD_CANCELLED:
+		if not actor.cases_out.is_connected(_on_cases_out):
+			actor.cases_out.connect(_on_cases_out.bind(actor))
 		actor.show_firearm(firearm_id)
 		_held_until_sec[shooter_id] = now_sec + HELD_SEC
 	if actor != null and event_type == ClientFirearmState.EVENT_RELOAD_STARTED:
@@ -253,9 +262,8 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 		_bloom = minf(FirearmHitRules.recovered_bloom(_bloom, now_sec - _bloom_at_sec, _rules.bloom_recovery_per_sec) + firearm.recoil, _rules.max_bloom)
 		_bloom_at_sec = now_sec
 	var at: Vector3 = event[ClientFirearmState.KEY_POSITION]
-	if actor != null:
-		actor.raise_firearm()
-		actor.set_firearm_emptied(bool(event.get(ClientFirearmState.KEY_EMPTIED, false)))
+	if actor != null and firearm != null:
+		actor.fire_firearm(firearm, bool(event.get(ClientFirearmState.KEY_EMPTIED, false)))
 	var muzzle: Vector3 = _muzzle(actor, at, float(event[ClientFirearmState.KEY_AIM_YAW]))
 	for pellet: Dictionary in event[ClientFirearmState.KEY_PELLETS]:
 		var end: Vector2 = pellet[ClientFirearmState.PELLET_END]
@@ -265,9 +273,16 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 	_flash.basis = Basis.looking_at(FirearmHitRules.point_along(Vector3.ZERO, float(event[ClientFirearmState.KEY_AIM_YAW]), 1.0)) * Basis(Vector3.RIGHT, -PI * 0.5) * Basis(Vector3.UP, randf() * TAU)
 	for flame: Sprite3D in _flash.get_children():
 		flame.frame = randi() % FLAME_PICTURES
+		flame.scale = Vector3.ONE * FLAME_SIZES.get(firearm.ammo_item_id if firearm != null else "", 1.0)
 	_flash.visible = true
 	_flash_until_sec = now_sec + FLASH_SEC
 	update(now_sec)
+
+
+func _on_cases_out(at: Transform3D, way: Vector3, count: int, actor: StyleAActor) -> void:
+	var firearm: FirearmDefinition = _firearms.get_definition(actor.shown_firearm_id())
+	if firearm != null:
+		_cases.throw_out(firearm.ammo_item_id, at, way, count, actor.global_position.y)
 
 
 ## Where a shot of somebody standing at `position` (server position, feet)

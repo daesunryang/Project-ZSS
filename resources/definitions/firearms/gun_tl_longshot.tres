@@ -17,6 +17,7 @@ spread_deg = 0.35
 recoil = 0.7
 magazine_size = 5
 reload_sec = 4.5
+reload_fixed_share = 0.65
 max_durability = 550
 noise_loudness = 80.0
 rarity = 3
