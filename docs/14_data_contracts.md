@@ -130,6 +130,8 @@ corpse-loot(2026-12-19, docs/09 §15.3.6)의 시체는 정의 `body`의 보관�
 ### ItemInstance
 `item_instance_id`, `definition_id`, `quantity`, `condition`, `quality`, `freshness`, `location_type`, `location_id`, `slot_id`.
 
+선택 필드(있을 때만 쓴다. `SCHEMA_VERSION`은 1 그대로): 총의 `loaded_rounds`(탄창의 탄 수), 총의 `attachments`(붙은 부착물의 아이템 정의 ID 배열, 단 순서, 서로 다르고 `ItemInstance.MAX_ATTACHMENTS`개까지. 2026-12-28, docs/09 §14.31).
+
 P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 아이템이 놓인 위치의 `cell_id`다(P3-1 전에는 모든 아이템이 `cell_0_0`이었고, 그런 저장은 읽을 때 위치로 다시 정한다). 월드 아이템은 world_state.json이 아니라 그 셀의 문서에 저장된다.
 
 ### WorldCellDocument (cells/<cell_id>.json, P3-1 임시안)
