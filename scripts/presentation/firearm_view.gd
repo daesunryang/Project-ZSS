@@ -13,7 +13,8 @@ extends Node3D
 ## Times are seconds of the caller's clock (ClientView._now_sec), passed in,
 ## so every rule here runs without a window or a frame loop.
 
-## Where a shot leaves the shooter: above the feet and ahead of the body.
+## Where a shot leaves a shooter without a gun to see: above the feet and ahead
+## of the body.
 const MUZZLE_HEIGHT_M: float = 1.3
 const MUZZLE_FORWARD_M: float = 0.6
 const TRACER_SEC: float = 0.1
@@ -30,6 +31,8 @@ const FLASH_RANGE_M: float = 6.0
 const FLAME: Texture2D = preload("res://assets/textures/firearm/muzzle_flash.png")
 const FLAME_PICTURES: int = 4
 const FLAME_LENGTH_M: float = 0.8
+## The dim foot of the pictures, inside the barrel: the bright part starts at the muzzle.
+const FLAME_FOOT_PX: float = 24.0
 const HUD_SEPARATOR: String = " · "
 ## Refusals of normal play that need no text.
 const QUIET_REASONS: PackedStringArray = [FirearmService.REASON_ON_COOLDOWN, FirearmService.REASON_RELOADING]
@@ -87,7 +90,7 @@ func _init(firearms: FirearmCatalog, rules: FirearmSettings, actor_of: Callable)
 		flame.texture = FLAME
 		flame.hframes = FLAME_PICTURES
 		flame.pixel_size = FLAME_LENGTH_M / float(FLAME.get_height())
-		flame.offset.y = float(FLAME.get_height()) * 0.5
+		flame.offset.y = float(FLAME.get_height()) * 0.5 - FLAME_FOOT_PX
 		flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flame.rotation.y = PI * 0.5 * float(turn)
 		_flash.add_child(flame)
@@ -236,7 +239,9 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 		_bloom = minf(FirearmHitRules.recovered_bloom(_bloom, now_sec - _bloom_at_sec, _rules.bloom_recovery_per_sec) + firearm.recoil, _rules.max_bloom)
 		_bloom_at_sec = now_sec
 	var at: Vector3 = event[ClientFirearmState.KEY_POSITION]
-	var muzzle: Vector3 = muzzle_point(at, float(event[ClientFirearmState.KEY_AIM_YAW]))
+	if actor != null:
+		actor.raise_firearm()
+	var muzzle: Vector3 = _muzzle(actor, at, float(event[ClientFirearmState.KEY_AIM_YAW]))
 	for pellet: Dictionary in event[ClientFirearmState.KEY_PELLETS]:
 		var end: Vector2 = pellet[ClientFirearmState.PELLET_END]
 		_tracers.append([muzzle, GroundHeight.lifted(Vector3(end.x, at.y, end.y)) + Vector3.UP * MUZZLE_HEIGHT_M, now_sec + TRACER_SEC])
@@ -254,6 +259,11 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 ## aiming along `yaw` is drawn to start.
 static func muzzle_point(position: Vector3, yaw: float) -> Vector3:
 	return GroundHeight.lifted(position) + Vector3.UP * MUZZLE_HEIGHT_M + FirearmHitRules.point_along(Vector3.ZERO, yaw, MUZZLE_FORWARD_M)
+
+
+static func _muzzle(actor: StyleAActor, position: Vector3, yaw: float) -> Vector3:
+	var at: Vector3 = actor.gun_muzzle() if actor != null else Vector3.INF
+	return at if at.is_finite() else muzzle_point(position, yaw)
 
 
 ## How many tracers are still drawn (tests).
@@ -290,7 +300,7 @@ func update(now_sec: float) -> void:
 		_line(row[0], row[1], TRACER_COLOR)
 	if not _aim.is_empty():
 		var origin: Vector3 = _aim[0]
-		var from: Vector3 = muzzle_point(origin, _aim[1])
+		var from: Vector3 = _muzzle(_actor_of.call(_local_player_id) as StyleAActor, origin, _aim[1])
 		var half_rad: float = deg_to_rad(float(_aim[3])) * 0.5
 		# The middle of the cone, then its two edges.
 		for row: Array in [[0.0, AIM_COLOR], [-half_rad, SPREAD_COLOR], [half_rad, SPREAD_COLOR]]:

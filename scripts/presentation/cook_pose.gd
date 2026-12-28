@@ -1,14 +1,11 @@
 class_name CookPose
-extends Node3D
+extends BodyPose
 ## A survivor who cooks: down on the right knee, the left hand on the thigh,
 ## a stick with the food held over the fire and turned now and then.
 ## Presentation only (docs/11 §2.23); StyleAActor.tend() makes and ends it.
 ##
-## No clip of its own: the pose is laid over the clip that plays (the breathing
-## idle), so feet and hands fit every body. Whoever walks, strikes or falls
-## leaves the pose for as long as that takes. All numbers PROVISIONAL.
+## Whoever walks leaves the pose too. All numbers PROVISIONAL.
 
-const BONE: String = "mixamorig_"
 const KNEEL_SEC: float = 0.55
 const RISE_SEC: float = 0.3
 ## The right knee on the ground; how far the hips go back; how far in front of
@@ -24,8 +21,6 @@ const RIGHT_ELBOW_M: Vector3 = Vector3(-0.30, -0.12, 0.10)
 const LEFT_ELBOW_M: Vector3 = Vector3(0.22, -0.25, -0.05)
 const HAND_ON_THIGH: float = 0.92
 const HAND_OVER_THIGH_M: float = 0.115
-## The moment of the swing clip at which the hand holds a handle.
-const GRIP_CLIP_SEC: float = 0.3
 ## Where the food is: over the edge of the fire nearest to the cook.
 const FOOD_HEIGHT_M: float = 0.52
 const FOOD_FROM_MIDDLE_M: float = 0.16
@@ -46,9 +41,6 @@ const TURN_SEC: float = 0.7
 ## The fire (world place), while somebody cooks there; null = stand up.
 var fire: Variant = null
 
-var _actor: StyleAActor
-var _rig: Skeleton3D
-var _amount: float = 0.0
 var _clock_sec: float = 0.0
 var _stick: MeshInstance3D = MeshInstance3D.new()
 var _food: MeshInstance3D = MeshInstance3D.new()
@@ -58,13 +50,10 @@ var _place: Vector3 = Vector3.ZERO
 
 
 func _init(actor: StyleAActor) -> void:
-	_actor = actor
+	# A model of another set only turns to the fire.
+	super(actor)
 	name = "CookPose"
 	top_level = true
-	# A model of another set has other bones: it only turns to the fire.
-	if actor._skeleton != null and actor._skeleton.find_bone(BONE + "Hips") >= 0:
-		_rig = actor._skeleton
-		actor._animation.mixer_applied.connect(_lay_over)
 	var wood: CylinderMesh = CylinderMesh.new()
 	wood.top_radius = STICK_RADIUS_M * 0.7
 	wood.bottom_radius = STICK_RADIUS_M
@@ -91,27 +80,15 @@ func set_food(definition_id: String) -> void:
 	_food.mesh = StyleAModels.mesh_for("items/" + (CAN if _in_a_can else definition_id)) if not definition_id.is_empty() else null
 
 
-## How far down the cook is, 0 standing .. 1 kneeling.
-func amount() -> float:
-	return _amount
-
-
 func _process(delta: float) -> void:
-	var knelt: bool = _amount > 0.0
-	var busy: bool = _actor._one_shot != &"" or _actor._posture != &"" or _actor._combat_falling
-	if busy:
-		_amount = 0.0
-	elif fire != null and _actor._locomotion == StyleAActor.IDLE:
+	var kneels: bool = fire != null and _actor._locomotion == StyleAActor.IDLE
+	if kneels:
 		_place = fire
-		_amount = move_toward(_amount, 1.0, delta / KNEEL_SEC)
-	else:
-		_amount = move_toward(_amount, 0.0, delta / RISE_SEC)
-	if (_amount > 0.0) != knelt:
-		_actor.kneeling_changed.emit(not knelt)
+	_move(kneels, KNEEL_SEC, RISE_SEC, delta)
 	_clock_sec += delta
 	if _actor._firearm_pivot != null:
 		_actor._firearm_pivot.visible = _amount == 0.0
-	if not busy:
+	if not _is_busy():
 		var away: Vector3 = _place - _actor.global_position
 		var facing: float = atan2(away.x, away.z) if Vector2(away.x, away.z).length() > 0.05 else _actor._yaw + PI
 		_actor.rotation.y = lerp_angle(_actor._yaw + PI, facing, _eased())
@@ -121,13 +98,6 @@ func _process(delta: float) -> void:
 	if fire == null and _amount == 0.0:
 		queue_free()
 
-
-func _eased() -> float:
-	return smoothstep(0.0, 1.0, _amount)
-
-
-# ---------------------------------------------------------------- the pose
-# Skeleton space: the body faces +Z, its left is +X.
 
 func _lay_over() -> void:
 	if _amount <= 0.0:
@@ -187,21 +157,6 @@ func _lay_arms(share: float) -> void:
 	_hold(_grip(), food)
 
 
-## Fingers around a handle, as in the swing clip.
-func _close_hand(share: float) -> void:
-	if not _actor._animation.has_animation(StyleAActor.SWING):
-		return
-	var clip: Animation = _actor._animation.get_animation(StyleAActor.SWING)
-	for track: int in clip.get_track_count():
-		if clip.track_get_type(track) != Animation.TYPE_ROTATION_3D:
-			continue
-		var bone_name: String = clip.track_get_path(track).get_concatenated_subnames()
-		if not bone_name.begins_with(BONE + "RightHand") or bone_name == BONE + "RightHand":
-			continue
-		var bone: int = _rig.find_bone(bone_name)
-		_rig.set_bone_pose_rotation(bone, _rig.get_bone_pose_rotation(bone).slerp(clip.rotation_track_interpolate(track, GRIP_CLIP_SEC), share))
-
-
 ## The middle of the closed fingers: where every held thing hangs.
 func _grip() -> Vector3:
 	return _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)).origin
@@ -233,39 +188,3 @@ func _hold(grip: Vector3, food: Vector3) -> void:
 	var size: float = FOOD_SIZE_M / maxf(box.get_longest_axis_size(), 0.01)
 	var lengthwise: Basis = Basis(Quaternion(box.get_longest_axis(), Vector3.UP)) * Basis.from_scale(Vector3.ONE * size)
 	_food.global_transform = Transform3D(basis_along * lengthwise, to - along * FOOD_SIZE_M * 0.4) * Transform3D(Basis.IDENTITY, -box.get_center())
-
-
-# ---------------------------------------------------------------- bones
-
-func _bone(part: String) -> int:
-	return _rig.find_bone(BONE + part)
-
-
-func _pose(part: String) -> Transform3D:
-	return _rig.get_bone_global_pose(_bone(part))
-
-
-## Only the turn is written: the clip sets it anew every frame, but it has no
-## tracks for the scale, where the smallest error would grow from frame to frame.
-func _turn_to(part: String, basis_now: Basis) -> void:
-	var bone: int = _bone(part)
-	var parent: Basis = _rig.get_bone_global_pose(_rig.get_bone_parent(bone)).basis
-	_rig.set_bone_pose_rotation(bone, (parent.inverse() * basis_now).get_rotation_quaternion())
-
-
-## Bends a limb of two bones so that its end comes to `target` (as near as the
-## limb reaches), the joint between them towards `pole`.
-func _bend(upper: String, lower: String, end: String, target: Vector3, pole: Vector3) -> void:
-	var root: Vector3 = _pose(upper).origin
-	var middle: Vector3 = _pose(lower).origin
-	var upper_m: float = root.distance_to(middle)
-	var lower_m: float = middle.distance_to(_pose(end).origin)
-	var reach: Vector3 = target - root
-	var reach_m: float = clampf(reach.length(), absf(upper_m - lower_m) + 0.001, (upper_m + lower_m) * 0.999)
-	var axis: Vector3 = reach.normalized()
-	var side: Vector3 = (pole - root) - axis * (pole - root).dot(axis)
-	var along_m: float = (upper_m * upper_m - lower_m * lower_m + reach_m * reach_m) / (2.0 * reach_m)
-	var joint: Vector3 = root + axis * along_m + side.normalized() * sqrt(maxf(upper_m * upper_m - along_m * along_m, 0.0))
-	_turn_to(upper, Basis(Quaternion((middle - root).normalized(), (joint - root).normalized())) * _pose(upper).basis)
-	var tip: Vector3 = _pose(end).origin
-	_turn_to(lower, Basis(Quaternion((tip - joint).normalized(), (root + axis * reach_m - joint).normalized())) * _pose(lower).basis)

@@ -192,6 +192,21 @@ func test_the_flame_of_a_shot_points_along_the_aim_and_goes_with_the_flash() -> 
 	assert_false(_view.is_flashing())
 
 
+## Nobody announces the aim of somebody else: the shot itself raises the gun.
+func test_a_shot_leaves_the_muzzle_of_the_gun_in_the_hand() -> void:
+	var parts: SurvivorParts = SurvivorParts.create("male")
+	var actor: StyleAActor = parts.actor
+	_actors[OTHER] = actor
+	tree.root.add_child(actor)
+	actor.sync_pose(Vector3.ZERO, 0.0, 1, 20.0, INF)
+	actor._animation.advance(TICK)
+	_view.on_event(_shot(OTHER), NOW)
+	var muzzle: Vector3 = actor.gun_muzzle()
+	assert_true(muzzle.y > 1.2 and muzzle.z < -0.4, "the gun is up and ahead (yaw 0 = -Z): %s" % muzzle)
+	assert_true(_view._flash.position.distance_to(muzzle) < 0.001, "%s, the muzzle %s" % [_view._flash.position, muzzle])
+	assert_true((_view._tracers[0][0] as Vector3).distance_to(muzzle) < 0.001)
+
+
 func test_the_gun_is_in_the_hand_for_a_shot_and_while_the_local_player_aims() -> void:
 	var rifle: FirearmDefinition = _firearms.get_definition(RIFLE)
 	for id: String in [LOCAL, OTHER]:

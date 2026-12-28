@@ -2,8 +2,8 @@ class_name StyleAActor
 extends Node3D
 ## A presentation-only actor. The mirror owns its metre-space position and yaw.
 
-## It leaves the standing pose for the one at a fire (CookPose), or is back.
-signal kneeling_changed(kneeling: bool)
+## It leaves the standing pose for one laid over the clip (BodyPose), or is back.
+signal pose_changed()
 
 const MODEL_HEIGHT_M: float = 1.75
 const LOD_PREFIX: String = "lod_"
@@ -156,6 +156,7 @@ var _firearm_pivot: Node3D
 var _firearm: Node3D
 var _firearm_id: String = ""
 var _cook: CookPose
+var _aim: AimPose
 # Travel clips with a measured ground speed are played faster or slower to match
 # the actor's speed. Empty for Style A models, which keeps their timing as it was.
 var _stride_mps: Dictionary[StringName, float] = {}
@@ -761,9 +762,9 @@ func _on_animation_finished(clip: StringName) -> void:
 		_play(_locomotion)
 
 
-## Puts the gun `firearm_id` into the right hand (F-17), muzzle along the
-## way the body faces in its rest pose. The model is items/<firearm_id>.glb
-## (origin = grip, muzzle -Z, up +Y); a box until that exists.
+## Puts the gun `firearm_id` into the right hand (F-17); a detailed survivor
+## raises it (AimPose). The model is items/<firearm_id>.glb (origin = grip,
+## muzzle -Z, up +Y); a box until that exists.
 func show_firearm(firearm_id: String) -> void:
 	if firearm_id == _firearm_id:
 		return
@@ -777,13 +778,45 @@ func show_firearm(firearm_id: String) -> void:
 		attachment.bone_name = RIGHT_HAND_BONE
 		_skeleton.add_child(attachment)
 		_firearm_pivot = Node3D.new()
-		# The body faces +Z, a gun's muzzle -Z: half a turn.
-		_firearm_pivot.basis = _skeleton.get_bone_global_rest(hand).basis.inverse() * Basis(Vector3.UP, PI)
+		# The body faces +Z, a gun's muzzle -Z: half a turn. A detailed survivor
+		# rests with the arms out: there the fingers point where the muzzle does.
+		var rest: Basis = Basis(Vector3.UP, PI)
+		if _skeleton.find_bone(BodyPose.BONE + "Hips") >= 0:
+			var up: Vector3 = GRIP_DIRECTION.normalized()
+			rest = Basis(up.cross(Vector3.RIGHT), up, Vector3.RIGHT)
+		_firearm_pivot.basis = _skeleton.get_bone_global_rest(hand).basis.inverse() * rest
 		attachment.add_child(_firearm_pivot)
 	_firearm = firearm_model(firearm_id)
 	_firearm.name = FIREARM_MODEL_NAME
 	_firearm_pivot.add_child(_firearm)
 	_firearm_id = firearm_id
+	if not is_instance_valid(_aim) or _aim.is_queued_for_deletion():
+		_aim = AimPose.new(self)
+		if _aim._rig == null:
+			_aim.free()
+			return
+		add_child(_aim)
+	_aim.set_gun(_firearm)
+
+
+## A shot: the gun is up in this very frame, not a moment later.
+func raise_firearm() -> void:
+	if is_instance_valid(_aim) and _firearm != null:
+		_aim.raise_now()
+
+
+## Where the muzzle of the gun in the hand is (world), by the pose of this
+## frame; INF without a gun.
+func gun_muzzle() -> Vector3:
+	if _firearm == null or not is_inside_tree():
+		return Vector3.INF
+	var hand: Transform3D = _skeleton.get_bone_global_pose(_skeleton.find_bone(RIGHT_HAND_BONE))
+	return _skeleton.global_transform * hand * _firearm_pivot.transform * (AimPose.shape_of(_firearm)[AimPose.MUZZLE] as Vector3)
+
+
+## A pose is laid over the clip now, so the arms do not hang.
+func has_pose() -> bool:
+	return get_children().any(func(child: Node) -> bool: return child is BodyPose and (child as BodyPose).amount() > 0.0)
 
 
 func hide_firearm() -> void:
