@@ -213,12 +213,16 @@ func request_reload(world: ServerWorld, player_id: String, item_instance_id: Str
 	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
 	if item.loaded_rounds >= firearm.magazine_size:
 		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_FULL, OPERATION)
-	if _ammo_stacks(world, player, firearm).is_empty():
+	var spare: int = 0
+	for stack: ItemInstance in _ammo_stacks(world, player, firearm):
+		spare += stack.quantity
+	if spare < 1:
 		return _reject(player_id, item.item_instance_id, REASON_NO_AMMO, OPERATION)
 
 	_reloads[player_id] = {"item_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "done_at": _clock.action_time_sec + firearm.reload_sec}
 	var event: Dictionary = _reload_event(EVENT_RELOAD_STARTED, player, firearm.firearm_id, item.item_instance_id, item.loaded_rounds, "")
 	event["duration_sec"] = firearm.reload_sec
+	event["rounds"] = mini(firearm.magazine_size - item.loaded_rounds, spare)
 	_push_event(event)
 	GameLogger.info("firearms", "reload started", {"player_id": player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": OPERATION})
 	return ActionResult.success(event)

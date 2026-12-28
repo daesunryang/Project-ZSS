@@ -24,6 +24,9 @@ extends RefCounted
 ##   A target id may name a zombie or an NPC this client was not told about.
 ## The three reload events also:
 ##   duration_sec: float >= 0    how long the reload takes (started), else 0
+## Optional, for the picture only (docs/11 §2.26):
+##   emptied: bool               (shot, reload started) no round is left in it
+##   rounds: int >= 0            (reload started) how many go in
 
 signal changed
 
@@ -42,6 +45,8 @@ const KEY_WORLD_TIME: String = "world_time"
 const KEY_AIM_YAW: String = "aim_yaw"
 const KEY_PELLETS: String = "pellets"
 const KEY_DURATION: String = "duration_sec"
+const KEY_EMPTIED: String = "emptied"
+const KEY_ROUNDS: String = "rounds"
 const PELLET_END: String = "end"
 const PELLET_TARGET_ID: String = "target_id"
 const PELLET_TARGET_DIED: String = "target_died"
@@ -127,6 +132,8 @@ static func validate_event(payload: Variant) -> String:
 		return REASON_BAD_EVENT
 	if typeof(position) != TYPE_VECTOR3 or not (position as Vector3).is_finite() or not _is_amount(event.get(KEY_WORLD_TIME, null)):
 		return REASON_BAD_EVENT
+	if typeof(event.get(KEY_EMPTIED, false)) != TYPE_BOOL or typeof(event.get(KEY_ROUNDS, 0)) != TYPE_INT or int(event.get(KEY_ROUNDS, 0)) < 0:
+		return REASON_BAD_EVENT
 	if not is_shot:
 		return "" if _is_amount(event.get(KEY_DURATION, null)) else REASON_BAD_EVENT
 	var aim_yaw: Variant = event.get(KEY_AIM_YAW, null)
@@ -171,6 +178,9 @@ static func _clean_copy(event: Dictionary) -> Dictionary:
 	var copy: Dictionary = {}
 	for key: String in COMMON_KEYS:
 		copy[key] = event[key]
+	for key: String in [KEY_EMPTIED, KEY_ROUNDS]:
+		if event.has(key):
+			copy[key] = event[key]
 	if str(event[KEY_EVENT_TYPE]) != EVENT_SHOT:
 		copy[KEY_DURATION] = event[KEY_DURATION]
 		return copy

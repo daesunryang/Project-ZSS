@@ -111,8 +111,13 @@ static func to_public_event(server_event: Dictionary, sequence: int, include_dam
 		ClientFirearmState.KEY_POSITION: _vector(server_event.get("position", null), 3),
 		ClientFirearmState.KEY_WORLD_TIME: _number(server_event.get("world_time", null)),
 	}
+	# Whether the gun is empty, which everybody sees, not how many are left.
+	if is_shot or event_type == FirearmService.EVENT_RELOAD_STARTED:
+		public[ClientFirearmState.KEY_EMPTIED] = int(server_event.get("rounds_left" if is_shot else "loaded_rounds", 1)) == 0
 	if not is_shot:
 		public[ClientFirearmState.KEY_DURATION] = _number(server_event.get("duration_sec", null))
+		if server_event.has("rounds"):
+			public[ClientFirearmState.KEY_ROUNDS] = int(server_event["rounds"])
 		return public
 	public[ClientFirearmState.KEY_AIM_YAW] = _number(server_event.get("aim_yaw", null))
 	var pellets: Array = []

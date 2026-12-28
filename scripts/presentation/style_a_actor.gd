@@ -805,10 +805,17 @@ func raise_firearm() -> void:
 		_aim.raise_now()
 
 
-## The hands change the magazine of the gun within `sec` (docs/11 §2.26).
-func start_reload(sec: float) -> void:
+## The hands load the gun within `sec` (docs/11 §2.26): `rounds` go in;
+## `emptied`: none was left, so it is closed after that.
+func start_reload(sec: float, emptied: bool, rounds: int) -> void:
 	if is_instance_valid(_aim) and _firearm != null:
-		_aim.start_reload(sec)
+		_aim.start_reload(sec, emptied, rounds)
+
+
+## The last round of the gun was fired, or it has some again.
+func set_firearm_emptied(emptied: bool) -> void:
+	if is_instance_valid(_aim) and _firearm != null:
+		_aim.set_emptied(emptied)
 
 
 func stop_reload() -> void:

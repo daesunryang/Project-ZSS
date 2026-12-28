@@ -2202,7 +2202,8 @@ row = {
 **이벤트**(JSON-safe, `drain_events`, 최대 `max_pending_events` 256개):
 
 - `firearm_shot`: `attacker_id`, `firearm_id`, `position`[x,y,z], `aim_yaw`, `pellets`(알마다 `{end: [x,z], target_id, damage, target_died}`, 빗나간 알은 `target_id` ""), `world_time`, 서버 전용 `item_instance_id`·`rounds_left`·`durability_left`·`firearm_broke`.
-- `firearm_reload_started`(`duration_sec` = 장전 시간) / `firearm_reloaded` / `firearm_reload_cancelled`: `attacker_id`, `firearm_id`, `position`, `world_time`, `duration_sec`, 서버 전용 `item_instance_id`·`loaded_rounds`·`reason`.
+- `firearm_reload_started`(`duration_sec` = 장전 시간, `rounds` = 넣을 탄 수) / `firearm_reloaded` / `firearm_reload_cancelled`: `attacker_id`, `firearm_id`, `position`, `world_time`, `duration_sec`, 서버 전용 `item_instance_id`·`loaded_rounds`·`reason`.
+- 클라이언트에 보내는 소식에는 화면용 필드 둘이 더 있다(2026-12-28, docs/11 §2.26): `emptied`(발사: 마지막 탄이었다, 장전 시작: 탄이 하나도 없었다)와 `rounds`(장전 시작). 없어도 되는 필드라 프로토콜 번호는 그대로다. 형식이 틀리면 소식을 버린다.
 
 **저장.** 월드 문서 `systems.firearms` = `{schema_version: 1, rng_seed, rng_state}`(64비트 값은 문자열). 같은 시드와 같은 요청이면 같은 결과이고, 저장 → 다시 만들기 → 불러오기 뒤에도 난수가 이어진다. 발사 간격·반동 쌓임·진행 중인 장전은 저장하지 않는다(다시 시작하면 0, 진행 중이던 장전은 없던 일이 되고 탄은 그대로). 손상된 문서(버전 불일치, 숫자가 아닌 시드·상태)는 거부하고 상태를 바꾸지 않는다. 총의 탄·내구도는 아이템과 함께 인벤토리·셀 문서에 저장된다.
 

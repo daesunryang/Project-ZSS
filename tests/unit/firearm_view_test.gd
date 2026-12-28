@@ -290,6 +290,31 @@ func test_the_camera_comes_near_while_the_local_player_aims() -> void:
 	client.free()
 
 
+## Who fired the last round, or takes an empty gun in the hand, has it open.
+func test_an_emptied_gun_is_seen_open() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	for id: String in [LOCAL, OTHER]:
+		_actors[id] = SurvivorParts.create("male").actor
+		tree.root.add_child(_actors[id])
+	var shot: Dictionary = _shot(OTHER)
+	_view.on_event(shot, NOW)
+	var aim: AimPose = _actors[OTHER].get_node("AimPose") as AimPose
+	assert_false(aim._emptied)
+	shot[ClientFirearmState.KEY_EMPTIED] = true
+	_view.on_event(shot, NOW + 0.1)
+	assert_true(aim._emptied, "the last round")
+	_view.set_aim(_firearms.get_definition(RIFLE), Vector3.ZERO, 0.0, NOW, true)
+	aim = _actors[LOCAL].get_node("AimPose") as AimPose
+	assert_true(aim._emptied, "taken in the hand empty")
+	var event: Dictionary = _reload_event(ClientFirearmState.EVENT_RELOAD_STARTED)
+	event[ClientFirearmState.KEY_EMPTIED] = true
+	event[ClientFirearmState.KEY_ROUNDS] = 12
+	_view.on_event(event, NOW + 1.0)
+	assert_eq(aim._plan.part_at(0.0), 1.0, "the bolt waits for the magazine")
+	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOAD_STARTED), NOW + 9.0)
+	assert_eq(aim._plan.part_at(0.0), 0.0, "an event without the word: a round is left")
+
+
 ## Everybody near sees the reload, for exactly as long as the server takes.
 func test_a_reload_moves_the_body_of_whoever_reloads() -> void:
 	# The magazines are pieces of the CC0 models.

@@ -226,6 +226,7 @@ func _public_shot(sequence: int) -> Dictionary:
 			ClientFirearmState.PELLET_TARGET_DIED: false,
 			ClientFirearmState.PELLET_DAMAGE: 8.0,
 		}],
+		ClientFirearmState.KEY_EMPTIED: true,
 	}
 
 
@@ -238,6 +239,8 @@ func _public_reload(sequence: int) -> Dictionary:
 		ClientFirearmState.KEY_POSITION: Vector3(1.0, 0.0, 2.0),
 		ClientFirearmState.KEY_WORLD_TIME: 12.5,
 		ClientFirearmState.KEY_DURATION: 2.0,
+		ClientFirearmState.KEY_EMPTIED: false,
+		ClientFirearmState.KEY_ROUNDS: 3,
 	}
 
 
@@ -266,6 +269,7 @@ func test_reload_then_fire_reaches_both_clients_and_the_owner_sees_the_rounds() 
 	assert_eq(a_results, [["reload", reload_id, true, ""]], "the requester gets one success result")
 	assert_eq(_column(a_events, ClientFirearmState.KEY_EVENT_TYPE), [FirearmService.EVENT_RELOAD_STARTED, FirearmService.EVENT_RELOADED])
 	assert_eq(a_events[0][ClientFirearmState.KEY_DURATION], RELOAD_SEC, "the client knows how long it takes")
+	assert_eq([a_events[0][ClientFirearmState.KEY_EMPTIED], a_events[0][ClientFirearmState.KEY_ROUNDS]], [true, MAGAZINE], "that the gun was empty, and how many go in")
 	assert_eq(_world.inventory.get_item(gun_id).loaded_rounds, MAGAZINE, "the server loaded the gun")
 	assert_false(b.client_state.has_inventory_item(gun_id), "bob is told nothing about alice's gun")
 
@@ -295,6 +299,7 @@ func test_reload_then_fire_reaches_both_clients_and_the_owner_sees_the_rounds() 
 		ClientFirearmState.KEY_FIREARM_ID: GUN,
 		ClientFirearmState.KEY_POSITION: origin,
 		ClientFirearmState.KEY_WORLD_TIME: world_time,
+		ClientFirearmState.KEY_EMPTIED: false,
 		ClientFirearmState.KEY_AIM_YAW: AIM_MINUS_Z,
 		ClientFirearmState.KEY_PELLETS: [{
 			ClientFirearmState.PELLET_END: shot[ClientFirearmState.KEY_PELLETS][0][ClientFirearmState.PELLET_END],
@@ -777,8 +782,12 @@ func test_public_event_projection_and_client_validation() -> void:
 	var full: Dictionary = FirearmNetModule.to_public_event(raw, 7, true)
 	assert_eq(full.keys(), [
 		ClientFirearmState.KEY_SEQUENCE, ClientFirearmState.KEY_EVENT_TYPE, ClientFirearmState.KEY_ATTACKER_ID, ClientFirearmState.KEY_FIREARM_ID,
-		ClientFirearmState.KEY_POSITION, ClientFirearmState.KEY_WORLD_TIME, ClientFirearmState.KEY_AIM_YAW, ClientFirearmState.KEY_PELLETS,
+		ClientFirearmState.KEY_POSITION, ClientFirearmState.KEY_WORLD_TIME, ClientFirearmState.KEY_EMPTIED, ClientFirearmState.KEY_AIM_YAW, ClientFirearmState.KEY_PELLETS,
 	], "the item id, the rounds left and the wear stay on the server")
+	assert_eq(full[ClientFirearmState.KEY_EMPTIED], true, "that was the last one")
+	var not_last: Dictionary = raw.duplicate()
+	not_last["rounds_left"] = 1
+	assert_eq(FirearmNetModule.to_public_event(not_last, 7, true)[ClientFirearmState.KEY_EMPTIED], false)
 	assert_eq(full[ClientFirearmState.KEY_SEQUENCE], 7)
 	assert_eq(full[ClientFirearmState.KEY_POSITION], alice.position)
 	assert_eq(full[ClientFirearmState.KEY_PELLETS][0][ClientFirearmState.PELLET_TARGET_ID], zombie_id)
@@ -790,8 +799,9 @@ func test_public_event_projection_and_client_validation() -> void:
 	var started: Dictionary = FirearmNetModule.to_public_event(_firearms().request_reload(world, alice.player_id, "").event, 8, true)
 	assert_eq(started.keys(), [
 		ClientFirearmState.KEY_SEQUENCE, ClientFirearmState.KEY_EVENT_TYPE, ClientFirearmState.KEY_ATTACKER_ID, ClientFirearmState.KEY_FIREARM_ID,
-		ClientFirearmState.KEY_POSITION, ClientFirearmState.KEY_WORLD_TIME, ClientFirearmState.KEY_DURATION,
+		ClientFirearmState.KEY_POSITION, ClientFirearmState.KEY_WORLD_TIME, ClientFirearmState.KEY_EMPTIED, ClientFirearmState.KEY_DURATION, ClientFirearmState.KEY_ROUNDS,
 	], "no item id, loaded rounds or reason")
+	assert_eq([started[ClientFirearmState.KEY_EMPTIED], started[ClientFirearmState.KEY_ROUNDS]], [true, 2])
 	assert_eq(started[ClientFirearmState.KEY_DURATION], RELOAD_SEC)
 	assert_eq(ClientFirearmState.validate_event(started), "")
 	# Anything this module does not know is never forwarded.
@@ -834,6 +844,7 @@ func test_public_event_projection_and_client_validation() -> void:
 		[ClientFirearmState.KEY_PELLETS, "pellets"],
 		[ClientFirearmState.KEY_PELLETS, [7]],
 		[ClientFirearmState.KEY_PELLETS, null],
+		[ClientFirearmState.KEY_EMPTIED, 1],
 	]
 	for case: Array in malformed:
 		var event: Dictionary = _public_shot(6)
@@ -869,6 +880,14 @@ func test_public_event_projection_and_client_validation() -> void:
 	var no_duration: Dictionary = _public_reload(7)
 	no_duration.erase(ClientFirearmState.KEY_DURATION)
 	assert_eq(state.apply_event(no_duration), ClientFirearmState.REASON_BAD_EVENT)
+	for count: Variant in [-1, 2.0, "3"]:
+		var bad_rounds: Dictionary = _public_reload(7)
+		bad_rounds[ClientFirearmState.KEY_ROUNDS] = count
+		assert_eq(state.apply_event(bad_rounds), ClientFirearmState.REASON_BAD_EVENT, "rounds %s" % str(count))
+	var older: Dictionary = _public_reload(7)
+	older.erase(ClientFirearmState.KEY_EMPTIED)
+	older.erase(ClientFirearmState.KEY_ROUNDS)
+	assert_eq(ClientFirearmState.validate_event(older), "", "a server that does not tell it yet")
 	var unknown_type: Dictionary = _public_shot(7)
 	unknown_type[ClientFirearmState.KEY_EVENT_TYPE] = "player_secret"
 	assert_eq(state.apply_event(unknown_type), ClientFirearmState.REASON_UNKNOWN_EVENT)

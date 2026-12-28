@@ -532,6 +532,7 @@ func test_a_reload_takes_its_time_and_fills_from_several_stacks() -> void:
 	assert_eq(started.event["event_type"], FirearmService.EVENT_RELOAD_STARTED)
 	assert_eq(started.event["attacker_id"], alice.player_id)
 	assert_eq(started.event["duration_sec"], RIFLE_RELOAD)
+	assert_eq(started.event["rounds"], 7, "how many go in")
 	assert_eq(started.event["firearm_id"], RIFLE)
 	assert_eq(started.event["item_instance_id"], gun_id)
 	assert_true(SaveService.is_json_safe(started.event))
@@ -554,7 +555,7 @@ func test_a_reload_takes_its_time_and_fills_from_several_stacks() -> void:
 	# Fewer rounds than the magazine holds: what is there is loaded.
 	_run(world, RIFLE_INTERVAL + TICK)
 	assert_true(world.inventory.set_item_firearm_state(alice.inventory_id, gun_id, 0, 1.0).ok)
-	assert_true(_reload(world, alice).ok)
+	assert_eq(_reload(world, alice).event["rounds"], 2, "no more than there are")
 	_run(world, RIFLE_RELOAD + TICK)
 	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 2)
 	assert_eq(_carried(world, alice, AMMO), 0)

@@ -4,7 +4,8 @@ extends BodyPose
 ## the chest turned and the left hand under the barrel; a short one with both
 ## arms out in front. The legs go on with their clip. Presentation only
 ## (docs/11 §2.25); StyleAActor.show_firearm() makes it, hide_firearm() ends it.
-## A reload changes the magazine in between (docs/11 §2.26): ReloadMotion.
+## A reload goes on in between (docs/11 §2.26): ReloadMotion has the places,
+## GunParts what moves on the gun.
 ## All numbers PROVISIONAL.
 
 const RAISE_SEC: float = 0.18
@@ -40,9 +41,13 @@ const STOCK_MIN_M: float = 0.24
 ## From the shoulder joints to where the elbows point.
 const RIGHT_ELBOW_M: Vector3 = Vector3(-0.30, -0.28, 0.0)
 const LEFT_ELBOW_M: Vector3 = Vector3(0.12, -0.40, 0.10)
+## The same for a hand that takes something from above, its back up.
+const RIGHT_ELBOW_UP_M: Vector3 = Vector3(-0.40, -0.10, -0.05)
+const LEFT_ELBOW_UP_M: Vector3 = Vector3(0.38, -0.16, 0.12)
 ## The middle of a thing held in the left hand, from the wrist, in the rest pose
 ## (arm out to the left, palm down).
 const LEFT_PALM_M: Vector3 = Vector3(0.085, -0.03, 0.0)
+const RIGHT_PALM_M: Vector3 = Vector3(-0.085, -0.03, 0.0)
 ## The left hand stays this far behind the muzzle.
 const BEHIND_MUZZLE_M: float = 0.08
 ## Left hand: the way its fingers and its palm look. Under a barrel, and around
@@ -61,11 +66,22 @@ var _reload_clock_sec: float = 0.0
 var _stopping: bool = false
 ## How much of the reload is on, 0 .. 1: a cancelled one fades.
 var _reload_share: float = 0.0
-## The gun in the hand and its two meshes, while a reload goes on.
+var _plan: ReloadMotion = null
+## The last round was fired.
+var _emptied: bool = false
+var _gun_id: String = ""
 var _gun_mesh: MeshInstance3D = null
+## The gun taken apart: its whole mesh, what GunParts.cut() made of it, and the
+## pieces that lie in the gun (children of its mesh; the first is the magazine).
 var _whole: Mesh = null
 var _cut: Array[Mesh] = []
+var _pieces: Array[MeshInstance3D] = []
+## What a hand has.
 var _magazine: MeshInstance3D = MeshInstance3D.new()
+var _rounds: LooseRounds = LooseRounds.new()
+## How the gun lies in the right hand, while that is away from the grip.
+var _pivot_rest: Transform3D = Transform3D.IDENTITY
+var _pivot_moved: bool = false
 
 
 func _init(actor: StyleAActor) -> void:
@@ -75,30 +91,36 @@ func _init(actor: StyleAActor) -> void:
 	_magazine.top_level = true
 	_magazine.visible = false
 	add_child(_magazine)
+	_rounds.name = "Rounds"
+	_rounds.top_level = true
+	_rounds.visible = false
+	add_child(_rounds)
 
 
 ## The gun the hands are to fit; it stays the last one while they come down.
 func set_gun(model: Node3D) -> void:
-	_end_reload()
+	_emptied = false
+	_pieces.clear()
+	_whole = null
 	_shape = shape_of(model)
-	_gun_mesh = GunMagazine.mesh_of(model)
-
-
-## Changes the magazine within `sec`; a gun nothing is known about stays aimed.
-func start_reload(sec: float) -> void:
+	_gun_mesh = GunParts.mesh_of(model)
+	_gun_id = _actor.shown_firearm_id()
 	_end_reload()
-	if sec <= 0.0 or not is_instance_valid(_gun_mesh):
+
+
+## Loads the gun within `sec`: `rounds` go in; `emptied`: none was left. A gun
+## nothing is known about stays aimed.
+func start_reload(sec: float, emptied: bool, rounds: int) -> void:
+	_emptied = emptied
+	_end_reload()
+	if sec <= 0.0 or not _take_apart():
 		return
-	_cut = GunMagazine.split(_actor.shown_firearm_id(), _gun_mesh.mesh)
-	if _cut.is_empty():
-		return
-	_whole = _gun_mesh.mesh
-	_magazine.mesh = _cut[1]
+	_plan = ReloadMotion.new(_gun_id, _is_long(), emptied, rounds)
 	_reload_sec = sec
 	_reload_share = 1.0
 
 
-## Back to aiming, the magazine in the gun.
+## Back to aiming, the gun as it was before.
 func stop_reload() -> void:
 	_stopping = _reload_share > 0.0
 
@@ -111,17 +133,80 @@ func reload_sec() -> float:
 	return _reload_sec
 
 
+## The slide or the bolt of a gun that has one stays open after the last round.
+func set_emptied(emptied: bool) -> void:
+	if emptied == _emptied:
+		return
+	_emptied = emptied
+	if _plan == null:
+		_show_open()
+
+
+func _is_long() -> bool:
+	return (_shape[MUZZLE] as Vector3).z < -LONG_FROM_M
+
+
 func _end_reload() -> void:
-	_show_magazine(false, false)
+	_plan = null
 	_reload_share = 0.0
 	_reload_clock_sec = 0.0
 	_stopping = false
+	_empty_hands()
+	_put_gun_back()
+	_show_open()
 
 
-func _show_magazine(out_of_gun: bool, in_hand: bool) -> void:
-	_magazine.visible = in_hand
-	if _reload_share > 0.0 and is_instance_valid(_gun_mesh):
-		_gun_mesh.mesh = _cut[0] if out_of_gun else _whole
+func _show_open() -> void:
+	if _emptied and GunParts.knows(_gun_id) and GunParts.STAYS_OPEN.has(GunParts.action_of(_gun_id)) and _take_apart():
+		_place_pieces(1.0, true)
+		return
+	if is_instance_valid(_gun_mesh) and _whole != null:
+		_gun_mesh.mesh = _whole
+		for piece: MeshInstance3D in _pieces:
+			if is_instance_valid(piece):
+				piece.free()
+	_pieces.clear()
+	_whole = null
+
+
+## The gun in pieces that lie where they were; false when it is all one.
+func _take_apart() -> bool:
+	if not is_instance_valid(_gun_mesh):
+		return false
+	if _whole != null:
+		return true
+	_cut = GunParts.cut(_gun_id, _gun_mesh.mesh)
+	if _cut.is_empty():
+		return false
+	_whole = _gun_mesh.mesh
+	_gun_mesh.mesh = _cut[0]
+	for index: int in range(1, _cut.size()):
+		var piece: MeshInstance3D = MeshInstance3D.new()
+		piece.mesh = _cut[index]
+		_gun_mesh.add_child(piece)
+		_pieces.append(piece)
+	_magazine.mesh = _cut[1]
+	return true
+
+
+func _place_pieces(open: float, magazine_in: bool) -> void:
+	# They go with a gun that is put away, while the hands still come down.
+	if not is_instance_valid(_gun_mesh):
+		return
+	_pieces[0].visible = magazine_in
+	for index: int in range(1, _pieces.size()):
+		_pieces[index].transform = GunParts.moved(_gun_id, index - 1, open)
+
+
+func _empty_hands() -> void:
+	_magazine.visible = false
+	_rounds.visible = false
+
+
+func _put_gun_back() -> void:
+	if _pivot_moved and is_instance_valid(_actor._firearm_pivot):
+		_actor._firearm_pivot.transform = _pivot_rest
+	_pivot_moved = false
 
 
 ## A shot by somebody whose aiming nobody announced: up in this very frame.
@@ -178,17 +263,21 @@ func _go_on_reloading(held: bool, delta: float) -> void:
 		_reload_share = move_toward(_reload_share, 0.0, delta / LOWER_SEC)
 	else:
 		_reload_clock_sec += delta
-	if _reload_share == 0.0 or _reload_clock_sec >= _reload_sec:
+	if _reload_share > 0.0 and _reload_clock_sec >= _reload_sec:
+		_emptied = false
+		_end_reload()
+	elif _reload_share == 0.0:
 		_end_reload()
 	elif _stopping or _amount == 0.0:
-		_show_magazine(false, false)
+		_empty_hands()
 
 
 func _lay_over() -> void:
+	_put_gun_back()
 	if _amount <= 0.0:
 		return
 	var share: float = _eased()
-	var long: bool = (_shape[MUZZLE] as Vector3).z < -LONG_FROM_M
+	var long: bool = _is_long()
 	var moment: float = _reload_clock_sec / _reload_sec if _reload_share > 0.0 else 0.0
 	var reloading: float = smoothstep(0.0, 1.0, _reload_share)
 	var working: float = ReloadMotion.working(moment) * reloading * share
@@ -213,29 +302,62 @@ func _lay_over() -> void:
 	var left: Transform3D = hand_around(grip + SHORT_LEFT_AT_M, SHORT_FINGERS, SHORT_PALM)
 	if long:
 		left = hand_around(gun * ((_shape[UNDER] as Vector3) + Vector3.UP * 0.015), LONG_FINGERS, LONG_PALM)
-	if _reload_share > 0.0:
-		var belt: Transform3D = Transform3D(Basis(Vector3.UP, -hips_turn), _pose("Hips").origin)
-		var aiming: Transform3D = gun.affine_inverse() * left
-		var moved: Transform3D = ReloadMotion.gun_at(long, moment, gun)
-		left = left.interpolate_with(ReloadMotion.hand_at(long, moment, moved, belt, aiming), reloading)
-		gun = gun.interpolate_with(moved, reloading)
-	_lay_right(gun, share)
-	_lay_left(left, share, lerpf(1.0, ReloadMotion.closed(long, moment), reloading))
-	if is_reloading():
-		_lay_magazine(long, moment)
-
-
-## The magazine is where it was in the hand when that took it.
-func _lay_magazine(long: bool, moment: float) -> void:
-	var out: bool = moment >= ReloadMotion.GRAB and moment < ReloadMotion.SEATED
-	_show_magazine(out, out and (moment < ReloadMotion.AWAY or moment >= ReloadMotion.BACK))
-	if not _magazine.visible:
+	if _plan == null:
+		_lay_right(gun, share)
+		_lay_left(left, share, 1.0)
 		return
-	var held: Transform3D = _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * _actor._firearm_pivot.transform
-	var hand: Transform3D = _pose("LeftHand")
-	hand.basis = hand.basis.orthonormalized() * _rig.get_bone_global_rest(_bone("LeftHand")).basis.orthonormalized().inverse()
-	var in_gun: Transform3D = _actor._firearm.global_transform.affine_inverse() * _gun_mesh.global_transform
-	_magazine.global_transform = _rig.global_transform * hand * ReloadMotion.hand_on_magazine(long).affine_inverse() * Transform3D(Basis.from_scale(held.basis.get_scale()), Vector3.ZERO) * in_gun
+	var belt: Transform3D = Transform3D(Basis(Vector3.UP, -hips_turn), _pose("Hips").origin)
+	var aiming: Transform3D = gun.affine_inverse() * left
+	var moved: Transform3D = _plan.gun_at(moment, gun)
+	left = left.interpolate_with(_plan.hand_at(false, moment, moved, belt, aiming), reloading)
+	gun = gun.interpolate_with(moved, reloading)
+	_lay_right(gun, share)
+	_lay_left(left, share, lerpf(1.0, _plan.closed(false, moment), reloading))
+	if not _plan.right.is_empty():
+		_take_right_away(gun, belt, moment, reloading * share)
+	var on: bool = is_reloading()
+	_place_pieces(lerpf(_plan.part_at(0.0), _plan.part_at(moment), reloading), not (on and _plan.is_magazine_out(moment)))
+	_empty_hands()
+	if on:
+		_lay_carried(moment)
+
+
+## The right hand works beside the gun, which stays where it was.
+func _take_right_away(gun: Transform3D, belt: Transform3D, moment: float, share: float) -> void:
+	var bone: int = _rig.find_bone(StyleAActor.RIGHT_HAND_BONE)
+	var pivot: Node3D = _actor._firearm_pivot
+	var held: Transform3D = _rig.get_bone_global_pose(bone) * pivot.transform
+	var hand: Transform3D = _hand("RightHand")
+	var wanted: Transform3D = hand.interpolate_with(_plan.hand_at(true, moment, gun, belt, gun.affine_inverse() * hand), share)
+	var elbow: Vector3 = _pose("RightArm").origin + RIGHT_ELBOW_M.lerp(RIGHT_ELBOW_UP_M, clampf(wanted.basis.y.y, 0.0, 1.0))
+	_bend("RightArm", "RightForeArm", "RightHand", wanted.origin, elbow)
+	_turn_to("RightHand", wanted.basis * _rig.get_bone_global_rest(_bone("RightHand")).basis.orthonormalized())
+	_pivot_rest = pivot.transform
+	_pivot_moved = true
+	pivot.transform = _rig.get_bone_global_pose(bone).affine_inverse() * held
+
+
+## A hand as its turn from the rest pose: origin = wrist.
+func _hand(part: String) -> Transform3D:
+	var hand: Transform3D = _pose(part)
+	hand.basis = hand.basis.orthonormalized() * _rig.get_bone_global_rest(_bone(part)).basis.orthonormalized().inverse()
+	return hand
+
+
+## The magazine or the rounds, held as they lie when they go in.
+func _lay_carried(moment: float) -> void:
+	var row: Array = _plan.carried_at(moment)
+	if row.is_empty():
+		return
+	var on_right: bool = row[3]
+	var size: Vector3 = (_rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * _actor._firearm_pivot.transform).basis.get_scale()
+	var in_hand: Transform3D = _rig.global_transform * _hand("RightHand" if on_right else "LeftHand") * _plan.hand_on(row[2], on_right).affine_inverse() * Transform3D(Basis.from_scale(size), Vector3.ZERO)
+	if row[2] == ReloadMotion.Thing.MAGAZINE:
+		_magazine.visible = true
+		_magazine.global_transform = in_hand
+		return
+	_rounds.show_rounds(GunParts.action_of(_gun_id), row[4], GunParts.GUNS[_gun_id].get(GunParts.ROUNDS_APART, Vector3.ZERO))
+	_rounds.global_transform = in_hand * Transform3D(Basis.IDENTITY, _plan.rounds_place(on_right))
 
 
 ## The hand so that the gun in it lies like `gun` (skeleton space).
@@ -249,13 +371,17 @@ func _lay_right(gun: Transform3D, share: float) -> void:
 	_close_hand(share)
 
 
-## A left hand around a thing whose middle is at `middle`: origin = wrist, x =
-## where the fingers point, y = the back of the hand.
-static func hand_around(middle: Vector3, fingers: Vector3, palm: Vector3) -> Transform3D:
+## A hand around a thing whose middle is at `middle`, as its turn from the rest
+## pose: origin = wrist, y = the back of the hand.
+static func hand_around(middle: Vector3, fingers: Vector3, palm: Vector3, on_right: bool = false) -> Transform3D:
 	var along: Vector3 = fingers.normalized()
 	var thumb: Vector3 = palm.cross(along).normalized()
+	if on_right:
+		along = -along
 	var turned: Basis = Basis(along, thumb.cross(along), thumb)
-	return Transform3D(turned, middle - turned * LEFT_PALM_M)
+	if on_right:
+		turned = Basis(along, (-thumb).cross(along), -thumb)
+	return Transform3D(turned, middle - turned * (RIGHT_PALM_M if on_right else LEFT_PALM_M))
 
 
 ## The left hand like `wanted`; where the arm is too short for that, it is
@@ -268,7 +394,7 @@ func _lay_left(wanted: Transform3D, share: float, closed: float) -> void:
 	var arm_m: float = (shoulder.distance_to(elbow) + elbow.distance_to(hand.origin)) * 0.985
 	var aside: Vector3 = wrist - shoulder
 	wrist.z = minf(wrist.z, shoulder.z + sqrt(maxf(arm_m * arm_m - aside.x * aside.x - aside.y * aside.y, 0.0)))
-	_bend("LeftArm", "LeftForeArm", "LeftHand", hand.origin.lerp(wrist, share), elbow.lerp(shoulder + LEFT_ELBOW_M, share))
+	_bend("LeftArm", "LeftForeArm", "LeftHand", hand.origin.lerp(wrist, share), elbow.lerp(shoulder + LEFT_ELBOW_M.lerp(LEFT_ELBOW_UP_M, clampf(wanted.basis.y.y, 0.0, 1.0)), share))
 	var full: Basis = wanted.basis * _rig.get_bone_global_rest(_bone("LeftHand")).basis
 	_turn_to("LeftHand", Basis(hand.basis.get_rotation_quaternion().slerp(full.get_rotation_quaternion(), share)))
 	for finger: String in FINGERS:

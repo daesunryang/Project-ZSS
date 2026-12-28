@@ -1,118 +1,464 @@
 class_name ReloadMotion
 extends RefCounted
-## Where the gun and the left hand are while a magazine is changed, by the
-## share of the reload that is over (0 .. 1): the gun comes down with the muzzle
-## up and the magazine turned to the left hand, the hand takes the magazine to
-## the belt, brings one back, seats it, works the bolt and goes back to the
-## barrel. Numbers only; AimPose lays them over the body (docs/11 §2.26).
-## All numbers PROVISIONAL.
+## Where the gun, the hands and the moving part of the gun are while it is
+## reloaded, by the share of the reload that is over (0 .. 1). Numbers only;
+## AimPose lays them over the body (docs/11 §2.26). All numbers PROVISIONAL.
+##
+## A magazine is changed by the left hand. The gun is opened and closed after
+## that only when its last round was fired: with one left in the chamber nobody
+## touches the bolt. Rounds that go in one by one are brought by the handful.
 
-## The hand has the magazine from GRAB to AWAY and from BACK to SEATED;
-## between them it is at the belt, where nothing of it is seen.
-const GRAB: float = 0.20
-const AWAY: float = 0.40
-const BACK: float = 0.49
-const SEATED: float = 0.68
-
-enum From { AIM, GUN, BELT }
+## In whose space a place is. AIM: where that hand is on the aimed gun; PART:
+## the moving part of the gun; AIM_PART: the aiming hand rides on it (a pump).
+enum From { AIM, GUN, BELT, PART, AIM_PART }
+enum Thing { MAGAZINE, ROUNDS }
 
 ## [share, how far the grip moves (skeleton space: left +X, ahead +Z), turn of
 ## the gun in its own space: muzzle up, muzzle left, magazine to the right].
-const GUN_LONG: Array[Array] = [
+const LOWERED_LONG: Array[Array] = [
 	[0.0, Vector3.ZERO, Vector3.ZERO],
-	[0.15, Vector3(-0.25, 0.00, -0.04), Vector3(0.50, -0.05, -0.45)],
-	[0.30, Vector3(-0.25, -0.01, -0.04), Vector3(0.44, -0.05, -0.50)],
-	[0.64, Vector3(-0.25, 0.00, -0.04), Vector3(0.52, -0.05, -0.45)],
-	[0.69, Vector3(-0.25, 0.02, -0.04), Vector3(0.58, -0.05, -0.42)],
-	[0.75, Vector3(-0.21, 0.01, -0.04), Vector3(0.42, -0.04, -0.25)],
-	[0.83, Vector3(-0.16, 0.00, -0.03), Vector3(0.34, -0.03, -0.20)],
-	[1.0, Vector3.ZERO, Vector3.ZERO],
+	[0.15, Vector3(-0.16, 0.00, -0.04), Vector3(0.50, -0.05, -0.45)],
+	[0.30, Vector3(-0.16, -0.01, -0.04), Vector3(0.44, -0.05, -0.50)],
+	[0.64, Vector3(-0.16, 0.00, -0.04), Vector3(0.52, -0.05, -0.45)],
+	[0.69, Vector3(-0.16, 0.02, -0.04), Vector3(0.58, -0.05, -0.42)],
 ]
-const GUN_SHORT: Array[Array] = [
+const LOWERED_SHORT: Array[Array] = [
 	[0.0, Vector3.ZERO, Vector3.ZERO],
 	[0.15, Vector3(-0.28, 0.02, -0.08), Vector3(0.45, 0.10, -0.40)],
 	[0.30, Vector3(-0.28, 0.01, -0.09), Vector3(0.40, 0.10, -0.45)],
 	[0.64, Vector3(-0.28, 0.02, -0.08), Vector3(0.48, 0.10, -0.40)],
 	[0.69, Vector3(-0.28, 0.04, -0.08), Vector3(0.52, 0.10, -0.35)],
-	[0.77, Vector3(-0.22, 0.02, -0.09), Vector3(0.20, 0.10, -0.10)],
-	[0.86, Vector3(-0.20, 0.02, -0.10), Vector3(0.18, 0.08, -0.08)],
-	[1.0, Vector3.ZERO, Vector3.ZERO],
 ]
-## [share, whose space, the middle of what the hand holds, where the fingers
-## and where the palm look]. AIM: where the hand is on the aimed gun.
-const HAND_LONG: Array[Array] = [
-	[0.0, From.AIM],
-	[0.16, From.GUN, Vector3(-0.01, -0.105, -0.15), Vector3(0.35, 0.35, -0.85), Vector3(1.0, 0.0, 0.3)],
-	[GRAB, From.GUN, Vector3(0.0, -0.10, -0.15), Vector3(0.35, 0.35, -0.85), Vector3(1.0, 0.0, 0.3)],
-	[0.29, From.GUN, Vector3(-0.03, -0.25, -0.12), Vector3(0.35, 0.30, -0.85), Vector3(1.0, 0.0, 0.3)],
-	[AWAY, From.BELT, Vector3(0.17, 0.05, 0.08), Vector3(-0.2, -0.9, 0.35), Vector3(-1.0, 0.0, -0.2)],
-	[BACK, From.BELT, Vector3(0.17, 0.05, 0.08), Vector3(-0.2, -0.9, 0.35), Vector3(-1.0, 0.0, -0.2)],
-	[0.61, From.GUN, Vector3(-0.02, -0.23, -0.13), Vector3(0.35, 0.30, -0.85), Vector3(1.0, 0.0, 0.3)],
-	[SEATED, From.GUN, Vector3(0.0, -0.10, -0.15), Vector3(0.35, 0.35, -0.85), Vector3(1.0, 0.0, 0.3)],
-	[0.71, From.GUN, Vector3(0.0, -0.10, -0.15), Vector3(0.35, 0.35, -0.85), Vector3(1.0, 0.0, 0.3)],
-	[0.74, From.GUN, Vector3(-0.055, -0.05, -0.13), Vector3(0.05, 0.40, -0.85), Vector3(1.0, 0.0, 0.0)],
-	[0.78, From.GUN, Vector3(-0.05, 0.04, -0.09), Vector3(0.0, 0.45, -0.85), Vector3(1.0, 0.0, 0.0)],
-	[0.82, From.GUN, Vector3(-0.025, 0.04, -0.09), Vector3(0.0, 0.45, -0.85), Vector3(1.0, 0.0, 0.0)],
-	[0.85, From.GUN, Vector3(-0.03, 0.04, -0.11), Vector3(0.0, 0.40, -0.85), Vector3(1.0, 0.0, 0.0)],
-	[1.0, From.AIM],
+## [share, from the middle of the hand on the magazine], null: at the belt.
+const TO_MAGAZINE_LONG: Array[Array] = [
+	[0.16, Vector3(-0.01, -0.005, 0.0)], [0.20, Vector3.ZERO], [0.29, Vector3(-0.03, -0.15, 0.03)], [0.40, null],
+	[0.49, null], [0.61, Vector3(-0.02, -0.13, 0.02)], [0.68, Vector3.ZERO], [0.71, Vector3.ZERO],
 ]
-const HAND_SHORT: Array[Array] = [
-	[0.0, From.AIM],
-	[0.16, From.GUN, Vector3(-0.01, -0.09, 0.0), Vector3(0.6, 0.1, -0.7), Vector3(0.2, 1.0, 0.0)],
-	[GRAB, From.GUN, Vector3(0.0, -0.075, 0.0), Vector3(0.6, 0.1, -0.7), Vector3(0.2, 1.0, 0.0)],
-	[0.29, From.GUN, Vector3(-0.02, -0.21, 0.01), Vector3(0.6, 0.0, -0.7), Vector3(0.3, 1.0, 0.0)],
-	[AWAY, From.BELT, Vector3(0.17, 0.05, 0.08), Vector3(-0.2, -0.9, 0.35), Vector3(-1.0, 0.0, -0.2)],
-	[BACK, From.BELT, Vector3(0.17, 0.05, 0.08), Vector3(-0.2, -0.9, 0.35), Vector3(-1.0, 0.0, -0.2)],
-	[0.61, From.GUN, Vector3(-0.02, -0.20, 0.01), Vector3(0.6, 0.0, -0.7), Vector3(0.3, 1.0, 0.0)],
-	[SEATED, From.GUN, Vector3(0.0, -0.075, 0.0), Vector3(0.6, 0.1, -0.7), Vector3(0.2, 1.0, 0.0)],
-	[0.71, From.GUN, Vector3(0.0, -0.075, 0.0), Vector3(0.6, 0.1, -0.7), Vector3(0.2, 1.0, 0.0)],
-	[0.79, From.GUN, Vector3(0.0, 0.035, -0.02), Vector3(0.95, -0.1, -0.3), Vector3(0.0, -1.0, 0.0)],
-	[0.85, From.GUN, Vector3(0.0, 0.035, 0.03), Vector3(0.95, -0.1, -0.3), Vector3(0.0, -1.0, 0.0)],
-	[1.0, From.AIM],
+const TO_MAGAZINE_SHORT: Array[Array] = [
+	[0.16, Vector3(-0.01, -0.015, 0.0)], [0.20, Vector3.ZERO], [0.29, Vector3(-0.02, -0.135, 0.01)], [0.40, null],
+	[0.49, null], [0.61, Vector3(-0.02, -0.125, 0.01)], [0.68, Vector3.ZERO], [0.71, Vector3.ZERO],
 ]
+## The hand has the magazine from GRAB to AWAY and from BACK to SEATED; between
+## them it is at the belt, where nothing of it is seen.
+const GRAB: float = 0.20
+const AWAY: float = 0.40
+const BACK: float = 0.49
+const SEATED: float = 0.68
+## The end when nothing has to be done after that.
+const DONE: float = 0.87
+
+## [the middle of what the hand holds, where the fingers and where the palm look].
+const HOLD_LONG: Array[Vector3] = [Vector3(0.35, 0.35, -0.85), Vector3(1.0, 0.0, 0.3)]
+const HOLD_SHORT: Array[Vector3] = [Vector3(0.6, 0.1, -0.7), Vector3(0.2, 1.0, 0.0)]
+const AT_BELT: Array[Vector3] = [Vector3(0.17, 0.05, 0.08), Vector3(-0.2, -0.9, 0.35), Vector3(-1.0, 0.0, -0.2)]
+const OVER_THE_TOP: Array[Vector3] = [Vector3(0.95, -0.1, -0.3), Vector3(0.0, -1.0, 0.0)]
+const AROUND_THE_TOP: Array[Vector3] = [Vector3(0.75, -0.62, -0.2), Vector3(-0.62, -0.75, 0.0)]
+const ON_THE_KNOB: Array[Vector3] = [Vector3(-0.70, -0.10, -0.70), Vector3(-0.35, -0.90, 0.15)]
+const FROM_BELOW: Array[Vector3] = [Vector3(0.45, 0.15, -0.88), Vector3(0.0, 1.0, 0.1)]
+## An AK's magazine is rocked in and out, the front edge first.
+const ROCK_RAD: float = 0.4
+
+## Rounds that go in one by one: how many a hand brings, and the seconds (they
+## are drawn out or together to the time the server takes).
+const HANDFUL: int = 4
+const TO_BELT_SEC: float = 0.36
+const AT_BELT_SEC: float = 0.12
+const PUSH_SEC: float = 0.10
+
+var gun: Array[Array] = []
+## [share, From, middle, fingers, palm, how far the hand is closed (1)].
+var left: Array[Array] = []
+## Empty: the right hand never leaves the grip.
+var right: Array[Array] = []
+## [share, how far the moving part is open (GunParts.moved)].
+var part: Array[Array] = [[0.0, 0.0]]
+## [from, to, Thing, the right hand has it, how many].
+var carried: Array[Array] = []
+## While the magazine is not in the gun.
+var out_from: float = INF
+var out_to: float = INF
+
+var _id: String
+var _action: GunParts.Action
+var _knob: Vector3
 
 
-## The gun at `moment`, from where it is aimed (skeleton space).
-static func gun_at(long: bool, moment: float, aimed: Transform3D) -> Transform3D:
-	var keys: Array[Array] = GUN_LONG if long else GUN_SHORT
-	var next: int = _next(keys, moment)
+## The reload of the gun `firearm_id`. `emptied`: its last round was fired;
+## `rounds`: how many go in.
+func _init(firearm_id: String, long: bool, emptied: bool, rounds: int) -> void:
+	_id = firearm_id
+	_action = GunParts.action_of(firearm_id)
+	_knob = GunParts.GUNS[firearm_id].get(GunParts.KNOB, Vector3.ZERO)
+	var end: float
+	if GunParts.GUNS[firearm_id].has(GunParts.MAGAZINE):
+		end = _change_magazine(long, emptied)
+		if _knob.y < 0.0:
+			# The deep stock of a bullpup has to stay on this side of the forearm.
+			for key: Array in gun:
+				key[1] = (key[1] as Vector3) * Vector3(0.35, 1.0, 1.0)
+	else:
+		left = [[0.0, From.AIM]]
+		match _action:
+			GunParts.Action.PUMP:
+				end = _load_pump(emptied, rounds)
+			GunParts.Action.LEVER:
+				end = _load_lever(emptied, rounds)
+			GunParts.Action.CYLINDER:
+				end = _load_cylinder(rounds)
+			GunParts.Action.BREAK:
+				end = _load_barrels(rounds)
+			_:
+				end = _load_bolt(rounds)
+	for keys: Array[Array] in [gun, left, right, part]:
+		for key: Array in keys:
+			key[0] = float(key[0]) / end
+	for row: Array in carried:
+		row[0] = float(row[0]) / end
+		row[1] = float(row[1]) / end
+	out_from /= end
+	out_to /= end
+
+
+# ------------------------------------------------------------- magazines
+
+func _change_magazine(long: bool, emptied: bool) -> float:
+	var hold: Vector3 = GunParts.GUNS[_id][GunParts.HOLD]
+	var ways: Array[Vector3] = HOLD_LONG if long else HOLD_SHORT
+	gun.assign((LOWERED_LONG if long else LOWERED_SHORT).duplicate(true))
+	left = [[0.0, From.AIM]]
+	for key: Array in (TO_MAGAZINE_LONG if long else TO_MAGAZINE_SHORT):
+		if key[1] == null:
+			left.append([key[0], From.BELT] + AT_BELT)
+			continue
+		var turn: Basis = Basis(Vector3.RIGHT, ROCK_RAD if _action == GunParts.Action.HANDLE and (key[1] as Vector3).y < -0.1 else 0.0)
+		left.append([key[0], From.GUN, hold + (key[1] as Vector3), turn * ways[0], turn * ways[1]])
+	carried = [[GRAB, AWAY, Thing.MAGAZINE, false, 1], [BACK, SEATED, Thing.MAGAZINE, false, 1]]
+	out_from = GRAB
+	out_to = SEATED
+	if not emptied:
+		gun.append([DONE, Vector3.ZERO, Vector3.ZERO])
+		left.append([DONE, From.AIM])
+		return DONE
+	return _close(long)
+
+
+## After the last round: the bolt has to go forward before the gun fires.
+func _close(long: bool) -> float:
+	var open: float = 1.0 if GunParts.STAYS_OPEN.has(_action) else 0.0
+	part = [[0.0, open]]
+	match _action:
+		GunParts.Action.CATCH:
+			_work_gun([[0.75, Vector3(-0.21, 0.01, -0.04), Vector3(0.42, -0.04, -0.25)], [0.83, Vector3(-0.16, 0.00, -0.03), Vector3(0.34, -0.03, -0.20)]], 1.0)
+			if _knob.y < 0.0:
+				# Behind the magazine of a bullpup, struck from below.
+				for key: Array in [[0.76, -0.09], [0.80, -0.05], [0.82, -0.01], [0.86, -0.05]]:
+					left.append([key[0], From.GUN, _knob + Vector3.UP * float(key[1]), FROM_BELOW[0], FROM_BELOW[1], 0.0])
+			else:
+				var strike: Array[Vector3] = [Vector3(0.0, 0.45, -0.85), Vector3(1.0, 0.0, 0.0)]
+				left.append([0.74, From.GUN, _knob + Vector3(-0.039, -0.104, -0.041), Vector3(0.05, 0.40, -0.85), strike[1], 0.0])
+				left.append([0.78, From.GUN, _knob + Vector3(-0.034, -0.014, 0.0), strike[0], strike[1], 0.0])
+				left.append([0.82, From.GUN, _knob + Vector3(-0.009, -0.014, 0.0), strike[0], strike[1], 0.0])
+				left.append([0.85, From.GUN, _knob + Vector3(-0.014, -0.014, -0.02), strike[0], strike[1], 0.0])
+			part.append_array([[0.815, open], [0.835, 0.0]])
+			left.append([1.0, From.AIM])
+			return 1.0
+		GunParts.Action.SLIDE, GunParts.Action.TOGGLE:
+			if long:
+				_work_gun([[0.77, Vector3(-0.21, 0.01, -0.04), Vector3(0.30, -0.04, -0.12)], [0.86, Vector3(-0.18, 0.01, -0.04), Vector3(0.26, -0.03, -0.10)]], 1.0)
+			else:
+				_work_gun([[0.77, Vector3(-0.22, 0.02, -0.09), Vector3(0.20, 0.10, -0.10)], [0.86, Vector3(-0.20, 0.02, -0.10), Vector3(0.18, 0.08, -0.08)]], 1.0)
+			var top: Vector3 = Vector3(0.0, 0.037, 0.018) if _action == GunParts.Action.SLIDE else Vector3(0.0, 0.060, 0.022)
+			left.append([0.79, From.GUN, top, OVER_THE_TOP[0], OVER_THE_TOP[1]])
+			left.append([0.83, From.GUN, top + Vector3(0.0, 0.0, 0.010), OVER_THE_TOP[0], OVER_THE_TOP[1]])
+			left.append([0.87, From.GUN, top + Vector3(0.0, 0.02, 0.040), OVER_THE_TOP[0], OVER_THE_TOP[1], 0.4])
+			left.append([1.0, From.AIM])
+			part.append_array([[0.79, open], [0.83, 1.25], [0.85, 0.0]])
+			return 1.0
+		GunParts.Action.HANDLE, GunParts.Action.FINGER:
+			_work_gun([[0.77, Vector3(-0.22, -0.02, -0.04), Vector3(0.30, -0.04, 0.10)], [0.90, Vector3(-0.21, -0.02, -0.04), Vector3(0.28, -0.04, 0.10)]], 1.06)
+			left.append([0.76, From.GUN, _knob + Vector3(-0.06, 0.09, -0.01), AROUND_THE_TOP[0], AROUND_THE_TOP[1], 0.5])
+			left.append([0.81, From.PART, _knob, AROUND_THE_TOP[0], AROUND_THE_TOP[1]])
+			left.append([0.87, From.PART, _knob, AROUND_THE_TOP[0], AROUND_THE_TOP[1]])
+			left.append([0.91, From.GUN, _knob + Vector3(0.0, 0.06, 0.10), AROUND_THE_TOP[0], AROUND_THE_TOP[1], 0.5])
+			left.append([1.06, From.AIM])
+			part.append_array([[0.81, 0.0], [0.87, 1.0], [0.89, 0.0]])
+			return 1.06
+	# The right hand works the bolt, the left one holds the gun meanwhile.
+	left.append([0.82, From.AIM])
+	right = [[0.0, From.AIM], [0.71, From.AIM]]
+	var end: float
+	match _action:
+		GunParts.Action.OP_ROD:
+			end = 1.06
+			part.append_array([[0.83, open], [0.87, 1.15], [0.89, 0.0]])
+			_hold_knob([0.82, 0.87])
+			right.append([0.91, From.GUN, _knob + Vector3(0.05, 0.02, 0.10), ON_THE_KNOB[0], ON_THE_KNOB[1], 0.4])
+		GunParts.Action.KNOB:
+			end = 1.10
+			part.append_array([[0.83, 0.0], [0.89, 1.0], [0.94, 0.0]])
+			_hold_knob([0.82, 0.95])
+		_:
+			end = 1.16
+			part.append_array([[0.82, 0.0], [0.87, 1.0], [0.92, 2.0], [0.97, 1.0], [1.01, 0.0]])
+			_hold_knob([0.81, 1.02])
+	right.append([end, From.AIM])
+	_work_gun([[0.80, Vector3(-0.06, -0.05, -0.04), Vector3(0.16, 0.0, 0.10)], [end - 0.15, Vector3(-0.06, -0.05, -0.04), Vector3(0.16, 0.0, 0.10)]], end)
+	return end
+
+
+func _work_gun(keys: Array[Array], end: float) -> void:
+	gun.append_array(keys)
+	gun.append([end, Vector3.ZERO, Vector3.ZERO])
+
+
+func _hold_knob(at: Array[float]) -> void:
+	for moment: float in at:
+		right.append([moment, From.PART, _knob, ON_THE_KNOB[0], ON_THE_KNOB[1]])
+
+
+# ------------------------------------------------------- round by round
+
+## Brings `rounds` in handfuls from the belt and pushes them in; `keys` are those
+## of the hand that does it. `ready` and `inside`: [From, middle, fingers, palm].
+## Returns when the last one is in.
+func _feed(keys: Array[Array], from_sec: float, rounds: int, handful: int, together: bool, ready: Array, inside: Array) -> float:
+	var on_right: bool = is_same(keys, right)
+	var at: float = from_sec
+	var rest: int = maxi(rounds, 1)
+	while rest > 0:
+		at += TO_BELT_SEC
+		keys.append([at, From.BELT] + AT_BELT)
+		at += AT_BELT_SEC
+		keys.append([at, From.BELT] + AT_BELT)
+		var brought: int = mini(rest, handful)
+		var since: float = at
+		at += TO_BELT_SEC
+		keys.append([at] + ready)
+		for pushed: int in (1 if together else brought):
+			at += PUSH_SEC * (2.0 if together else 1.0)
+			keys.append([at] + inside)
+			carried.append([since, at, Thing.ROUNDS, on_right, brought - pushed])
+			since = at
+			at += PUSH_SEC
+			keys.append([at] + ready)
+		rest -= brought
+	return at
+
+
+func _load_pump(emptied: bool, rounds: int) -> float:
+	var ways: Array[Vector3] = [Vector3(0.30, 0.20, -0.93), Vector3(0.1, 1.0, 0.1)]
+	var at: float = _feed(left, 0.05, rounds, HANDFUL, false, [From.GUN, Vector3(0.0, -0.030, -0.115)] + ways, [From.GUN, Vector3(0.0, 0.005, -0.165)] + ways)
+	var end: float = at + 0.55
+	_lower_gun(at, Vector3(-0.10, -0.01, -0.08), Vector3(0.36, -0.05, -0.55))
+	left.append([at + 0.27, From.AIM_PART])
+	if emptied:
+		end += 0.35
+		part.append_array([[at + 0.32, 0.0], [at + 0.46, 1.0], [at + 0.60, 0.0]])
+		left.append([at + 0.62, From.AIM_PART])
+		gun.append_array([[at + 0.30, Vector3(-0.10, -0.02, -0.03), Vector3(0.16, -0.02, -0.12)], [at + 0.60, Vector3(-0.10, -0.02, -0.03), Vector3(0.16, -0.02, -0.12)]])
+	left.append([end, From.AIM])
+	gun.append([end, Vector3.ZERO, Vector3.ZERO])
+	return end
+
+
+func _load_lever(emptied: bool, rounds: int) -> float:
+	var ways: Array[Vector3] = [Vector3(-0.45, 0.05, -0.90), Vector3(-0.9, 0.1, 0.45)]
+	right = [[0.0, From.AIM], [0.10, From.AIM]]
+	var at: float = _feed(right, 0.10, rounds, HANDFUL, false, [From.GUN, Vector3(0.032, 0.022, -0.07)] + ways, [From.GUN, Vector3(0.018, 0.030, -0.125)] + ways)
+	var end: float = at + 0.55
+	_lower_gun(at, Vector3(-0.07, -0.07, -0.06), Vector3(0.20, 0.06, 0.35))
+	if emptied:
+		end += 0.40
+		var grip: Array[Vector3] = [Vector3(-0.60, 0.10, -0.80), Vector3(-0.8, 0.0, 0.6)]
+		part.append_array([[at + 0.32, 0.0], [at + 0.48, 1.0], [at + 0.64, 0.0]])
+		for moment: float in [at + 0.30, at + 0.65]:
+			right.append([moment, From.PART, _knob] + grip)
+		gun.append_array([[at + 0.30, Vector3(-0.06, -0.05, -0.06), Vector3(0.10, 0.0, 0.05)], [at + 0.65, Vector3(-0.06, -0.05, -0.06), Vector3(0.10, 0.0, 0.05)]])
+	right.append([end, From.AIM])
+	left.append([end, From.AIM])
+	gun.append([end, Vector3.ZERO, Vector3.ZERO])
+	return end
+
+
+## No magazine to take out: the bolt has to be open for the rounds to go in, so
+## it is worked however many are left.
+func _load_bolt(rounds: int) -> float:
+	var ways: Array[Vector3] = [Vector3(-0.55, -0.35, -0.80), Vector3(-0.35, -0.90, 0.0)]
+	right = [[0.0, From.AIM]]
+	part = [[0.0, 0.0], [0.30, 0.0], [0.42, 1.0], [0.56, 2.0]]
+	_hold_knob([0.28, 0.57])
+	var at: float = _feed(right, 0.62, rounds, HANDFUL + 1, false, [From.GUN, Vector3(0.014, 0.115, -0.135)] + ways, [From.GUN, Vector3(0.006, 0.078, -0.145)] + ways)
+	_hold_knob([at + 0.30, at + 0.64])
+	part.append_array([[at + 0.32, 2.0], [at + 0.48, 1.0], [at + 0.60, 0.0]])
+	var end: float = at + 1.0
+	_lower_gun(at + 0.62, Vector3(-0.08, -0.07, -0.03), Vector3(0.18, 0.05, 0.25))
+	right.append([end, From.AIM])
+	left.append([end, From.AIM])
+	gun.append([end, Vector3.ZERO, Vector3.ZERO])
+	return end
+
+
+## The empty cases fall out with the muzzle up, the rounds go in with it down.
+func _load_cylinder(rounds: int) -> float:
+	var beside: Array = [From.PART, Vector3(-0.012, 0.036, -0.042), Vector3(0.45, 0.35, -0.80), Vector3(0.9, -0.1, 0.4)]
+	var behind: Array[Vector3] = [Vector3(0.50, -0.10, -0.85), Vector3(0.75, -0.55, 0.3)]
+	left.append_array([[0.28] + beside, [0.62] + beside])
+	left.append([0.72, From.PART, Vector3(-0.012, 0.036, -0.020), beside[2], beside[3]])
+	part = [[0.0, 0.0], [0.30, 0.0], [0.45, 1.0]]
+	var at: float = _feed(left, 0.74, rounds, rounds, true, [From.PART, Vector3(0.0, 0.036, 0.055)] + behind, [From.PART, Vector3(0.0, 0.036, -0.012)] + behind)
+	left.append_array([[at + 0.22] + beside, [at + 0.40] + beside])
+	part.append_array([[at + 0.24, 1.0], [at + 0.38, 0.0]])
+	var end: float = at + 0.75
+	gun = [
+		[0.0, Vector3.ZERO, Vector3.ZERO],
+		[0.28, Vector3(-0.17, -0.02, -0.12), Vector3(0.35, 0.15, -0.10)],
+		[0.58, Vector3(-0.17, 0.0, -0.15), Vector3(1.15, 0.15, -0.05)],
+		[0.74, Vector3(-0.17, 0.0, -0.15), Vector3(1.10, 0.15, -0.05)],
+		[1.20, Vector3(-0.19, 0.0, -0.11), Vector3(-0.45, 0.20, -0.15)],
+		[at, Vector3(-0.19, 0.0, -0.11), Vector3(-0.45, 0.20, -0.15)],
+		[at + 0.38, Vector3(-0.16, 0.0, -0.10), Vector3(0.05, 0.10, -0.05)],
+		[end, Vector3.ZERO, Vector3.ZERO],
+	]
+	left.append([end, From.AIM])
+	return end
+
+
+func _load_barrels(rounds: int) -> float:
+	var ways: Array[Vector3] = [Vector3(0.50, -0.05, -0.86), Vector3(0.50, -0.85, 0.0)]
+	var mouth: Vector3 = _knob + Vector3(0.0, 0.028, -0.012)
+	left.append_array([[0.15, From.AIM_PART], [0.50, From.AIM_PART]])
+	part = [[0.0, 0.0], [0.18, 0.0], [0.45, 1.0]]
+	var at: float = _feed(left, 0.50, rounds, rounds, true, [From.PART, mouth + Vector3(0.0, 0.01, 0.075)] + ways, [From.PART, mouth + Vector3(0.0, 0.0, 0.005)] + ways)
+	left.append_array([[at + 0.32, From.AIM_PART], [at + 0.55, From.AIM_PART]])
+	part.append_array([[at + 0.33, 1.0], [at + 0.52, 0.0]])
+	var end: float = at + 0.90
+	gun = [
+		[0.0, Vector3.ZERO, Vector3.ZERO],
+		[0.40, Vector3(-0.11, -0.07, -0.06), Vector3(0.42, 0.05, -0.15)],
+		[at + 0.30, Vector3(-0.11, -0.07, -0.06), Vector3(0.40, 0.05, -0.15)],
+		[at + 0.55, Vector3(-0.08, -0.04, -0.04), Vector3(0.22, 0.03, -0.10)],
+		[end, Vector3.ZERO, Vector3.ZERO],
+	]
+	left.append([end, From.AIM])
+	return end
+
+
+func _lower_gun(until: float, shift: Vector3, turn: Vector3) -> void:
+	gun = [[0.0, Vector3.ZERO, Vector3.ZERO], [0.34, shift, turn], [until, shift, turn]]
+
+
+# ------------------------------------------------------------ at a moment
+
+## The gun, from where it is aimed (skeleton space).
+func gun_at(moment: float, aimed: Transform3D) -> Transform3D:
+	var next: int = _next(gun, moment)
 	var shifts: Array[Vector3] = []
 	var turns: Array[Vector3] = []
-	for index: int in _around(keys, next):
-		shifts.append(keys[index][1])
-		turns.append(keys[index][2])
-	var turn: Vector3 = _between(keys, next, moment, turns)
-	return Transform3D(aimed.basis * Basis.from_euler(turn), aimed.origin + _between(keys, next, moment, shifts))
+	for index: int in _around(gun, next):
+		shifts.append(gun[index][1])
+		turns.append(gun[index][2])
+	var turn: Vector3 = _between(gun, next, moment, turns)
+	return Transform3D(aimed.basis * Basis.from_euler(turn), aimed.origin + _between(gun, next, moment, shifts))
 
 
-## The left hand at `moment` (skeleton space): origin = wrist, x = where the
-## fingers point, y = the back of the hand. `gun`: the gun at this moment;
-## `aiming`: the hand on the aimed gun, in the space of the gun.
-static func hand_at(long: bool, moment: float, gun: Transform3D, belt: Transform3D, aiming: Transform3D) -> Transform3D:
-	var keys: Array[Array] = HAND_LONG if long else HAND_SHORT
+## How far the moving part is open.
+func part_at(moment: float) -> float:
+	var next: int = _next(part, moment)
+	if part.size() == 1:
+		return part[0][1]
+	return lerpf(part[next - 1][1], part[next][1], smoothstep(float(part[next - 1][0]), float(part[next][0]), moment))
+
+
+## A hand (skeleton space): origin = wrist, x = away from the thumb side's palm
+## as in the rest pose, y = its back. `held`: the gun at this moment; `aiming`:
+## that hand on the aimed gun, in the space of the gun.
+func hand_at(on_right: bool, moment: float, held: Transform3D, belt: Transform3D, aiming: Transform3D) -> Transform3D:
+	var keys: Array[Array] = right if on_right else left
+	var opened: Transform3D = held * GunParts.moved(_id, 0, part_at(moment)) if not GunParts.GUNS[_id].get(GunParts.PARTS, []).is_empty() else held
 	var next: int = _next(keys, moment)
 	var places: Array[Vector3] = []
 	var turns: Array[Quaternion] = []
 	for index: int in _around(keys, next):
-		var key: Array = keys[index]
-		var hand: Transform3D = gun * aiming if key[1] == From.AIM else (belt if key[1] == From.BELT else gun) * AimPose.hand_around(key[2], key[3], key[4])
+		var hand: Transform3D
+		match keys[index][1]:
+			From.AIM:
+				hand = held * aiming
+			From.AIM_PART:
+				hand = opened * aiming
+			From.BELT:
+				hand = belt * _placed(keys[index], on_right)
+			From.PART:
+				hand = opened * _placed(keys[index], on_right)
+				if _action == GunParts.Action.BOLT:
+					# The knob goes around the bolt, the hand hardly turns with it.
+					hand = _on_the_bolt(held, opened, keys[index])
+			_:
+				hand = held * _placed(keys[index], on_right)
 		places.append(hand.origin)
 		turns.append(hand.basis.get_rotation_quaternion())
 	var share: float = smoothstep(float(keys[next - 1][0]), float(keys[next][0]), moment)
 	return Transform3D(Basis(turns[1].slerp(turns[2], share)), _between(keys, next, moment, places))
 
 
-## The hand that holds the magazine in the gun, in the space of the gun.
-static func hand_on_magazine(long: bool) -> Transform3D:
-	for key: Array in (HAND_LONG if long else HAND_SHORT):
-		if key[0] == GRAB:
-			return AimPose.hand_around(key[2], key[3], key[4])
+func _on_the_bolt(held: Transform3D, opened: Transform3D, key: Array) -> Transform3D:
+	var turned: Basis = held.basis.orthonormalized().slerp(opened.basis.orthonormalized(), 0.3)
+	return AimPose.hand_around(opened * (key[2] as Vector3), turned * (key[3] as Vector3), turned * (key[4] as Vector3), true)
+
+
+static func _placed(key: Array, on_right: bool) -> Transform3D:
+	var middle: Vector3 = key[2]
+	var fingers: Vector3 = key[3]
+	var palm: Vector3 = key[4]
+	if on_right and key[1] == From.BELT:
+		middle.x = -middle.x
+		fingers.x = -fingers.x
+		palm.x = -palm.x
+	return AimPose.hand_around(middle, fingers, palm, on_right)
+
+
+## How far a hand is closed.
+func closed(on_right: bool, moment: float) -> float:
+	var keys: Array[Array] = right if on_right else left
+	if keys.is_empty():
+		return 1.0
+	var next: int = _next(keys, moment)
+	var ends: Array[float] = []
+	for index: int in [next - 1, next]:
+		ends.append(float(keys[index][5]) if keys[index].size() > 5 else 1.0)
+	return lerpf(ends[0], ends[1], smoothstep(float(keys[next - 1][0]), float(keys[next][0]), moment))
+
+
+## What is in a hand: a row of `carried`, [] for nothing.
+func carried_at(moment: float) -> Array:
+	for row: Array in carried:
+		if moment >= float(row[0]) and moment < float(row[1]):
+			return row
+	return []
+
+
+func is_magazine_out(moment: float) -> bool:
+	return moment >= out_from and moment < out_to
+
+
+## The hand that puts `thing` into the gun at that very moment, in the space of
+## what it goes into: the thing is held as it lies then.
+func hand_on(thing: Thing, on_right: bool) -> Transform3D:
+	var keys: Array[Array] = right if on_right else left
+	var when: float = out_to
+	if thing == Thing.ROUNDS:
+		when = carried[0][1]
+	for key: Array in keys:
+		if is_equal_approx(float(key[0]), when):
+			return _placed(key, on_right)
 	return Transform3D.IDENTITY
 
 
-## How far the left hand is closed: it strikes the bolt catch of a long gun open.
-static func closed(long: bool, moment: float) -> float:
-	return 1.0 - smoothstep(0.71, 0.76, moment) * (1.0 - smoothstep(0.85, 0.94, moment)) if long else 1.0
+## The middle of the rounds at that moment, in the same space.
+func rounds_place(on_right: bool) -> Vector3:
+	for key: Array in (right if on_right else left):
+		if not carried.is_empty() and is_equal_approx(float(key[0]), float(carried[0][1])):
+			return key[2]
+	return Vector3.ZERO
 
 
 ## How far the body is turned to the work, 0 .. 1.
@@ -128,13 +474,16 @@ static func _next(keys: Array[Array], moment: float) -> int:
 
 
 static func _around(keys: Array[Array], next: int) -> Array[int]:
-	return [maxi(next - 2, 0), next - 1, next, mini(next + 1, keys.size() - 1)]
+	return [maxi(next - 2, 0), maxi(next - 1, 0), next, mini(next + 1, keys.size() - 1)]
 
 
 ## A smooth way through the four `places` around the moment.
 static func _between(keys: Array[Array], next: int, moment: float, places: Array[Vector3]) -> Vector3:
 	var from: float = keys[next - 1][0]
 	var length: float = float(keys[next][0]) - from
+	if keys[next - 1].slice(1) == keys[next].slice(1):
+		# It stays there: a curve would swing out and back.
+		return places[1].lerp(places[2], clampf((moment - from) / length, 0.0, 1.0))
 	var before: float = float(keys[maxi(next - 2, 0)][0]) - from
 	var after: float = float(keys[mini(next + 1, keys.size() - 1)][0]) - from
 	return places[1].cubic_interpolate_in_time(places[2], places[0], places[3], clampf((moment - from) / length, 0.0, 1.0), length, before, after)

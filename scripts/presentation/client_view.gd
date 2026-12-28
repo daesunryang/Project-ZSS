@@ -921,7 +921,8 @@ func _aimed_firearm() -> FirearmDefinition:
 func _update_firearm_aim(aiming: bool) -> void:
 	_firearm_view.follow(_state.local_player_id if _state != null else "")
 	var firearm: FirearmDefinition = _aimed_firearm() if aiming and _state != null and _state.players.has(_state.local_player_id) else null
-	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec())
+	var emptied: bool = firearm != null and int(FirearmView.gun_row(_state.inventory, _selected_item_id, _firearm_catalog).get(ItemInstance.KEY_LOADED_ROUNDS, 0)) == 0
+	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec(), emptied)
 
 
 ## Aiming: the attack button asks for a shot (held: one per interval of an

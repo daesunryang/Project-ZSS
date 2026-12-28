@@ -202,13 +202,13 @@ func expected_spread_deg(firearm: FirearmDefinition, now_sec: float) -> float:
 
 ## Shows (firearm set) or hides (null) the aim of the local player standing
 ## at `origin` (drawn position, feet) and looking along `yaw`, and keeps the
-## gun in its hand meanwhile.
-func set_aim(firearm: FirearmDefinition, origin: Vector3, yaw: float, now_sec: float) -> void:
+## gun in its hand meanwhile. `emptied`: no round is in it.
+func set_aim(firearm: FirearmDefinition, origin: Vector3, yaw: float, now_sec: float, emptied: bool = false) -> void:
 	_aim = [] if firearm == null else [origin, yaw, firearm.range_m, expected_spread_deg(firearm, now_sec)]
-	_set_aimed_firearm("" if firearm == null else firearm.firearm_id)
+	_set_aimed_firearm("" if firearm == null else firearm.firearm_id, emptied)
 
 
-func _set_aimed_firearm(firearm_id: String) -> void:
+func _set_aimed_firearm(firearm_id: String, emptied: bool = false) -> void:
 	if firearm_id == _aimed_firearm_id:
 		return
 	_aimed_firearm_id = firearm_id
@@ -217,6 +217,7 @@ func _set_aimed_firearm(firearm_id: String) -> void:
 		return
 	if not firearm_id.is_empty():
 		actor.show_firearm(firearm_id)
+		actor.set_firearm_emptied(emptied)
 	elif not _held_until_sec.has(_local_player_id):
 		actor.hide_firearm()
 
@@ -239,7 +240,7 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 		_held_until_sec[shooter_id] = now_sec + HELD_SEC
 	if actor != null and event_type == ClientFirearmState.EVENT_RELOAD_STARTED:
 		var duration_sec: float = float(event.get(ClientFirearmState.KEY_DURATION, 0.0))
-		actor.start_reload(duration_sec)
+		actor.start_reload(duration_sec, bool(event.get(ClientFirearmState.KEY_EMPTIED, false)), int(event.get(ClientFirearmState.KEY_ROUNDS, 1)))
 		_held_until_sec[shooter_id] += duration_sec
 	elif actor != null and event_type == ClientFirearmState.EVENT_RELOAD_CANCELLED:
 		actor.stop_reload()
@@ -254,6 +255,7 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 	var at: Vector3 = event[ClientFirearmState.KEY_POSITION]
 	if actor != null:
 		actor.raise_firearm()
+		actor.set_firearm_emptied(bool(event.get(ClientFirearmState.KEY_EMPTIED, false)))
 	var muzzle: Vector3 = _muzzle(actor, at, float(event[ClientFirearmState.KEY_AIM_YAW]))
 	for pellet: Dictionary in event[ClientFirearmState.KEY_PELLETS]:
 		var end: Vector2 = pellet[ClientFirearmState.PELLET_END]
