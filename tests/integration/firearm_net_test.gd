@@ -11,6 +11,7 @@ const NEVER: float = 1.0e9
 ## Yaw 0 faces -Z.
 const AIM_MINUS_Z: float = 0.0
 const GUN: String = "gun_net_test"
+const SIGHT: String = "att_net_test"
 const AMMO: String = "ammo_net_test"
 const DAMAGE: float = 40.0
 const RANGE_M: float = 30.0
@@ -62,6 +63,7 @@ func before_each() -> void:
 	_gun.reload_sec = RELOAD_SEC
 	_gun.max_durability = USES
 	_gun.noise_loudness = 0.0
+	_gun.slots = PackedStringArray(["top"])
 	_config = CompositionConfig.from_defaults()
 	_config.gameplay = GameplaySettings.new()
 	_config.clock = WorldClockSettings.new()
@@ -85,7 +87,7 @@ func before_each() -> void:
 	_config.zombie.search_speed_mps = 0.0
 	# Exact damage, one gun. A catalog of its own: the shared one is cached.
 	_config.catalog = ItemCatalog.load_directory()
-	for row: Array in [[GUN, 1], [AMMO, 50]]:
+	for row: Array in [[GUN, 1], [AMMO, 50], [SIGHT, 1]]:
 		var definition: ItemDefinition = ItemDefinition.new()
 		definition.definition_id = row[0]
 		definition.display_name = row[0]
@@ -96,6 +98,12 @@ func before_each() -> void:
 	_config.firearm.damage_roll_max = 1.0
 	_config.firearms = FirearmCatalog.new()
 	assert_eq(_config.firearms.add(_gun), OK, "test setup: the gun definition")
+	var sight: AttachmentDefinition = AttachmentDefinition.new()
+	sight.attachment_id = SIGHT
+	sight.slot = "top"
+	sight.fits = PackedStringArray(["pistol"])
+	sight.fit_sec = RELOAD_SEC
+	assert_eq(_config.firearms.add_attachment(sight), OK, "test setup: the attachment definition")
 	_config.firearm_net = _firearm_net
 	_cluster = NetTestCluster.new(tree, _net_settings, _config)
 	_world = null
@@ -178,6 +186,7 @@ func _results_of(service: NetworkService) -> Array[Array]:
 	var rows: Array[Array] = []
 	_module(service).fire_result.connect(func(request_id: int, ok: bool, reason: String) -> void: rows.append(["fire", request_id, ok, reason]))
 	_module(service).reload_result.connect(func(request_id: int, ok: bool, reason: String) -> void: rows.append(["reload", request_id, ok, reason]))
+	_module(service).fit_result.connect(func(request_id: int, ok: bool, reason: String) -> void: rows.append(["fit", request_id, ok, reason]))
 	return rows
 
 
@@ -315,6 +324,51 @@ func test_reload_then_fire_reaches_both_clients_and_the_owner_sees_the_rounds() 
 
 
 # ------------------------------------------------------------ 2. refusals
+
+func test_an_attachment_and_who_aims_reach_both_clients() -> void:
+	var clients: Array[NetworkService] = await _start_with_two_clients()
+	if clients.is_empty():
+		return
+	var a: NetworkService = clients[0]
+	var b: NetworkService = clients[1]
+	var alice_id: String = a.client_state.local_player_id
+	var alice: PlayerState = _world.get_player(alice_id)
+	var gun_id: String = _arm(alice_id, 0)
+	assert_true(_world.inventory.add_items(alice.inventory_id, {SIGHT: 1}).ok)
+	var sight_id: String = ""
+	for item: ItemInstance in _world.inventory.items_in_inventory(alice.inventory_id):
+		sight_id = item.item_instance_id if item.definition_id == SIGHT else sight_id
+	assert_true(await _wait(func() -> bool: return a.client_state.has_inventory_item(sight_id)), "what a rule puts into the inventory reaches its owner")
+	assert_false(b.client_state.has_inventory_item(sight_id))
+	var a_results: Array[Array] = _results_of(a)
+	var b_events: Array[Dictionary] = _events_of(b)
+	var fit_id: int = _module(a).request_fit(sight_id, gun_id)
+	assert_true(await _wait(func() -> bool: return b_events.size() == 2 and not a.client_state.has_inventory_item(sight_id)), "bob saw it happen: %d" % b_events.size())
+	assert_eq(a_results, [["fit", fit_id, true, ""]])
+	assert_eq(_column(b_events, ClientFirearmState.KEY_EVENT_TYPE), [ClientFirearmState.EVENT_FIT_STARTED, ClientFirearmState.EVENT_FITTED])
+	assert_eq(_column(b_events, ItemInstance.KEY_ATTACHMENTS), [null, [SIGHT]])
+	assert_eq(a.client_state.get_inventory_item(gun_id).get(ItemInstance.KEY_ATTACHMENTS), [SIGHT], "the owner's own row")
+	# Aiming.
+	_module(a).request_aim(true, gun_id)
+	assert_true(await _wait(func() -> bool: return b_events.size() >= 3))
+	assert_eq(b_events[2][ClientFirearmState.KEY_EVENT_TYPE], ClientFirearmState.EVENT_AIMED)
+	assert_eq(b_events[2][ClientFirearmState.KEY_ATTACKER_ID], alice_id)
+	assert_eq(b_events[2][ItemInstance.KEY_ATTACHMENTS], [SIGHT])
+	assert_eq(b_events[2][ClientFirearmState.KEY_EMPTIED], true)
+	_module(a).request_aim(false, "")
+	assert_true(await _wait(func() -> bool: return b_events[b_events.size() - 1][ClientFirearmState.KEY_EVENT_TYPE] == ClientFirearmState.EVENT_LOWERED))
+	# The gun chosen: it comes off again.
+	_module(a).request_fit(gun_id, "")
+	assert_true(await _wait(func() -> bool: return not a.client_state.get_inventory_item(gun_id).has(ItemInstance.KEY_ATTACHMENTS)))
+	assert_true(await _wait(func() -> bool: return a.client_state.inventory.size() == alice_item_count(alice)), "the owner has it back")
+	var refused_id: int = _module(a).request_fit(gun_id, "")
+	assert_true(await _wait(func() -> bool: return a_results.size() == 3))
+	assert_eq(a_results[2], ["fit", refused_id, false, FirearmService.REASON_NOTHING_FITTED])
+
+
+func alice_item_count(player: PlayerState) -> int:
+	return _world.inventory.items_in_inventory(player.inventory_id).size()
+
 
 func test_refused_requests_are_answered_with_the_reason_and_make_no_events() -> void:
 	_gun.fire_interval_sec = LONG_INTERVAL_SEC
@@ -542,6 +596,7 @@ func test_server_only_rpcs_sent_by_a_client_are_ignored() -> void:
 	for peer_id: int in [NetworkService.SERVER_PEER_ID, b_peer]:
 		_module(a)._rpc_fire_result.rpc_id(peer_id, FORGED_REQUEST_ID, true, "")
 		_module(a)._rpc_reload_result.rpc_id(peer_id, FORGED_REQUEST_ID, true, "")
+		_module(a)._rpc_fit_result.rpc_id(peer_id, FORGED_REQUEST_ID, true, "")
 		_module(a)._rpc_firearm_events.rpc_id(peer_id, [forged])
 	await _settle()
 	Engine.print_error_messages = true
@@ -551,10 +606,13 @@ func test_server_only_rpcs_sent_by_a_client_are_ignored() -> void:
 	for service: NetworkService in [b, _cluster.server]:
 		_module(service)._rpc_fire_result(FORGED_REQUEST_ID, true, "")
 		_module(service)._rpc_reload_result(FORGED_REQUEST_ID, true, "")
+		_module(service)._rpc_fit_result(FORGED_REQUEST_ID, true, "")
 		_module(service)._rpc_firearm_events([forged])
 	# ... and a client never acts on a request addressed to it.
 	_module(b)._rpc_request_fire(FORGED_REQUEST_ID, AIM_MINUS_Z, "")
 	_module(b)._rpc_request_reload(FORGED_REQUEST_ID, "")
+	_module(b)._rpc_request_fit(FORGED_REQUEST_ID, gun_id, "")
+	_module(b)._rpc_request_aim(FORGED_REQUEST_ID, true, "")
 	await _settle()
 
 	assert_eq(b_results.size(), 0, "bob received no forged result")
@@ -734,6 +792,9 @@ func test_default_settings_and_composition() -> void:
 	var expected_modes: Dictionary[String, int] = {
 		"_rpc_request_fire": MultiplayerAPI.RPC_MODE_ANY_PEER,
 		"_rpc_request_reload": MultiplayerAPI.RPC_MODE_ANY_PEER,
+		"_rpc_request_fit": MultiplayerAPI.RPC_MODE_ANY_PEER,
+		"_rpc_request_aim": MultiplayerAPI.RPC_MODE_ANY_PEER,
+		"_rpc_fit_result": MultiplayerAPI.RPC_MODE_AUTHORITY,
 		"_rpc_fire_result": MultiplayerAPI.RPC_MODE_AUTHORITY,
 		"_rpc_reload_result": MultiplayerAPI.RPC_MODE_AUTHORITY,
 		"_rpc_firearm_events": MultiplayerAPI.RPC_MODE_AUTHORITY,
@@ -766,6 +827,14 @@ func test_request_validation_rules() -> void:
 	assert_eq(FirearmNetModule.validate_reload_request(1, 3), IntentValidator.REASON_BAD_TYPE)
 	assert_eq(FirearmNetModule.validate_reload_request(-1, ""), IntentValidator.REASON_BAD_SEQUENCE)
 	assert_eq(FirearmNetModule.validate_reload_request(1, long_id), IntentValidator.REASON_BAD_ITEM_ID)
+	assert_eq(FirearmNetModule.validate_fit_request(1, "item_000004", ""), "")
+	assert_eq(FirearmNetModule.validate_fit_request(1, "item_000004", 5), IntentValidator.REASON_BAD_TYPE)
+	assert_eq(FirearmNetModule.validate_fit_request(1, null, ""), IntentValidator.REASON_BAD_TYPE)
+	assert_eq(FirearmNetModule.validate_fit_request(-1, "item_000004", ""), IntentValidator.REASON_BAD_SEQUENCE)
+	assert_eq(FirearmNetModule.validate_fit_request(1, "item_000004", long_id), IntentValidator.REASON_BAD_ITEM_ID)
+	assert_eq(FirearmNetModule.validate_aim_request(1, true, ""), "")
+	assert_eq(FirearmNetModule.validate_aim_request(1, 1, ""), IntentValidator.REASON_BAD_TYPE)
+	assert_eq(FirearmNetModule.validate_aim_request(1, true, long_id), IntentValidator.REASON_BAD_ITEM_ID)
 
 
 func test_public_event_projection_and_client_validation() -> void:
@@ -804,6 +873,9 @@ func test_public_event_projection_and_client_validation() -> void:
 	assert_eq([started[ClientFirearmState.KEY_EMPTIED], started[ClientFirearmState.KEY_ROUNDS]], [true, 2])
 	assert_eq(started[ClientFirearmState.KEY_DURATION], RELOAD_SEC)
 	assert_eq(ClientFirearmState.validate_event(started), "")
+	var dressed: Dictionary = raw.duplicate()
+	dressed["attachments"] = [SIGHT]
+	assert_eq(FirearmNetModule.to_public_event(dressed, 7, true)[ItemInstance.KEY_ATTACHMENTS], [SIGHT], "what is on the gun is seen")
 	# Anything this module does not know is never forwarded.
 	var unknown: Dictionary = raw.duplicate()
 	unknown["event_type"] = "player_secret"
@@ -845,6 +917,8 @@ func test_public_event_projection_and_client_validation() -> void:
 		[ClientFirearmState.KEY_PELLETS, [7]],
 		[ClientFirearmState.KEY_PELLETS, null],
 		[ClientFirearmState.KEY_EMPTIED, 1],
+		[ItemInstance.KEY_ATTACHMENTS, SIGHT],
+		[ItemInstance.KEY_ATTACHMENTS, [SIGHT, SIGHT]],
 	]
 	for case: Array in malformed:
 		var event: Dictionary = _public_shot(6)

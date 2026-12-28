@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="ItemDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/inventory/item_definition.gd" id="1_item"]
+
+[resource]
+script = ExtResource("1_item")
+definition_id = "att_ext_mag_pistol"
+display_name = "확장 탄창(권총·기관단총)"

@@ -169,6 +169,12 @@ const REASON_BAD_CONDITION: String = "bad_condition"
 const EVENT_ITEM_STATE_CHANGED: String = "item_state_changed"
 ## A number of loaded rounds below 0.
 const REASON_BAD_LOADED_ROUNDS: String = "bad_loaded_rounds"
+const REASON_BAD_ATTACHMENTS: String = "bad_attachments"
+
+## `event_type` of add_items (F-26): {to_inventory_id, received: Array of
+## {item_instance_id, quantity} (stacks that grew or arrived), left: definition
+## id -> units there was no room for}.
+const EVENT_ITEMS_ADDED: String = "items_added"
 ## A request names an item definition the catalog does not have.
 const REASON_UNKNOWN_DEFINITION: String = "unknown_item_definition"
 ## Nothing was asked for (an empty list).
@@ -509,6 +515,67 @@ func set_item_firearm_state(inventory_id: String, item_instance_id: String, load
 	item.condition = condition
 	item.loaded_rounds = loaded_rounds
 	return _commit(event)
+
+
+## Sets what is on a carried gun (F-26). The items themselves are moved by the
+## firearm rules. Errors: unknown_inventory, unknown_item,
+## item_not_in_inventory, bad_attachments.
+func set_item_attachments(inventory_id: String, item_instance_id: String, attachments: PackedStringArray) -> ActionResult:
+	const OPERATION: String = "set_item_attachments"
+	if not _inventories.has(inventory_id):
+		return _reject(REASON_UNKNOWN_INVENTORY, inventory_id, item_instance_id, OPERATION)
+	var item: ItemInstance = _items.get(item_instance_id, null)
+	if item == null:
+		return _reject(REASON_UNKNOWN_ITEM, inventory_id, item_instance_id, OPERATION)
+	if not _is_carried_in(item, inventory_id):
+		return _reject(REASON_NOT_IN_INVENTORY, inventory_id, item_instance_id, OPERATION)
+	if not ItemInstance.are_attachments(Array(attachments)):
+		return _reject(REASON_BAD_ATTACHMENTS, inventory_id, item_instance_id, OPERATION)
+	item.attachments = attachments.duplicate()
+	return _commit({"event_type": EVENT_ITEM_STATE_CHANGED, "inventory_id": inventory_id, "item_instance_id": item_instance_id, "definition_id": item.definition_id, "attachments": Array(attachments)})
+
+
+## Puts new units into an inventory that came out of no other one (F-26: what
+## comes off a gun). `quantities` maps item definition id -> units (>= 1). They
+## join the stacks of their kind, then take free slots; what finds no room is
+## not created and named in the event's `left`. Event: EVENT_ITEMS_ADDED.
+## Failures: unknown_inventory, unknown_item_definition, bad_quantity.
+func add_items(inventory_id: String, quantities: Dictionary[String, int]) -> ActionResult:
+	const OPERATION: String = "add_items"
+	if not _inventories.has(inventory_id):
+		return _reject(REASON_UNKNOWN_INVENTORY, inventory_id, "", OPERATION)
+	for definition_id: String in quantities:
+		if not _catalog.has(definition_id):
+			return _reject(REASON_UNKNOWN_DEFINITION, inventory_id, definition_id, OPERATION)
+		if quantities[definition_id] < 1:
+			return _reject(REASON_BAD_QUANTITY, inventory_id, definition_id, OPERATION)
+	var received: Array = []
+	var left: Dictionary = {}
+	for definition_id: String in quantities:
+		var units: int = quantities[definition_id]
+		while units > 0:
+			var item: ItemInstance = ItemInstance.new()
+			item.definition_id = definition_id
+			var fills: Array[Array] = _plan_fills(inventory_id, item, units)
+			received.append_array(_apply_fills(fills))
+			units -= _filled_units(fills)
+			var slot_id: String = _first_free_slot(inventory_id)
+			if units < 1 or slot_id.is_empty():
+				break
+			item.item_instance_id = _ids.next_id(ENTITY_KIND_ITEM)
+			if _registry.register(item.item_instance_id, ENTITY_KIND_ITEM) != OK:
+				break
+			item.quantity = mini(units, _catalog.get_definition(definition_id).max_stack)
+			item.location_type = ItemInstance.LOCATION_INVENTORY
+			item.location_id = inventory_id
+			item.slot_id = slot_id
+			_items[item.item_instance_id] = item
+			received.append({"item_instance_id": item.item_instance_id, "quantity": item.quantity})
+			units -= item.quantity
+		if units > 0:
+			left[definition_id] = units
+	GameLogger.info("inventory", "items added", {"inventory_id": inventory_id, "stacks": received.size(), "left": left.size()})
+	return _commit({"event_type": EVENT_ITEMS_ADDED, "to_inventory_id": inventory_id, "received": received, "left": left})
 
 
 ## Moves `quantity` (1..stack size) units of an item carried in

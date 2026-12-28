@@ -258,9 +258,9 @@ func test_guns_and_ammunition_are_in_the_loot_by_rarity() -> void:
 		assert_true(found.has(definition_id), "can be found: " + definition_id)
 	# What each building rolls (the sub-table lines; FD-9: ammunition is scarce).
 	var expected_pools: Dictionary = {
-		"gen_gun_store": ["firearms_civilian", "ammo_civilian"],
-		"gen_police": ["firearms_police", "ammo_police"],
-		"gen_armory": ["firearms_military", "ammo_military"],
+		"gen_gun_store": ["firearms_civilian", "ammo_civilian", "attachments_civilian"],
+		"gen_police": ["firearms_police", "ammo_police", "attachments_police"],
+		"gen_armory": ["firearms_military", "ammo_military", "attachments_military"],
 	}
 	for table_id: String in expected_pools:
 		assert_eq(Array(tables.get_table(table_id).subtable_ids), expected_pools[table_id], table_id)

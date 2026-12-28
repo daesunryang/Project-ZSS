@@ -10,6 +10,9 @@ const LOCATION_TYPES: PackedStringArray = ["world", "inventory", "container", "e
 const DEFINITION_ID_PATTERN: String = "^[a-z][a-z0-9_]*$"
 const MAX_UNIT_VALUE: float = 1.0
 const KEY_LOADED_ROUNDS: String = "loaded_rounds"
+const KEY_ATTACHMENTS: String = "attachments"
+## One per slot of a gun (FirearmDefinition.SLOT_NAMES).
+const MAX_ATTACHMENTS: int = 5
 
 var item_instance_id: String = ""
 var definition_id: String = ""
@@ -26,6 +29,9 @@ var slot_id: String = ""
 ## saves from before F-17 load and the data of other items is unchanged
 ## (SCHEMA_VERSION stays 1, docs/15 F17-004).
 var loaded_rounds: int = 0
+## Definition ids of what is on a gun (F-26), in the order it was put on. An
+## optional field like loaded_rounds.
+var attachments: PackedStringArray = []
 
 
 func to_dict() -> Dictionary:
@@ -42,23 +48,26 @@ func to_dict() -> Dictionary:
 	}
 	if loaded_rounds != 0:
 		data[KEY_LOADED_ROUNDS] = loaded_rounds
+	if not attachments.is_empty():
+		data[KEY_ATTACHMENTS] = Array(attachments)
 	return data
 
 
 ## Copies what belongs to the units of `source` and not to where they are:
 ## the per-item state every new instance made from another one must keep
 ## (a part of a stack that is put down, handed over or exchanged). The one
-## place to extend when an item gets more state (F-26: attachments).
+## place to extend when an item gets more state.
 func copy_state_from(source: ItemInstance) -> void:
 	condition = source.condition
 	quality = source.quality
 	loaded_rounds = source.loaded_rounds
+	attachments = source.attachments.duplicate()
 
 
 ## True when the units of `other` carry the same per-item state, so they may
 ## share a stack with these.
 func has_same_state(other: ItemInstance) -> bool:
-	return is_equal_approx(condition, other.condition) and is_equal_approx(quality, other.quality) and loaded_rounds == other.loaded_rounds
+	return is_equal_approx(condition, other.condition) and is_equal_approx(quality, other.quality) and loaded_rounds == other.loaded_rounds and attachments == other.attachments
 
 
 ## Builds an instance from saved/network data. Returns null (and logs) when
@@ -81,6 +90,7 @@ static func from_dict(data: Dictionary) -> ItemInstance:
 	var slot: Variant = data.get("slot_id", null)
 	item.slot_id = "" if slot == null else str(slot)
 	item.loaded_rounds = int(data.get(KEY_LOADED_ROUNDS, 0))
+	item.attachments = attachments_of(data)
 	return item
 
 
@@ -114,7 +124,25 @@ static func validate_dict(data: Dictionary) -> PackedStringArray:
 		errors.append("slot_id must be a string or null")
 	if data.has(KEY_LOADED_ROUNDS) and (not is_integer_value(data[KEY_LOADED_ROUNDS]) or int(data[KEY_LOADED_ROUNDS]) < 0):
 		errors.append("loaded_rounds must be an integer >= 0")
+	if data.has(KEY_ATTACHMENTS) and not are_attachments(data[KEY_ATTACHMENTS]):
+		errors.append("attachments must be at most %d different snake_case ids" % MAX_ATTACHMENTS)
 	return errors
+
+
+static func are_attachments(value: Variant) -> bool:
+	if typeof(value) != TYPE_ARRAY or (value as Array).size() > MAX_ATTACHMENTS:
+		return false
+	var seen: Dictionary = {}
+	for entry: Variant in value as Array:
+		if typeof(entry) != TYPE_STRING or not is_valid_definition_id(str(entry)) or seen.has(entry):
+			return false
+		seen[entry] = true
+	return true
+
+
+## The attachments of an item row (or a firearm event) that passed the check.
+static func attachments_of(row: Dictionary) -> PackedStringArray:
+	return PackedStringArray(row.get(KEY_ATTACHMENTS, []) as Array)
 
 
 ## Compiled once (F-37, docs/15 F37-004): RegEx.create_from_string cost more

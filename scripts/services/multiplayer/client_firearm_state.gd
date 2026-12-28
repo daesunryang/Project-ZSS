@@ -22,10 +22,11 @@ extends RefCounted
 ##      target_died: bool (only with a target),
 ##      damage: float >= 0 (optional; all pellets or none, server setting)}
 ##   A target id may name a zombie or an NPC this client was not told about.
-## The three reload events also:
-##   duration_sec: float >= 0    how long the reload takes (started), else 0
+## The others (reload, fit: started, ended, cancelled; aimed, lowered) also:
+##   duration_sec: float >= 0    how long it takes (started), else 0
 ## Optional, for the picture only (docs/11 §2.27):
-##   emptied: bool               (shot, reload started) no round is left in it
+##   emptied: bool               (shot, reload started, aimed) no round is left in it
+##   attachments: Array          the ids of what is on the gun (ItemInstance)
 ##   rounds: int >= 0            (reload started) how many go in
 
 signal changed
@@ -34,7 +35,13 @@ const EVENT_SHOT: String = FirearmService.EVENT_SHOT
 const EVENT_RELOAD_STARTED: String = FirearmService.EVENT_RELOAD_STARTED
 const EVENT_RELOADED: String = FirearmService.EVENT_RELOADED
 const EVENT_RELOAD_CANCELLED: String = FirearmService.EVENT_RELOAD_CANCELLED
-const RELOAD_EVENT_TYPES: PackedStringArray = [EVENT_RELOAD_STARTED, EVENT_RELOADED, EVENT_RELOAD_CANCELLED]
+const EVENT_FIT_STARTED: String = FirearmService.EVENT_FIT_STARTED
+const EVENT_FITTED: String = FirearmService.EVENT_FITTED
+const EVENT_FIT_CANCELLED: String = FirearmService.EVENT_FIT_CANCELLED
+const EVENT_AIMED: String = FirearmService.EVENT_AIMED
+const EVENT_LOWERED: String = FirearmService.EVENT_LOWERED
+## Every event that is no shot.
+const HANDLING_EVENT_TYPES: PackedStringArray = [EVENT_RELOAD_STARTED, EVENT_RELOADED, EVENT_RELOAD_CANCELLED, EVENT_FIT_STARTED, EVENT_FITTED, EVENT_FIT_CANCELLED, EVENT_AIMED, EVENT_LOWERED]
 
 const KEY_SEQUENCE: String = "sequence"
 const KEY_EVENT_TYPE: String = "event_type"
@@ -47,6 +54,7 @@ const KEY_PELLETS: String = "pellets"
 const KEY_DURATION: String = "duration_sec"
 const KEY_EMPTIED: String = "emptied"
 const KEY_ROUNDS: String = "rounds"
+const KEY_ATTACHMENTS: String = ItemInstance.KEY_ATTACHMENTS
 const PELLET_END: String = "end"
 const PELLET_TARGET_ID: String = "target_id"
 const PELLET_TARGET_DIED: String = "target_died"
@@ -122,7 +130,7 @@ static func validate_event(payload: Variant) -> String:
 	if typeof(event_type) != TYPE_STRING:
 		return REASON_BAD_EVENT
 	var is_shot: bool = str(event_type) == EVENT_SHOT
-	if not is_shot and not RELOAD_EVENT_TYPES.has(str(event_type)):
+	if not is_shot and not HANDLING_EVENT_TYPES.has(str(event_type)):
 		return REASON_UNKNOWN_EVENT
 	var sequence: Variant = event.get(KEY_SEQUENCE, null)
 	var position: Variant = event.get(KEY_POSITION, null)
@@ -133,6 +141,8 @@ static func validate_event(payload: Variant) -> String:
 	if typeof(position) != TYPE_VECTOR3 or not (position as Vector3).is_finite() or not _is_amount(event.get(KEY_WORLD_TIME, null)):
 		return REASON_BAD_EVENT
 	if typeof(event.get(KEY_EMPTIED, false)) != TYPE_BOOL or typeof(event.get(KEY_ROUNDS, 0)) != TYPE_INT or int(event.get(KEY_ROUNDS, 0)) < 0:
+		return REASON_BAD_EVENT
+	if event.has(KEY_ATTACHMENTS) and not ItemInstance.are_attachments(event[KEY_ATTACHMENTS]):
 		return REASON_BAD_EVENT
 	if not is_shot:
 		return "" if _is_amount(event.get(KEY_DURATION, null)) else REASON_BAD_EVENT
@@ -178,7 +188,7 @@ static func _clean_copy(event: Dictionary) -> Dictionary:
 	var copy: Dictionary = {}
 	for key: String in COMMON_KEYS:
 		copy[key] = event[key]
-	for key: String in [KEY_EMPTIED, KEY_ROUNDS]:
+	for key: String in [KEY_EMPTIED, KEY_ROUNDS, KEY_ATTACHMENTS]:
 		if event.has(key):
 			copy[key] = event[key]
 	if str(event[KEY_EVENT_TYPE]) != EVENT_SHOT:

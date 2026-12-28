@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="AttachmentDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/combat/ranged/attachment_definition.gd" id="1_attachment"]
+
+[resource]
+script = ExtResource("1_attachment")
+attachment_id = "att_ext_mag_rifle"
+slot = "magazine"
+fits = PackedStringArray("hunting_rifle", "sniper_rifle", "assault_rifle")
+magazine_share = 1.5
+reload_share = 1.1
+fit_sec = 2.0
+rarity = 2

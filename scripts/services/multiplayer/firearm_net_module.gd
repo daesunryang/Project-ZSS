@@ -1,12 +1,15 @@
 class_name FirearmNetModule
 extends NetModule
-## Fire and reload intents and firearm event replication (F-17, docs/09
+## Fire, reload, fit and aim intents and firearm event replication (F-17, docs/09
 ## §14.31). Network only: every rule is in FirearmService. Same frame as
 ## CombatNetModule.
 ##
 ## RPC table (channel 0 = reliable ordered):
 ##   client -> server  _rpc_request_fire(request_id:int, aim_yaw:float, item_instance_id:String)
 ##   client -> server  _rpc_request_reload(request_id:int, item_instance_id:String)
+##   client -> server  _rpc_request_fit(request_id:int, item_instance_id:String, firearm_item_id:String)
+##   client -> server  _rpc_request_aim(request_id:int, aiming:bool, item_instance_id:String)
+##   server -> owner   _rpc_fit_result(request_id:int, ok:bool, reason:String)
 ##   server -> owner   _rpc_fire_result(request_id:int, ok:bool, reason:String)
 ##   server -> owner   _rpc_reload_result(request_id:int, ok:bool, reason:String)
 ##   server -> clients _rpc_firearm_events(events:Array[Dictionary])
@@ -21,7 +24,8 @@ extends NetModule
 ##
 ## Results go to the requester only; `reason` is "" exactly when ok. An
 ## accepted reload request only started the reload: it ends with a
-## `firearm_reloaded` or `firearm_reload_cancelled` event.
+## `firearm_reloaded` or `firearm_reload_cancelled` event; a fit request ends
+## the same way. An aim request has no result: it only tells the others.
 ##
 ## Events: every server tick this module empties FirearmService.drain_events()
 ## (it is the only consumer) and sends the public form of each event, in
@@ -33,12 +37,15 @@ extends NetModule
 
 signal fire_result(request_id: int, ok: bool, reason: String)
 signal reload_result(request_id: int, ok: bool, reason: String)
+signal fit_result(request_id: int, ok: bool, reason: String)
 ## Client: one firearm event, in server order (a copy; see ClientFirearmState).
 signal firearm_event(event: Dictionary)
 
 const MODULE_NAME: String = "FirearmNet"
 const INTENT_FIRE: String = "firearm_fire"
 const INTENT_RELOAD: String = "firearm_reload"
+const INTENT_FIT: String = "firearm_fit"
+const INTENT_AIM: String = "firearm_aim"
 const NO_REQUEST: int = 0
 const MAX_EVENTS_PER_MESSAGE: int = 64
 const REASON_MAX_LENGTH: int = 64
@@ -84,6 +91,15 @@ static func validate_reload_request(request_id: Variant, item_instance_id: Varia
 	return ""
 
 
+static func validate_fit_request(request_id: Variant, item_instance_id: Variant, firearm_item_id: Variant) -> String:
+	var reason: String = validate_reload_request(request_id, item_instance_id)
+	return reason if not reason.is_empty() else validate_reload_request(request_id, firearm_item_id)
+
+
+static func validate_aim_request(request_id: Variant, aiming: Variant, item_instance_id: Variant) -> String:
+	return IntentValidator.REASON_BAD_TYPE if typeof(aiming) != TYPE_BOOL else validate_reload_request(request_id, item_instance_id)
+
+
 static func validate_fire_request(request_id: Variant, aim_yaw: Variant, item_instance_id: Variant, max_abs_aim_yaw: float) -> String:
 	if typeof(aim_yaw) != TYPE_FLOAT or typeof(request_id) != TYPE_INT or typeof(item_instance_id) != TYPE_STRING:
 		return IntentValidator.REASON_BAD_TYPE
@@ -101,7 +117,7 @@ static func validate_fire_request(request_id: Variant, aim_yaw: Variant, item_in
 static func to_public_event(server_event: Dictionary, sequence: int, include_damage: bool) -> Dictionary:
 	var event_type: String = str(server_event.get("event_type", ""))
 	var is_shot: bool = event_type == FirearmService.EVENT_SHOT
-	if not is_shot and not ClientFirearmState.RELOAD_EVENT_TYPES.has(event_type):
+	if not is_shot and not ClientFirearmState.HANDLING_EVENT_TYPES.has(event_type):
 		return {}
 	var public: Dictionary = {
 		ClientFirearmState.KEY_SEQUENCE: sequence,
@@ -112,8 +128,11 @@ static func to_public_event(server_event: Dictionary, sequence: int, include_dam
 		ClientFirearmState.KEY_WORLD_TIME: _number(server_event.get("world_time", null)),
 	}
 	# Whether the gun is empty, which everybody sees, not how many are left.
-	if is_shot or event_type == FirearmService.EVENT_RELOAD_STARTED:
+	if is_shot or event_type == FirearmService.EVENT_RELOAD_STARTED or event_type == FirearmService.EVENT_AIMED:
 		public[ClientFirearmState.KEY_EMPTIED] = int(server_event.get("rounds_left" if is_shot else "loaded_rounds", 1)) == 0
+	var attachments: Variant = server_event.get("attachments", null)
+	if typeof(attachments) == TYPE_ARRAY and not (attachments as Array).is_empty():
+		public[ClientFirearmState.KEY_ATTACHMENTS] = (attachments as Array).duplicate()
 	if not is_shot:
 		public[ClientFirearmState.KEY_DURATION] = _number(server_event.get("duration_sec", null))
 		if server_event.has("rounds"):
@@ -215,6 +234,20 @@ func _rpc_request_reload(request_id: Variant, item_instance_id: Variant) -> void
 		_finish(INTENT_RELOAD, int(request_id), _firearms.request_reload(_world, player_id, str(item_instance_id)))
 
 
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _rpc_request_fit(request_id: Variant, item_instance_id: Variant, firearm_item_id: Variant) -> void:
+	var player_id: String = _begin(INTENT_FIT, request_id, validate_fit_request(request_id, item_instance_id, firearm_item_id), _reload_limiter)
+	if not player_id.is_empty():
+		_finish(INTENT_FIT, int(request_id), _firearms.request_fit(_world, player_id, str(item_instance_id), str(firearm_item_id)))
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _rpc_request_aim(request_id: Variant, aiming: Variant, item_instance_id: Variant) -> void:
+	var player_id: String = _begin(INTENT_AIM, request_id, validate_aim_request(request_id, aiming, item_instance_id), _fire_limiter)
+	if not player_id.is_empty():
+		_finish(INTENT_AIM, int(request_id), _firearms.request_aim(_world, player_id, bool(aiming), str(item_instance_id)))
+
+
 ## The checks every request passes before the rules: returns the player of
 ## the sending peer, or "" when the request was refused (and answered).
 func _begin(intent: String, request_id: Variant, argument_error: String, limiter: RateLimiter) -> String:
@@ -250,10 +283,13 @@ func _finish(intent: String, request_id: int, result: ActionResult) -> void:
 func _send_result(intent: String, peer_id: int, request_id: int, ok: bool, reason: String) -> void:
 	if not network.can_send_to(peer_id):
 		return
-	if intent == INTENT_FIRE:
-		_rpc_fire_result.rpc_id(peer_id, request_id, ok, reason)
-	else:
-		_rpc_reload_result.rpc_id(peer_id, request_id, ok, reason)
+	match intent:
+		INTENT_FIRE:
+			_rpc_fire_result.rpc_id(peer_id, request_id, ok, reason)
+		INTENT_RELOAD:
+			_rpc_reload_result.rpc_id(peer_id, request_id, ok, reason)
+		INTENT_FIT:
+			_rpc_fit_result.rpc_id(peer_id, request_id, ok, reason)
 
 
 ## Sends every joined peer the events of `batch` that are for it, in order,
@@ -325,6 +361,25 @@ func request_reload(item_instance_id: String = "") -> int:
 	return _last_request_id
 
 
+## Asks the server to put the carried attachment `item_instance_id` on the gun
+## `firearm_item_id` ("" = the first that takes it), or to take the last one off
+## the gun `item_instance_id`. Returns the request id `fit_result` will carry.
+func request_fit(item_instance_id: String, firearm_item_id: String = "") -> int:
+	if network == null or not network.is_client() or network.client_state.local_player_id.is_empty():
+		return NO_REQUEST
+	_last_request_id += 1
+	_rpc_request_fit.rpc_id(NetworkService.SERVER_PEER_ID, _last_request_id, item_instance_id, firearm_item_id)
+	return _last_request_id
+
+
+## Tells the server that the local player raises a gun or lowers it.
+func request_aim(aiming: bool, item_instance_id: String = "") -> void:
+	if network == null or not network.is_client() or network.client_state.local_player_id.is_empty():
+		return
+	_last_request_id += 1
+	_rpc_request_aim.rpc_id(NetworkService.SERVER_PEER_ID, _last_request_id, aiming, item_instance_id)
+
+
 ## Send arbitrary requests without any client-side check (tests: malformed
 ## or premature input through the real RPC path).
 func send_raw_fire_request(request_id: Variant, aim_yaw: Variant, item_instance_id: Variant) -> void:
@@ -356,6 +411,12 @@ func _rpc_fire_result(request_id: Variant, ok: Variant, reason: Variant) -> void
 func _rpc_reload_result(request_id: Variant, ok: Variant, reason: Variant) -> void:
 	if _is_result(request_id, ok, reason):
 		reload_result.emit(int(request_id), bool(ok), str(reason))
+
+
+@rpc("authority", "call_remote", "reliable", 0)
+func _rpc_fit_result(request_id: Variant, ok: Variant, reason: Variant) -> void:
+	if _is_result(request_id, ok, reason):
+		fit_result.emit(int(request_id), bool(ok), str(reason))
 
 
 ## True for a result from the server whose `reason` is "" exactly when ok.

@@ -271,6 +271,26 @@ func test_remove_failures_change_nothing() -> void:
 	assert_eq(_events.size(), 0)
 
 
+func test_added_units_join_stacks_then_take_free_slots_and_the_rest_is_named() -> void:
+	var inventory_id: String = _service.create_inventory(3)
+	var stack_id: String = _give(inventory_id, STACK, STACK_MAX - 2)
+	_give(inventory_id)
+	_events.clear()
+	var added: ActionResult = _service.add_items(inventory_id, {STACK: STACK_MAX + 5, SINGLE: 2})
+	assert_true(added.ok, added.reason)
+	assert_eq(_service.get_item(stack_id).quantity, STACK_MAX, "the carried stack first")
+	var carried: Array[ItemInstance] = _service.items_in_inventory(inventory_id)
+	assert_eq(carried.size(), 3)
+	assert_eq((added.event["received"] as Array).map(func(row: Dictionary) -> int: return row["quantity"]), [2, STACK_MAX])
+	assert_eq(added.event["left"], {STACK: 3, SINGLE: 2}, "what found no room")
+	assert_eq(_event_types(), [InventoryService.EVENT_ITEMS_ADDED])
+	assert_true(_registry.has(str(added.event["received"][1]["item_instance_id"])))
+	assert_eq(_service.add_items("inventory_none", {SINGLE: 1}).reason, InventoryService.REASON_UNKNOWN_INVENTORY)
+	assert_eq(_service.add_items(inventory_id, {"unknown_thing": 1}).reason, InventoryService.REASON_UNKNOWN_DEFINITION)
+	assert_eq(_service.add_items(inventory_id, {SINGLE: 0}).reason, InventoryService.REASON_BAD_QUANTITY)
+	assert_eq(_event_types().size(), 1, "refusals commit nothing")
+
+
 func test_pickup_is_announced_to_listeners_too() -> void:
 	var mine: String = _service.create_inventory(1)
 	var item_id: String = _service.spawn_world_item(SINGLE, 1, CELL, Vector3.ZERO)

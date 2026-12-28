@@ -506,7 +506,8 @@ func _on_inventory_transaction(event: Dictionary) -> void:
 		_replicate_units_dropped(event)
 	elif event_type == InventoryService.EVENT_ITEM_REMOVED:
 		_replicate_removed(event)
-	elif event_type == InventoryService.EVENT_ITEM_TRANSFERRED:
+	elif event_type == InventoryService.EVENT_ITEM_TRANSFERRED or event_type == InventoryService.EVENT_ITEMS_ADDED:
+		# F-26: what came off a gun arrives like units from another inventory.
 		_replicate_transferred(event)
 	elif event_type == InventoryService.EVENT_ITEMS_EXCHANGED:
 		_replicate_exchanged(event)

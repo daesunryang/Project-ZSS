@@ -1,7 +1,7 @@
 class_name FirearmService
 extends ServerSystem
-## Server-authoritative firearms (F-17 stage 1, docs/09 §14.31): firing,
-## reloading, wear. System id "firearms"; registered by ServerComposition
+## Server-authoritative firearms (F-17, F-26, docs/09 §14.31): firing,
+## reloading, wear, attachments. System id "firearms"; registered by ServerComposition
 ## right after "combat". No networking here: FirearmNetModule calls
 ## request_fire() / request_reload() from its RPC handlers and forwards
 ## drain_events().
@@ -9,8 +9,11 @@ extends ServerSystem
 ## Public API:
 ##   request_fire(world, player_id, aim_yaw, item_instance_id) -> ActionResult
 ##   request_reload(world, player_id, item_instance_id) -> ActionResult
+##   request_fit(world, player_id, item_instance_id, firearm_item_id) -> ActionResult
 ##   add_target_source(source)            what a shot can hit besides zombies
 ##   cooldown_remaining(player_id) / bloom_of(player_id) / is_reloading(player_id)
+##   is_fitting(player_id)
+##   request_aim(world, player_id, aiming, item_instance_id) -> ActionResult
 ##   drain_events() -> Array[Dictionary]  (network read surface)
 ##
 ## A request carries the shooter, an aim direction and which carried gun.
@@ -25,6 +28,7 @@ extends ServerSystem
 ##   player_resting ... - ServerWorld.player_attack_block_reason
 ##   no_firearm         - no gun is carried, or the named item is not carried
 ##   not_a_firearm      - the named carried item is no gun
+##   firearm_fitting    - the player puts an attachment on or takes one off
 ##   firearm_reloading  - the player is reloading (any gun); a gun loaded one
 ##                        by one that has a round in it stops doing so then
 ##   fire_on_cooldown   - the previous shot's interval is still running (a
@@ -34,6 +38,19 @@ extends ServerSystem
 ## Reload: the same up to firearm_reloading, then
 ##   magazine_full      - nothing to load
 ##   no_ammo            - no round of the gun's ammunition is carried
+## Fit: the same player checks, firearm_fitting, firearm_reloading, then
+##   no_attachment      - the named carried item is neither an attachment nor a gun
+##   nothing_fitted     - a gun is named and nothing is on it
+##   no_firearm         - the gun named for an attachment is not carried
+##   no_fitting_gun     - that gun (or, for "", no carried one) takes it
+##
+## Every number of a gun is the one with its attachments on
+## (FirearmCatalog.fitted). Fitting: an attachment goes on the named gun, or for
+## "" on the first carried one it fits, one with that slot free before others;
+## the one it replaces comes back. A gun named instead loses the one put on
+## last. It takes the attachment's fit_sec in step(), under the conditions of a
+## reload. What comes off (also rounds a smaller magazine does not hold, and
+## everything on a gun that breaks) goes into the inventory, else at the feet.
 ##
 ## An accepted shot takes one round and one use off the gun (uses left live
 ## in ItemInstance.condition like a melee weapon's, F-3; at 0 the gun breaks
@@ -63,6 +80,7 @@ extends ServerSystem
 ## the gun or any round any more.
 ##
 ## Events (drain_events and ActionResult.event; JSON-safe):
+##   Every one has `attachments`: Array of the ids on that gun.
 ##   firearm_shot {event_type, attacker_id, firearm_id, aim_yaw, position:
 ##     [x, y, z], pellets: [{end: [x, z], target_id ("" = none), damage,
 ##     target_died}] (one row per body a pellet hits, nearest first, and one
@@ -72,6 +90,10 @@ extends ServerSystem
 ##     {event_type, attacker_id, firearm_id, position, world_time,
 ##      duration_sec (started, else 0), item_instance_id, loaded_rounds,
 ##      reason (cancelled, else "")}         (the last three: server only)
+##   firearm_fit_started / firearm_fitted / firearm_fit_cancelled: the same keys
+##   firearm_aimed (when a player raises a gun and every AIM_REPEAT_SEC while it
+##     is up) / firearm_lowered: the same keys. For the picture of the others
+##     only: no rule asks who aims.
 ##
 ## Save: world_state.json `systems.firearms` =
 ##   {schema_version, rng_seed, rng_state}  (64-bit values as strings).
@@ -85,6 +107,13 @@ const EVENT_SHOT: String = "firearm_shot"
 const EVENT_RELOAD_STARTED: String = "firearm_reload_started"
 const EVENT_RELOADED: String = "firearm_reloaded"
 const EVENT_RELOAD_CANCELLED: String = "firearm_reload_cancelled"
+const EVENT_FIT_STARTED: String = "firearm_fit_started"
+const EVENT_FITTED: String = "firearm_fitted"
+const EVENT_FIT_CANCELLED: String = "firearm_fit_cancelled"
+const EVENT_AIMED: String = "firearm_aimed"
+const EVENT_LOWERED: String = "firearm_lowered"
+## Real seconds between two reports of a gun that stays up.
+const AIM_REPEAT_SEC: float = 1.0
 
 const REASON_UNAVAILABLE: String = CombatService.REASON_UNAVAILABLE
 const REASON_BAD_AIM_YAW: String = CombatService.REASON_BAD_AIM_YAW
@@ -98,6 +127,10 @@ const REASON_ON_COOLDOWN: String = "fire_on_cooldown"
 const REASON_MAGAZINE_EMPTY: String = "magazine_empty"
 const REASON_MAGAZINE_FULL: String = "magazine_full"
 const REASON_NO_AMMO: String = "no_ammo"
+const REASON_FITTING: String = "firearm_fitting"
+const REASON_NO_ATTACHMENT: String = "no_attachment"
+const REASON_NOTHING_FITTED: String = "nothing_fitted"
+const REASON_NO_FITTING_GUN: String = "no_fitting_gun"
 ## The player pulled the trigger while rounds went in one by one.
 const REASON_RELOAD_STOPPED: String = "reload_stopped"
 ## A running reload ended because the gun is not carried any more.
@@ -121,6 +154,11 @@ var _bloom: Dictionary[String, Array] = {}
 ## player_id -> {item_id, firearm_id: String, done_at: float (action time)}, one
 ## by one also {next_at, each_sec: float, rounds: int (still to go in)}.
 var _reloads: Dictionary[String, Dictionary] = {}
+## player_id -> {gun_id, firearm_id, attachment_item_id ("" = it comes off),
+## attachment_id: String, done_at: float (action time)}.
+var _fits: Dictionary[String, Dictionary] = {}
+## player_id -> {item_id, firearm_id: String, next_at: float (action time)}.
+var _aims: Dictionary[String, Dictionary] = {}
 var _events: Array[Dictionary] = []
 ## Spread and damage rolls. One RNG for all shots; its state is saved.
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -167,6 +205,8 @@ func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_in
 	var item: ItemInstance = _firearm_item(world, player, item_instance_id)
 	if item == null:
 		return _reject(player_id, item_instance_id, _item_reason, OPERATION)
+	if _fits.has(player_id):
+		return _reject(player_id, item.item_instance_id, REASON_FITTING, OPERATION)
 	if _reloads.has(player_id):
 		_stop_loading(player, item)
 		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
@@ -177,7 +217,7 @@ func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_in
 	if item.loaded_rounds < 1:
 		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_EMPTY, OPERATION)
 
-	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
+	var firearm: FirearmDefinition = _firearms.fitted(item.definition_id, item.attachments)
 	_ready_at[player_id] = (ready_at if now - ready_at <= _settings.fire_jitter_sec else now) + firearm.fire_interval_sec
 	var bloom: float = bloom_of(player_id)
 	var spread_deg: float = FirearmHitRules.current_spread_deg(firearm.spread_deg, bloom)
@@ -197,6 +237,7 @@ func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_in
 		"rounds_left": rounds_left,
 		"durability_left": uses_left,
 		"firearm_broke": false,
+		"attachments": Array(item.attachments),
 	}
 	_spend(world, player, firearm, item, rounds_left, uses_left, event)
 	_make_noise(world, player, firearm)
@@ -221,9 +262,11 @@ func request_reload(world: ServerWorld, player_id: String, item_instance_id: Str
 	var item: ItemInstance = _firearm_item(world, player, item_instance_id)
 	if item == null:
 		return _reject(player_id, item_instance_id, _item_reason, OPERATION)
+	if _fits.has(player_id):
+		return _reject(player_id, item.item_instance_id, REASON_FITTING, OPERATION)
 	if _reloads.has(player_id):
 		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
-	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
+	var firearm: FirearmDefinition = _firearms.fitted(item.definition_id, item.attachments)
 	var missing: int = firearm.capacity(item.loaded_rounds) - item.loaded_rounds
 	if missing < 1:
 		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_FULL, OPERATION)
@@ -244,11 +287,77 @@ func request_reload(world: ServerWorld, player_id: String, item_instance_id: Str
 	elif firearm.loading() == FirearmDefinition.Loading.MAGAZINE and item.loaded_rounds > 0:
 		duration_sec *= _settings.kept_round_reload_share
 	_reloads[player_id]["done_at"] = _clock.action_time_sec + duration_sec
-	var event: Dictionary = _reload_event(EVENT_RELOAD_STARTED, player, firearm.firearm_id, item.item_instance_id, item.loaded_rounds, "")
+	var event: Dictionary = _reload_event(EVENT_RELOAD_STARTED, player, firearm.firearm_id, item.item_instance_id, item, "")
 	event["duration_sec"] = duration_sec
 	event["rounds"] = rounds
 	_push_event(event)
 	GameLogger.info("firearms", "reload started", {"player_id": player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": OPERATION})
+	return ActionResult.success(event)
+
+
+## Starts putting the carried attachment `item_instance_id` on the gun
+## `firearm_item_id` ("" = the first that takes it), or, when it names a gun,
+## taking off what was put on it last. See the header.
+func request_fit(world: ServerWorld, player_id: String, item_instance_id: String, firearm_item_id: String) -> ActionResult:
+	const OPERATION: String = "request_fit"
+	if world == null or world.get_system(SurvivalService.SYSTEM_ID) == null:
+		return _reject(player_id, item_instance_id, REASON_UNAVAILABLE, OPERATION)
+	var blocked: String = player_block_reason(world, player_id)
+	if blocked.is_empty() and _fits.has(player_id):
+		blocked = REASON_FITTING
+	if blocked.is_empty() and _reloads.has(player_id):
+		blocked = REASON_RELOADING
+	if not blocked.is_empty():
+		return _reject(player_id, item_instance_id, blocked, OPERATION)
+	var player: PlayerState = world.get_player(player_id)
+	var item: ItemInstance = _carried(world, player, item_instance_id)
+	if item == null or not (_firearms.has(item.definition_id) or _firearms.get_attachment(item.definition_id) != null):
+		return _reject(player_id, item_instance_id, REASON_NO_ATTACHMENT, OPERATION)
+	var gun: ItemInstance = item
+	var attachment_id: String = item.definition_id
+	var attachment_item_id: String = item.item_instance_id
+	if _firearms.has(item.definition_id):
+		if item.attachments.is_empty():
+			return _reject(player_id, item_instance_id, REASON_NOTHING_FITTED, OPERATION)
+		attachment_id = item.attachments[item.attachments.size() - 1]
+		attachment_item_id = NO_ITEM
+	else:
+		if not firearm_item_id.is_empty() and _firearm_item(world, player, firearm_item_id) == null:
+			return _reject(player_id, item_instance_id, _item_reason, OPERATION)
+		gun = _gun_for(world, player, attachment_id, firearm_item_id)
+		if gun == null:
+			return _reject(player_id, item_instance_id, REASON_NO_FITTING_GUN, OPERATION)
+	var attachment: AttachmentDefinition = _firearms.get_attachment(attachment_id)
+	var duration_sec: float = attachment.fit_sec if attachment != null else 0.0
+	_fits[player_id] = {"gun_id": gun.item_instance_id, "firearm_id": gun.definition_id, "attachment_item_id": attachment_item_id, "attachment_id": attachment_id, "done_at": _clock.action_time_sec + duration_sec}
+	var event: Dictionary = _reload_event(EVENT_FIT_STARTED, player, gun.definition_id, gun.item_instance_id, gun, "")
+	event["duration_sec"] = duration_sec
+	_push_event(event)
+	GameLogger.info("firearms", "fitting started", {"player_id": player_id, "entity_id": gun.item_instance_id, "attachment_id": attachment_id, "off": attachment_item_id.is_empty(), "operation": OPERATION})
+	return ActionResult.success(event)
+
+
+## The player raises (`aiming`) the carried gun `item_instance_id` ("" = the
+## first one), or lowers it.
+func request_aim(world: ServerWorld, player_id: String, aiming: bool, item_instance_id: String) -> ActionResult:
+	const OPERATION: String = "request_aim"
+	if world == null or world.get_system(SurvivalService.SYSTEM_ID) == null:
+		return _reject(player_id, item_instance_id, REASON_UNAVAILABLE, OPERATION)
+	var player: PlayerState = world.get_player(player_id)
+	if player == null:
+		return _reject(player_id, item_instance_id, REASON_UNKNOWN_PLAYER, OPERATION)
+	if not aiming:
+		_lower(world, player)
+		return ActionResult.success({})
+	var blocked: String = player_block_reason(world, player_id)
+	if not blocked.is_empty():
+		return _reject(player_id, item_instance_id, blocked, OPERATION)
+	var item: ItemInstance = _firearm_item(world, player, item_instance_id)
+	if item == null:
+		return _reject(player_id, item_instance_id, _item_reason, OPERATION)
+	_aims[player_id] = {"item_id": item.item_instance_id, "firearm_id": item.definition_id, "next_at": _clock.action_time_sec + AIM_REPEAT_SEC}
+	var event: Dictionary = _reload_event(EVENT_AIMED, player, item.definition_id, item.item_instance_id, item, "")
+	_push_event(event)
 	return ActionResult.success(event)
 
 
@@ -269,6 +378,10 @@ func is_reloading(player_id: String) -> bool:
 	return _reloads.has(player_id)
 
 
+func is_fitting(player_id: String) -> bool:
+	return _fits.has(player_id)
+
+
 ## Returns and clears the events recorded since the previous call (oldest
 ## first). At most `max_pending_events` are kept between calls.
 func drain_events() -> Array[Dictionary]:
@@ -279,15 +392,21 @@ func drain_events() -> Array[Dictionary]:
 
 # ------------------------------------------------------------ ServerSystem
 
-## Ends or cancels the running reloads (sorted by player id: the order of
+## Ends or cancels the running reloads and fittings (sorted by player id: the order of
 ## the events and of the inventory changes does not depend on who asked first).
 func step(world: ServerWorld, _action_delta: float, _world_delta: float) -> void:
-	if _reloads.is_empty():
-		return
 	var player_ids: Array = _reloads.keys()
 	player_ids.sort()
 	for player_id: String in player_ids:
 		_step_reload(world, player_id)
+	player_ids = _fits.keys()
+	player_ids.sort()
+	for player_id: String in player_ids:
+		_step_fit(world, player_id)
+	player_ids = _aims.keys()
+	player_ids.sort()
+	for player_id: String in player_ids:
+		_step_aim(world, player_id)
 
 
 func to_world_document() -> Dictionary:
@@ -347,6 +466,28 @@ func _firearm_item(world: ServerWorld, player: PlayerState, item_instance_id: St
 	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
 		if _firearms.has(item.definition_id) and (best == null or InventoryService.slot_index_of(item.slot_id) < InventoryService.slot_index_of(best.slot_id)):
 			best = item
+	return best
+
+
+## The item `item_instance_id` when `player` carries it, else null.
+func _carried(world: ServerWorld, player: PlayerState, item_instance_id: String) -> ItemInstance:
+	var item: ItemInstance = world.inventory.get_item(item_instance_id)
+	return item if item != null and item.location_type == ItemInstance.LOCATION_INVENTORY and item.location_id == player.inventory_id else null
+
+
+## The carried gun `attachment_id` goes on: `firearm_item_id` only, or for ""
+## the one in the lowest slot, those whose place is free first. Null = none.
+func _gun_for(world: ServerWorld, player: PlayerState, attachment_id: String, firearm_item_id: String) -> ItemInstance:
+	var slot: String = _firearms.get_attachment(attachment_id).slot
+	var best: ItemInstance = null
+	var best_rank: Array = []
+	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
+		if not _firearms.can_fit(item.definition_id, attachment_id) or not (firearm_item_id.is_empty() or item.item_instance_id == firearm_item_id):
+			continue
+		var rank: Array = [0 if _firearms.attachment_in(item.attachments, slot).is_empty() else 1, InventoryService.slot_index_of(item.slot_id)]
+		if best == null or rank < best_rank:
+			best = item
+			best_rank = rank
 	return best
 
 
@@ -438,14 +579,33 @@ func _spend(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition,
 			log_data["reason"] = changed.reason
 			GameLogger.error("firearms", "firearm state change rejected", log_data)
 		return
-	# Stage 2 (F-26): give the attachments back to the inventory here.
+	var attachments: PackedStringArray = item.attachments
 	var broken: ActionResult = world.inventory.remove_item(player.inventory_id, item.item_instance_id, 1)
 	if not broken.ok:
 		log_data["reason"] = broken.reason
 		GameLogger.error("firearms", "broken firearm not removed", log_data)
 		return
 	event["firearm_broke"] = true
+	var back: Dictionary[String, int] = {}
+	for attachment_id: String in attachments:
+		back[attachment_id] = 1
+	_give_back(world, player, back)
 	GameLogger.info("firearms", "firearm broke", log_data)
+
+
+## What came off a gun goes to the player: into the inventory, and what finds no
+## room there to the ground at the feet.
+func _give_back(world: ServerWorld, player: PlayerState, quantities: Dictionary[String, int]) -> void:
+	if quantities.is_empty():
+		return
+	var added: ActionResult = world.inventory.add_items(player.inventory_id, quantities)
+	var left: Dictionary = added.event["left"] if added.ok else quantities
+	if left.is_empty():
+		return
+	var at: Vector3 = world.clamp_to_world(player.position)
+	var placed: ActionResult = world.inventory.place_world_items(left, world.cell_id_at(at), at)
+	if not placed.ok:
+		GameLogger.error("firearms", "items of a gun are lost", {"player_id": player.player_id, "items": str(left), "reason": placed.reason, "operation": "give_back"})
 
 
 ## Every shot is heard (FD-9). A missing noise system only loses the noise.
@@ -468,7 +628,7 @@ func _step_reload(world: ServerWorld, player_id: String) -> void:
 	var item: ItemInstance = _firearm_item(world, player, item_id) if reason.is_empty() else null
 	if reason.is_empty() and item == null:
 		reason = REASON_FIREARM_GONE
-	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id) if item != null else null
+	var firearm: FirearmDefinition = _firearms.fitted(item.definition_id, item.attachments) if item != null else null
 	var one_by_one: bool = reload.has("next_at")
 	while reason.is_empty() and one_by_one and int(reload["rounds"]) > 0 and _clock.action_time_sec >= float(reload["next_at"]):
 		if _load_rounds(world, player, firearm, item, 1) < 1:
@@ -482,11 +642,82 @@ func _step_reload(world: ServerWorld, player_id: String) -> void:
 		reason = REASON_NO_AMMO
 	if not reason.is_empty():
 		if player != null:
-			_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item_id, item.loaded_rounds if item != null else 0, reason))
+			_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item_id, item, reason))
 		GameLogger.info("firearms", "reload cancelled", {"player_id": player_id, "entity_id": item_id, "reason": reason, "operation": "step_reload"})
 		return
-	_push_event(_reload_event(EVENT_RELOADED, player, firearm.firearm_id, item_id, item.loaded_rounds, ""))
+	_push_event(_reload_event(EVENT_RELOADED, player, firearm.firearm_id, item_id, item, ""))
 	GameLogger.info("firearms", "reloaded", {"player_id": player_id, "entity_id": item_id, "firearm_id": firearm.firearm_id, "loaded_rounds": item.loaded_rounds, "operation": "step_reload"})
+
+
+## One running fitting: cancelled when its conditions are gone, done when its
+## time has come.
+func _step_fit(world: ServerWorld, player_id: String) -> void:
+	var fit: Dictionary = _fits[player_id]
+	var gun_id: String = fit["gun_id"]
+	var attachment_item_id: String = fit["attachment_item_id"]
+	var attachment_id: String = fit["attachment_id"]
+	var player: PlayerState = world.get_player(player_id)
+	var reason: String = REASON_UNKNOWN_PLAYER if player == null else player_block_reason(world, player_id)
+	var gun: ItemInstance = _carried(world, player, gun_id) if player != null else null
+	if reason.is_empty() and gun == null:
+		reason = REASON_FIREARM_GONE
+	if reason.is_empty() and not attachment_item_id.is_empty() and _carried(world, player, attachment_item_id) == null:
+		reason = REASON_NO_ATTACHMENT
+	if reason.is_empty() and _clock.action_time_sec < float(fit["done_at"]):
+		return
+	_fits.erase(player_id)
+	if reason.is_empty():
+		var kept: PackedStringArray = gun.attachments.duplicate()
+		var off: String = attachment_id if attachment_item_id.is_empty() else _firearms.attachment_in(kept, _firearms.get_attachment(attachment_id).slot)
+		var back: Dictionary[String, int] = {}
+		if kept.has(off):
+			kept.remove_at(kept.find(off))
+			back[off] = 1
+		if not attachment_item_id.is_empty():
+			kept.append(attachment_id)
+			var used: ActionResult = world.inventory.remove_item(player.inventory_id, attachment_item_id, 1)
+			reason = used.reason if not used.ok else ""
+		if reason.is_empty():
+			_refit(world, player, gun, kept, back)
+	if not reason.is_empty():
+		if player != null:
+			_push_event(_reload_event(EVENT_FIT_CANCELLED, player, str(fit["firearm_id"]), gun_id, gun, reason))
+		GameLogger.info("firearms", "fitting cancelled", {"player_id": player_id, "entity_id": gun_id, "reason": reason, "operation": "step_fit"})
+		return
+	_push_event(_reload_event(EVENT_FITTED, player, gun.definition_id, gun_id, gun, ""))
+	GameLogger.info("firearms", "fitted", {"player_id": player_id, "entity_id": gun_id, "attachments": ",".join(gun.attachments), "operation": "step_fit"})
+
+
+## A gun that stays up is reported again; one that is gone, or whose owner may
+## not fight any more, is lowered.
+func _step_aim(world: ServerWorld, player_id: String) -> void:
+	var player: PlayerState = world.get_player(player_id)
+	if player == null:
+		_aims.erase(player_id)
+	elif _carried(world, player, str(_aims[player_id]["item_id"])) == null or not player_block_reason(world, player_id).is_empty():
+		_lower(world, player)
+	elif _clock.action_time_sec >= float(_aims[player_id]["next_at"]):
+		request_aim(world, player_id, true, str(_aims[player_id]["item_id"]))
+
+
+func _lower(world: ServerWorld, player: PlayerState) -> void:
+	if not _aims.has(player.player_id):
+		return
+	var aim: Dictionary = _aims[player.player_id]
+	_aims.erase(player.player_id)
+	_push_event(_reload_event(EVENT_LOWERED, player, str(aim["firearm_id"]), str(aim["item_id"]), _carried(world, player, str(aim["item_id"])), ""))
+
+
+## Gives the gun the attachments `kept` and the player `back`, with the rounds
+## the magazine it has now does not hold.
+func _refit(world: ServerWorld, player: PlayerState, gun: ItemInstance, kept: PackedStringArray, back: Dictionary[String, int]) -> void:
+	var fitted: FirearmDefinition = _firearms.fitted(gun.definition_id, kept)
+	var surplus: int = gun.loaded_rounds - fitted.capacity(gun.loaded_rounds)
+	if surplus > 0:
+		back[fitted.ammo_item_id] = surplus
+		world.inventory.set_item_firearm_state(player.inventory_id, gun.item_instance_id, gun.loaded_rounds - surplus, gun.condition)
+	world.inventory.set_item_attachments(player.inventory_id, gun.item_instance_id, kept)
+	_give_back(world, player, back)
 
 
 ## The trigger was pulled during a reload: one that goes round by round ends, if
@@ -497,7 +728,7 @@ func _stop_loading(player: PlayerState, item: ItemInstance) -> void:
 		return
 	_reloads.erase(player.player_id)
 	_ready_at[player.player_id] = _clock.action_time_sec + _settings.reload_stop_sec
-	_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item.item_instance_id, item.loaded_rounds, REASON_RELOAD_STOPPED))
+	_push_event(_reload_event(EVENT_RELOAD_CANCELLED, player, str(reload["firearm_id"]), item.item_instance_id, item, REASON_RELOAD_STOPPED))
 	GameLogger.info("firearms", "reload stopped", {"player_id": player.player_id, "entity_id": item.item_instance_id, "loaded": item.loaded_rounds, "operation": "request_fire"})
 
 
@@ -529,7 +760,8 @@ func _load_rounds(world: ServerWorld, player: PlayerState, firearm: FirearmDefin
 	return loaded
 
 
-func _reload_event(event_type: String, player: PlayerState, firearm_id: String, item_id: String, loaded_rounds: int, reason: String) -> Dictionary:
+## The event of a reload or a fitting; `item` null: the gun is gone.
+func _reload_event(event_type: String, player: PlayerState, firearm_id: String, item_id: String, item: ItemInstance, reason: String) -> Dictionary:
 	return {
 		"event_type": event_type,
 		"attacker_id": player.player_id,
@@ -538,8 +770,9 @@ func _reload_event(event_type: String, player: PlayerState, firearm_id: String, 
 		"world_time": _clock.world_time_sec,
 		"duration_sec": 0.0,
 		"item_instance_id": item_id,
-		"loaded_rounds": loaded_rounds,
+		"loaded_rounds": item.loaded_rounds if item != null else 0,
 		"reason": reason,
+		"attachments": Array(item.attachments) if item != null else [],
 	}
 
 

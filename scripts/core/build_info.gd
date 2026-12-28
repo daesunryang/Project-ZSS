@@ -212,7 +212,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    over the fire, which a protocol 38 client refuses.
 ## 40: grenade. New module GrenadeNet: the throw intent (_rpc_request_throw),
 ##    its result to the requester and _rpc_grenade_event (thrown, exploded).
-const PROTOCOL_VERSION: int = 40
+## 41: gun-reload. FirearmNet: the fit and aim intents (_rpc_request_fit,
+##    _rpc_request_aim), _rpc_fit_result and five more firearm events; an
+##    inventory item and a firearm event may carry "attachments".
+const PROTOCOL_VERSION: int = 41
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"
