@@ -26,6 +26,10 @@ const TRACER_COLOR: Color = Color(1.0, 0.9, 0.5, 1.0)
 const FLASH_COLOR: Color = Color(1.0, 0.8, 0.4, 1.0)
 const FLASH_ENERGY: float = 4.0
 const FLASH_RANGE_M: float = 6.0
+## The flame of a shot: pictures side by side, foot at the muzzle (CREDITS.md).
+const FLAME: Texture2D = preload("res://assets/textures/firearm/muzzle_flash.png")
+const FLAME_PICTURES: int = 4
+const FLAME_LENGTH_M: float = 0.8
 const HUD_SEPARATOR: String = " · "
 ## Refusals of normal play that need no text.
 const QUIET_REASONS: PackedStringArray = [FirearmService.REASON_ON_COOLDOWN, FirearmService.REASON_RELOADING]
@@ -78,6 +82,15 @@ func _init(firearms: FirearmCatalog, rules: FirearmSettings, actor_of: Callable)
 	_flash.light_energy = FLASH_ENERGY
 	_flash.omni_range = FLASH_RANGE_M
 	_flash.visible = false
+	for turn: int in range(2):
+		var flame: Sprite3D = Sprite3D.new()
+		flame.texture = FLAME
+		flame.hframes = FLAME_PICTURES
+		flame.pixel_size = FLAME_LENGTH_M / float(FLAME.get_height())
+		flame.offset.y = float(FLAME.get_height()) * 0.5
+		flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		flame.rotation.y = PI * 0.5 * float(turn)
+		_flash.add_child(flame)
 	add_child(_flash)
 
 
@@ -228,6 +241,10 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 		var end: Vector2 = pellet[ClientFirearmState.PELLET_END]
 		_tracers.append([muzzle, GroundHeight.lifted(Vector3(end.x, at.y, end.y)) + Vector3.UP * MUZZLE_HEIGHT_M, now_sec + TRACER_SEC])
 	_flash.position = muzzle
+	# Up in the picture is along the aim, turned about the barrel by chance.
+	_flash.basis = Basis.looking_at(FirearmHitRules.point_along(Vector3.ZERO, float(event[ClientFirearmState.KEY_AIM_YAW]), 1.0)) * Basis(Vector3.RIGHT, -PI * 0.5) * Basis(Vector3.UP, randf() * TAU)
+	for flame: Sprite3D in _flash.get_children():
+		flame.frame = randi() % FLAME_PICTURES
 	_flash.visible = true
 	_flash_until_sec = now_sec + FLASH_SEC
 	update(now_sec)

@@ -27,3 +27,8 @@
 - `assets/textures/campfire/flames.png` (effect 203 Campfire) and `smoke.png` (effect 113 Chimney Smoke) are pictures rendered with that editor. No music or sound of it is used.
 - The sounds in `assets/audio/campfire/` are made by this project (`tools/audio/campfire_sounds.mjs`, computed noise): no recording and nobody else's work.
 - `assets/shaders/campfire.gdshaderinc`, `campfire_flames.gdshader` and `campfire_smoke.gdshader` are changed from its exported Godot playback shader: the quad turns to the camera, every fire has its own phase, the top edge fades out and the smoke takes the light of the scene.
+
+## Muzzle flames (Kenney Particle Pack)
+
+- "Particle Pack" 1.1 by Kenney, https://kenney.nl/assets/particle-pack, CC0 1.0 (public domain). No credit is required; this line is the record.
+- `assets/textures/firearm/muzzle_flash.png` is its `muzzle_02` to `muzzle_05` made smaller, side by side and coloured (pale core, orange edge).

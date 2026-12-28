@@ -176,6 +176,22 @@ func test_a_shot_flashes_draws_its_pellets_and_widens_the_local_spread() -> void
 	assert_true(is_equal_approx(muzzle.x, 1.0) and is_equal_approx(muzzle.z, 2.0 - FirearmView.MUZZLE_FORWARD_M), str(muzzle))
 
 
+func test_the_flame_of_a_shot_points_along_the_aim_and_goes_with_the_flash() -> void:
+	for yaw: float in [0.0, 0.9, -2.4]:
+		var shot: Dictionary = _shot(OTHER)
+		shot[ClientFirearmState.KEY_AIM_YAW] = yaw
+		_view.on_event(shot, NOW)
+		var flames: Array[Node] = _view.find_children("*", "Sprite3D", true, false)
+		assert_eq(flames.size(), 2, "two crossed pictures, seen from every side")
+		for flame: Sprite3D in flames:
+			var flash: Node3D = flame.get_parent()
+			assert_true(flash.visible, "lit together with the light")
+			var along: Vector3 = (flash.basis * flame.basis).y.normalized()
+			assert_true(along.is_equal_approx(FirearmHitRules.point_along(Vector3.ZERO, yaw, 1.0)), "%s at yaw %s" % [along, yaw])
+	_view.update(NOW + FirearmView.FLASH_SEC + TICK)
+	assert_false(_view.is_flashing())
+
+
 func test_the_gun_is_in_the_hand_for_a_shot_and_while_the_local_player_aims() -> void:
 	var rifle: FirearmDefinition = _firearms.get_definition(RIFLE)
 	for id: String in [LOCAL, OTHER]:
