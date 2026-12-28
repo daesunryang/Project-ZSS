@@ -16,8 +16,9 @@ const LAMP_COLOR: Color = Color(1.0, 0.97, 0.88)
 const LAMP_ENERGY: float = 9.0
 const LAMP_RANGE_M: float = 32.0
 const LAMP_ANGLE_DEG: float = 17.0
-const LASER_COLOR: Color = Color(1.0, 0.03, 0.02)
-const LASER_ENERGY: float = 90.0
+const LASER_COLOR: Color = Color(1.0, 0.0, 0.0)
+## Red up to 8 or so: the tone mapping makes what is brighter white.
+const LASER_ENERGY: float = 5.0
 const LASER_RANGE_M: float = 60.0
 const LASER_ANGLE_DEG: float = 0.32
 ## A vertical grip sits this much nearer to the body on a long fore-end, so that
