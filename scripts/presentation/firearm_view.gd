@@ -1,8 +1,8 @@
 class_name FirearmView
 extends Node3D
 ## What a client shows of the guns (F-17, docs/09 §14.31): the aim line and
-## the spread while aiming, a muzzle flash, one tracer per pellet and the empty
-## case for every shot it is told about, the gun in the shooter's hand, the HUD line
+## the spread while aiming, a muzzle flash, the sound, one tracer per pellet and the
+## empty case for every shot it is told about, the gun in the shooter's hand, the HUD line
 ## of the chosen gun, and the pace of the local fire requests.
 ##
 ## Presentation only, a temporary look. Nothing here decides anything: the
@@ -63,6 +63,7 @@ var _actor_of: Callable
 var _mesh: ImmediateMesh = ImmediateMesh.new()
 var _flash: OmniLight3D = OmniLight3D.new()
 var _cases: SpentCases = SpentCases.new()
+var sounds: GunSounds = GunSounds.new()
 ## Rows [from: Vector3, to: Vector3, until_sec: float].
 var _tracers: Array[Array] = []
 ## [origin: Vector3, yaw: float, range_m: float, spread_deg: float], or empty.
@@ -75,6 +76,8 @@ var _aimed_firearm_id: String = ""
 var _aimed_attachments: PackedStringArray = []
 var _local_player_id: String = ""
 var _next_shot_at_sec: float = 0.0
+## The trigger was pulled and the hammer has not fallen on an empty chamber since.
+var _pulled: bool = false
 ## Local estimate of the bloom: [value, at_sec].
 var _bloom: float = 0.0
 var _bloom_at_sec: float = 0.0
@@ -113,6 +116,7 @@ func _init(firearms: FirearmCatalog, rules: FirearmSettings, actor_of: Callable)
 		_flash.add_child(flame)
 	add_child(_flash)
 	add_child(_cases)
+	add_child(sounds)
 
 
 # ------------------------------------------------------------ pure rules
@@ -273,7 +277,17 @@ func wants_shot(pulled: bool, held: bool, firearm: FirearmDefinition, now_sec: f
 	# A held trigger keeps the rate of the gun, whatever the length of a picture.
 	var steady: bool = not pulled and now_sec - _next_shot_at_sec <= _rules.fire_jitter_sec
 	_next_shot_at_sec = (_next_shot_at_sec if steady else now_sec) + (firearm.fire_interval_sec if firearm != null else 0.0)
+	_pulled = _pulled or pulled
 	return true
+
+
+## The server's refusal of the local player's request: an empty gun clicks, once
+## for every pull of the trigger.
+func refused(reason: String, _now_sec: float) -> void:
+	var actor: StyleAActor = _actor_of.call(_local_player_id) as StyleAActor
+	if reason == FirearmService.REASON_MAGAZINE_EMPTY and _pulled and actor != null:
+		sounds.handling(GunSounds.CLICK, _muzzle(actor, actor.position, 0.0))
+	_pulled = false
 
 
 ## The spread (degrees) the local player's next shot is expected to have.
@@ -329,6 +343,7 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 	if actor != null and event_type != ClientFirearmState.EVENT_RELOAD_CANCELLED:
 		if not actor.cases_out.is_connected(_on_cases_out):
 			actor.cases_out.connect(_on_cases_out.bind(actor))
+			actor.gun_handled.connect(sounds.handling)
 		actor.show_firearm(firearm_id, attachments)
 		_held_until_sec[shooter_id] = maxf(now_sec + HELD_SEC, _held_until_sec.get(shooter_id, 0.0) if event_type == ClientFirearmState.EVENT_SHOT else 0.0)
 	if actor != null and event_type == ClientFirearmState.EVENT_RELOAD_STARTED:
@@ -363,6 +378,8 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 	# Up in the picture is along the aim, turned about the barrel by chance.
 	_flash.basis = Basis.looking_at(FirearmHitRules.point_along(Vector3.ZERO, float(event[ClientFirearmState.KEY_AIM_YAW]), 1.0)) * Basis(Vector3.RIGHT, -PI * 0.5) * Basis(Vector3.UP, randf() * TAU)
 	var suppressed: bool = _firearms.is_suppressed(attachments)
+	if firearm != null:
+		sounds.shot(firearm, suppressed, muzzle, now_sec)
 	_flash.light_energy = FLASH_ENERGY * (SUPPRESSED_LIGHT if suppressed else 1.0)
 	for flame: Sprite3D in _flash.get_children():
 		flame.frame = randi() % FLAME_PICTURES
@@ -434,6 +451,7 @@ func _process(_delta: float) -> void:
 
 ## Drops what has run out and redraws the lines.
 func update(now_sec: float) -> void:
+	sounds.update(now_sec)
 	_tracers = _tracers.filter(func(row: Array) -> bool: return now_sec < float(row[2]))
 	_flash.visible = _flash.visible and now_sec < _flash_until_sec
 	for player_id: String in _held_until_sec.keys():

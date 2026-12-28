@@ -6,6 +6,8 @@ extends Node3D
 signal pose_changed()
 ## `count` empty cases leave the gun at `at` (world), `way` m/s in its space.
 signal cases_out(at: Transform3D, way: Vector3, count: int)
+## The hands make a sound (GunSounds) with the gun at `at` (world).
+signal gun_handled(sound: String, at: Vector3)
 
 const MODEL_HEIGHT_M: float = 1.75
 const LOD_PREFIX: String = "lod_"

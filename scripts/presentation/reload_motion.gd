@@ -74,6 +74,13 @@ const TO_BELT_SEC: float = 0.36
 const AT_BELT_SEC: float = 0.12
 const PUSH_SEC: float = 0.10
 
+## Into a recording of the hands, how long it is until its loudest moment.
+const BACK_PEAK_SEC: float = 0.10
+const FORWARD_PEAK_SEC: float = 0.15
+const SEAT_PEAK_SEC: float = 0.08
+## What closes faster than this is thrown forward by a spring.
+const SPRING_SEC: float = 0.05
+
 var gun: Array[Array] = []
 ## [share, From, middle, fingers, palm, how far the hand is closed (1)].
 var left: Array[Array] = []
@@ -91,6 +98,8 @@ var sec: float = 0.0
 ## When empty cases leave the gun, and how many.
 var cases_at: float = INF
 var cases: int = 1
+## What is heard, in order: [share, name of a GunSounds sound].
+var sounds: Array[Array] = []
 
 var _id: String
 var _action: GunParts.Action
@@ -135,8 +144,9 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Ve
 			_:
 				end = _load_bolt(emptied, rounds)
 	sec = end
+	_note_sounds()
 	cases_at /= end
-	for keys: Array[Array] in [gun, left, right, part]:
+	for keys: Array[Array] in [gun, left, right, part, sounds]:
 		for key: Array in keys:
 			key[0] = float(key[0]) / end
 	for row: Array in carried:
@@ -144,6 +154,40 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Ve
 		row[1] = float(row[1]) / end
 	out_from /= end
 	out_to /= end
+
+
+## The magazine, the rounds and the moving part say what is heard and when.
+func _note_sounds() -> void:
+	if _fitting:
+		sounds = [[PUT_ON, GunSounds.CLICK]]
+		return
+	if out_to < INF:
+		sounds.append([out_from, GunSounds.CLICK])
+		sounds.append([out_to - SEAT_PEAK_SEC, "seat"])
+	for row: Array in carried:
+		if row[2] == Thing.ROUNDS:
+			sounds.append([row[1], "round"])
+	for index: int in range(1, part.size()):
+		_note_step(part[index - 1][0], part[index][0], part[index - 1][1], part[index][1])
+	sounds.sort_custom(func(one: Array, other: Array) -> bool: return one[0] < other[0])
+
+
+func _note_step(from_sec: float, to_sec: float, open_before: float, open: float) -> void:
+	if open == open_before:
+		return
+	match _action:
+		GunParts.Action.CYLINDER, GunParts.Action.BREAK:
+			sounds.append([from_sec, GunSounds.CLICK] if open > open_before else [to_sec - SEAT_PEAK_SEC, "seat"])
+			return
+		GunParts.Action.BOLT:
+			# Turned up or down; drawn and pushed is the other half of the way.
+			if maxf(open, open_before) <= 1.0:
+				sounds.append([from_sec if open > open_before else to_sec, GunSounds.CLICK])
+				return
+	if open < open_before:
+		sounds.append([from_sec, "slam"] if to_sec - from_sec < SPRING_SEC else [maxf(to_sec - FORWARD_PEAK_SEC, from_sec), "forward"])
+	elif open_before < 0.5 or _action == GunParts.Action.BOLT:
+		sounds.append([maxf(to_sec - BACK_PEAK_SEC, from_sec), "back"])
 
 
 ## Only worked, nothing goes in.

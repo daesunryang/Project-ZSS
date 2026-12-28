@@ -355,11 +355,15 @@ func _throw_cases(count: int) -> void:
 	_case_waits = false
 	if not is_instance_valid(_gun_mesh) or not _rig.is_inside_tree():
 		return
-	var gun: Transform3D = _rig.global_transform * _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * _actor._firearm_pivot.transform
+	var gun: Transform3D = _gun_in_world()
 	var port: Vector3 = GunParts.port(_gun_id)
 	if GunParts.KEEPS_CASES.has(GunParts.action_of(_gun_id)) and _pieces.size() > 1:
 		port = _pieces[1].transform * port
 	_actor.cases_out.emit(gun * Transform3D(Basis.IDENTITY, port), GunParts.case_way(_gun_id), count)
+
+
+func _gun_in_world() -> Transform3D:
+	return _rig.global_transform * _rig.get_bone_global_pose(_rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * _actor._firearm_pivot.transform
 
 
 func _empty_hands() -> void:
@@ -447,6 +451,10 @@ func _go_on_reloading(held: bool, delta: float) -> void:
 		if _plan.is_fitting() and _reload_clock_sec < put_on_at_sec and _reload_clock_sec + delta >= put_on_at_sec:
 			# Under the hand, where nobody sees it appear.
 			_actor.show_firearm(_gun_id, _attachments_after)
+		for row: Array in _plan.sounds:
+			var at_sec: float = float(row[0]) * _reload_sec
+			if _reload_clock_sec <= at_sec and _reload_clock_sec + delta > at_sec and _rig.is_inside_tree():
+				_actor.gun_handled.emit(row[1], _gun_in_world().origin)
 		_reload_clock_sec += delta
 	if _reload_share > 0.0 and _reload_clock_sec >= _reload_sec:
 		_emptied = _emptied and _plan.is_fitting()

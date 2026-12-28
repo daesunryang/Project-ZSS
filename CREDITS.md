@@ -29,6 +29,11 @@
 - The sounds in `assets/audio/campfire/` and `assets/audio/explosion/` are made by this project (`tools/audio/campfire_sounds.mjs`, computed noise): no recording and nobody else's work.
 - `assets/shaders/campfire.gdshaderinc`, `campfire_flames.gdshader` and `campfire_smoke.gdshader` are changed from its exported Godot playback shader: the quad turns to the camera, every fire has its own phase, the top edge fades out and the smoke takes the light of the scene.
 
+## Gun sounds (The Free Firearm Sound Library)
+
+- "The Free Firearm Sound Library" by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney, https://opengameart.org/content/the-free-firearm-sound-library, CC0 1.0 (public domain). No credit is required; this line is the record (downloaded 2026-12-28).
+- `assets/audio/firearm/` is cut out of its near recordings by `tools/audio/gun_sounds.mjs`: single shots, one channel, evened out; `*_suppressed_*` is the same shot made dull and short. `back`, `forward`, `slam`, `seat` and `round` are its Winchester Model 12 worked by hand, `click` is its Ruger Single Six cocked. The recordings themselves are not in this repository.
+
 ## Muzzle flames (Kenney Particle Pack)
 
 - "Particle Pack" 1.1 by Kenney, https://kenney.nl/assets/particle-pack, CC0 1.0 (public domain). No credit is required; this line is the record.

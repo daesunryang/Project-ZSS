@@ -926,6 +926,8 @@ func _on_firearm_event(event: Dictionary) -> void:
 ## The answer to a fire, reload or fit request is shown where the attack results
 ## are shown; refusals of normal play (the interval) show nothing.
 func _on_firearm_result(_request_id: int, ok: bool, reason: String) -> void:
+	if not ok:
+		_firearm_view.refused(reason, _now_sec())
 	_show_attack_result(FirearmView.result_text(ok, reason))
 
 
