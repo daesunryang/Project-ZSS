@@ -155,6 +155,9 @@ func test_a_longer_magazine_is_the_magazine_of_that_gun() -> void:
 		var carried: MeshInstance3D = _aim(actor).get_node("Magazine") as MeshInstance3D
 		assert_true(carried.visible, "%s: the hand brings it" % id)
 		assert_true(is_equal_approx(carried.global_basis.y.length() / carried.global_basis.x.length(), magazine.transform.basis.y.length()), "%s: as long in the hand" % id)
+		# An AK's goes on forward as it goes down, a pistol's back.
+		if id in ["gun_kr62_rifle", PISTOL]:
+			assert_true(magazine.transform.basis.y.z * (1.0 if id != PISTOL else -1.0) > 0.03, "%s: along its own slant, %f" % [id, magazine.transform.basis.y.z])
 		_go(actor, 1.0)
 		assert_true(_aim(actor)._pieces[0].visible and _aim(actor)._pieces[0].transform.basis.y.y > 1.3, "%s: after it too" % id)
 	actor.show_firearm(PISTOL, PackedStringArray(["att_ext_mag_pistol"]))
@@ -217,6 +220,23 @@ func test_the_hand_goes_to_the_place_of_an_attachment() -> void:
 				assert_true(_aim(actor)._emptied, "%s: nobody loaded it" % name)
 				actor.hide_firearm()
 		actor.free()
+
+
+func test_an_attachment_appears_under_the_hand() -> void:
+	var actor: StyleAActor = _survivor()
+	for row: Array in [[PISTOL, "top", "att_red_dot"], [RIFLE, "under", "att_tactical_light"], [RIFLE, "muzzle", "att_suppressor_rifle"]]:
+		actor.show_firearm(row[0])
+		_go(actor, 0.4)
+		actor.start_fitting(2.0, row[1], PackedStringArray([row[2]]))
+		var waited: int = 0
+		while _on(actor, row[1]) == null and waited < 130:
+			_go(actor, STEP_SEC)
+			waited += 1
+		var place: Vector3 = _gun(actor) * GunAttachments.place_of(actor._firearm, row[1])
+		assert_true(waited > 30 and _left_middle(actor).distance_to(place) < 0.07, "%s: the hand is %f m away after %d pictures" % [row[2], _left_middle(actor).distance_to(place), waited])
+		_go(actor, 2.0)
+		actor.hide_firearm()
+	actor.free()
 
 
 func test_a_change_of_attachments_does_not_end_a_reload() -> void:

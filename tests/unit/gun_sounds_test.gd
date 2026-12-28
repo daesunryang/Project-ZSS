@@ -140,6 +140,19 @@ func test_a_pulled_trigger_on_an_empty_gun_clicks_once() -> void:
 	assert_eq(view.sounds.playing_count(), 1)
 
 
+func test_somebody_else_is_heard_reloading() -> void:
+	var actor: StyleAActor = SurvivorParts.create("male").actor
+	_in_tree(actor)
+	var view: FirearmView = _in_tree(FirearmView.new(_firearms, FirearmSettings.new(), func(_id: String) -> StyleAActor: return actor)) as FirearmView
+	view.on_event({
+		ClientFirearmState.KEY_EVENT_TYPE: ClientFirearmState.EVENT_RELOAD_STARTED, ClientFirearmState.KEY_ATTACKER_ID: OTHER, ClientFirearmState.KEY_FIREARM_ID: PISTOL,
+		ClientFirearmState.KEY_POSITION: Vector3.ZERO, ClientFirearmState.KEY_DURATION: 2.0, ClientFirearmState.KEY_ROUNDS: 5,
+	}, NOW)
+	for step: int in range(60):
+		actor.get_node("AimPose")._process(STEP_SEC)
+	assert_eq(view.sounds.playing_count(), 1, "the magazine is out")
+
+
 func test_everybody_hears_a_shot_that_was_told() -> void:
 	var view: FirearmView = _in_tree(FirearmView.new(_firearms, FirearmSettings.new(), func(_id: String) -> StyleAActor: return null)) as FirearmView
 	view.on_event({

@@ -303,6 +303,19 @@ func test_fitting_ends_when_its_conditions_are_gone() -> void:
 		assert_false(_service(world).is_fitting(alice.player_id), gone)
 
 
+func test_hands_that_load_a_gun_do_not_fit() -> void:
+	var world: ServerWorld = _world()
+	var alice: PlayerState = world.join("alice")
+	var gun_id: String = _give(world, alice, SAMPLE_PISTOL)
+	_give(world, alice, _firearms.get_definition(SAMPLE_PISTOL).ammo_item_id, 10)
+	var item_id: String = _give(world, alice, DOT)
+	assert_true(_service(world).request_reload(world, alice.player_id, gun_id).ok)
+	assert_eq(_service(world).request_fit(world, alice.player_id, item_id, gun_id).reason, FirearmService.REASON_RELOADING)
+	_run(world, 5.0)
+	assert_true(_service(world).request_fit(world, alice.player_id, item_id, gun_id).ok)
+	assert_eq(_service(world).request_reload(world, alice.player_id, gun_id).reason, FirearmService.REASON_FITTING)
+
+
 func test_everybody_hears_who_aims_which_gun() -> void:
 	var world: ServerWorld = _world()
 	var alice: PlayerState = world.join("alice")
