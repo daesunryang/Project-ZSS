@@ -9,6 +9,8 @@ const BOUNDS_TOLERANCE_M: float = 0.035
 const BOUNDS_TOLERANCE_FRACTION: float = 0.035
 const MAX_PIECE_TRIANGLES: int = 1200
 const MAX_EXTRA_TRIANGLES: int = 120
+## The trees of the Busan map: Style A has none of that name.
+const OWN_PIECES: PackedStringArray = ["tree_pine", "tree_zelkova"]
 ## Furniture and vehicles have their own budgets (art-real-furniture, 2026-12-04).
 const FurnitureTest: GDScript = preload("res://tests/unit/realpilot_furniture_test.gd")
 ## Guns and attachments (F-17 round 4): more detail, and real proportions on
@@ -59,7 +61,7 @@ func test_every_pilot_piece_matches_its_style_a_piece() -> void:
 	var style_bounds: Dictionary[String, AABB] = {}
 	StyleAModels.use_environment_model_set(STYLE_A)
 	for asset: String in assets:
-		if RealPilotEnv.is_extra_piece(asset):
+		if RealPilotEnv.is_extra_piece(asset) or OWN_PIECES.has(asset):
 			continue
 		var plain: Mesh = StyleAModels.mesh_for(asset)
 		assert_not_null(plain, asset + " has a Style A piece of the same name")
@@ -95,6 +97,10 @@ func test_every_pilot_piece_matches_its_style_a_piece() -> void:
 				"%s axis %d low %.3f, Style A %.3f" % [asset, axis, mine.position[axis], theirs.position[axis]])
 			assert_true(absf(mine.end[axis] - theirs.end[axis]) <= allowed,
 				"%s axis %d high %.3f, Style A %.3f" % [asset, axis, mine.end[axis], theirs.end[axis]])
+	for asset: String in OWN_PIECES:
+		var box: AABB = RealPilotEnv.mesh_for(asset).get_aabb()
+		assert_true(box.position.y < 0.001 and box.position.y > -0.1, "%s stands in the ground, never above it: %s" % [asset, box])
+		assert_true(box.end.y > 9.0, "%s has its crown above the camera: %s" % [asset, box])
 	print("[measure] pilot environment: %d pieces, %d triangles in all" % [assets.size(), total])
 
 

@@ -17,6 +17,7 @@ extends TestCase
 ##   - roads are painted only where they run straight (lines, a crossing
 ##     and a stop line before a junction), bare ground beside a road is its
 ##     pavement, beside a building a yard, and a Style A texture is as it was;
+##   - a forest mixes black pines and zelkovas, every tree drawn once;
 ##   - Style A still draws its own nodes.
 
 const SEED: int = 20261130
@@ -25,6 +26,7 @@ const HALF_M: float = 4000.0
 const MODULE_M: float = 1.0
 const MAX_UPDATES: int = 400
 const TOWN_CELL: Vector2i = Vector2i(2, 2)
+const FOREST_CELL: Vector2i = Vector2i(4, 2)
 const PILOT: String = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT
 const STYLE_A: String = ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A
 const MAX_KIT_PIECE_TRIANGLES: int = 220
@@ -143,6 +145,38 @@ func test_a_building_looks_korean_and_the_same_to_everything_that_draws_it() -> 
 		assert_not_null(RealPilotEnv.mesh_for(BUILDINGS + name), name)
 
 
+func test_a_forest_mixes_black_pines_and_zelkovas() -> void:
+	var terrain: ClientTerrain = _busan_terrain()
+	GroundHeight.bind(terrain)
+	var planted: int = terrain.terrain_of(FOREST_CELL).trees.size()
+	assert_true(planted > 20, "test setup: a forest of %d trees" % planted)
+	var visuals: TerrainVisuals = TerrainVisuals.new(_parent, _looks(0))
+	visuals.bind(terrain)
+	_draw(visuals, _middle_of(FOREST_CELL))
+	var pines: MultiMeshInstance3D = visuals.visual_of(FOREST_CELL).trees
+	assert_not_null(pines)
+	if pines == null or pines.get_child_count() != 1:
+		fail("one batch a kind, the second under the first")
+		return
+	var zelkovas: MultiMeshInstance3D = pines.get_child(0) as MultiMeshInstance3D
+	assert_not_null(StyleAModels.mesh_for("tree_pine"))
+	assert_eq(pines.multimesh.mesh, StyleAModels.mesh_for("tree_pine"))
+	assert_eq(zelkovas.multimesh.mesh, StyleAModels.mesh_for("tree_zelkova"))
+	assert_eq(zelkovas.cast_shadow, pines.cast_shadow)
+	assert_eq(pines.multimesh.instance_count + zelkovas.multimesh.instance_count, planted, "every tree once")
+	assert_eq(visuals.tree_instance_count(), planted)
+	var look: BusanTerrainVisuals.CellLook = visuals._busan.look_of(FOREST_CELL)
+	assert_eq(look.draw_items, look.ground.mesh.get_surface_count() + look.ground.get_child_count() + pines.multimesh.mesh.get_surface_count() + zelkovas.multimesh.mesh.get_surface_count(), "both kinds are counted")
+	assert_true(mini(pines.multimesh.instance_count, zelkovas.multimesh.instance_count) * 3 >= planted, "neither kind is rare: %d pines of %d" % [pines.multimesh.instance_count, planted])
+	# A set without them keeps the trees it had, one kind a cell.
+	StyleAModels.use_environment_model_set(STYLE_A)
+	var plain: TerrainVisuals = TerrainVisuals.new(_parent, _looks(0))
+	plain.bind(terrain)
+	_draw(plain, _middle_of(FOREST_CELL))
+	assert_eq(plain.visual_of(FOREST_CELL).trees.get_child_count(), 0)
+	assert_eq(plain.visual_of(FOREST_CELL).trees.multimesh.instance_count, planted)
+
+
 func test_a_drawn_cell_costs_what_it_cost_in_style_a() -> void:
 	var terrain: ClientTerrain = _busan_terrain()
 	GroundHeight.bind(terrain)
@@ -170,7 +204,7 @@ func test_a_drawn_cell_costs_what_it_cost_in_style_a() -> void:
 	assert_eq(kit.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	assert_eq((shells.material_override as ShaderMaterial).shader, BusanTerrainVisuals.SHELL_SHADER_REAL)
 	assert_true(ground.get_child_count() <= 2, "the kit and the shells, nothing else")
-	var trees: int = 0 if visuals.visual_of(TOWN_CELL).trees == null else visuals.visual_of(TOWN_CELL).trees.multimesh.mesh.get_surface_count()
+	var trees: int = 0 if visuals.visual_of(TOWN_CELL).trees == null else visuals.visual_of(TOWN_CELL).trees.multimesh.mesh.get_surface_count() * (1 + visuals.visual_of(TOWN_CELL).trees.get_child_count())
 	assert_eq(look.draw_items, 3 + trees)
 	assert_eq(look.kit_buildings.size(), look.shell_boxes)
 	assert_true(look.kit_triangles > 0)

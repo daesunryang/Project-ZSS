@@ -18,7 +18,7 @@
 | --- | --- |
 | `buildings/`의 외벽 12개, 모서리 기둥 6개(`*_corner`), 문 둘레 6개(`*_door`), 바닥 3개, `dev_wall`, `window_wall`, `dev_door`, `door_leaf`, `dev_floor` | `tools/blender/realpilot_env_walls.py` |
 | `buildings/roof_*` 6개, `buildings/villa_parapet` | `tools/blender/realpilot_env_roofs.py` |
-| `tree_broadleaf`, `tree_conifer`, `bush`, `rock` | `tools/blender/realpilot_env_nature.py` |
+| `tree_broadleaf`, `tree_conifer`, `tree_pine`, `tree_zelkova`(뒤의 둘은 2026-12-28에 더함), `bush`, `rock` | `tools/blender/realpilot_env_nature.py` |
 | `buildings/bed`, `table`, `chair`, `shelf`, `sofa`, `kitchen`, `counter`, `dev_cabinet`, `dev_crate`, `dev_storage_box`, `dev_storage_box_container` | `tools/blender/realpilot_env_furniture.py` |
 | `yards/` 17개, `buildings/trailer_step`, `trailer_running_gear`, `repair_roller_door`, `bricks`, `bridge_rail` | `tools/blender/realpilot_env_yards.py` |
 | `items/` 54개(`gun_*` 35 + 내장 `socket_*` 빈 오브젝트, `att_*` 13, `ammo_*` 6 — 외부 모델·새 텍스처 없음, 기존 `layers.json` 층만 사용) | `tools/blender/realpilot_guns_rp.py` |
