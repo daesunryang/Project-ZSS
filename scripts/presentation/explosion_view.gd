@@ -61,6 +61,7 @@ func _init() -> void:
 	_light.light_color = LIGHT_COLOR
 	_light.omni_range = LIGHT_RANGE_M
 	_light.position.y = LIGHT_HEIGHT_M
+	_light.shadow_enabled = true
 	add_child(_light)
 	_sound.stream = SOUND
 	_sound.bus = SOUND_BUS

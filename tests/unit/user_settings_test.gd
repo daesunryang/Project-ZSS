@@ -351,6 +351,20 @@ func test_headless_changes_no_window_renderer_audio_or_ui_scale() -> void:
 	sun.free()
 
 
+func test_shadows_off_is_for_lamps_and_blasts_too() -> void:
+	var window: Window = Window.new()
+	var usual: int = tree.root.positional_shadow_atlas_size
+	var applier: UserSettingsApplier = _controller().applier
+	applier.window = window
+	applier._apply_shadows(UserSettings.ShadowQuality.OFF)
+	assert_eq(window.positional_shadow_atlas_size, 0, "no room for shadows: none drawn")
+	for quality: UserSettings.ShadowQuality in [UserSettings.ShadowQuality.LOW, UserSettings.ShadowQuality.HIGH]:
+		applier._apply_shadows(quality)
+		assert_eq(window.positional_shadow_atlas_size, usual, "as the project has it")
+	assert_true(usual > 0)
+	window.free()
+
+
 func test_ui_scale_window_sizes_command_line_and_buses() -> void:
 	var canvas: Vector2 = Vector2(1120.0, 630.0)
 	assert_true(is_equal_approx(UserSettingsApplier.effective_ui_scale(0.8, Vector2i(1280, 720), canvas), 0.8), "smaller always as chosen")

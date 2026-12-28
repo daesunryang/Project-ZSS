@@ -3,7 +3,7 @@ extends RefCounted
 ## Puts UserSettings into the running client (docs/11 §22.3): the view's own
 ## copies of CameraSettings, ClientPresentationSettings and
 ## CombatFeelSettings, the input map, the camera, the window, the renderer,
-## the sun's shadow, the environment's SSAO, the audio buses and the UI
+## the shadows, the environment's SSAO, the audio buses and the UI
 ## scale. Nothing here is sent to the server.
 ##
 ## Without a display (headless: the dedicated server never makes a client
@@ -21,6 +21,7 @@ const PROJECT_WINDOW_WIDTH: String = "display/window/size/window_width_override"
 const PROJECT_WINDOW_HEIGHT: String = "display/window/size/window_height_override"
 const PROJECT_WINDOW_MODE: String = "display/window/size/mode"
 const SHADOW_16_BITS_SETTING: String = "rendering/lights_and_shadows/directional_shadow/16_bits"
+const LAMP_SHADOW_SIZE_SETTING: String = "rendering/lights_and_shadows/positional_shadow/atlas_size"
 
 var menu: SettingsMenuSettings
 ## The view's own copies (never the shared loaded resources).
@@ -210,6 +211,9 @@ func _apply_window(settings: UserSettings) -> void:
 func _apply_shadows(quality: UserSettings.ShadowQuality) -> void:
 	if sun != null:
 		sun.shadow_enabled = quality != UserSettings.ShadowQuality.OFF
+	if window != null:
+		# Every light that is not the sun; with no room the engine draws none.
+		window.positional_shadow_atlas_size = 0 if quality == UserSettings.ShadowQuality.OFF else int(ProjectSettings.get_setting(LAMP_SHADOW_SIZE_SETTING))
 	if quality == UserSettings.ShadowQuality.OFF:
 		return
 	var low: bool = quality == UserSettings.ShadowQuality.LOW

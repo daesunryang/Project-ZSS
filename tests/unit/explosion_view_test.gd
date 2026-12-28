@@ -9,6 +9,7 @@ func test_it_plays_once_and_frees_itself() -> void:
 	var blast: ExplosionView = ExplosionView.new()
 	tree.root.add_child(blast)
 	assert_true(blast._light.light_energy > 0.0, "the flash")
+	assert_true(blast._light.shadow_enabled, "walls stop the flash")
 	assert_true(blast._picture.visible, "the picture")
 	var left: int = ceili(maxf(ExplosionView.PICTURE_SEC, ExplosionView.SOUND.get_length()) / FRAME_SEC) + 1
 	var before: float = -1.0
