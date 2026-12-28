@@ -22,6 +22,8 @@ const HASH_PIXEL_X: int = 374761393
 const HASH_PIXEL_Z: int = 668265263
 const HASH_MIX: int = 1274126177
 const HASH_MASK: int = 0x7fffffff
+## The low digits of pixel_hash() are alike on neighbouring tiles: these are not.
+const TREE_KIND_SHIFT: int = 16
 const HASH_LEVELS: int = 1024
 const TRIANGLES_PER_QUAD: int = 2
 const INDICES_PER_QUAD: int = 6
@@ -265,6 +267,13 @@ static func tree_transform(terrain: BusanCellTerrain, tile_index: int, module_m:
 	@warning_ignore("integer_division")
 	pose.origin.y += terrain.tile_height_m(Vector2i(tile_index % size, tile_index / size))
 	return pose
+
+
+## Which of `kinds` kinds of tree stands on a tile: the same on every client and run.
+static func tree_kind(terrain: BusanCellTerrain, tile_index: int, kinds: int) -> int:
+	var size: int = terrain.tiles_per_cell
+	@warning_ignore("integer_division")
+	return (pixel_hash(terrain.cell.x * size + tile_index % size, terrain.cell.y * size + tile_index / size) >> TREE_KIND_SHIFT) % kinds
 
 
 # ------------------------------------------------------------ steps

@@ -29,6 +29,9 @@ var wearables: WearableCatalog
 var firearm: FirearmSettings
 var firearms: FirearmCatalog
 var firearm_net: FirearmNetSettings
+## Grenades (docs/09 §14.32): the rules and the request rate (servers and
+## clients).
+var grenade: GrenadeSettings
 ## Phase 2-N1a (zombie replication; used by servers and clients).
 var zombie_net: ZombieNetSettings
 ## Phase 2-N1b (combat network module).
@@ -187,6 +190,7 @@ static func from_defaults() -> CompositionConfig:
 	config.firearm = FirearmSettings.load_or_default()
 	config.firearms = FirearmCatalog.load_directory()
 	config.firearm_net = FirearmNetSettings.load_or_default()
+	config.grenade = GrenadeSettings.load_or_default()
 	config.zombie_net = ZombieNetSettings.load_or_default()
 	config.combat_net = CombatNetSettings.load_or_default()
 	config.inventory_net = InventoryNetSettings.load_or_default()
@@ -296,6 +300,9 @@ func validate() -> PackedStringArray:
 	if firearm == null or firearms == null or firearm_net == null:
 		errors.append("composition config is incomplete (firearms)")
 		return errors
+	if grenade == null:
+		errors.append("composition config is incomplete (grenade)")
+		return errors
 	if player_noise == null:
 		errors.append("composition config is incomplete (player_noise)")
 		return errors
@@ -359,6 +366,8 @@ func validate() -> PackedStringArray:
 	errors.append_array(firearm.validate())
 	errors.append_array(firearms.validate_against(catalog, noise, melee_weapons, firearm.noise_frequency_profile))
 	errors.append_array(firearm_net.validate())
+	errors.append_array(grenade.validate())
+	errors.append_array(grenade.validate_against(catalog, noise))
 	errors.append_array(zombie_net.validate())
 	errors.append_array(combat_net.validate())
 	errors.append_array(inventory_net.validate())

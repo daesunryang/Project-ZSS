@@ -1,6 +1,6 @@
 class_name SpentCases
 extends Node3D
-## The empty cases that guns throw out (docs/11 §2.27): they fly, bounce once and
+## The empty cases that guns throw out (docs/11 §2.28): they fly, bounce once and
 ## stay lying, the oldest go when there are too many. Presentation only; numbers
 ## PROVISIONAL, the sizes are those of the real cartridges.
 

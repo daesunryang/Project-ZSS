@@ -24,7 +24,7 @@ extends RefCounted
 ##   A target id may name a zombie or an NPC this client was not told about.
 ## The three reload events also:
 ##   duration_sec: float >= 0    how long the reload takes (started), else 0
-## Optional, for the picture only (docs/11 §2.26):
+## Optional, for the picture only (docs/11 §2.27):
 ##   emptied: bool               (shot, reload started) no round is left in it
 ##   rounds: int >= 0            (reload started) how many go in
 

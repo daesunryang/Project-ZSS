@@ -123,6 +123,9 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# survival, noise and the zombies. Its step ends the running reloads.
 	if world.register_system(FirearmService.new(config.firearm, config.firearms, world.clock)) != OK:
 		return null
+	# Grenades (docs/09 §14.32): their step blows up what is due.
+	if world.register_system(GrenadeService.new(config.grenade, world.clock)) != OK:
+		return null
 	# P3-3 (docs/09 §15.3): containers. After survival and posture, which can
 	# stop a player from acting, so its step sees what this tick did to
 	# whoever has a container open (a death, a rest, a move). A hit interrupts
@@ -303,6 +306,9 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 		var firearm_system: FirearmService = world.get_system(FirearmService.SYSTEM_ID) as FirearmService
 		if firearm_system == null or firearm_system.add_target_source(NpcMeleeTargets.new(npc_health, config.npc_health)) != OK:
 			return null
+		var grenades: GrenadeService = world.get_system(GrenadeService.SYSTEM_ID) as GrenadeService
+		if grenades == null or grenades.add_target_source(NpcMeleeTargets.new(npc_health, config.npc_health)) != OK:
+			return null
 
 	# P4-8: a read-only query over the exact scheduler/executor instances.
 	# Metadata is runtime-only and avoids changing the established NPC APIs.
@@ -401,6 +407,12 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 	error = service.register_module(firearm_net)
 	if error != OK:
 		firearm_net.free()
+		return error
+	# Grenades (docs/09 §14.32): throw intent + throws and blasts.
+	var grenade_net: GrenadeNetModule = GrenadeNetModule.new(config.grenade)
+	error = service.register_module(grenade_net)
+	if error != OK:
+		grenade_net.free()
 		return error
 	# P2-T2: drop intent + replication of inventory changes (items put down
 	# in the world, items leaving an inventory).

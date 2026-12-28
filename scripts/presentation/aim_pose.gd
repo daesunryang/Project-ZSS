@@ -4,8 +4,8 @@ extends BodyPose
 ## the chest turned and the left hand under the barrel; a short one with both
 ## arms out in front. The legs go on with their clip. Presentation only
 ## (docs/11 §2.25); StyleAActor.show_firearm() makes it, hide_firearm() ends it.
-## A reload goes on in between (docs/11 §2.26): ReloadMotion has the places,
-## GunParts what moves on the gun. A shot (docs/11 §2.27) kicks and works the gun.
+## A reload goes on in between (docs/11 §2.27): ReloadMotion has the places,
+## GunParts what moves on the gun. A shot (docs/11 §2.28) kicks and works the gun.
 ## All numbers PROVISIONAL.
 
 const RAISE_SEC: float = 0.18

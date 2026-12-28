@@ -3,7 +3,8 @@
 Blender 5.3, background mode, from the repository root:
   blender -b --factory-startup --python-exit-code 1 --python tools/blender/realpilot_env_nature.py
 
-Writes assets/models/realpilot/env/tree_broadleaf.glb, tree_conifer.glb, bush.glb and rock.glb.
+Writes assets/models/realpilot/env/tree_broadleaf.glb, tree_conifer.glb, tree_pine.glb, tree_zelkova.glb,
+bush.glb and rock.glb.
 
 Trees are drawn by the hundred, so the budgets are tight (tree 1,200 triangles, bush 400,
 rock 200). Crowns are a FEW LARGE alpha-cut leaf cards (keys "leaves" / "needles", mesh UVs,
@@ -428,6 +429,91 @@ def conifer():
     return obj
 
 
+# ------------------------------------------------------------ the trees of the Busan map
+
+def tall_tree(seed, trunk, clumps, key, texture_m, center, half, bark_tint, crown_tints, limb_from, limb_thick, lowest, stubs=()):
+    """A bare trunk, a limb to every clump, the crown above the camera (Style A has no such tree: any size is right)."""
+    rng = random.Random(seed)
+    p = Parts()
+    tube(p, trunk, "bark", sides=7, around=2.0, lobes=(3, 0.28, 2), color=bark_tint)
+    points = [Vector(place) for place, _radius in trunk]
+
+    def on_trunk(z):
+        for a, b in zip(points, points[1:]):
+            if a.z <= z <= b.z:
+                return a.lerp(b, (z - a.z) / (b.z - a.z))
+        return points[-1]
+
+    for index, (place, _radii, _count, _card, _core) in enumerate(clumps):
+        target = Vector(place)
+        start = on_trunk(max(limb_from, target.z - 1.7 + 0.1 * (index % 3)))
+        if (target - start).length < 0.9:
+            continue
+        elbow = start.lerp(target, 0.5) + Vector((0, 0, -0.12))
+        tube(p, [(start, limb_thick), (elbow, limb_thick * 0.62), (target, limb_thick * 0.25)], "bark",
+             sides=4, color=mul(bark_tint, grey(0.92)), close_tip=False)
+    for start_z, tip in stubs:
+        tube(p, [(on_trunk(start_z), 0.045), (tip, 0.010)], "bark", sides=3, color=mul(bark_tint, grey(0.8)), close_tip=False)
+    cards = Cards(texture_m)
+    middle = Vector(center)
+    for place, radii, count, card, core in clumps:
+        clump(cards, rng, place, radii, count, card, core, lowest=lowest, crown_center=middle)
+    cards.add_to(p, key)
+    crown_low = min(place[2] - radii[2] for place, radii, *_ in clumps)
+    crown_high = max(place[2] + radii[2] for place, radii, *_ in clumps)
+
+    def out(point):
+        return Vector(((point.x - middle.x) / half[0], (point.y - middle.y) / half[1], (point.z - middle.z) / half[2]))
+
+    def colour(point, _normal, part, base_colour):
+        if part == "bark":
+            shade = 0.72 + 0.28 * clamp(point.z / 1.2) + 0.09 * mnoise.noise(Vector((point.x * 3, point.y * 3, point.z * 2)))
+            return mul(base_colour, grey(clamp(shade)))
+        height = clamp((point.z - crown_low) / (crown_high - crown_low))
+        shade = clamp(0.52 + 0.28 * clamp(out(point).length) + 0.30 * height)
+        return mul(base_colour, mul(mix(crown_tints[0], crown_tints[1], height), grey(shade)))
+
+    obj = common.make_object("tree", p, colour, smooth_angle=math.radians(70))
+    volume_normals(obj, (key,), lambda point, _face: (out(point) + UP * 0.5).normalized())
+    return obj
+
+
+def pine():
+    """Gomsol, the black pine of the coast: dark bark, a long bare bent trunk, flat pads of needles on top."""
+    trunk = [((0, 0, 0), 0.34), ((0.02, 0, 0.18), 0.25), ((0.16, 0.04, 1.9), 0.205), ((0.10, 0.14, 3.7), 0.175),
+             ((-0.12, 0.16, 5.4), 0.14), ((0.02, 0.05, 7.2), 0.095), ((0.16, 0.0, 8.9), 0.03)]
+    pads = [
+        # centre, radii, cards, card radius, core cards
+        ((-1.25, 0.35, 5.75), (0.95, 0.85, 0.32), 14, 0.56, 1),
+        ((1.20, -0.30, 6.25), (1.00, 0.88, 0.34), 15, 0.58, 1),
+        ((0.10, 1.30, 6.75), (0.95, 0.85, 0.32), 14, 0.56, 1),
+        ((-0.45, -1.15, 7.05), (0.95, 0.85, 0.34), 14, 0.56, 1),
+        ((-0.95, 0.55, 7.75), (0.90, 0.82, 0.34), 14, 0.55, 1),
+        ((0.95, 0.40, 8.05), (0.90, 0.80, 0.34), 14, 0.55, 1),
+        ((0.10, -0.10, 8.85), (1.05, 0.95, 0.42), 17, 0.58, 2),
+    ]
+    return tall_tree(101, trunk, pads, "needles", NEEDLE_TEXTURE_M, (0.0, 0.1, 6.6), (2.1, 2.1, 2.4), (0.62, 0.58, 0.56),
+                     ((0.80, 0.94, 0.84), (0.98, 1.0, 0.86)), 4.7, 0.075, -0.30,
+                     [(2.7, (0.85, -0.30, 3.05)), (4.1, (-0.75, -0.25, 4.45))])
+
+
+def zelkova():
+    """Neutinamu, the village and street tree: a short thick trunk that forks into rising limbs, a wide round crown."""
+    trunk = [((0, 0, 0), 0.42), ((0, 0, 0.20), 0.30), ((0.03, 0.02, 1.6), 0.245), ((0.0, 0.05, 3.3), 0.205),
+             ((-0.04, 0.02, 5.2), 0.12), ((0.02, 0, 7.6), 0.04)]
+    crown = [
+        ((-1.45, -0.35, 6.10), (1.05, 0.98, 0.80), 17, 0.72, 2),
+        ((1.40, -0.50, 6.25), (1.05, 0.98, 0.80), 17, 0.72, 2),
+        ((0.30, 1.45, 6.20), (1.05, 0.95, 0.80), 17, 0.72, 2),
+        ((-0.05, -1.35, 6.75), (1.02, 0.92, 0.78), 16, 0.72, 2),
+        ((-1.00, 0.85, 7.35), (1.00, 0.95, 0.78), 15, 0.72, 1),
+        ((1.05, 0.55, 7.50), (1.00, 0.95, 0.78), 15, 0.72, 1),
+        ((0.0, -0.10, 8.20), (1.15, 1.10, 0.80), 18, 0.74, 2),
+    ]
+    return tall_tree(211, trunk, crown, "leaves", LEAF_TEXTURE_M, (0.0, 0.0, 6.5), (2.5, 2.4, 2.4), (0.84, 0.80, 0.76),
+                     ((0.88, 1.0, 0.80), (1.0, 1.0, 0.72)), 2.5, 0.12, -0.55)
+
+
 # ------------------------------------------------------------ bush
 
 BUSH_LOW = (-0.7075, -0.5166, -0.07)
@@ -528,9 +614,12 @@ def rock():
 MODELS = [
     ("tree_broadleaf", broadleaf, TREE_TRIANGLES),
     ("tree_conifer", conifer, TREE_TRIANGLES),
+    ("tree_pine", pine, TREE_TRIANGLES),
+    ("tree_zelkova", zelkova, TREE_TRIANGLES),
     ("bush", bush, BUSH_TRIANGLES),
     ("rock", rock, ROCK_TRIANGLES),
 ]
+OWN_SIZE = ("tree_pine", "tree_zelkova")  # no Style A piece to be as large as
 
 
 def main():
@@ -538,7 +627,7 @@ def main():
     lines = []
     for asset, build, budget in MODELS:
         obj = build()
-        lines.append(common.export(obj, asset, budget))
+        lines.append(common.export(obj, asset, budget, check=asset not in OWN_SIZE))
         common.remove(obj)
     print("\n".join("[realpilot_env_nature] " + line for line in lines))
 

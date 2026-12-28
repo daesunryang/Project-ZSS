@@ -1,7 +1,7 @@
 extends TestCase
 ## What a shot does to the gun and to who fires it: the kick, the slide or bolt
 ## that works by itself, the hand that works the pump, bolt or lever, and the
-## empty case (AimPose, ReloadMotion, GunParts, SpentCases; docs/11 §2.27).
+## empty case (AimPose, ReloadMotion, GunParts, SpentCases; docs/11 §2.28).
 
 const STEP_SEC: float = 1.0 / 60.0
 const Act := GunParts.Action

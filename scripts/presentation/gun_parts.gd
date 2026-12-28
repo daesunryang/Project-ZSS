@@ -1,6 +1,6 @@
 class_name GunParts
 extends RefCounted
-## What of a gun moves while it is reloaded or fired (docs/11 §2.26, §2.27): the magazine, and
+## What of a gun moves while it is reloaded or fired (docs/11 §2.27, §2.28): the magazine, and
 ## the slide, bolt, pump, lever, cylinder or barrels. In the CC0 models these are
 ## pieces of their own that touch nothing, inside the one mesh of the gun: they
 ## are cut out of it here. Presentation only.

@@ -10,7 +10,7 @@ const DEFAULT_PATH: String = "res://data/tuning/camera_settings.tres"
 @export_range(0.1, 100.0) var min_camera_distance_m: float = 3.0
 @export_range(0.1, 100.0) var max_camera_distance_m: float = 10.0
 @export_range(0.1, 10.0) var zoom_step_m: float = 1.0
-## While the player aims a gun (docs/11 §2.26): how near the camera comes, how
+## While the player aims a gun (docs/11 §2.27): how near the camera comes, how
 ## far it goes to the right, and how long that takes.
 @export_range(0.1, 100.0) var aim_camera_distance_m: float = 1.8
 @export_range(0.0, 5.0) var aim_shoulder_m: float = 0.5

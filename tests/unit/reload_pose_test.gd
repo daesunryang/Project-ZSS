@@ -1,7 +1,7 @@
 extends TestCase
 ## A survivor who reloads works the gun the way that gun is worked: magazines
 ## are changed, rounds go in one by one, and the bolt or slide is touched only
-## when the last round was fired (AimPose, ReloadMotion, GunParts; docs/11 §2.26).
+## when the last round was fired (AimPose, ReloadMotion, GunParts; docs/11 §2.27).
 
 const STEP_SEC: float = 1.0 / 60.0
 const RELOAD_SEC: float = 2.0

@@ -1,7 +1,7 @@
 class_name LooseRounds
 extends Node3D
 ## The rounds a hand brings to a gun that is loaded without a magazine
-## (docs/11 §2.26): shells, rifle rounds, or a ring of them for a cylinder. Their
+## (docs/11 §2.27): shells, rifle rounds, or a ring of them for a cylinder. Their
 ## middle is at the origin, the bullets point to -Z. Presentation only.
 
 const BRASS: Color = Color(0.72, 0.53, 0.24)

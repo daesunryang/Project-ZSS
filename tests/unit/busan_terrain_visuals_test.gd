@@ -706,7 +706,7 @@ func test_a_drawn_cell_is_one_ground_mesh_with_two_batches_at_most() -> void:
 		assert_eq(shells.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	if boxes != null:
 		assert_eq(boxes.multimesh.instance_count, look.step_boxes + look.wall_boxes + look.sign_boards + look.shop_window_boxes)
-	var trees: int = 0 if visuals.visual_of(TOWN_CELL).trees == null else visuals.visual_of(TOWN_CELL).trees.multimesh.mesh.get_surface_count()
+	var trees: int = 0 if visuals.visual_of(TOWN_CELL).trees == null else visuals.visual_of(TOWN_CELL).trees.multimesh.mesh.get_surface_count() * (1 + visuals.visual_of(TOWN_CELL).trees.get_child_count())
 	assert_eq(look.draw_items, 1 + int(boxes != null) + int(shells != null) + trees)
 	# The cell with the pond and the stream has flat water besides.
 	var wet: MeshInstance3D = visuals.visual_of(Vector2i(2, 3)).flat

@@ -22,8 +22,8 @@ extends RefCounted
 ##     one storey), far from the player the whole building from the ground
 ##     up, because the structures of its first storey are known only near
 ##     the player (BSN-22);
-##   - "TerrainTrees_<cell id>": the trees, as on the procedural map, each
-##     standing on the ground.
+##   - "TerrainTrees_<cell id>": the trees, each standing on the ground:
+##     black pines and zelkovas mixed, one batch under the other.
 ## Besides: "BusanSigns", at most `sign_pool_size` Label3D for the whole
 ## map: the texts of the signs nearest to the local player. And
 ## "BusanFarGround": ONE coarse mesh of the ground beyond the drawn cells,
@@ -384,7 +384,7 @@ func settings() -> BusanPresentationSettings:
 ## Draws one cell under `root` and says what was drawn in `visual` (its
 ## nodes are freed by TerrainVisuals, with everything that hangs under the
 ## ground mesh). A cell no pack has gets nothing.
-func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visual: TerrainVisuals.CellVisual, looks: TerrainPresentationSettings, tree_mesh: Mesh) -> TerrainVisuals.CellVisual:
+func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visual: TerrainVisuals.CellVisual, looks: TerrainPresentationSettings, tree_meshes: Array[Mesh]) -> TerrainVisuals.CellVisual:
 	var terrain: BusanCellTerrain = generator.terrain_of(cell) as BusanCellTerrain
 	if terrain == null or terrain.surface.is_empty() or terrain.corner_height_cm.is_empty():
 		return visual
@@ -473,22 +473,26 @@ func build_cell(root: Node3D, cell: Vector2i, generator: BusanMapGenerator, visu
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ground.add_child(batch)
 		look.draw_items += 1
-	# Trees stand on the ground.
+	# Trees stand on the ground, the kinds mixed: a batch a kind.
 	visual.tree_count = terrain.trees.size()
-	if visual.tree_count > 0 and tree_mesh != null:
-		var trees: MultiMesh = MultiMesh.new()
-		trees.transform_format = MultiMesh.TRANSFORM_3D
-		trees.mesh = tree_mesh
-		trees.instance_count = visual.tree_count
-		for index: int in range(visual.tree_count):
-			trees.set_instance_transform(index, BusanTerrainGeometry.tree_transform(terrain, terrain.trees[index], module_m, looks.tree_scale_min, looks.tree_scale_max))
-		visual.trees = MultiMeshInstance3D.new()
-		visual.trees.name = TerrainVisuals.TREES_PREFIX + cell_id
-		visual.trees.multimesh = trees
-		visual.trees.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if looks.trees_cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		visual.trees.position = origin
-		root.add_child(visual.trees)
-		look.draw_items += tree_mesh.get_surface_count()
+	for kind: int in range(tree_meshes.size()):
+		var poses: Array[Transform3D] = []
+		for tile: int in terrain.trees:
+			if BusanTerrainGeometry.tree_kind(terrain, tile, tree_meshes.size()) == kind:
+				poses.append(BusanTerrainGeometry.tree_transform(terrain, tile, module_m, looks.tree_scale_min, looks.tree_scale_max))
+		if poses.is_empty():
+			continue
+		var trees: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		trees.multimesh = StyleAModels.make_batch(tree_meshes[kind], poses)
+		trees.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if looks.trees_cast_shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		look.draw_items += tree_meshes[kind].get_surface_count()
+		if visual.trees != null:
+			visual.trees.add_child(trees)
+			continue
+		visual.trees = trees
+		trees.name = TerrainVisuals.TREES_PREFIX + cell_id
+		trees.position = origin
+		root.add_child(trees)
 	_cells[cell] = look
 	_apply_cut(cell, look)
 	_signs_stale = true

@@ -29,6 +29,8 @@ const ROOT_NODE: String = "Terrain"
 const FLAT_PREFIX: String = "TerrainFlat_"
 const TREES_PREFIX: String = "TerrainTrees_"
 const TREE_RINGS: int = 0
+## The trees of the Busan map, mixed within a cell: black pine and zelkova.
+const BUSAN_TREES: PackedStringArray = ["tree_pine", "tree_zelkova"]
 const DISTRICT_TINTS: Dictionary = {
 	ProceduralMapGenerator.District.CENTER: Color(1.0, 0.98, 0.96),
 	ProceduralMapGenerator.District.VILLA: Color(0.98, 1.06, 0.87),
@@ -51,6 +53,7 @@ const PILOT_GROUND_KEYS: Dictionary[int, String] = {
 class CellVisual:
 	extends RefCounted
 	var flat: MeshInstance3D = null
+	## On the Busan map one kind of tree, with the other kind under it.
 	var trees: MultiMeshInstance3D = null
 	var tree_count: int = 0
 	var water_tiles: int = 0
@@ -82,6 +85,8 @@ var _has_center: bool = false
 var _tree_mesh: Mesh = null
 var _broadleaf_mesh: Mesh = null
 var _conifer_mesh: Mesh = null
+## Empty when the chosen model set has none.
+var _busan_trees: Array[Mesh] = []
 var _water_material: StandardMaterial3D = StandardMaterial3D.new()
 var _bridge_material: Material = StandardMaterial3D.new()
 var _road_material: Material = StandardMaterial3D.new()
@@ -131,6 +136,9 @@ func _init(parent: Node, settings: TerrainPresentationSettings) -> void:
 	_conifer_mesh = StyleAModels.mesh_for("tree_conifer")
 	if _broadleaf_mesh == null or _conifer_mesh == null:
 		_tree_mesh = _make_tree_mesh()
+	for asset: String in BUSAN_TREES:
+		if StyleAModels.mesh_for(asset) != null:
+			_busan_trees.append(StyleAModels.mesh_for(asset))
 
 
 ## Step 2 pilot: flat rectangles of the ground kinds go into ONE surface per
@@ -324,6 +332,8 @@ func tree_instance_count() -> int:
 		var visual: CellVisual = _cells[cell]
 		if visual.trees != null:
 			total += visual.trees.multimesh.instance_count
+			for other: Node in visual.trees.get_children():
+				total += (other as MultiMeshInstance3D).multimesh.instance_count
 	return total
 
 
@@ -341,8 +351,10 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	var visual: CellVisual = CellVisual.new()
 	var generator: ProceduralMapGenerator = _terrain.generator()
 	if _busan.handles(generator):
-		var busan_tree: Mesh = _broadleaf_mesh if TerrainPresentation.tile_hash(cell, 0) % 3 != 0 else _conifer_mesh
-		return _busan.build_cell(_root, cell, generator as BusanMapGenerator, visual, _settings, busan_tree if busan_tree != null else _tree_mesh)
+		var kinds: Array[Mesh] = [_tree_of(cell)]
+		if not _busan_trees.is_empty():
+			kinds = _busan_trees
+		return _busan.build_cell(_root, cell, generator as BusanMapGenerator, visual, _settings, kinds)
 	var plan: ProceduralCellPlan = generator.plan_cell(cell) if generator.district_of(cell) != ProceduralMapGenerator.District.NONE else null
 	var terrain: ProceduralCellTerrain = generator.terrain_of(cell, plan)
 	if not TerrainPresentation.has_anything(terrain):
@@ -391,8 +403,7 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 	if visual.tree_count > 0:
 		var batch: MultiMesh = MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
-		var tree: Mesh = _broadleaf_mesh if TerrainPresentation.tile_hash(cell, 0) % 3 != 0 else _conifer_mesh
-		batch.mesh = tree if tree != null else _tree_mesh
+		batch.mesh = _tree_of(cell)
 		batch.instance_count = visual.tree_count
 		for index: int in range(visual.tree_count):
 			batch.set_instance_transform(index, TerrainPresentation.tree_transform(cell, terrain.trees[index], size, module_m, _settings.tree_scale_min, _settings.tree_scale_max))
@@ -403,6 +414,12 @@ func _build_cell(cell: Vector2i, cell_size_m: float) -> CellVisual:
 		visual.trees.position = origin
 		_root.add_child(visual.trees)
 	return visual
+
+
+## The one kind of tree of a whole cell.
+func _tree_of(cell: Vector2i) -> Mesh:
+	var tree: Mesh = _broadleaf_mesh if TerrainPresentation.tile_hash(cell, 0) % 3 != 0 else _conifer_mesh
+	return tree if tree != null else _tree_mesh
 
 
 ## The park's terrain and its yard decoration use the same reserved lane.

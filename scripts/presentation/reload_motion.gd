@@ -2,7 +2,7 @@ class_name ReloadMotion
 extends RefCounted
 ## Where the gun, the hands and the moving part of the gun are while it is
 ## reloaded, by the share of the reload that is over (0 .. 1). Numbers only;
-## AimPose lays them over the body (docs/11 §2.26). All numbers PROVISIONAL.
+## AimPose lays them over the body (docs/11 §2.27). All numbers PROVISIONAL.
 ##
 ## A magazine is changed by the left hand. The gun is opened and closed after
 ## that only when its last round was fired: with one left in the chamber nobody
