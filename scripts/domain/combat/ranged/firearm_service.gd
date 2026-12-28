@@ -27,7 +27,9 @@ extends ServerSystem
 ##   not_a_firearm      - the named carried item is no gun
 ##   firearm_reloading  - the player is reloading (any gun); a gun loaded one
 ##                        by one that has a round in it stops doing so then
-##   fire_on_cooldown   - the previous shot's interval is still running
+##   fire_on_cooldown   - the previous shot's interval is still running (a
+##                        request up to fire_jitter_sec early is taken; the
+##                        next interval starts where this one ends)
 ##   magazine_empty     - no round is loaded
 ## Reload: the same up to firearm_reloading, then
 ##   magazine_full      - nothing to load
@@ -43,10 +45,12 @@ extends ServerSystem
 ## are the living zombies and what the target sources list (the NPCs), each
 ## a circle of FirearmSettings.target_radius_m. The pellet hits the nearest
 ## candidate on its path that ServerWorld.is_line_blocked(shooter, target)
-## does not hide. Players are no candidates (PvP is off): a pellet passes
+## does not hide, and goes on through `pierce` bodies to the ones behind. Players are no candidates (PvP is off): a pellet passes
 ## them. An NPC nearer than a zombie is hit (user: "맞힘").
-##   damage = base_damage x uniform(damage_roll_min, damage_roll_max)
-## A pellet that hits nothing ends at its range, or about where the first
+##   damage = base_damage x damage_share_at(distance) x
+##     pierced_damage_share ^ bodies passed x
+##     uniform(damage_roll_min, damage_roll_max)
+## A pellet that nothing stops ends at its range, or about where the first
 ## blocked point of its path is (wall_search_steps halvings).
 ##
 ## Bloom is per player, falls by bloom_recovery_per_sec (action time) and is
@@ -61,7 +65,8 @@ extends ServerSystem
 ## Events (drain_events and ActionResult.event; JSON-safe):
 ##   firearm_shot {event_type, attacker_id, firearm_id, aim_yaw, position:
 ##     [x, y, z], pellets: [{end: [x, z], target_id ("" = none), damage,
-##     target_died}], world_time, item_instance_id, rounds_left,
+##     target_died}] (one row per body a pellet hits, nearest first, and one
+##     without a target where it ends if none stopped it), world_time, item_instance_id, rounds_left,
 ##     durability_left, firearm_broke}       (the last four: server only)
 ##   firearm_reload_started / firearm_reloaded / firearm_reload_cancelled
 ##     {event_type, attacker_id, firearm_id, position, world_time,
@@ -166,13 +171,14 @@ func request_fire(world: ServerWorld, player_id: String, aim_yaw: float, item_in
 		_stop_loading(player, item)
 		return _reject(player_id, item.item_instance_id, REASON_RELOADING, OPERATION)
 	var now: float = _clock.action_time_sec
-	if now < _ready_at.get(player_id, READY):
+	var ready_at: float = _ready_at.get(player_id, -INF)
+	if now < ready_at - _settings.fire_jitter_sec:
 		return _reject(player_id, item.item_instance_id, REASON_ON_COOLDOWN, OPERATION)
 	if item.loaded_rounds < 1:
 		return _reject(player_id, item.item_instance_id, REASON_MAGAZINE_EMPTY, OPERATION)
 
 	var firearm: FirearmDefinition = _firearms.get_definition(item.definition_id)
-	_ready_at[player_id] = now + firearm.fire_interval_sec
+	_ready_at[player_id] = (ready_at if now - ready_at <= _settings.fire_jitter_sec else now) + firearm.fire_interval_sec
 	var bloom: float = bloom_of(player_id)
 	var spread_deg: float = FirearmHitRules.current_spread_deg(firearm.spread_deg, bloom)
 	_bloom[player_id] = [minf(bloom + firearm.recoil, _settings.max_bloom), now]
@@ -377,32 +383,33 @@ func _fly_pellets(world: ServerWorld, zombies: ZombieService, player: PlayerStat
 	var rows: Array = []
 	for pellet: int in range(firearm.pellets):
 		var yaw: float = FirearmHitRules.pellet_yaw(aim_yaw, spread_deg, _rng.randf_range(-HALF, HALF))
-		var row: Dictionary = {"end": [], "target_id": NO_TARGET, "damage": 0.0, "target_died": false}
-		var end: Vector3 = Vector3.INF
+		var force: float = firearm.base_damage
+		var passes: int = firearm.pierce
 		for index: int in FirearmHitRules.candidates_on_path(origin, yaw, firearm.range_m, _settings.target_radius_m, ids, positions):
 			var target_id: String = ids[index]
 			if dead.has(target_id) or world.is_line_blocked(origin, positions[index]):
 				continue
-			var amount: float = firearm.base_damage * _rng.randf_range(_settings.damage_roll_min, _settings.damage_roll_max)
+			var amount: float = force * firearm.damage_share_at(ZombiePerception.flat_distance(origin, positions[index])) * _rng.randf_range(_settings.damage_roll_min, _settings.damage_roll_max)
 			var applied: ActionResult = source_of[target_id].apply_ranged_damage(target_id, amount, player.player_id) if source_of.has(target_id) else zombies.apply_damage_to_zombie(target_id, amount, player.player_id)
 			if not applied.ok:
 				GameLogger.warning("firearms", "hit rejected by the target", {"player_id": player.player_id, "entity_id": target_id, "reason": applied.reason, "operation": "request_fire"})
 				continue
-			row["target_id"] = target_id
-			row["damage"] = amount
-			row["target_died"] = bool(applied.event.get("died", false))
-			if bool(row["target_died"]):
+			var died: bool = bool(applied.event.get("died", false))
+			if died:
 				dead[target_id] = true
-			end = FirearmHitRules.point_along(origin, yaw, FirearmHitRules.entry_distance(origin, yaw, firearm.range_m, positions[index], _settings.target_radius_m))
-			break
-		if end == Vector3.INF:
-			end = _miss_end(world, origin, yaw, firearm.range_m)
-		row["end"] = [end.x, end.z]
-		rows.append(row)
+			var end: Vector3 = FirearmHitRules.point_along(origin, yaw, FirearmHitRules.entry_distance(origin, yaw, firearm.range_m, positions[index], _settings.target_radius_m))
+			rows.append({"end": [end.x, end.z], "target_id": target_id, "damage": amount, "target_died": died})
+			force *= _settings.pierced_damage_share
+			passes -= 1
+			if passes < 0:
+				break
+		if passes >= 0:
+			var stop: Vector3 = _miss_end(world, origin, yaw, firearm.range_m)
+			rows.append({"end": [stop.x, stop.z], "target_id": NO_TARGET, "damage": 0.0, "target_died": false})
 	return rows
 
 
-## Where a pellet that hit nobody ends: at its range, or about where its
+## Where a pellet that nobody stopped ends: at its range, or about where its
 ## path is first blocked.
 func _miss_end(world: ServerWorld, origin: Vector3, yaw: float, range_m: float) -> Vector3:
 	if not world.is_line_blocked(origin, FirearmHitRules.point_along(origin, yaw, range_m)):

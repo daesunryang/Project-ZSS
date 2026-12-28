@@ -2190,12 +2190,12 @@ row = {
 | 5 | `no_firearm` | 가진 총이 없음, 또는 이름 댄 아이템이 없거나 내 인벤토리에 없음(남의 총, 바닥의 총) |
 | 6 | `not_a_firearm` | 이름 댄 내 아이템이 총이 아님 |
 | 7 | `firearm_reloading` | 장전 중. 한 발씩 넣는 총에 탄이 하나라도 들어 있으면 이 요청이 장전을 끝낸다(아래) |
-| 8 | `fire_on_cooldown` | 그 플레이어의 마지막 발사에서 `fire_interval_sec`이 지나지 않음(행동 시간 `action_time_sec`, 달력 배속과 무관) |
+| 8 | `fire_on_cooldown` | 그 플레이어의 마지막 발사에서 `fire_interval_sec`이 지나지 않음(행동 시간 `action_time_sec`, 달력 배속과 무관. `fire_jitter_sec`만큼 이른 요청은 받는다) |
 | 9 | `magazine_empty` | `loaded_rounds` < 1 |
 
 장전 검증: 위 1·3·4·5·6·7, 그다음 `magazine_full`(탄창이 가득), `no_ammo`(그 총의 탄약이 인벤토리에 없음).
 
-**한 발.** 승인되면 (1) 다음 발사 시각 = 지금 + `fire_interval_sec`. 연사 총(`automatic`)도 서버에는 같은 규칙 하나뿐이고, 누르고 있는 동안 간격마다 요청하는 것은 클라이언트다. (2) 이번 발의 퍼짐 = `spread_deg × (1 + 반동 쌓임)`. 그다음 쌓임에 `recoil`을 더하고(`max_bloom` 2.0까지) 쌓임은 초당 `bloom_recovery_per_sec` 1.5씩 줄어든다. (3) 알(`pellets`, 산탄총 8·나머지 1)마다 방향 = 조준 + 퍼짐 × U(−0.5, 0.5). 2D(XZ) 직선이고 높이는 보지 않는다. (4) 그 직선 위에서 사거리 안의 살아 있는 좀비와 공급원의 대상(NPC)을 반지름 `target_radius_m` 0.35m 원으로 보고 가까운 순서로 본다(같은 거리면 ID 순). 사수와 대상 중심 사이가 막혀 있으면(`ServerWorld.is_line_blocked`: 벽·닫힌 문) 건너뛴다. 처음 남는 대상 하나가 맞는다(관통 없음). **플레이어는 대상이 아니다**(PvP 꺼짐: 지나간다). 같은 발의 앞 알이 죽인 대상은 뒤 알을 막지 않는다. (5) 피해 = `base_damage × U(damage_roll_min, damage_roll_max)`(0.9~1.1, 알마다, 맞았을 때만 굴린다). 좀비는 `apply_damage_to_zombie`, NPC는 `apply_ranged_damage`(열상). (6) 알의 끝점: 맞았으면 대상 원에 들어간 점, 아니면 사거리 끝, 벽에 막히면 이분 탐색 8번(`wall_search_steps`, 사거리/256 정밀도)으로 찾은 벽 앞. 궤적 그림에만 쓴다. (7) 탄 1발과 내구도 1회를 뺀다(맞든 빗나가든). 0회가 되면 총은 부서져 인벤토리에서 사라진다(마지막 발은 나간다). (8) 소음 `noise_loudness`(모델마다, `broadband`)를 사수 자리에 낸다. (9) `StatusService.record_attack`.
+**한 발.** 승인되면 (1) 다음 발사 시각 = 지금 + `fire_interval_sec`. 앞 간격이 끝난 지 `fire_jitter_sec` 0.034초 안이면 그 끝난 때부터 센다(연사 속도가 틱에 맞춰 느려지지 않는다, docs/15 F17-026). 연사 총(`automatic`)도 서버에는 같은 규칙 하나뿐이고, 누르고 있는 동안 간격마다 요청하는 것은 클라이언트다. (2) 이번 발의 퍼짐 = `spread_deg × (1 + 반동 쌓임)`. 그다음 쌓임에 `recoil`을 더하고(`max_bloom` 2.0까지) 쌓임은 초당 `bloom_recovery_per_sec` 1.5씩 줄어든다. (3) 알(`pellets`, 산탄총 8·나머지 1)마다 방향 = 조준 + 퍼짐 × U(−0.5, 0.5). 2D(XZ) 직선이고 높이는 보지 않는다. (4) 그 직선 위에서 사거리 안의 살아 있는 좀비와 공급원의 대상(NPC)을 반지름 `target_radius_m` 0.35m 원으로 보고 가까운 순서로 본다(같은 거리면 ID 순). 사수와 대상 중심 사이가 막혀 있으면(`ServerWorld.is_line_blocked`: 벽·닫힌 문) 건너뛴다. 처음 남는 대상이 맞고, 알은 총의 `pierce`만큼 몸을 더 뚫고 뒤의 대상으로 간다(2026-12-28, docs/15 F17-024). **플레이어는 대상이 아니다**(PvP 꺼짐: 지나간다). 같은 발의 앞 알이 죽인 대상은 뒤 알을 막지 않는다. (5) 피해 = `base_damage × damage_share_at(거리) × pierced_damage_share^뚫은 몸 수 × U(damage_roll_min, damage_roll_max)`(굴림 0.9~1.1, 맞을 때마다). 거리 몫은 `full_damage_m`까지 1이고 사거리 끝의 `far_damage_share`까지 고르게 준다. 좀비는 `apply_damage_to_zombie`, NPC는 `apply_ranged_damage`(열상). (6) 알의 끝점: 맞았으면 대상 원에 들어간 점, 아니면 사거리 끝, 벽에 막히면 이분 탐색 8번(`wall_search_steps`, 사거리/256 정밀도)으로 찾은 벽 앞. 궤적 그림에만 쓴다. (7) 탄 1발과 내구도 1회를 뺀다(맞든 빗나가든). 0회가 되면 총은 부서져 인벤토리에서 사라진다(마지막 발은 나간다). (8) 소음 `noise_loudness`(모델마다, `broadband`)를 사수 자리에 낸다. (9) `StatusService.record_attack`.
 
 **장전.** 넣는 방식은 `FirearmDefinition.loading()`이 종류와 탄창 자리(`slots`의 `magazine`)로 정한다(2026-12-28 고증, 수치는 docs/15 F17-021~023).
 
@@ -2213,7 +2213,7 @@ row = {
 
 **이벤트**(JSON-safe, `drain_events`, 최대 `max_pending_events` 256개):
 
-- `firearm_shot`: `attacker_id`, `firearm_id`, `position`[x,y,z], `aim_yaw`, `pellets`(알마다 `{end: [x,z], target_id, damage, target_died}`, 빗나간 알은 `target_id` ""), `world_time`, 서버 전용 `item_instance_id`·`rounds_left`·`durability_left`·`firearm_broke`.
+- `firearm_shot`: `attacker_id`, `firearm_id`, `position`[x,y,z], `aim_yaw`, `pellets`(알이 맞힌 몸마다 `{end: [x,z], target_id, damage, target_died}` 한 줄, 가까운 순서. 아무도 멈추지 못한 알은 끝점을 적은 `target_id` "" 한 줄이 더 있다. 모두 16줄까지라 정의 검증이 `pellets × (pierce + 1)`을 본다), `world_time`, 서버 전용 `item_instance_id`·`rounds_left`·`durability_left`·`firearm_broke`.
 - `firearm_reload_started`(`duration_sec` = 장전 시간, `rounds` = 넣을 탄 수) / `firearm_reloaded` / `firearm_reload_cancelled`: `attacker_id`, `firearm_id`, `position`, `world_time`, `duration_sec`, 서버 전용 `item_instance_id`·`loaded_rounds`·`reason`.
 - 클라이언트에 보내는 소식에는 화면용 필드 둘이 더 있다(2026-12-28, docs/11 §2.26): `emptied`(발사: 마지막 탄이었다, 장전 시작: 탄이 하나도 없었다)와 `rounds`(장전 시작). 없어도 되는 필드라 프로토콜 번호는 그대로다. 형식이 틀리면 소식을 버린다.
 

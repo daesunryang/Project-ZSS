@@ -95,7 +95,7 @@
 | `att_ext_mag_rifle` | 확장 탄창(소총) | G | hunting_rifle, sniper_rifle, assault_rifle |
 | `att_stock` | 접이식 개머리판 | S | smg, assault_rifle, pump_shotgun |
 
-탄약: `ammo_9mm`, `ammo_45`, `ammo_357`, `ammo_556`, `ammo_762`, `ammo_12ga`.
+탄약: `ammo_9mm`, `ammo_45`, `ammo_357`, `ammo_556`, `ammo_762`(.308), `ammo_762x39`(2026-12-28에 KR-62용으로 나눔), `ammo_12ga`.
 
 ## 2026-12-12 실사판 총 그림
 - 사용자: "좀 더 실사 총 처럼 가능할까 트리포 사용해서" → Tripo는 총을 내용 심사로 거절(`moderation_rejected`). 조정자가 대안 셋을 냈고 사용자가 "1"(Antigravity + Blender, 기존 실사판 사진 텍스처 층 방식)을 골랐다.

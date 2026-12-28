@@ -34,7 +34,7 @@ const FLAME_LENGTH_M: float = 0.8
 ## The dim foot of the pictures, inside the barrel: the bright part starts at the muzzle.
 const FLAME_FOOT_PX: float = 24.0
 ## A stronger cartridge has a longer flame.
-const FLAME_SIZES: Dictionary[String, float] = {"ammo_9mm": 0.45, "ammo_45": 0.5, "ammo_357": 0.8, "ammo_556": 0.7, "ammo_762": 0.9, "ammo_12ga": 1.0}
+const FLAME_SIZES: Dictionary[String, float] = {"ammo_9mm": 0.45, "ammo_45": 0.5, "ammo_357": 0.8, "ammo_556": 0.7, "ammo_762": 0.9, "ammo_762x39": 0.85, "ammo_12ga": 1.0}
 const HUD_SEPARATOR: String = " · "
 ## Refusals of normal play that need no text.
 const QUIET_REASONS: PackedStringArray = [FirearmService.REASON_ON_COOLDOWN, FirearmService.REASON_RELOADING]
@@ -198,7 +198,9 @@ func wants_shot(pulled: bool, held: bool, firearm: FirearmDefinition, now_sec: f
 		return false
 	if _reloading:
 		return firearm != null and firearm.loading() == FirearmDefinition.Loading.ONE_BY_ONE
-	_next_shot_at_sec = now_sec + (firearm.fire_interval_sec if firearm != null else 0.0)
+	# A held trigger keeps the rate of the gun, whatever the length of a picture.
+	var steady: bool = not pulled and now_sec - _next_shot_at_sec <= _rules.fire_jitter_sec
+	_next_shot_at_sec = (_next_shot_at_sec if steady else now_sec) + (firearm.fire_interval_sec if firearm != null else 0.0)
 	return true
 
 

@@ -21,7 +21,7 @@ const AMMO_ID_PREFIX: String = "ammo_"
 ## User (2026-12-11): "닳음, 발사 300~1000발". One shot = one use.
 const MIN_DURABILITY_SHOTS: int = 300
 const MAX_DURABILITY_SHOTS: int = 1000
-## Protocol limit of pellets in one shot event (ClientFirearmState).
+## Protocol limit of pellet rows in one shot event (ClientFirearmState).
 const MAX_PELLETS: int = 16
 const HALF_TURN_DEG: float = 180.0
 
@@ -41,6 +41,13 @@ const HALF_TURN_DEG: float = 180.0
 @export var automatic: bool = false
 ## How far a pellet flies, metres (XZ).
 @export_range(0.01, 1000.0) var range_m: float = 30.0
+## Up to here a hit does all its damage; from there on it falls evenly to
+## far_damage_share of it at range_m.
+@export_range(0.0, 1000.0) var full_damage_m: float = 0.0
+@export_range(0.001, 1.0) var far_damage_share: float = 1.0
+## Bodies a pellet goes through before the one that stops it. Each takes force
+## off it (FirearmSettings.pierced_damage_share).
+@export_range(0, 15) var pierce: int = 0
 ## Full opening angle a pellet is spread in, degrees, before bloom.
 @export_range(0.0, 180.0) var spread_deg: float = 2.0
 ## Bloom added per shot: the spread of the next shot is spread_deg x (1 + bloom).
@@ -80,6 +87,10 @@ func validate() -> PackedStringArray:
 		errors.append("firearm %s fire_interval_sec must be > 0" % firearm_id)
 	if not is_finite(range_m) or range_m <= 0.0:
 		errors.append("firearm %s range_m must be > 0" % firearm_id)
+	if not is_finite(full_damage_m) or full_damage_m < 0.0 or not is_finite(far_damage_share) or far_damage_share <= 0.0 or far_damage_share > 1.0:
+		errors.append("firearm %s needs full_damage_m >= 0 and far_damage_share within ]0, 1]" % firearm_id)
+	if pierce < 0 or pellets * (pierce + 1) > MAX_PELLETS:
+		errors.append("firearm %s pierce must be >= 0 and pellets x (pierce + 1) <= %d" % [firearm_id, MAX_PELLETS])
 	if not is_finite(spread_deg) or spread_deg < 0.0 or spread_deg > HALF_TURN_DEG:
 		errors.append("firearm %s spread_deg must be within [0, 180]" % firearm_id)
 	if not is_finite(recoil) or recoil < 0.0:
@@ -119,6 +130,13 @@ func loading() -> Loading:
 ## left keeps that one in the chamber.
 func capacity(loaded: int) -> int:
 	return magazine_size + (1 if loaded > 0 and not open_bolt and loading() == Loading.MAGAZINE else 0)
+
+
+## Share of base_damage a hit does `distance_m` away from the shooter.
+func damage_share_at(distance_m: float) -> float:
+	if full_damage_m >= range_m:
+		return 1.0
+	return clampf(remap(distance_m, full_damage_m, range_m, 1.0, far_damage_share), far_damage_share, 1.0)
 
 
 ## Shots left on an item of this gun whose ItemInstance.condition is

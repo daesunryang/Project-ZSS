@@ -14,6 +14,7 @@ const SIZES: Dictionary[String, Array] = {
 	"ammo_357": [0.0048, 0.0328],
 	"ammo_556": [0.0048, 0.0447],
 	"ammo_762": [0.0060, 0.0512],
+	"ammo_762x39": [0.0057, 0.0387],
 	"ammo_12ga": [0.0102, 0.0700, LooseRounds.RED_HULL],
 }
 const BRASS_FOOT_M: float = 0.016

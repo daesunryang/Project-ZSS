@@ -133,6 +133,13 @@ func test_the_trigger_asks_once_per_pull_or_per_interval_when_held() -> void:
 		if _view.wants_shot(frame == 0, true, automatic, start + frame * 0.001):
 			shots += 1
 	assert_true(shots == 10 or shots == 11, "ten intervals held: %d shots" % shots)
+	# At 60 pictures a second a held trigger still asks at the rate of the gun.
+	automatic = automatic.duplicate() as FirearmDefinition
+	automatic.fire_interval_sec = 0.075
+	var asked: int = 0
+	for frame: int in range(600):
+		asked += 1 if _view.wants_shot(false, true, automatic, start + 50.0 + frame / 60.0) else 0
+	assert_true(absi(asked - 133) <= 1, "10 s at 800 a minute: %d" % asked)
 	# No gun in the mirror: every pull asks, the server answers.
 	assert_true(_view.wants_shot(true, true, null, start + 100.0))
 	assert_false(_view.wants_shot(false, true, null, start + 101.0))

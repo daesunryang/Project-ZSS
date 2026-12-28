@@ -1,5 +1,5 @@
 extends TestCase
-## F-17: the shipped firearm data. The 35 models and 6 kinds of ammunition
+## F-17: the shipped firearm data. The 35 models and 7 kinds of ammunition
 ## match the id table of notes/f17-firearms.md (the contract with the art),
 ## every model is valid and inside its kind's band, and the loot tables hold
 ## them by rarity.
@@ -32,7 +32,7 @@ const CONTRACT: Dictionary = {
 	"gun_kr5_rifle": ["assault_rifle", "ammo_556", "MTUG"],
 	"gun_bp3_bullpup": ["assault_rifle", "ammo_556", "MTUG"],
 	"gun_ars_short": ["assault_rifle", "ammo_556", "MTUGS"],
-	"gun_kr62_rifle": ["assault_rifle", "ammo_762", "MTUG"],
+	"gun_kr62_rifle": ["assault_rifle", "ammo_762x39", "MTUG"],
 	"gun_sg6_pump": ["pump_shotgun", "ammo_12ga", "MTU"],
 	"gun_sg5_field": ["pump_shotgun", "ammo_12ga", "MTU"],
 	"gun_sgs_short": ["pump_shotgun", "ammo_12ga", "US"],
@@ -44,18 +44,22 @@ const CONTRACT: Dictionary = {
 }
 const SLOT_LETTERS: Dictionary = {"M": "muzzle", "T": "top", "U": "under", "G": "magazine", "S": "stock"}
 ## ammunition item -> max_stack.
-const AMMO_STACKS: Dictionary = {"ammo_9mm": 50, "ammo_45": 50, "ammo_357": 50, "ammo_556": 40, "ammo_762": 40, "ammo_12ga": 25}
+const AMMO_STACKS: Dictionary = {"ammo_9mm": 50, "ammo_45": 50, "ammo_357": 50, "ammo_556": 40, "ammo_762": 40, "ammo_762x39": 40, "ammo_12ga": 25}
+## How many bodies a round goes through (docs/15 F17-024).
+const AMMO_PIERCE: Dictionary = {"ammo_9mm": 0, "ammo_45": 0, "ammo_357": 1, "ammo_556": 1, "ammo_762x39": 2, "ammo_762": 3, "ammo_12ga": 0}
 ## kind -> [damage, interval, range, spread, magazine, reload, durability,
-## rarity] as [min, max] each (the coordinator's table; rarity by index).
+## rarity, metres of full damage, share of it left at the range] as [min, max]
+## each (docs/15 §39.1; rarity by index). Intervals and magazines are those of
+## the real guns the models are made after (user, 2026-12-28).
 const BANDS: Dictionary = {
-	"pistol": [[30, 50], [0.30, 0.50], [25, 35], [1.8, 3.5], [7, 17], [1.5, 2.0], [600, 800], [0, 2]],
-	"revolver": [[50, 70], [0.55, 0.75], [22, 45], [1.6, 3.5], [5, 8], [3.0, 3.6], [800, 900], [1, 2]],
-	"smg": [[20, 30], [0.065, 0.12], [18, 26], [5, 8], [25, 32], [2.0, 2.6], [400, 600], [2, 2]],
-	"hunting_rifle": [[85, 110], [0.45, 1.2], [50, 65], [0.9, 1.6], [4, 10], [3.0, 4.0], [650, 900], [0, 2]],
-	"sniper_rifle": [[120, 175], [0.6, 2.0], [75, 95], [0.35, 0.8], [5, 10], [3.6, 4.5], [500, 700], [3, 3]],
-	"assault_rifle": [[34, 48], [0.09, 0.13], [38, 50], [3, 4.2], [30, 30], [2.4, 3.0], [900, 1000], [3, 3]],
-	"pump_shotgun": [[14, 16], [0.75, 0.9], [11, 16], [9, 13], [5, 8], [3.4, 4.4], [450, 600], [0, 2]],
-	"double_shotgun": [[15, 18], [0.25, 0.35], [8, 14], [10, 18], [2, 2], [2.2, 2.6], [300, 400], [0, 1]],
+	"pistol": [[30, 50], [0.16, 0.30], [25, 35], [1.8, 3.5], [7, 17], [1.5, 2.0], [600, 800], [0, 2], [10, 14], [0.55, 0.65]],
+	"revolver": [[50, 70], [0.30, 0.45], [22, 45], [1.6, 3.5], [5, 8], [3.0, 3.6], [800, 900], [1, 2], [12, 22], [0.6, 0.7]],
+	"smg": [[20, 30], [0.05, 0.134], [18, 26], [5, 8], [25, 36], [2.0, 2.6], [400, 600], [2, 2], [10, 14], [0.6, 0.65]],
+	"hunting_rifle": [[85, 110], [0.20, 1.2], [50, 65], [0.9, 1.6], [4, 10], [3.0, 4.0], [650, 900], [0, 2], [35, 45], [0.85, 0.9]],
+	"sniper_rifle": [[120, 175], [0.20, 2.0], [75, 95], [0.35, 0.8], [5, 10], [3.6, 4.5], [500, 700], [3, 3], [50, 70], [0.9, 0.95]],
+	"assault_rifle": [[34, 48], [0.07, 0.10], [38, 50], [3, 4.2], [30, 30], [2.4, 3.0], [900, 1000], [3, 3], [22, 30], [0.7, 0.8]],
+	"pump_shotgun": [[14, 16], [0.75, 0.9], [11, 16], [9, 13], [5, 8], [3.4, 4.4], [450, 600], [0, 2], [5, 7], [0.35, 0.4]],
+	"double_shotgun": [[15, 18], [0.25, 0.35], [8, 14], [10, 18], [2, 2], [2.2, 2.6], [300, 400], [0, 1], [3, 6], [0.3, 0.4]],
 }
 const GUN_POOLS: PackedStringArray = ["firearms_civilian", "firearms_military", "firearms_police"]
 const CIVILIAN_KINDS: PackedStringArray = ["pistol", "revolver", "hunting_rifle", "pump_shotgun", "double_shotgun"]
@@ -116,22 +120,26 @@ func test_the_shipped_models_match_the_id_table() -> void:
 	ammo_ids.sort()
 	var expected_ammo: Array = AMMO_STACKS.keys()
 	expected_ammo.sort()
-	assert_eq(ammo_ids, expected_ammo, "six kinds of ammunition, no more")
+	assert_eq(ammo_ids, expected_ammo, "seven kinds of ammunition, no more")
 
 
 func test_every_model_is_inside_the_band_of_its_kind_and_models_differ() -> void:
 	var firearms: FirearmCatalog = FirearmCatalog.load_directory()
+	var rules: FirearmSettings = FirearmSettings.load_or_default()
 	var seen: Dictionary[String, String] = {}
 	for firearm_id: String in firearms.firearm_ids():
 		var gun: FirearmDefinition = firearms.get_definition(firearm_id)
 		assert_eq(gun.validate().size(), 0, "; ".join(gun.validate()))
 		var band: Array = BANDS[gun.kind_name()]
-		var values: Array = [gun.base_damage, gun.fire_interval_sec, gun.range_m, gun.spread_deg, gun.magazine_size, gun.reload_sec, gun.max_durability, gun.rarity]
+		var values: Array = [gun.base_damage, gun.fire_interval_sec, gun.range_m, gun.spread_deg, gun.magazine_size, gun.reload_sec, gun.max_durability, gun.rarity, gun.full_damage_m, gun.far_damage_share]
 		for index: int in range(values.size()):
 			assert_true(float(values[index]) >= float(band[index][0]) - EPSILON and float(values[index]) <= float(band[index][1]) + EPSILON, "%s: value %d (%s) is inside %s" % [firearm_id, index, str(values[index]), str(band[index])])
 		var shotgun: bool = gun.kind == FirearmDefinition.Kind.PUMP_SHOTGUN or gun.kind == FirearmDefinition.Kind.DOUBLE_SHOTGUN
 		assert_eq(gun.pellets, SHOTGUN_PELLETS if shotgun else 1, firearm_id + ": pellets")
 		assert_eq(gun.automatic, AUTOMATIC_KINDS.has(gun.kind_name()), firearm_id + ": automatic")
+		assert_eq(gun.pierce, AMMO_PIERCE[gun.ammo_item_id], firearm_id + ": the round decides what it goes through")
+		if gun.automatic:
+			assert_true(gun.recoil > gun.fire_interval_sec * rules.bloom_recovery_per_sec, firearm_id + ": holding the trigger widens the spread")
 		assert_true(gun.noise_loudness >= 55.0 and gun.noise_loudness <= 80.0, firearm_id + ": FD-9 loudness")
 		var numbers: String = str([gun.kind, gun.base_damage, gun.fire_interval_sec, gun.range_m, gun.spread_deg, gun.magazine_size, gun.reload_sec])
 		assert_false(seen.has(numbers), "%s has the numbers of %s" % [firearm_id, seen.get(numbers, "")])
@@ -143,7 +151,7 @@ func test_definition_rules() -> void:
 	var cases: Dictionary = {
 		"firearm_id": "pistol", "ammo_item_id": "rounds", "base_damage": 0.0, "pellets": FirearmDefinition.MAX_PELLETS + 1,
 		"fire_interval_sec": 0.0, "range_m": 0.0, "spread_deg": 181.0, "recoil": -0.1, "magazine_size": 0, "reload_sec": -1.0,
-		"reload_fixed_share": 1.1, "noise_loudness": -1.0, "rarity": 99, "kind": 99, "slots": PackedStringArray(["barrel"]),
+		"reload_fixed_share": 1.1, "noise_loudness": -1.0, "rarity": 99, "pierce": -1, "full_damage_m": -1.0, "far_damage_share": 0.0, "kind": 99, "slots": PackedStringArray(["barrel"]),
 	}
 	for property: String in cases:
 		var gun: FirearmDefinition = _gun()
@@ -152,6 +160,12 @@ func test_definition_rules() -> void:
 	var repeated: FirearmDefinition = _gun()
 	repeated.slots = PackedStringArray(["top", "top"])
 	assert_true(repeated.validate().size() > 0, "a slot only once")
+	var through: FirearmDefinition = _gun()
+	through.pellets = 8
+	through.pierce = 1
+	assert_eq(through.validate().size(), 0, "16 rows fit in one shot event")
+	through.pierce = 2
+	assert_true(through.validate().size() > 0, "every body a pellet hits is a row of the shot event")
 	# User: "닳음, 발사 300~1000발".
 	for shots: int in [299, 1001]:
 		var worn: FirearmDefinition = _gun()
@@ -165,6 +179,21 @@ func test_definition_rules() -> void:
 	assert_eq(gun.uses_left(NAN), 0)
 	gun.rarity = MeleeWeaponDefinition.Rarity.RARE
 	assert_eq(gun.loot_weight(), MeleeWeaponDefinition.RARITY_LOOT_WEIGHTS[MeleeWeaponDefinition.Rarity.RARE], "the melee rarity weights")
+
+
+func test_damage_falls_with_the_distance() -> void:
+	var gun: FirearmDefinition = _gun()
+	gun.range_m = 30.0
+	assert_eq(gun.damage_share_at(30.0), 1.0, "a gun that says nothing about it loses nothing")
+	gun.full_damage_m = 10.0
+	gun.far_damage_share = 0.6
+	assert_eq(gun.damage_share_at(0.0), 1.0)
+	assert_eq(gun.damage_share_at(10.0), 1.0)
+	assert_true(absf(gun.damage_share_at(20.0) - 0.8) < EPSILON)
+	assert_true(absf(gun.damage_share_at(30.0) - 0.6) < EPSILON)
+	assert_true(absf(gun.damage_share_at(31.0) - 0.6) < EPSILON, "a target standing just beyond the range")
+	gun.full_damage_m = 40.0
+	assert_eq(gun.damage_share_at(30.0), 1.0, "full damage beyond the range: never less")
 
 
 func test_catalog_rules_and_composition() -> void:

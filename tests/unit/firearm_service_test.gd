@@ -310,6 +310,49 @@ func test_the_nearest_target_is_hit_and_a_kill_is_reported() -> void:
 	assert_eq(_fire(world, alice, "", AIM_PLUS_X).event["pellets"][0]["target_id"], "", "the aim decides")
 
 
+func test_a_round_goes_through_bodies_and_loses_force() -> void:
+	var world: ServerWorld = _world()
+	var wall: Wall = Wall.new()
+	assert_eq(world.register_system(wall), OK)
+	var alice: PlayerState = world.join("alice")
+	wall.z = alice.position.z - 100.0
+	_give_gun(world, alice)
+	_rifle.pierce = 2
+	_settings.pierced_damage_share = 0.5
+	var ids: PackedStringArray = []
+	for distance: float in [4.0, 6.0, 8.0, 10.0]:
+		ids.append(_spawn(world, alice.position + Vector3(0, 0, -distance)))
+	var rows: Array = _fire(world, alice).event["pellets"]
+	assert_eq(rows.map(func(row: Dictionary) -> String: return row["target_id"]), [ids[0], ids[1], ids[2]], "two bodies passed, the third stops it")
+	assert_eq(rows.map(func(row: Dictionary) -> float: return row["damage"]), [RIFLE_DAMAGE, RIFLE_DAMAGE * 0.5, RIFLE_DAMAGE * 0.25])
+	assert_eq(_health(world, ids[3]), ZOMBIE_HEALTH)
+	# Through everybody in the way: one more row says where it ends.
+	_rifle.pierce = 5
+	_run(world, RIFLE_INTERVAL + TICK)
+	rows = _fire(world, alice).event["pellets"]
+	assert_eq(rows.size(), 5)
+	assert_eq(rows[4]["target_id"], "")
+	assert_true(absf(float(rows[4]["end"][1]) - (alice.position.z - RIFLE_RANGE)) < TOLERANCE, "it flies on: %s" % str(rows[4]["end"]))
+	# A wall behind the first one stops it.
+	wall.z = alice.position.z - 5.0
+	_run(world, RIFLE_INTERVAL + TICK)
+	rows = _fire(world, alice).event["pellets"]
+	assert_eq(rows.map(func(row: Dictionary) -> String: return row["target_id"]), [ids[0], ""])
+	assert_true(float(rows[1]["end"][1]) >= wall.z, "not through the wall")
+
+
+func test_a_far_hit_is_weaker() -> void:
+	var world: ServerWorld = _world()
+	var alice: PlayerState = world.join("alice")
+	_give_gun(world, alice)
+	_rifle.full_damage_m = 10.0
+	_rifle.far_damage_share = 0.5
+	var zombie_id: String = _spawn(world, alice.position + Vector3(0, 0, -20.0))
+	var row: Dictionary = _fire(world, alice).event["pellets"][0]
+	assert_eq(row["target_id"], zombie_id)
+	assert_true(absf(float(row["damage"]) - RIFLE_DAMAGE * 0.75) < TOLERANCE, "half way between: %s" % str(row["damage"]))
+
+
 func test_walls_stop_pellets_and_players_do_not() -> void:
 	var world: ServerWorld = _world()
 	var wall: Wall = Wall.new()
@@ -484,6 +527,35 @@ func test_the_interval_runs_on_action_time_and_holding_the_trigger_keeps_firing(
 	assert_eq(_fire(world, alice).reason, FirearmService.REASON_ON_COOLDOWN)
 	_run(world, TICK * 3.0)
 	assert_true(_fire(world, alice).ok)
+
+
+func test_a_fast_gun_keeps_its_rate_between_the_ticks() -> void:
+	const PHYSICS: float = 1.0 / 60.0
+	var world: ServerWorld = _world()
+	var alice: PlayerState = world.join("alice")
+	_rifle.automatic = true
+	_rifle.fire_interval_sec = 0.075
+	_rifle.magazine_size = BIG_MAGAZINE * 2
+	_give_gun(world, alice, RIFLE, BIG_MAGAZINE * 2)
+	# Asked for every tick: 0.075 s is no whole number of ticks.
+	var shots: int = 0
+	for _tick: int in range(600):
+		shots += 1 if _fire(world, alice).ok else 0
+		world.step_systems(PHYSICS)
+	assert_true(absi(shots - 133) <= 1, "10 s at 800 a minute are 133 shots: %d" % shots)
+	# A client that asks once per interval, its messages up to two ticks late:
+	# none of them is refused.
+	_run(world, 1.0)
+	var late: Array[float] = [0.03, 0.0, 0.02, 0.0, 0.033, 0.01]
+	var refused: int = 0
+	var clock: float = 0.0
+	for index: int in range(60):
+		var arrives: float = index * 0.075 + late[index % late.size()]
+		while clock < arrives:
+			world.step_systems(PHYSICS)
+			clock += PHYSICS
+		refused += 0 if _fire(world, alice).ok else 1
+	assert_eq(refused, 0)
 
 
 func test_recoil_builds_bloom_that_widens_the_spread_and_recovers() -> void:

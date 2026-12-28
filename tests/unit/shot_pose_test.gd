@@ -247,7 +247,7 @@ func test_a_case_flies_falls_and_stays() -> void:
 	assert_true(absf(case.basis.z.normalized().y) < 0.01, "it lies, it does not stand")
 	cases._process(STEP_SEC)
 	assert_eq(case.position, lies)
-	for ammo_id: String in ["ammo_9mm", "ammo_45", "ammo_357", "ammo_556", "ammo_762", "ammo_12ga"]:
+	for ammo_id: String in ["ammo_9mm", "ammo_45", "ammo_357", "ammo_556", "ammo_762", "ammo_762x39", "ammo_12ga"]:
 		cases.throw_out(ammo_id, at, Vector3.RIGHT, 1, 0.0)
 		var box: AABB = (cases.get_child(-1) as MeshInstance3D).mesh.get_aabb()
 		assert_true(box.size.z > 0.018 and box.size.z < 0.075 and box.size.x < 0.024, "%s: %s" % [ammo_id, box.size])
