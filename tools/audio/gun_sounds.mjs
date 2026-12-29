@@ -5,6 +5,8 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { GUNS, shot, useLibrary } from './long_gun_mix.mjs';
+import { RATE, peak, biquad } from './long_gun_dsp.mjs';
 
 const [library, out = 'assets/audio/firearm'] = process.argv.slice(2);
 if (!library) throw new Error('usage: gun_sounds.mjs <Prepared SFX Library> [out_dir]');
@@ -17,12 +19,6 @@ const SHOTS = {
   smg_9mm: ['Carl Gustav M45/G_31P', 20, true, [0.31, 3.5, 6.725]],
   pistol_45: ['1911/A_42P', 26, true, [0.94, 5.0]],
   revolver_357: ['Smith & Wesson 642/V_27P', 28, true, [0.805, 6.215]],
-  rifle_556: ['AR-15/D_32P', 21, true, [0.7, 5.645]],
-  rifle_762x39: ['AK-47/C_28P', 21, true, [0.61, 3.255, 6.02]],
-  rifle_308: ['Tikka/W_29P', 28, true, [0.575, 5.66]],
-  rifle_lever: ['Marlin 336/I_22P', 28, false, [0.74, 7.0]],
-  shotgun_pump: ['Nova/O_21P', 28, true, [0.43, 3.465]],
-  shotgun_double: ['CD/H_21P', 28, false, [0.46, 3.075]],
 };
 // name: [recording, from, seconds, gain dB]: a pump shotgun worked by hand (slam: only its
 // end, for a bolt that a spring throws forward), a hammer cocked.
@@ -49,6 +45,32 @@ for (const [name, [recording, gain, suppressed, begins]] of Object.entries(SHOTS
     cut(recording, at - 0.008, SHOT_SEC, ['highpass=f=40', ...even(gain), `afade=t=out:st=0.5:d=${SHOT_SEC - 0.5}:curve=qsin`], `${name}_${i + 1}`);
     if (suppressed) cut(recording, at - 0.008, SUPPRESSED_SEC, ['highpass=f=90', 'lowpass=f=1500', 'lowpass=f=2600', ...even(SUPPRESSED_GAIN), `afade=t=out:st=0.03:d=${SUPPRESSED_SEC - 0.03}:curve=cub`], `${name}_suppressed_${i + 1}`);
   });
+}
+// The long guns: the mixed shots of long_gun_mix.mjs. name: [gun of the mix, takes, and if it can be
+// suppressed: low pass Hz, seconds]; what a suppressor leaves is cut from that gun's own shot.
+const LONG = {
+  smg_45: ['smg_45', 3, 1200, 0.45], rifle_556: ['rifle_556', 2, 3000, 0.4], rifle_762x39: ['rifle_762x39', 3, 1800, 0.48],
+  rifle_308: ['rifle_hunting', 2, 2100, 0.52], rifle_sniper: ['rifle_sniper', 2, 2500, 0.57], rifle_lever: ['rifle_lever', 2],
+  shotgun_pump: ['shotgun_pump', 2, 1100, 0.55], shotgun_double: ['shotgun_double', 2],
+};
+const B = { thump: 3, tail: 5, long: 1.45, drive: 0.8 };
+
+function write(samples, name) {
+  const run = spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(RATE), '-ac', '1', '-i', '-', '-c:a', 'libvorbis', '-q:a', '4', '-map_metadata', '-1', '-bitexact', join(out, name + '.ogg')], { input: Buffer.from(Float32Array.from(samples).buffer) });
+  if (run.status !== 0) throw new Error(`${name}: ${run.error ?? run.stderr}`);
+}
+
+useLibrary(library);
+for (const [name, [gun, takes, hz, sec]] of Object.entries(LONG)) {
+  for (let i = 0; i < takes; i++) {
+    const loud = shot(GUNS[gun], i, B);
+    write(loud, `${name}_${i + 1}`);
+    if (!hz) continue;
+    let dull = biquad(biquad(biquad(loud.subarray(0, Math.round(sec * RATE)), 'hp', 90), 'lp', hz), 'lp', hz * 1.6);
+    const top = peak(dull), from = Math.round(0.03 * RATE), n = dull.length;
+    dull = dull.map((v, k) => v / top * 0.84 * (k < from ? 1 : (1 - (k - from) / (n - from)) ** 3));
+    write(dull, `${name}_suppressed_${i + 1}`);
+  }
 }
 for (const [name, [recording, from, sec, gain]] of Object.entries(HANDLING)) {
   cut(recording, from, sec, ['highpass=f=350', `volume=${gain}dB`, 'alimiter=limit=0.7:attack=0.5:release=30:level=disabled', 'afade=t=in:d=0.004', `afade=t=out:st=${(sec * 0.6).toFixed(3)}:d=${(sec * 0.4).toFixed(3)}`], name);
