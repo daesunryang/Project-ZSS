@@ -32,7 +32,7 @@
 ## Gun sounds (The Free Firearm Sound Library)
 
 - "The Free Firearm Sound Library" by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney, https://opengameart.org/content/the-free-firearm-sound-library, CC0 1.0 (public domain). No credit is required; this line is the record (downloaded 2026-12-28).
-- `assets/audio/firearm/` is cut out of its near recordings by `tools/audio/gun_sounds.mjs`: single shots, one channel, evened out; `*_suppressed_*` is the same shot made dull and short. `back`, `forward`, `slam`, `seat` and `round` are its Winchester Model 12 worked by hand, `click` is its Ruger Single Six cocked. The recordings themselves are not in this repository.
+- `assets/audio/firearm/` is cut out of its near recordings by `tools/audio/gun_sounds.mjs`: single shots, one channel, evened out; the long guns (.45 SMG, rifles, shotguns) are mixed from several of its recordings by `tools/audio/long_gun_mix.mjs`; `*_suppressed_*` is the same shot made dull and short. `back`, `forward`, `slam`, `seat` and `round` are its Winchester Model 12 worked by hand, `click` is its Ruger Single Six cocked. The recordings themselves are not in this repository.
 
 ## Muzzle flames (Kenney Particle Pack)
 

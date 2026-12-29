@@ -52,9 +52,25 @@ func test_every_gun_has_a_sound_of_its_own_kind() -> void:
 			var hushed: AudioStreamRandomizer = GunSounds.stream(GunSounds.shot_name(firearm, true)) as AudioStreamRandomizer
 			assert_true(hushed.streams_count >= 2 and hushed.get_stream(0).get_length() < 0.6, "%s with a suppressor" % id)
 	var names: Dictionary[String, bool] = {}
-	for id: String in ["gun_k17_service", "gun_v9_compact", "gun_k45_military", "gun_r6_service", "gun_ars_short", "gun_kr62_rifle", "gun_s24_marksman", "gun_l9_lever", "gun_sg6_pump", "gun_db_coach"]:
+	for id: String in ["gun_k17_service", "gun_v9_compact", "gun_k45_military", "gun_c45_smg", "gun_r6_service", "gun_ars_short", "gun_kr62_rifle", "gun_h7_bolt", "gun_s24_marksman", "gun_l9_lever", "gun_sg6_pump", "gun_db_coach"]:
 		names[GunSounds.shot_name(_firearms.get_definition(id), false)] = true
-	assert_eq(names.size(), 10, "ten kinds are told apart by ear")
+	assert_eq(names.size(), 12, "twelve kinds are told apart by ear")
+
+
+func test_long_guns_that_share_a_sound_differ_in_height() -> void:
+	var kept: PackedStringArray = ["pistol_9mm", "smg_9mm", "pistol_45", "revolver_357"]
+	var heard: Dictionary[String, bool] = {}
+	for id: String in _firearms.firearm_ids():
+		var sound: String = GunSounds.shot_name(_firearms.get_definition(id), false)
+		if kept.has(sound):
+			assert_eq(GunSounds.pitch_of(id), 1.0, "%s: left as it was" % id)
+			continue
+		var row: String = "%s %.2f" % [sound, GunSounds.pitch_of(id)]
+		assert_false(heard.has(row), "%s: no other gun sounds just so" % id)
+		heard[row] = true
+	_sounds.shot(_firearms.get_definition("gun_tl_longshot"), false, Vector3.ZERO, NOW)
+	var voice: AudioStreamPlayer3D = _sounds.get_child(0) as AudioStreamPlayer3D
+	assert_true(is_equal_approx(voice.pitch_scale, GunSounds.pitch_of("gun_tl_longshot")), "and it is played so")
 
 
 func test_what_the_zombies_hear_farther_is_louder() -> void:

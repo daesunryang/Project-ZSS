@@ -54,7 +54,7 @@ var _combat_feel: CombatFeel
 var _firearm_module: FirearmNetModule = null
 var _firearm_view: FirearmView
 var _firearm_catalog: FirearmCatalog
-var _scope: ScopeView = ScopeView.new()
+var _scope: ScopeView = null
 ## The orbit pitch when the scope was taken to the eye.
 var _pitch_before_scope: float = 0.0
 ## The gun the inventory cursor was on last: attachments go on that one.
@@ -287,6 +287,7 @@ func _ready() -> void:
 	_firearm_catalog = FirearmCatalog.load_directory()
 	_firearm_view = FirearmView.new(_firearm_catalog, FirearmSettings.load_or_default(), _combat_actor)
 	add_child(_firearm_view)
+	_scope = ScopeView.new()
 	add_child(_scope)
 	_grenade_view = GrenadeView.new(GrenadeSettings.load_or_default(), _combat_actor)
 	add_child(_grenade_view)
