@@ -49,6 +49,14 @@ func _blasts() -> int:
 	return _view.get_children().filter(func(child: Node) -> bool: return child is ExplosionView).size()
 
 
+func test_the_first_blast_is_read_ahead_when_the_game_starts() -> void:
+	assert_eq(_blasts(), 0)
+	tree.root.add_child(_view)
+	var blasts: Array[Node] = _view.get_children().filter(func(child: Node) -> bool: return child is ExplosionView)
+	assert_eq(blasts.size(), 1)
+	assert_eq((blasts[0] as ExplosionView)._picture.layers, 0, "nobody sees it")
+
+
 func test_only_a_grenade_under_the_cursor_is_aimed() -> void:
 	var inventory: Array[Dictionary] = [_row("item_1", "dev_bandage", 2), _row("item_2", _settings.item_id, 3)]
 	assert_eq(_view.selected_row(inventory, "item_1"), {})

@@ -61,6 +61,7 @@ func _init() -> void:
 	_light.light_color = LIGHT_COLOR
 	_light.omni_range = LIGHT_RANGE_M
 	_light.position.y = LIGHT_HEIGHT_M
+	_light.shadow_enabled = true
 	add_child(_light)
 	_sound.stream = SOUND
 	_sound.bus = SOUND_BUS
@@ -71,6 +72,17 @@ func _init() -> void:
 	_sound.autoplay = true
 	add_child(_sound)
 	_process(0.0)
+
+
+## One that nobody sees or hears. The engine builds the shaders of a picture
+## and of a lamp's shadows the first time they are in the world, and the game
+## stands still meanwhile: do it before a real blast needs them.
+static func unseen() -> ExplosionView:
+	var blast: ExplosionView = ExplosionView.new()
+	blast._picture.layers = 0
+	blast._light.light_color = Color.BLACK
+	blast._sound.autoplay = false
+	return blast
 
 
 func _process(delta: float) -> void:
