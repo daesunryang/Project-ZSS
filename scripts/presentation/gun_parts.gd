@@ -26,6 +26,8 @@ const HOLD: String = "hold"
 const PARTS: String = "parts"
 const KNOB: String = "knob"
 const ROUNDS_APART: String = "rounds_apart"
+## The rail for sights is not on the slide but on the barrel, which stands still.
+const TOP_STAYS: String = "top_stays"
 ## Open after the last round, until the reload is over.
 const STAYS_OPEN: Array[Action] = [Action.CATCH, Action.SLIDE, Action.TOGGLE, Action.OP_ROD]
 ## Opened by a hand after every shot but the last.
@@ -72,7 +74,7 @@ const TOGGLE_TURN_RAD: float = 1.15
 ## hand takes to open the gun (for BREAK the hinge). Measured from the models.
 const GUNS: Dictionary[String, Dictionary] = {
 	"gun_ars_short": {ACTION: Action.CATCH, MAGAZINE: [AABB(Vector3(-0.0131, -0.1527, -0.1960), Vector3(0.0244, 0.2115, 0.1006))], HOLD: Vector3(0.000, -0.100, -0.150), PARTS: [[AABB(Vector3(-0.0082, 0.0662, -0.1676), Vector3(0.0218, 0.0214, 0.0839))]], KNOB: Vector3(-0.016, 0.054, -0.089)},
-	"gun_bp3_bullpup": {ACTION: Action.CATCH, MAGAZINE: [AABB(Vector3(-0.0122, -0.1424, 0.0569), Vector3(0.0228, 0.1973, 0.0939))], HOLD: Vector3(0.000, -0.092, 0.107), KNOB: Vector3(0.000, -0.012, 0.190)},
+	"gun_bp3_bullpup": {ACTION: Action.CATCH, MAGAZINE: [AABB(Vector3(-0.0113, -0.1343, 0.0693), Vector3(0.0226, 0.1806, 0.0750)), AABB(Vector3(-0.0129, -0.1423, 0.0656), Vector3(0.0258, 0.0098, 0.0666)), AABB(Vector3(-0.0047, 0.0437, 0.0797), Vector3(0.0093, 0.0098, 0.0586))], HOLD: Vector3(0.000, -0.092, 0.107), KNOB: Vector3(0.000, -0.012, 0.190)},
 	"gun_c10_classic": {ACTION: Action.BOLT, PARTS: [[AABB(Vector3(-0.0086, 0.0168, -0.1799), Vector3(0.0431, 0.0559, 0.1577))]], KNOB: Vector3(0.027, 0.028, -0.063)},
 	"gun_c45_smg": {ACTION: Action.FINGER, MAGAZINE: [AABB(Vector3(-0.0106, -0.1916, -0.2392), Vector3(0.0214, 0.2629, 0.0394))], HOLD: Vector3(0.000, -0.141, -0.219), PARTS: [[AABB(Vector3(-0.0201, 0.0499, -0.2322), Vector3(0.0371, 0.0372, 0.1671))]], KNOB: Vector3(-0.002, 0.069, -0.149)},
 	"gun_cr7_carbine": {ACTION: Action.CATCH, MAGAZINE: [AABB(Vector3(-0.0118, -0.1378, -0.1768), Vector3(0.0221, 0.1909, 0.0908))], HOLD: Vector3(0.000, -0.085, -0.128), PARTS: [[AABB(Vector3(-0.0075, 0.0597, -0.1512), Vector3(0.0198, 0.0193, 0.0758))]], KNOB: Vector3(-0.015, 0.048, -0.080)},
@@ -85,9 +87,9 @@ const GUNS: Dictionary[String, Dictionary] = {
 	"gun_h30_semi": {ACTION: Action.OP_ROD, MAGAZINE: [AABB(Vector3(-0.0065, -0.0373, -0.1820), Vector3(0.0148, 0.0691, 0.0705))], HOLD: Vector3(0.000, -0.017, -0.147), PARTS: [[AABB(Vector3(-0.0085, 0.0166, -0.1784), Vector3(0.0427, 0.0555, 0.1564))]], KNOB: Vector3(0.027, 0.028, -0.062)},
 	"gun_h7_bolt": {ACTION: Action.BOLT, PARTS: [[AABB(Vector3(-0.0085, 0.0166, -0.1777), Vector3(0.0426, 0.0552, 0.1557))]], KNOB: Vector3(0.027, 0.028, -0.062)},
 	"gun_hm_mountain": {ACTION: Action.BOLT, PARTS: [[AABB(Vector3(-0.0084, 0.0164, -0.1759), Vector3(0.0421, 0.0547, 0.1542))]], KNOB: Vector3(0.027, 0.027, -0.061)},
-	"gun_hx45_heavy": {ACTION: Action.TOGGLE, MAGAZINE: [AABB(Vector3(-0.0064, -0.0902, -0.0268), Vector3(0.0128, 0.1051, 0.0613))], HOLD: Vector3(0.000, -0.074, 0.022), PARTS: [[AABB(Vector3(-0.0113, 0.0296, -0.0045), Vector3(0.0248, 0.0194, 0.0401))], [AABB(Vector3(-0.0059, 0.0370, -0.0428), Vector3(0.0137, 0.0053, 0.0586))], [AABB(Vector3(-0.0059, 0.0326, -0.0701), Vector3(0.0138, 0.0113, 0.0504))]]},
-	"gun_k17_service": {ACTION: Action.SLIDE, MAGAZINE: [AABB(Vector3(-0.0087, -0.0918, -0.0300), Vector3(0.0185, 0.1057, 0.0554))], HOLD: Vector3(0.000, -0.075, 0.000), PARTS: [[AABB(Vector3(-0.0147, 0.0156, -0.1651), Vector3(0.0287, 0.0367, 0.1982))]]},
-	"gun_k45_military": {ACTION: Action.SLIDE, MAGAZINE: [AABB(Vector3(-0.0091, -0.0959, -0.0313), Vector3(0.0193, 0.1104, 0.0578))], HOLD: Vector3(0.000, -0.079, 0.004), PARTS: [[AABB(Vector3(-0.0159, 0.0161, -0.1789), Vector3(0.0322, 0.0419, 0.2135))]]},
+	"gun_hx45_heavy": {ACTION: Action.SLIDE, MAGAZINE: [AABB(Vector3(-0.0075, -0.0923, -0.0375), Vector3(0.0150, 0.1090, 0.0641)), AABB(Vector3(-0.0121, -0.0983, -0.0142), Vector3(0.0242, 0.0066, 0.0482))], HOLD: Vector3(0.000, -0.075, 0.004), PARTS: [[AABB(Vector3(-0.0149, 0.0137, -0.1178), Vector3(0.0298, 0.0382, 0.1651)), AABB(Vector3(-0.0099, 0.0497, 0.0222), Vector3(0.0198, 0.0102, 0.0153)), AABB(Vector3(0.0137, 0.0228, 0.0073), Vector3(0.0032, 0.0082, 0.0273)), AABB(Vector3(-0.0169, 0.0228, 0.0073), Vector3(0.0032, 0.0082, 0.0273)), AABB(Vector3(0.0039, 0.0559, 0.0373), Vector3(0.0026, 0.0026, 0.0006)), AABB(Vector3(-0.0065, 0.0559, 0.0373), Vector3(0.0026, 0.0026, 0.0006))]], TOP_STAYS: true},
+	"gun_k17_service": {ACTION: Action.SLIDE, MAGAZINE: [AABB(Vector3(-0.0148, -0.0881, -0.0401), Vector3(0.0296, 0.1102, 0.0762))], HOLD: Vector3(0.000, -0.078, 0.000), PARTS: [[AABB(Vector3(-0.0135, 0.0175, -0.1534), Vector3(0.0270, 0.0367, 0.1873))]]},
+	"gun_k45_military": {ACTION: Action.SLIDE, MAGAZINE: [AABB(Vector3(-0.0072, -0.0889, -0.0414), Vector3(0.0144, 0.1072, 0.0659)), AABB(Vector3(-0.0088, -0.0953, -0.0116), Vector3(0.0176, 0.0076, 0.0397))], HOLD: Vector3(0.000, -0.079, 0.004), PARTS: [[AABB(Vector3(-0.0120, 0.0084, -0.1499), Vector3(0.0240, 0.0365, 0.1872)), AABB(Vector3(-0.0098, 0.0237, -0.1516), Vector3(0.0195, 0.0195, 0.0109)), AABB(Vector3(-0.0077, 0.0098, -0.1515), Vector3(0.0154, 0.0154, 0.0118)), AABB(Vector3(-0.0097, 0.0433, 0.0145), Vector3(0.0194, 0.0084, 0.0168)), AABB(Vector3(-0.0020, 0.0427, -0.1471), Vector3(0.0041, 0.0083, 0.0104)), AABB(Vector3(-0.0049, 0.0289, 0.0352), Vector3(0.0098, 0.0120, 0.0028)), AABB(Vector3(-0.0045, 0.0207, -0.1513), Vector3(0.0090, 0.0054, 0.0022)), AABB(Vector3(-0.0018, 0.0334, 0.0367), Vector3(0.0037, 0.0037, 0.0017)), AABB(Vector3(-0.0014, 0.0474, -0.1369), Vector3(0.0028, 0.0028, 0.0006)), AABB(Vector3(0.0039, 0.0479, 0.0311), Vector3(0.0026, 0.0026, 0.0006)), AABB(Vector3(-0.0065, 0.0479, 0.0311), Vector3(0.0026, 0.0026, 0.0006))]]},
 	"gun_kr5_rifle": {ACTION: Action.HANDLE, MAGAZINE: [AABB(Vector3(-0.0111, -0.1468, -0.2495), Vector3(0.0221, 0.1740, 0.1351))], HOLD: Vector3(0.000, -0.091, -0.199), PARTS: [[AABB(Vector3(-0.0144, 0.0538, -0.2050), Vector3(0.0394, 0.0187, 0.0817))]], KNOB: Vector3(0.019, 0.057, -0.202)},
 	"gun_kr62_rifle": {ACTION: Action.HANDLE, MAGAZINE: [AABB(Vector3(-0.0124, -0.1659, -0.2724), Vector3(0.0247, 0.1947, 0.1614))], HOLD: Vector3(0.000, -0.110, -0.212), PARTS: [[AABB(Vector3(-0.0151, 0.0566, -0.2157), Vector3(0.0414, 0.0197, 0.0859))]], KNOB: Vector3(0.020, 0.060, -0.212)},
 	"gun_l9_lever": {ACTION: Action.LEVER, PARTS: [[AABB(Vector3(-0.0061, -0.0442, -0.0754), Vector3(0.0122, 0.0531, 0.1470))]], KNOB: Vector3(0.000, -0.030, 0.020)},
@@ -95,8 +97,8 @@ const GUNS: Dictionary[String, Dictionary] = {
 	"gun_q9_machine_pistol": {ACTION: Action.SLIDE, MAGAZINE: [AABB(Vector3(-0.0102, -0.2170, -0.0351), Vector3(0.0216, 0.1677, 0.0651))], HOLD: Vector3(0.000, -0.167, -0.003), PARTS: [[AABB(Vector3(-0.0163, 0.0173, -0.1752), Vector3(0.0318, 0.0384, 0.2118))]]},
 	"gun_r6_service": {ACTION: Action.CYLINDER, PARTS: [[AABB(Vector3(-0.0200, 0.0160, -0.0649), Vector3(0.0400, 0.0400, 0.0470))]]},
 	"gun_r6_snub": {ACTION: Action.CYLINDER, PARTS: [[AABB(Vector3(-0.0190, 0.0171, -0.0649), Vector3(0.0380, 0.0378, 0.0470))]]},
-	"gun_r8_longbarrel": {ACTION: Action.CYLINDER, PARTS: [[AABB(Vector3(-0.0220, 0.0140, -0.0649), Vector3(0.0440, 0.0440, 0.0470))]]},
-	"gun_rx_hunter": {ACTION: Action.CYLINDER, PARTS: [[AABB(Vector3(-0.0224, 0.0136, -0.0649), Vector3(0.0448, 0.0448, 0.0470))]]},
+	"gun_r8_longbarrel": {ACTION: Action.CYLINDER, PARTS: [[AABB(Vector3(-0.0222, 0.0138, -0.0627), Vector3(0.0445, 0.0445, 0.0445))], [AABB(Vector3(-0.0043, 0.0316, -0.1061), Vector3(0.0086, 0.0088, 0.0434))], [AABB(Vector3(-0.0092, 0.0080, -0.0731), Vector3(0.0178, 0.0367, 0.0086))]]},
+	"gun_rx_hunter": {ACTION: Action.CYLINDER, PARTS: [[AABB(Vector3(-0.0226, 0.0134, -0.0627), Vector3(0.0453, 0.0453, 0.0445))], [AABB(Vector3(-0.0043, 0.0316, -0.1061), Vector3(0.0086, 0.0088, 0.0434))], [AABB(Vector3(-0.0092, 0.0080, -0.0731), Vector3(0.0178, 0.0367, 0.0086))]]},
 	"gun_s24_marksman": {ACTION: Action.CATCH, MAGAZINE: [AABB(Vector3(-0.0113, -0.0823, -0.1684), Vector3(0.0211, 0.1312, 0.0865))], HOLD: Vector3(0.000, -0.055, -0.127), PARTS: [[AABB(Vector3(-0.0071, 0.0568, -0.1441), Vector3(0.0189, 0.0185, 0.0723))]], KNOB: Vector3(-0.014, 0.046, -0.076)},
 	"gun_s308_precision": {ACTION: Action.BOLT, MAGAZINE: [AABB(Vector3(-0.0065, -0.0485, -0.1822), Vector3(0.0148, 0.0812, 0.0706))], HOLD: Vector3(0.000, -0.028, -0.147), PARTS: [[AABB(Vector3(-0.0085, 0.0166, -0.1785), Vector3(0.0427, 0.0556, 0.1564))]], KNOB: Vector3(0.027, 0.028, -0.062)},
 	"gun_sg5_field": {ACTION: Action.PUMP, PARTS: [[AABB(Vector3(-0.0242, -0.0011, -0.5079), Vector3(0.0482, 0.0524, 0.1553))]]},
@@ -247,7 +249,7 @@ static func carrier_of(firearm_id: String, slot: String, at: Vector3) -> int:
 		Action.PUMP:
 			return 0 if slot == "under" else -1
 		Action.SLIDE:
-			return 0 if slot == "top" else -1
+			return 0 if slot == "top" and not GUNS[firearm_id].has(TOP_STAYS) else -1
 		Action.BREAK:
 			return 0 if at.z < (GUNS[firearm_id][KNOB] as Vector3).z else -1
 	return -1

@@ -174,6 +174,8 @@ func test_an_attachment_goes_with_the_part_it_sits_on() -> void:
 		[PUMP_GUN, "att_red_dot", "top", false],
 		[PISTOL, "att_red_dot", "top", true],
 		[PISTOL, "att_suppressor_pistol", "muzzle", false],
+		# Its rail is on the barrel, which stands still.
+		["gun_hx45_heavy", "att_red_dot", "top", false],
 		["gun_db_over_under", "att_red_dot", "top", true],
 		["gun_db_coach", "att_tactical_light", "under", true],
 		["gun_h7_bolt", "att_scope_4x", "top", false],
