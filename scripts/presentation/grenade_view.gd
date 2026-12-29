@@ -72,6 +72,10 @@ func _init(settings: GrenadeSettings, actor_of: Callable) -> void:
 	add_child(lines)
 
 
+func _ready() -> void:
+	add_child(ExplosionView.unseen())
+
+
 # ------------------------------------------------------------ pure rules
 
 ## The row of the local inventory mirror under the cursor when that is a

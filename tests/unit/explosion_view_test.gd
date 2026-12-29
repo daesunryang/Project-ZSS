@@ -26,3 +26,14 @@ func test_it_plays_once_and_frees_itself() -> void:
 	assert_false(blast._light.visible)
 	assert_false(blast._picture.visible)
 	assert_eq(before, ExplosionView.LAST_PICTURE, "every picture was shown")
+
+
+func test_the_one_that_reads_ahead_is_not_seen_or_heard() -> void:
+	var blast: ExplosionView = ExplosionView.unseen()
+	tree.root.add_child(blast)
+	assert_eq(blast._picture.layers, 0, "no camera draws the picture")
+	assert_eq(blast._light.light_color, Color.BLACK, "the flash lights nothing")
+	assert_true(blast._light.shadow_enabled, "shadows of a lamp are read ahead too")
+	assert_false(blast._sound.playing, "no sound")
+	blast._process(ExplosionView.SOUND.get_length())
+	assert_true(blast.is_queued_for_deletion(), "gone like any other")
