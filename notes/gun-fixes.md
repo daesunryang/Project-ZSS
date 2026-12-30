@@ -33,6 +33,8 @@
 - `reload_pose_test` 13개, `firearm_view_test` 22개, `shot_pose_test` 8개, `firearm_net_test` 13개 통과.
 - 바닥 총: `ground_transfer_presentation_test` 15개, `inventory_transactions_test` 15개, 통합 시험 셋(`ground_transfer_view`, `interest_view`, `container_view`) 통과. 결함 7개를 모두 잡는다(처음에 놓친 둘은 시험을 고쳤다).
 - 자세: `aim_pose_test` 9개, `reload_pose_test` 13개, `shot_pose_test` 8개, `attachment_pose_test` 11개, `survivor_hands_test` 12개, `firearm_attachment_test` 12개 통과. 옷과 개머리판의 겹침을 지키는 시험은 없다(재는 도구는 `zss-checks\gunfixes\sleeve_now.gd`).
-- 전체 시험 267개 파일 2,352개 통과, 실패 0(2026-12-30, 커밋 bebf93c). 네 갈래로 나눠 동시에 돌렸다(`zss-checks\gunfixes\full.sh`, 14분). `tools/smoke_test.sh` 통과. `tools/check.sh`를 한 번에 돌린 것은 아니다.
+- 전체 시험 267개 파일 2,352개 통과, 실패 0(2026-12-30, 커밋 bebf93c). 네 갈래로 나눠 동시에 돌렸다(`zss-checks\gunfixes\full.sh`, 14분). `tools/smoke_test.sh` 통과.
 - 실제 서버와 게임 창 둘(960x540): SG6에 몇 발 넣다가 방아쇠로 멈추면 펌프를 당기고 탄피가 나온 뒤 겨눈다. 겨눈 채 K17 두 자루와 AR-S를 바꾸면 남의 창에서도 총과 부착물이 바뀐다. 떨어뜨린 AR-S에 조준경, 긴 탄창, 조명이 보인다. 스크립트 오류 0.
 - 결함 10개를 하나씩 넣었다. 처음에 놓친 하나(멈출 때 몸통이 한 번에 돌아옴)는 시험을 더해 모두 잡는다.
+- 병합 전 검사(2026-12-30, 커밋 ef549b9): `tools/check.sh`를 한 번에 돌려 종료 코드 0. 시험 2,352개 통과, 실패 0, 스모크 7개 통과, "resources still in use" 0건, 스크립트 오류 0.
+- 2026-12-30 사용자: "추천대로 진행해" (전후 사진을 띄우고 자세, 병합, 끝난 작업 폴더 삭제, 다음 작업을 여쭌 데 대한 답).
