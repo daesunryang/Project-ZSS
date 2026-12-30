@@ -833,6 +833,23 @@ func fuel_units(structure: StructureInstance) -> int:
 	return clampi(ceili((float(structure.burns_until_sec) - _clock.world_time_sec) / float(definition.fuel_unit_sec)), 0, definition.fuel_capacity)
 
 
+## True while this structure is a fire that burns (F-8 asks every tick).
+func is_burning(structure_id: String) -> bool:
+	return _burning.has(structure_id)
+
+
+## The burning fire closest to `position` within the work range, "" = none.
+func nearest_burning_fire(position: Vector3) -> String:
+	var nearest: String = ""
+	var nearest_m: float = _settings.work_range_m
+	for structure_id: String in _burning:
+		var distance_m: float = StructureGrid.flat_distance(position, grid.slot_anchor(slot_of_structure(structure_id)))
+		if distance_m <= nearest_m:
+			nearest = structure_id
+			nearest_m = distance_m
+	return nearest
+
+
 ## What everybody may know about a structure (replication row):
 ##   {structure_id, definition_id, x, z, rotation, state, door_open,
 ##    health_fraction (0..1), progress (0..1), delivered: {item definition
@@ -1700,6 +1717,9 @@ func _cook(world: ServerWorld, player_id: String, structure: StructureInstance, 
 		# No free slot: it lies at the feet of the cook.
 		world.inventory.drop_item(pot, cooked, world.cell_id_at(player.position), player.position)
 	world.inventory.release_detached_inventory(pot)
+	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
+	if skills != null:
+		skills.record_crafted(player_id, SkillCatalog.COOKING, skills.settings().cooking_xp_per_grilled_item)
 	return ""
 
 

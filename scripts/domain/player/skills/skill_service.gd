@@ -21,6 +21,7 @@ extends ServerSystem
 ##   record_melee_swing(player_id, hit)  melee experience for a swing that
 ##                                       hit, strength for any swing
 ##                                       (CombatService)
+##   record_crafted(player_id, skill, n) experience for something it made
 ##   record_treatment(player_id)         medical experience for a treatment
 ##                                       that worked (ItemConsumption)
 ##   record_sprint(player_id, sec)       running experience and fitness for
@@ -181,6 +182,12 @@ func record_melee_swing(player_id: String, hit: bool) -> void:
 ## cured), on itself or on somebody else.
 func record_treatment(player_id: String) -> void:
 	_train(player_id, SkillCatalog.MEDICAL, _settings.medical_xp_per_treatment)
+
+
+## Something this player made (F-8): `amount` experience of the recipe's
+## skill, or cooking experience for food grilled at a fire.
+func record_crafted(player_id: String, skill_id: String, amount: int) -> void:
+	_train(player_id, skill_id, amount)
 
 
 ## `action_sec` of running the server accepted for this player: running

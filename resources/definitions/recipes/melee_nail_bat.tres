@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "melee_nail_bat"
+order = 6
+result_id = "melee_nail_bat"
+result_quantity = 1
+ingredients = Dictionary[String, int]({
+"melee_wooden_bat": 1,
+"dev_nails": 10
+})
+any_tool_of = PackedStringArray("melee_hammer")
+work_sec = 25.0
+skill_id = "crafting"
+xp = 10
+wear_from = "melee_wooden_bat"

@@ -1,0 +1,275 @@
+class_name CraftingService
+extends ServerSystem
+## Players make things from what they carry (F-8, docs/09 §14.33). System id
+## "crafting"; registered LAST by ServerComposition, so its step sees what
+## this tick did to whoever is at work.
+##
+## A request names a recipe and nothing else: which fire and which stacks are
+## used is decided here. The work goes on by itself, `handling_multiplier` *
+## PlayerModifier.WORK_SPEED seconds of work a second (like building), until
+## it is done or something in _stop_reason() ends it. Nothing is used up
+## before it is done; then the materials leave and the result arrives in one
+## transaction. A stopped work starts from the beginning.
+##
+## Refusals of try_start, first failure wins: not_online, player_dead,
+## player_resting, player_prone, unknown_recipe, already_crafting, busy
+## (another work of _other_work), then what CraftingRules.missing names.
+##
+## Rows (rows(), drain_events(), ActionResult.event; JSON-safe):
+##   {player_id, recipe_id, fire_id ("" = no fire), done (0..1), left_sec
+##   (at the speed of now), reason}
+## An event with recipe_id "" says that the player's work ended, and why.
+## While it goes on an event follows only when the speed changed.
+##
+## Nothing is saved: after a restart the materials are still there.
+
+const SYSTEM_ID: String = "crafting"
+
+const REASON_UNKNOWN_RECIPE: String = "unknown_recipe"
+const REASON_ALREADY_CRAFTING: String = "already_crafting"
+const REASON_NOT_CRAFTING: String = "not_crafting"
+const REASON_BUSY: String = "busy"
+## Why a work ended, besides the refusals above.
+const STOP_FINISHED: String = "finished"
+const STOP_STOPPED: String = "stopped"
+const STOP_MOVED: String = "moved"
+const STOP_INTERRUPTED: String = "interrupted"
+const STOP_SWITCHED: String = "switched"
+
+## How far the player may shift without stopping. PROVISIONAL (docs/15 §56).
+const MOVE_TOLERANCE_M: float = 0.5
+## A smaller change of the working speed is not told.
+const TOLD_SPEED_STEP: float = 0.05
+const MIN_SPEED: float = 0.01
+## Undrained events kept for the network layer; the oldest are dropped.
+const MAX_PENDING_EVENTS: int = 256
+
+
+class Work extends RefCounted:
+	var recipe: RecipeDefinition = null
+	var fire_id: String = ""
+	var from: Vector3 = Vector3.ZERO
+	var done_sec: float = 0.0
+	## Seconds of work a second, as last told.
+	var speed: float = 1.0
+	var hurt: bool = false
+
+
+var _recipes: RecipeCatalog
+## player_id -> what it is making.
+var _works: Dictionary[String, Work] = {}
+## An inventory changed since the last step: look at the materials again.
+var _items_changed: bool = false
+var _events: Array[Dictionary] = []
+
+
+func _init(recipes: RecipeCatalog) -> void:
+	_recipes = recipes
+
+
+func get_system_id() -> String:
+	return SYSTEM_ID
+
+
+func try_start(world: ServerWorld, player_id: String, recipe_id: String) -> ActionResult:
+	var recipe: RecipeDefinition = _recipes.get_recipe(recipe_id)
+	var reason: String = _block_reason(world, player_id)
+	if reason.is_empty():
+		if recipe == null:
+			reason = REASON_UNKNOWN_RECIPE
+		elif _works.has(player_id):
+			reason = REASON_ALREADY_CRAFTING
+		elif _other_work(world, player_id):
+			reason = REASON_BUSY
+	if not reason.is_empty():
+		return ActionResult.failure(reason)
+	var work: Work = Work.new()
+	work.recipe = recipe
+	work.from = world.get_player(player_id).position
+	if recipe.needs_fire:
+		work.fire_id = _building(world).nearest_burning_fire(work.from)
+	reason = _missing(world, player_id, work)
+	if not reason.is_empty():
+		return ActionResult.failure(reason)
+	work.speed = _speed_of(world, player_id)
+	_works[player_id] = work
+	GameLogger.info("crafting", "started", {"player_id": player_id, "recipe_id": recipe_id, "entity_id": work.fire_id})
+	return ActionResult.success(_push_event(_row(player_id, work)))
+
+
+func try_stop(world: ServerWorld, player_id: String) -> ActionResult:
+	if world == null or not world.is_online(player_id):
+		return ActionResult.failure(ServerWorld.REASON_NOT_ONLINE)
+	if not _works.has(player_id):
+		return ActionResult.failure(REASON_NOT_CRAFTING)
+	return ActionResult.success(_end(player_id, STOP_STOPPED))
+
+
+## One row for everybody who is at work (the join snapshot).
+func rows() -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for player_id: String in _works:
+		result.append(_row(player_id, _works[player_id]))
+	return result
+
+
+## Returns and clears the events recorded since the previous call (oldest
+## first). At most MAX_PENDING_EVENTS are kept between calls.
+func drain_events() -> Array[Dictionary]:
+	var drained: Array[Dictionary] = _events
+	_events = []
+	return drained
+
+
+## Hooks connected by ServerComposition: a hit interrupts the work, and a
+## change of any inventory has the materials looked at again. Both take
+## effect in this tick's step.
+func on_player_damaged(player_id: String) -> void:
+	if _works.has(player_id):
+		_works[player_id].hurt = true
+
+
+func on_inventory_transaction(_event: Dictionary) -> void:
+	_items_changed = true
+
+
+# ------------------------------------------------------------ ServerSystem
+
+func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
+	var look_at_items: bool = _items_changed
+	_items_changed = false
+	for player_id: String in _works.keys():
+		var work: Work = _works[player_id]
+		var reason: String = _stop_reason(world, player_id, work, look_at_items)
+		if not reason.is_empty():
+			_end(player_id, reason)
+			continue
+		var speed: float = _speed_of(world, player_id)
+		work.done_sec += action_delta * speed
+		if work.done_sec >= work.recipe.work_sec:
+			_finish(world, player_id, work)
+		elif absf(speed - work.speed) > TOLD_SPEED_STEP:
+			work.speed = speed
+			_push_event(_row(player_id, work))
+
+
+## A player who comes back, or starts a new character, is not at work.
+func on_player_offline(_world: ServerWorld, player_id: String) -> void:
+	_end(player_id, ServerWorld.REASON_NOT_ONLINE)
+
+
+func on_character_started(_world: ServerWorld, player_id: String) -> void:
+	_end(player_id, SurvivalService.REASON_PLAYER_DEAD)
+
+
+# ------------------------------------------------------------ helpers
+
+func _building(world: ServerWorld) -> BuildingService:
+	return world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+
+
+## "" when the player can use its hands. Lying prone is no way to work: a
+## hidden player would make things in safety.
+func _block_reason(world: ServerWorld, player_id: String) -> String:
+	if world == null or not world.is_online(player_id) or world.get_player(player_id) == null:
+		return ServerWorld.REASON_NOT_ONLINE
+	return world.player_attack_block_reason(player_id)
+
+
+func _stop_reason(world: ServerWorld, player_id: String, work: Work, look_at_items: bool) -> String:
+	var blocked: String = _block_reason(world, player_id)
+	if not blocked.is_empty():
+		return blocked
+	if work.hurt:
+		return STOP_INTERRUPTED
+	if StructureGrid.flat_distance(world.get_player(player_id).position, work.from) > MOVE_TOLERANCE_M:
+		return STOP_MOVED
+	if _other_work(world, player_id):
+		return STOP_SWITCHED
+	if look_at_items:
+		return _missing(world, player_id, work)
+	return "" if work.fire_id.is_empty() or _building(world).is_burning(work.fire_id) else CraftingRules.REASON_FIRE_OUT
+
+
+func _missing(world: ServerWorld, player_id: String, work: Work) -> String:
+	var items: Array[ItemInstance] = world.inventory.items_in_inventory(world.get_player(player_id).inventory_id)
+	return CraftingRules.missing(work.recipe, CraftingRules.carried_of(items), not work.fire_id.is_empty() and _building(world).is_burning(work.fire_id))
+
+
+## True while the player does something else with its hands. Asked instead of
+## announced: none of these systems knows this one.
+func _other_work(world: ServerWorld, player_id: String) -> bool:
+	var trade: TradeSession = (world.get_system(TradeService.SYSTEM_ID) as TradeService).session_of(player_id)
+	var guns: FirearmService = world.get_system(FirearmService.SYSTEM_ID) as FirearmService
+	return (
+		not _building(world).work_of(player_id).is_empty()
+		or (world.get_system(ContainerService.SYSTEM_ID) as ContainerService).session_phase(player_id) != ContainerService.PHASE_NONE
+		or (trade != null and trade.phase == TradeSession.PHASE_OPEN)
+		or guns.is_reloading(player_id) or guns.is_fitting(player_id) or guns.cooldown_remaining(player_id) > 0.0
+		or (world.get_system(CombatService.SYSTEM_ID) as CombatService).cooldown_remaining(player_id) > 0.0
+		or (world.get_system(GrenadeService.SYSTEM_ID) as GrenadeService).cooldown_remaining(player_id) > 0.0
+	)
+
+
+## Seconds of work this player does in one second.
+func _speed_of(world: ServerWorld, player_id: String) -> float:
+	var survival: SurvivalService = world.get_system(SurvivalService.SYSTEM_ID) as SurvivalService
+	return maxf(survival.handling_multiplier(player_id) * world.player_modifier(player_id, PlayerModifier.WORK_SPEED), MIN_SPEED)
+
+
+func _finish(world: ServerWorld, player_id: String, work: Work) -> void:
+	var recipe: RecipeDefinition = work.recipe
+	var player: PlayerState = world.get_player(player_id)
+	var gives: Array = CraftingRules.materials_of(recipe, world.inventory.items_in_inventory(player.inventory_id))
+	var condition: float = ItemInstance.MAX_UNIT_VALUE
+	for give: Dictionary in gives:
+		var material: ItemInstance = world.inventory.get_item(str(give[InventoryService.OFFER_ITEM_ID]))
+		if material.definition_id == recipe.wear_from:
+			condition = minf(condition, material.condition)
+	# Made on a bench nobody sees, not on the ground: a pickup by a server rule
+	# is told to nobody (see BuildingService._cook). Slots for what comes back.
+	var bench: String = world.inventory.create_detached_inventory(gives.size() + 1)
+	var made: String = world.inventory.spawn_detached_item(bench, recipe.result_id, recipe.result_quantity)
+	if gives.is_empty() or made.is_empty():
+		GameLogger.error("crafting", "the result could not be made", {"player_id": player_id, "recipe_id": recipe.recipe_id, "operation": "finish"})
+		world.inventory.destroy_detached_inventory(bench)
+		_end(player_id, CraftingRules.REASON_MATERIALS_MISSING)
+		return
+	world.inventory.set_item_condition(bench, made, condition)
+	var result: Array = [{InventoryService.OFFER_ITEM_ID: made, InventoryService.OFFER_QUANTITY: recipe.result_quantity}]
+	if not world.inventory.exchange_items(player.inventory_id, gives, bench, result).ok:
+		# No free slot even without the materials: it lies at the player's feet.
+		world.inventory.take_items(player.inventory_id, gives)
+		world.inventory.drop_item(bench, made, world.cell_id_at(player.position), player.position)
+	# The materials that came to the bench whole are gone for good.
+	world.inventory.destroy_detached_inventory(bench)
+	(world.get_system(SkillService.SYSTEM_ID) as SkillService).record_crafted(player_id, recipe.skill_id, recipe.xp)
+	_end(player_id, STOP_FINISHED)
+
+
+func _row(player_id: String, work: Work) -> Dictionary:
+	return {
+		"player_id": player_id,
+		"recipe_id": work.recipe.recipe_id,
+		"fire_id": work.fire_id,
+		"done": work.done_sec / work.recipe.work_sec,
+		"left_sec": (work.recipe.work_sec - work.done_sec) / work.speed,
+		"reason": "",
+	}
+
+
+## Ends a player's work and tells why. {} when it was not at work.
+func _end(player_id: String, reason: String) -> Dictionary:
+	if not _works.has(player_id):
+		return {}
+	var recipe_id: String = _works[player_id].recipe.recipe_id
+	_works.erase(player_id)
+	GameLogger.info("crafting", "ended", {"player_id": player_id, "recipe_id": recipe_id, "reason": reason})
+	return _push_event({"player_id": player_id, "recipe_id": "", "fire_id": "", "done": 0.0, "left_sec": 0.0, "reason": reason})
+
+
+func _push_event(row: Dictionary) -> Dictionary:
+	_events.append(row)
+	if _events.size() > MAX_PENDING_EVENTS:
+		_events.pop_front()
+	return row

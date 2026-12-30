@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "salad"
+order = 4
+result_id = "salad"
+result_quantity = 1
+ingredients = Dictionary[String, int]({
+"vegetable": 2,
+"fruit": 1
+})
+work_sec = 10.0
+skill_id = "cooking"
+xp = 5

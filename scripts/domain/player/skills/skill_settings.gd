@@ -48,6 +48,9 @@ const MIN_LEVEL: int = 1
 ## Medical experience for one treatment that worked (a bandage that stopped
 ## bleeding, a cure), on oneself, another player or an NPC.
 @export_range(0, 100000) var medical_xp_per_treatment: int = 5
+## Cooking experience for one piece of food cooked at a fire (docs/15 §56;
+## what a recipe gives is in its RecipeDefinition).
+@export_range(0, 100000) var cooking_xp_per_grilled_item: int = 2
 ## Seconds of accepted running (action time) that give 1 running
 ## experience. 0 = running gives none.
 @export_range(0.0, 86400.0, 0.1, "suffix:s") var sprint_sec_per_running_xp: float = 10.0
@@ -97,7 +100,7 @@ func validate() -> PackedStringArray:
 		previous = value
 	if max_cost_reduction_percent < 0 or max_cost_reduction_percent > 99:
 		errors.append("skill max_cost_reduction_percent must be 0..99")
-	for amount: int in [building_xp_per_structure, repair_xp_per_repair, melee_xp_per_hit, medical_xp_per_treatment, strength_xp_per_structure, strength_xp_per_swing, condition_loss_xp_per_check]:
+	for amount: int in [building_xp_per_structure, repair_xp_per_repair, melee_xp_per_hit, medical_xp_per_treatment, cooking_xp_per_grilled_item, strength_xp_per_structure, strength_xp_per_swing, condition_loss_xp_per_check]:
 		if amount < 0:
 			errors.append("skill experience per action must be >= 0")
 			break

@@ -320,6 +320,14 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	if world.register_system(trade) != OK:
 		return null
 	world.inventory.transaction_committed.connect(trade.on_inventory_transaction)
+	# F-8 (docs/09 §14.33): making things. After everything else a player can
+	# do with its hands, so its step sees what this tick started; it asks those
+	# systems, none of them knows it.
+	var crafting: CraftingService = CraftingService.new(config.recipes)
+	if world.register_system(crafting) != OK:
+		return null
+	survival.player_damaged.connect(crafting.on_player_damaged)
+	world.inventory.transaction_committed.connect(crafting.on_inventory_transaction)
 	return world
 
 

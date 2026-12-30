@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "jam"
+order = 3
+result_id = "jam"
+result_quantity = 2
+ingredients = Dictionary[String, int]({
+"fruit": 3
+})
+any_tool_of = PackedStringArray("cooking_pot")
+needs_fire = true
+work_sec = 30.0
+skill_id = "cooking"
+xp = 10

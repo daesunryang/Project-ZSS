@@ -1,0 +1,58 @@
+class_name CraftingRules
+extends RefCounted
+## What a recipe needs from what somebody carries. Pure functions: the
+## server decides with them (CraftingService) and the crafting window shows
+## the same answer.
+
+const REASON_FIRE_OUT: String = BuildingService.REASON_FIRE_OUT
+const REASON_TOOL_MISSING: String = "tool_missing"
+const REASON_MATERIALS_MISSING: String = BuildingService.REASON_MATERIALS_MISSING
+
+
+## Item definition id -> units, of a set of carried stacks.
+static func carried_of(items: Array[ItemInstance]) -> Dictionary[String, int]:
+	var carried: Dictionary[String, int] = {}
+	for item: ItemInstance in items:
+		carried[item.definition_id] = int(carried.get(item.definition_id, 0)) + item.quantity
+	return carried
+
+
+## The first thing missing for `recipe` ("" = nothing): the fire, then a
+## tool, then the materials.
+static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], fire_near: bool) -> String:
+	if recipe.needs_fire and not fire_near:
+		return REASON_FIRE_OUT
+	if not recipe.any_tool_of.is_empty() and not Array(recipe.any_tool_of).any(func(tool_id: String) -> bool: return carried.has(tool_id)):
+		return REASON_TOOL_MISSING
+	for item_id: String in recipe.ingredients:
+		if int(carried.get(item_id, 0)) < recipe.ingredients[item_id]:
+			return REASON_MATERIALS_MISSING
+	return ""
+
+
+## The stacks `recipe` is made of, as an offer of
+## InventoryService.exchange_items; [] when the items are not enough. The
+## first slots are used first; of the ingredient the result wears like, the
+## least worn one.
+static func materials_of(recipe: RecipeDefinition, items: Array[ItemInstance]) -> Array:
+	var stacks: Array[ItemInstance] = items.duplicate()
+	stacks.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool:
+		if a.definition_id != b.definition_id:
+			return a.definition_id < b.definition_id
+		if a.definition_id == recipe.wear_from and a.condition != b.condition:
+			return a.condition > b.condition
+		return InventoryService.slot_index_of(a.slot_id) < InventoryService.slot_index_of(b.slot_id))
+	var gives: Array = []
+	for item_id: String in recipe.ingredients:
+		var left: int = recipe.ingredients[item_id]
+		for stack: ItemInstance in stacks:
+			if left == 0:
+				break
+			if stack.definition_id != item_id:
+				continue
+			var units: int = mini(left, stack.quantity)
+			gives.append({InventoryService.OFFER_ITEM_ID: stack.item_instance_id, InventoryService.OFFER_QUANTITY: units})
+			left -= units
+		if left > 0:
+			return []
+	return gives

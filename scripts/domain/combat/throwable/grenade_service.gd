@@ -123,6 +123,11 @@ func request_throw(world: ServerWorld, player_id: String, aim_yaw: float, distan
 	return ActionResult.success(event)
 
 
+## Seconds until the player may throw again (0 = now).
+func cooldown_remaining(player_id: String) -> float:
+	return maxf(_ready_at.get(player_id, 0.0) - _clock.action_time_sec, 0.0)
+
+
 ## Returns and clears the events recorded since the previous call (oldest
 ## first). At most MAX_PENDING_EVENTS are kept between calls.
 func drain_events() -> Array[Dictionary]:
