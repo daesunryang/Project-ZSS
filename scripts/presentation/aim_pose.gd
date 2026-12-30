@@ -35,8 +35,9 @@ const HEAD_TILT_RAD: float = 0.16
 const RELOAD_NOD_RAD: float = 0.24
 const RELOAD_CHEST_TURN_RAD: float = 0.42
 const RELOAD_HIPS_TURN_RAD: float = 0.32
-## From the neck joint: the butt of a long gun, the grip of a short one.
-const BUTT_AT_M: Vector3 = Vector3(-0.13, -0.06, -0.02)
+## From the neck joint: the butt of a long gun (clear of the shoulders of the
+## jackets), the grip of a short one.
+const BUTT_AT_M: Vector3 = Vector3(-0.10, -0.02, 0.02)
 const SHORT_GRIP_AT_M: Vector3 = Vector3(-0.01, -0.02, 0.46)
 ## A long gun without a stock is held as if it had one this long.
 const STOCK_MIN_M: float = 0.24
@@ -61,7 +62,7 @@ const BEFORE_MAGAZINE_M: float = 0.035
 const TRIGGER_GUARD_Z: float = -0.09
 ## For a grip farther ahead than this the chest turns more: the left shoulder
 ## goes with the arm.
-const FAR_GRIP_Z: float = -0.36
+const FAR_GRIP_Z: float = -0.30
 const FAR_TURN_RAD: float = 0.30
 ## Left hand: the way its fingers and its palm look. Under a barrel, and around
 ## the right hand on a short grip, there with its place from the grip.

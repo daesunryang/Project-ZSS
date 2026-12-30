@@ -74,6 +74,9 @@ const HANDFUL: int = 4
 const TO_BELT_SEC: float = 0.36
 const AT_BELT_SEC: float = 0.12
 const PUSH_SEC: float = 0.10
+## A long gun is loaded this much nearer than it is aimed, where the hands reach
+## all of it.
+const NEARER_M: Vector3 = Vector3(-0.03, -0.04, -0.04)
 ## A hand that a stopped reload calls to the bolt, pump or lever has this much
 ## farther to go than one between two shots.
 const COME_BACK_SEC: float = 0.20
@@ -152,6 +155,10 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Ve
 				end = _load_barrels(rounds)
 			_:
 				end = _load_bolt(emptied, rounds)
+	if long and not _between_shots:
+		for key: Array in gun:
+			if key[2] != Vector3.ZERO:
+				key[1] += NEARER_M
 	sec = end
 	_note_sounds()
 	cases_at /= end
