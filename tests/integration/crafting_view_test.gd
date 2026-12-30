@@ -289,3 +289,39 @@ func test_the_window_says_what_the_server_answers() -> void:
 					_crafting().try_stop(_world, _player_id)
 				checked += 1
 	assert_eq(checked, 2 * (7 * 2 + 5 + 4 + 2 + 2 + 2 + 3 + 3), "every case was looked at")
+	# The wood burns up: the campfire is still there, but nothing cooks on it.
+	var definition: StructureDefinition = _config.structures.get_definition("campfire")
+	_world.clock.world_time_sec += float(definition.fuel_unit_sec) * float(definition.fuel_capacity)
+	assert_true(await _wait(func() -> bool: return not _view._build_presentation.is_burning_fire_near()), "the client sees that the fire is out")
+	await _carry(_all_for(_config.recipes.get_recipe("jam")))
+	assert_eq(_window.missing_for(_config.recipes.get_recipe("jam")), CraftingRules.REASON_FIRE_OUT)
+	assert_eq(_crafting().try_start(_world, _player_id, "jam").reason, CraftingRules.REASON_FIRE_OUT)
+
+
+## Somebody else cooks at the fire: the pot stands on it and it sizzles, but
+## neither the bar nor the notices of this player say anything.
+func test_what_somebody_else_makes_is_seen_and_not_told() -> void:
+	if not await _start():
+		return
+	var fire_id: String = str((_world.get_system(BuildingService.SYSTEM_ID) as BuildingService).place_completed_structure(_world, "campfire", FIRE_TILE, 0).event[BuildingService.KEY_STRUCTURE_ID])
+	assert_true(await _wait(func() -> bool: return _view._build_presentation.fire_place(fire_id) != null), "setup: the fire")
+	var other: NetworkService = await _cluster.join_client("other_cook")
+	var other_id: String = other.client_state.local_player_id
+	for recipe_id: String in ["jam", SLOW]:
+		assert_true(_world.inventory.add_items(_world.get_player(other_id).inventory_id, _all_for(_config.recipes.get_recipe(recipe_id))).ok, "setup")
+	assert_true(await _wait(func() -> bool: return _view._player_actors.has(other_id)), "setup: the other is seen")
+	var actor: StyleAActor = _view._player_actors[other_id]
+	assert_true(_crafting().try_start(_world, other_id, "jam").ok)
+	assert_true(await _wait(func() -> bool: return actor._cook != null and actor._cook.fire != null), "the other tends the pot")
+	assert_eq(actor._cook._food_id, CookPose.POT)
+	var fires: Array[Node] = _view.find_children("Campfire_*", "", true, false)
+	assert_eq(fires.size(), 1)
+	assert_true((fires[0] as CampfireView).cooking, "it sizzles")
+	assert_false((_window.find_child(CraftingWindow.NODE_HUD, true, false) as Control).visible, "no bar for somebody else's work")
+	assert_true(_crafting().try_stop(_world, other_id).ok)
+	assert_true(await _wait(func() -> bool: return not (fires[0] as CampfireView).cooking), "the pot is gone")
+	assert_true(_crafting().try_start(_world, other_id, SLOW).ok)
+	assert_true(await _wait(func() -> bool: return is_instance_valid(actor._cook) and actor._cook.by_hand), "works by hand")
+	_crafting().try_stop(_world, other_id)
+	assert_true(await _wait(func() -> bool: return not is_instance_valid(actor._cook) or not actor._cook.by_hand), "and gets up")
+	assert_eq(_notice(), "", "nothing is told")

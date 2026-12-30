@@ -463,15 +463,16 @@ func show_between(at: Vector3, yaw: float) -> void:
 
 
 ## Kneels at the fire that stands at `fire` (a world place) and holds `food`
-## (an item definition id) over it; null = gets up again. May be called every
-## frame.
-func tend(fire: Variant, food: String = "") -> void:
+## (an item definition id) over it, or kneels and works with its hands
+## (`by_hand`, no fire); neither = gets up again. May be called every frame.
+func tend(fire: Variant, food: String = "", by_hand: bool = false) -> void:
 	if not is_instance_valid(_cook) or _cook.is_queued_for_deletion():
-		if fire == null:
+		if fire == null and not by_hand:
 			return
 		_cook = CookPose.new(self)
 		add_child(_cook)
 	_cook.fire = fire
+	_cook.by_hand = by_hand
 	if fire != null:
 		_cook.set_food(food)
 

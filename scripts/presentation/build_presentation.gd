@@ -256,7 +256,12 @@ func _fire_definition(structure_id: String) -> StructureDefinition:
 
 ## Where the fire is (world place) at which this player cooks now, or null.
 func cooking_place(player_id: String) -> Variant:
-	var structure_id: String = _mirror.work_of(player_id)
+	return fire_place(_mirror.work_of(player_id))
+
+
+## Where a finished fire stands (world place); null when this client knows
+## no such fire.
+func fire_place(structure_id: String) -> Variant:
 	return GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id))) if _fire_definition(structure_id) != null else null
 
 

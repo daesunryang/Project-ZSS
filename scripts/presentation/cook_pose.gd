@@ -1,7 +1,10 @@
 class_name CookPose
 extends BodyPose
 ## A survivor who cooks: down on the right knee, the left hand on the thigh,
-## a stick with the food held over the fire and turned now and then.
+## a stick with the food held over the fire and turned now and then. With a
+## pot on the fire (F-8) there is no stick: the right hand tends the pot. Who
+## makes something away from a fire kneels too, and works with both hands in
+## front of the chest.
 ## Presentation only (docs/11 §2.23); StyleAActor.tend() makes and ends it.
 ##
 ## Whoever walks leaves the pose too. All numbers PROVISIONAL.
@@ -35,11 +38,26 @@ const CAN: String = "canned_beans"
 const CAN_SIZE_M: float = 0.13
 ## The part of the can that is below the tip of the stick.
 const CAN_BELOW: float = 0.85
+## Stands on the wood in its real size; the open hand is held out to it, up
+## and down a little.
+const POT: String = "cooking_pot"
+const POT_HEIGHT_M: float = 0.22
+const TEND_WRIST_M: Vector3 = Vector3(0.05, -0.27, 0.42)
+const TEND_RISE_M: float = 0.02
+const TEND_SEC: float = 2.8
+## Work without a fire: from the middle between the shoulder joints to the
+## wrists; the right hand goes to and fro along the stroke.
+const WORK_RIGHT_M: Vector3 = Vector3(-0.12, -0.20, 0.29)
+const WORK_LEFT_M: Vector3 = Vector3(0.13, -0.30, 0.26)
+const WORK_STROKE_M: Vector3 = Vector3(0.02, -0.01, 0.035)
+const WORK_STROKE_SEC: float = 1.1
 const TURN_EVERY_SEC: float = 2.6
 const TURN_SEC: float = 0.7
 
-## The fire (world place), while somebody cooks there; null = stand up.
+## The fire (world place), while somebody cooks there; null = stand up,
+## unless there is work without one.
 var fire: Variant = null
+var by_hand: bool = false
 
 var _clock_sec: float = 0.0
 var _stick: MeshInstance3D = MeshInstance3D.new()
@@ -47,6 +65,8 @@ var _food: MeshInstance3D = MeshInstance3D.new()
 var _food_id: String = ""
 var _in_a_can: bool = false
 var _place: Vector3 = Vector3.ZERO
+## The work the pose was last laid for; it keeps that while it ends.
+var _at_fire: bool = true
 
 
 func _init(actor: StyleAActor) -> void:
@@ -81,9 +101,10 @@ func set_food(definition_id: String) -> void:
 
 
 func _process(delta: float) -> void:
-	var kneels: bool = fire != null and _actor._locomotion == StyleAActor.IDLE
+	var kneels: bool = (fire != null or by_hand) and _actor._locomotion == StyleAActor.IDLE
 	if kneels:
-		_place = fire
+		_at_fire = fire != null
+		_place = fire if _at_fire else _actor.global_position
 	_move(kneels, KNEEL_SEC, RISE_SEC, delta)
 	_clock_sec += delta
 	if _actor._firearm_pivot != null:
@@ -92,10 +113,12 @@ func _process(delta: float) -> void:
 		var away: Vector3 = _place - _actor.global_position
 		var facing: float = atan2(away.x, away.z) if Vector2(away.x, away.z).length() > 0.05 else _actor._yaw + PI
 		_actor.rotation.y = lerp_angle(_actor._yaw + PI, facing, _eased())
-	if _rig == null or _amount < 0.6:
+	if _rig == null or _amount < 0.6 or not _at_fire:
 		_stick.visible = false
 		_food.visible = false
-	if fire == null and _amount == 0.0:
+	elif _food_id == POT:
+		_stick.visible = false
+	if fire == null and not by_hand and _amount == 0.0:
 		queue_free()
 
 
@@ -130,7 +153,21 @@ func _lay_over() -> void:
 	_turn_to("LeftFoot", left_foot.basis)
 	for part: String in LEAN_RAD:
 		_turn_to(part, Basis(Vector3.RIGHT, LEAN_RAD[part] * share) * _pose(part).basis)
-	_lay_arms(share)
+	if _at_fire:
+		_lay_arms(share)
+	else:
+		_work_by_hand(share)
+
+
+## The left hand holds still what the right one works on.
+func _work_by_hand(share: float) -> void:
+	var right: Vector3 = _pose("RightArm").origin
+	var left: Vector3 = _pose("LeftArm").origin
+	var middle: Vector3 = (right + left) * 0.5
+	var stroke: Vector3 = WORK_STROKE_M * sin(_clock_sec * TAU / WORK_STROKE_SEC)
+	_bend("RightArm", "RightForeArm", "RightHand", _pose("RightHand").origin.lerp(middle + WORK_RIGHT_M + stroke, share), _pose("RightForeArm").origin.lerp(right + RIGHT_ELBOW_M, share))
+	_bend("LeftArm", "LeftForeArm", "LeftHand", _pose("LeftHand").origin.lerp(middle + WORK_LEFT_M, share), _pose("LeftForeArm").origin.lerp(left + LEFT_ELBOW_M, share))
+	_close_hand(share)
 
 
 func _lay_arms(share: float) -> void:
@@ -142,6 +179,12 @@ func _lay_arms(share: float) -> void:
 	wrist = _pose("RightHand").origin
 	elbow = _pose("RightForeArm").origin
 	shoulder = _pose("RightArm").origin
+	if _food_id == POT:
+		var tending: Vector3 = TEND_WRIST_M + Vector3.UP * TEND_RISE_M * sin(_clock_sec * TAU / TEND_SEC)
+		_bend("RightArm", "RightForeArm", "RightHand", wrist.lerp(shoulder + tending, share), elbow.lerp(shoulder + RIGHT_ELBOW_M, share))
+		_food.visible = _amount >= 0.6
+		_food.global_transform = Transform3D(Basis.IDENTITY, _place + Vector3.UP * POT_HEIGHT_M)
+		return
 	_bend("RightArm", "RightForeArm", "RightHand", wrist.lerp(shoulder + RIGHT_WRIST_M, share), elbow.lerp(shoulder + RIGHT_ELBOW_M, share))
 	_close_hand(share)
 	# The stick goes from the hand to the food, whatever is between them.

@@ -19,9 +19,9 @@ func _cook_of(actor: StyleAActor) -> CookPose:
 
 
 ## The game's order: the client asks, the node moves on, the clip is applied.
-func _frames(actor: StyleAActor, count: int, fire: Variant, food: String = "raw_meat") -> void:
+func _frames(actor: StyleAActor, count: int, fire: Variant, food: String = "raw_meat", by_hand: bool = false) -> void:
 	for _frame: int in count:
-		actor.tend(fire, food)
+		actor.tend(fire, food, by_hand)
 		if _cook_of(actor) != null:
 			_cook_of(actor)._process(STEP_SEC)
 		actor._animation.advance(STEP_SEC)
@@ -63,14 +63,76 @@ func test_a_cook_kneels_and_gets_up_again() -> void:
 ## The clip sets no scale: written with an error, it grew to 171 times the size
 ## in 200 frames.
 func test_the_pose_does_not_drift_while_it_is_held() -> void:
-	var actor: StyleAActor = _standing("male").actor
-	_frames(actor, 60, FIRE)
-	var toes: Vector3 = _at(actor, "RightToeBase")
-	_frames(actor, 900, FIRE)
-	assert_true(_at(actor, "RightToeBase").distance_to(toes) < 0.01, "%s, then %s" % [toes, _at(actor, "RightToeBase")])
-	for bone: int in actor._skeleton.get_bone_count():
-		assert_true(actor._skeleton.get_bone_pose_scale(bone).is_equal_approx(Vector3.ONE), actor._skeleton.get_bone_name(bone))
-	actor.free()
+	for work: Array in [[FIRE, "raw_meat", false], [FIRE, CookPose.POT, false], [null, CookPose.POT, true]]:
+		var actor: StyleAActor = _standing("male").actor
+		_frames(actor, 60, work[0], work[1], work[2])
+		var toes: Vector3 = _at(actor, "RightToeBase")
+		_frames(actor, 900, work[0], work[1], work[2])
+		assert_true(_at(actor, "RightToeBase").distance_to(toes) < 0.01, "%s: %s, then %s" % [work, toes, _at(actor, "RightToeBase")])
+		for bone: int in actor._skeleton.get_bone_count():
+			assert_true(actor._skeleton.get_bone_pose_scale(bone).is_equal_approx(Vector3.ONE), actor._skeleton.get_bone_name(bone))
+		actor.free()
+
+
+## The furthest either hand moves from one frame to the next in `count` frames.
+func _largest_step(actor: StyleAActor, count: int, fire: Variant, by_hand: bool) -> float:
+	# The clip poses the body for the first time in its first frame.
+	_frames(actor, 1, null)
+	var largest: float = 0.0
+	var before: Array[Vector3] = [_at(actor, "RightHand"), _at(actor, "LeftHand")]
+	for _frame: int in count:
+		_frames(actor, 1, fire, CookPose.POT, by_hand)
+		var now: Array[Vector3] = [_at(actor, "RightHand"), _at(actor, "LeftHand")]
+		largest = maxf(largest, maxf(now[0].distance_to(before[0]), now[1].distance_to(before[1])))
+		before = now
+	return largest
+
+
+## F-8: a pot stands on the fire instead of the stick.
+func test_a_pot_stands_upright_on_the_fire() -> void:
+	for sex: String in ["male", "female"]:
+		var actor: StyleAActor = _standing(sex).actor
+		var step_m: float = _largest_step(actor, 300, FIRE, false)
+		assert_true(step_m < 0.05, "%s: no jump, %f m" % [sex, step_m])
+		var cook: CookPose = _cook_of(actor)
+		assert_eq(cook._food.mesh, StyleAModels.mesh_for("items/cooking_pot"))
+		assert_true(cook._food.visible and not cook._stick.visible, "a pot and no stick")
+		assert_true(cook._food.global_transform.is_equal_approx(Transform3D(Basis.IDENTITY, FIRE + Vector3.UP * CookPose.POT_HEIGHT_M)), "upright on the wood")
+		assert_true((actor.global_basis.z.normalized() - Vector3.RIGHT).length() < 0.01, "looks at the fire")
+		var chest: Vector3 = _at(actor, "RightArm")
+		assert_true(_at(actor, "RightHand").z > chest.z + 0.25, "the right hand is held out to the pot")
+		# From the pot back to a piece on the stick.
+		_frames(actor, 1, FIRE, "raw_potato")
+		assert_true(cook._stick.visible and cook._food.visible)
+		_frames(actor, 60, null)
+		assert_true(cook.is_queued_for_deletion(), "gets up")
+		actor.free()
+
+
+## F-8: what needs no fire is made on one knee, with both hands.
+func test_work_without_a_fire_is_done_with_both_hands() -> void:
+	for sex: String in ["male", "female"]:
+		var actor: StyleAActor = _standing(sex).actor
+		var hips_m: float = _at(actor, "Hips").y
+		var facing: Vector3 = actor.global_basis.z.normalized()
+		var step_m: float = _largest_step(actor, 300, null, true)
+		assert_true(step_m < 0.05, "%s: no jump, %f m" % [sex, step_m])
+		var cook: CookPose = _cook_of(actor)
+		assert_eq(cook.amount(), 1.0)
+		assert_true(_at(actor, "Hips").y < hips_m - 0.25, "%s is down" % sex)
+		assert_false(cook._stick.visible or cook._food.visible, "no stick and no pot")
+		assert_true((actor.global_basis.z.normalized() - facing).length() < 0.01, "goes on looking where it looked")
+		var right: Vector3 = _at(actor, "RightHand")
+		var left: Vector3 = _at(actor, "LeftHand")
+		var middle: Vector3 = (_at(actor, "RightArm") + _at(actor, "LeftArm")) * 0.5
+		assert_true(right.x < left.x and right.distance_to(left) < 0.3, "%s: side by side, %s %s" % [sex, right, left])
+		assert_true(right.z > middle.z + 0.15 and left.z > middle.z + 0.15 and right.y < middle.y and left.y < middle.y, "%s: in front of the chest" % sex)
+		_frames(actor, 20, null, CookPose.POT, true)
+		assert_true(_at(actor, "RightHand").distance_to(right) > 0.004, "the right hand works")
+		_frames(actor, 60, null)
+		assert_true(cook.is_queued_for_deletion(), "nothing is left of it")
+		assert_true(absf(_at(actor, "Hips").y - hips_m) < 0.02, "%s stands" % sex)
+		actor.free()
 
 
 func test_a_cook_who_strikes_or_walks_leaves_the_pose_for_it() -> void:

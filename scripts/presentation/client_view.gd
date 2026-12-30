@@ -417,12 +417,22 @@ func _process(delta: float) -> void:
 		_refresh_dialogue_hud()
 
 
-## Whoever cooks kneels at the fire (docs/11 §2.23).
+## Whoever cooks kneels at the fire (docs/11 §2.23), and so does whoever
+## makes something: with a pot on the fire, or without a fire by hand (§2.32).
 func _tend_fires() -> void:
 	if _build_presentation == null:
 		return
+	var works: ClientCraftingState = _crafting_module.client_state if _crafting_module != null else ClientCraftingState.new()
+	var pots: PackedStringArray = []
 	for player_id: String in _player_actors:
-		_player_actors[player_id].tend(_build_presentation.cooking_place(player_id), _build_presentation.food_over_fire(player_id))
+		if works.recipe_of(player_id).is_empty():
+			_player_actors[player_id].tend(_build_presentation.cooking_place(player_id), _build_presentation.food_over_fire(player_id))
+			continue
+		var fire: Variant = _build_presentation.fire_place(works.fire_of(player_id))
+		_player_actors[player_id].tend(fire, CookPose.POT, fire == null)
+		if fire != null:
+			pots.append(works.fire_of(player_id))
+	_build_presentation.visuals().show_pots(pots)
 
 
 func _physics_process(delta: float) -> void:

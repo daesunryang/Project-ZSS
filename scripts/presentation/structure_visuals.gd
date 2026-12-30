@@ -78,6 +78,8 @@ var _regions: Dictionary[Vector2i, RegionLook] = {}
 var _region_of_id: Dictionary[String, Vector2i] = {}
 var _dirty: Dictionary[Vector2i, bool] = {}
 var _all_dirty: bool = true
+## The fires a pot stands on (show_pots).
+var _pots: PackedStringArray = []
 ## A row signal came since the mirror's last `changed`.
 var _rows_seen: bool = false
 var _storage_stale: bool = true
@@ -159,13 +161,28 @@ func _on_removed(structure_id: String) -> void:
 	_forget(structure_id)
 
 
+func _is_cooked_at(structure_id: String) -> bool:
+	return not _mirror.workers_of(structure_id).is_empty() or _pots.has(structure_id)
+
+
+## The fires on which somebody's pot stands (F-8); they are heard like those
+## with a cook.
+func show_pots(structure_ids: PackedStringArray) -> void:
+	if structure_ids == _pots:
+		return
+	_pots = structure_ids
+	for look: RegionLook in _regions.values():
+		for structure_id: String in look.fires:
+			look.fires[structure_id].cooking = _is_cooked_at(structure_id)
+
+
 ## Only the progress labels name the workers; a fire is heard with its cooks.
 func _on_work_changed(_player_id: String, structure_id: String, _working: bool, _reason: String) -> void:
 	_rows_seen = true
 	_stale = true
 	var look: RegionLook = _regions.get(_region_of_id.get(structure_id, Vector2i.ZERO), null)
 	if look != null and look.fires.has(structure_id):
-		look.fires[structure_id].cooking = not _mirror.workers_of(structure_id).is_empty()
+		look.fires[structure_id].cooking = _is_cooked_at(structure_id)
 
 
 ## The mirror's `changed`: with no row signal before it the mirror was
@@ -400,7 +417,7 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 		if complete and definition.definition_id == CampfireView.DEFINITION_ID:
 			var fire: CampfireView = CampfireView.new(Vector2i(slot.x, slot.y), int(entry[ClientStructureState.KEY_FUEL]))
 			fire.position = GroundHeight.lifted(_grid.slot_anchor(slot))
-			fire.cooking = not _mirror.workers_of(structure_id).is_empty()
+			fire.cooking = _is_cooked_at(structure_id)
 			_root.add_child(fire)
 			look.fires[structure_id] = fire
 		look.drawn.append(structure_id)
