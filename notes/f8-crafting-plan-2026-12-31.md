@@ -45,10 +45,10 @@
 
 냄비는 Poly Haven `pot_enamel_01`(CC0)을 줄인 것, 나머지는 Blender에서 만들어 1K 이하 그림(색, 노멀, ORM)으로 굽는다. 삼각형: 하나에 3,000 이하. 크기: 그릇 너비 0.15~0.19 m, 병 높이 0.09~0.12 m, 냄비 손잡이까지 0.24~0.32 m, 철사 뭉치 너비 0.13~0.20 m.
 
-- [ ] **Step 1:** 시험 `test_each_new_item_has_a_single_surface_model_of_its_size`: 여섯 id마다 표면 1, 삼각형 ≤ 3000, 바닥 `aabb.position.y` 0 ± 0.002, 가로·세로 중심 0 ± 0.01, 위 크기 범위. 환경 모델 묶음 `style_a`와 `realpilot` 둘 다에서.
-- [ ] **Step 2:** 돌려서 모델이 없다는 실패를 본다.
-- [ ] **Step 3:** 만들고 굽고 불러온다. 게임 조명 사진을 찍어 하나씩 연다.
-- [ ] **Step 4:** 시험 통과. 커밋. 사진을 사용자에게 보여 드리고 이어 간다.
+- [x] **Step 1:** 시험 `test_each_new_item_has_a_single_surface_model_of_its_size`: 여섯 id마다 표면 1, 삼각형 ≤ 3000, 바닥 `aabb.position.y` 0 ± 0.002, 가로·세로 중심 0 ± 0.01, 위 크기 범위. 환경 모델 묶음 `style_a`와 `realpilot` 둘 다에서.
+- [x] **Step 2:** 돌려서 모델이 없다는 실패를 본다.
+- [x] **Step 3:** 만들고 굽고 불러온다. 게임 조명 사진을 찍어 하나씩 연다.
+- [x] **Step 4:** 시험 통과. 커밋. 사진을 사용자에게 보여 드리고 이어 간다.
 
 ### Task 2: 자료와 서버 규칙
 
@@ -71,12 +71,12 @@
 
 다른 일을 하는지는 신호가 아니라 물어서 안다: `CraftingService._other_work(world, player_id) -> bool`이 건축 작업, 보관함, 거래, 장전·부착물, 근접·총·수류탄 대기 시간을 한 번에 본다. 시작할 때는 `busy`, 진행 중에는 `switched`. 새 연결이 하나도 필요 없다. 맨 마지막 시스템으로 등록한다(이번 틱에 일어난 일을 모두 본 뒤).
 
-- [ ] **Step 1:** `crafting_rules_test.gd`를 쓴다: 일곱 요리법의 값이 설계 §4와 같다. 자료 검사 오류 0. 없는 아이템·기술 이름은 `validate_against`가 잡는다. `missing` 차례(불 → 도구 → 재료). 못 6+4 두 묶음에서 10개. 방망이 0.3과 0.8 가운데 0.8을 고른다.
-- [ ] **Step 2:** 실패를 보고, 자료와 순수 규칙을 만들고, 통과를 본다.
-- [ ] **Step 3:** `crafting_service_test.gd`를 쓴다: 요리법마다 시작해서 끝까지(재료가 정확히 줄고 결과가 생기고 경험치가 오른다). 까닭마다 하나: `moved` `interrupted` `player_dead` `player_resting` `player_prone` `not_online` `stopped` `fire_out` `materials_missing` `tool_missing` `switched`(건축·보관함·거래·장전·휘두르기). 거부: `unknown_recipe` `already_crafting` `busy`. 가득 찬 가방(재료 칸이 비는 경우 / 안 비는 경우 → 발밑). 닳은 정도 0.4 → 0.4. 상처로 느려짐. 완성 틱에 재료가 사라짐. 전체 아이템 수 보존(만들기 전 − 재료 + 결과). 굽기 한 번에 요리 경험치 2.
-- [ ] **Step 4:** 실패를 보고, 서비스를 만들고, 통과를 본다.
-- [ ] **Step 5:** 루팅 표. 시험: 설계 §4의 가중치와 개수가 표에 있다. 기존 루팅 시험이 통과한다.
-- [ ] **Step 6:** 결함을 하나씩 넣어(재료를 안 줄임, 움직임 검사 빼기, 닳은 정도 빼기, 불 검사 빼기) 시험이 잡는지 본다. 커밋.
+- [x] **Step 1:** `crafting_rules_test.gd`를 쓴다: 일곱 요리법의 값이 설계 §4와 같다. 자료 검사 오류 0. 없는 아이템·기술 이름은 `validate_against`가 잡는다. `missing` 차례(불 → 도구 → 재료). 못 6+4 두 묶음에서 10개. 방망이 0.3과 0.8 가운데 0.8을 고른다.
+- [x] **Step 2:** 실패를 보고, 자료와 순수 규칙을 만들고, 통과를 본다.
+- [x] **Step 3:** `crafting_service_test.gd`를 쓴다: 요리법마다 시작해서 끝까지(재료가 정확히 줄고 결과가 생기고 경험치가 오른다). 까닭마다 하나: `moved` `interrupted` `player_dead` `player_resting` `player_prone` `not_online` `stopped` `fire_out` `materials_missing` `tool_missing` `switched`(건축·보관함·거래·장전·휘두르기). 거부: `unknown_recipe` `already_crafting` `busy`. 가득 찬 가방(재료 칸이 비는 경우 / 안 비는 경우 → 발밑). 닳은 정도 0.4 → 0.4. 상처로 느려짐. 완성 틱에 재료가 사라짐. 전체 아이템 수 보존(만들기 전 − 재료 + 결과). 굽기 한 번에 요리 경험치 2.
+- [x] **Step 4:** 실패를 보고, 서비스를 만들고, 통과를 본다.
+- [x] **Step 5:** 루팅 표. 시험: 설계 §4의 가중치와 개수가 표에 있다. 기존 루팅 시험이 통과한다.
+- [x] **Step 6:** 결함을 하나씩 넣어(재료를 안 줄임, 움직임 검사 빼기, 닳은 정도 빼기, 불 검사 빼기) 시험이 잡는지 본다. 커밋.
 
 ### Task 3: 통신과 거울
 
@@ -89,9 +89,9 @@
 - Consumes: 작업 2의 `CraftingService`, 행 모양.
 - Produces: `CraftingNetModule`: `request_start(recipe_id: String) -> int`, `request_stop() -> int`, 신호 `craft_result(request_id: int, ok: bool, reason: String)`, `client_state: ClientCraftingState`. `ClientCraftingState`: `recipe_of(player_id) -> String`, `fire_of(player_id) -> String`, `share_of(player_id) -> float`(지금 진행 0..1), 신호 `crafting_changed(player_id: String)`, `crafting_ended(player_id: String, recipe_id: String, reason: String)`
 
-- [ ] **Step 1:** 거울 시험: 접속 조각, 행 검증(칸 이름, 형, 범위, 길이), 시간이 흐르면 진행이 1을 넘지 않는다, 떠난 사람을 잊는다. 실패 → 구현 → 통과.
-- [ ] **Step 2:** 두 클라이언트 시험(기존 자세 시험의 틀): 갑이 만들면 을이 본다. 만드는 중에 병이 접속하면 본다. 두 번 누르면 `already_crafting`, 첫째는 끝까지. 잘못된 형 → `bad_type`, 모르는 요리법 → `unknown_recipe`, 속도 제한. 완성 뒤 두 클라이언트의 소지품·바닥 거울이 서버와 같다(가득 찬 가방 포함). 실패 → 구현 → 통과.
-- [ ] **Step 3:** `PROTOCOL_VERSION` 42, 버전 주석. 커밋.
+- [x] **Step 1:** 거울 시험: 접속 조각, 행 검증(칸 이름, 형, 범위, 길이), 시간이 흐르면 진행이 1을 넘지 않는다, 떠난 사람을 잊는다. 실패 → 구현 → 통과.
+- [x] **Step 2:** 두 클라이언트 시험(기존 자세 시험의 틀): 갑이 만들면 을이 본다. 만드는 중에 병이 접속하면 본다. 두 번 누르면 `already_crafting`, 첫째는 끝까지. 잘못된 형 → `bad_type`, 모르는 요리법 → `unknown_recipe`, 속도 제한. 완성 뒤 두 클라이언트의 소지품·바닥 거울이 서버와 같다(가득 찬 가방 포함). 실패 → 구현 → 통과.
+- [x] **Step 3:** `PROTOCOL_VERSION` 42, 버전 주석. 커밋.
 
 ### Task 4: 제작 창, HUD 막대, 키
 
@@ -104,9 +104,9 @@
 - Consumes: 작업 3의 모듈과 거울, `CraftingRules.missing`, `RecipeCatalog`.
 - Produces: `CraftingWindow`(Control): `setup(recipes: RecipeCatalog, items: ItemCatalog)`, `open()`, `close()`, `is_open() -> bool`, `refresh(carried: Dictionary[String, int], fire_near: bool, working_recipe: String, share: float)`, 신호 `start_requested(recipe_id)`, `stop_requested`, `opened`, `closed`
 
-- [ ] **Step 1:** 시험: 일곱 줄이 늘 보인다. 못 만드는 줄에 첫 까닭이 글자로 있다(`달걀 없음`, `냄비 없음`, `불 없음`). 일곱 요리법 × 재료 있음/하나 모자람/도구 없음/불 없음에서 창의 가능 여부가 서버 `try_start`와 같다. 만들기 → `start_requested`. 만드는 중에는 막대와 그만두기. `Tab`·`Esc`·✕로 닫힌다. 맞으면, 죽으면, 접속이 끊기면 닫힌다. 열린 동안 게임 조작이 막힌다. 닫혀 있으면 SubViewport가 그리지 않는다.
-- [ ] **Step 2:** 실패 → 구현 → 통과. 서버 까닭의 한국어 글. HUD 막대.
-- [ ] **Step 3:** 실제 창 1280×720과 1920×1080 사진. 커밋.
+- [x] **Step 1:** 시험: 일곱 줄이 늘 보인다. 못 만드는 줄에 첫 까닭이 글자로 있다(`달걀 없음`, `냄비 없음`, `불 없음`). 일곱 요리법 × 재료 있음/하나 모자람/도구 없음/불 없음에서 창의 가능 여부가 서버 `try_start`와 같다. 만들기 → `start_requested`. 만드는 중에는 막대와 그만두기. `Tab`·`Esc`·✕로 닫힌다. 맞으면, 죽으면, 접속이 끊기면 닫힌다. 열린 동안 게임 조작이 막힌다. 닫혀 있으면 SubViewport가 그리지 않는다.
+- [x] **Step 2:** 실패 → 구현 → 통과. 서버 까닭의 한국어 글. HUD 막대.
+- [x] **Step 3:** 실제 창 1280×720과 1920×1080 사진. 커밋.
 
 ### Task 5: 만드는 동작
 
@@ -114,12 +114,12 @@
 - Modify: `scripts/presentation/{cook_pose,style_a_actor,client_view}.gd`
 - Test: `tests/unit/campfire_cook_pose_test.gd`(또는 옆에 새 파일)
 
-- [ ] **Step 1:** 시험: 불에서 만들면 냄비가 불 위에 똑바로 놓인다(막대 없음). 불이 없으면 두 손이 가슴 앞에 모이고 매 프레임 튀지 않는다(프레임당 5 cm 이하). 끝나면 일어선다. 900프레임 뒤 자세가 처음과 같다.
-- [ ] **Step 2:** 실패 → 구현 → 통과. 남녀 사진. 커밋.
+- [x] **Step 1:** 시험: 불에서 만들면 냄비가 불 위에 똑바로 놓인다(막대 없음). 불이 없으면 두 손이 가슴 앞에 모이고 매 프레임 튀지 않는다(프레임당 5 cm 이하). 끝나면 일어선다. 900프레임 뒤 자세가 처음과 같다.
+- [x] **Step 2:** 실패 → 구현 → 통과. 남녀 사진. 커밋.
 
 ### Task 6: 문서, 실제 창, 전체 검사
 
-- [ ] docs/09 §14.33, docs/11, docs/12, docs/15 §56, CREDITS, `notes/f8-crafting.md`.
-- [ ] 실제 서버와 창 둘에서 스튜와 못 박힌 방망이를 키와 마우스로 끝까지 만든다. 사진.
-- [ ] 새 검토자(읽기만)가 브랜치 전체를 본다. 지적을 코드에서 확인하고 고친다.
-- [ ] `tools/check.sh` 종료 코드 0, "resources still in use" 없음 → main에 fast-forward, push.
+- [x] docs/09 §14.33, docs/11, docs/12, docs/15 §56, CREDITS, `notes/f8-crafting.md`.
+- [x] 실제 서버와 창 둘에서 스튜와 못 박힌 방망이를 키와 마우스로 끝까지 만든다. 사진.
+- [x] 새 검토자(읽기만)가 브랜치 전체를 본다. 지적을 코드에서 확인하고 고친다.
+- [x] `tools/check.sh` 종료 코드 0, "resources still in use" 없음 → main에 fast-forward, push.
