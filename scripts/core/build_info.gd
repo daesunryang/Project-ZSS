@@ -215,7 +215,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 41: gun-reload. FirearmNet: the fit and aim intents (_rpc_request_fit,
 ##    _rpc_request_aim), _rpc_fit_result and five more firearm events; an
 ##    inventory item and a firearm event may carry "attachments".
-const PROTOCOL_VERSION: int = 41
+## 42: crafting. New module CraftingNet: the intents to make something and to
+##    stop (_rpc_request_start, _rpc_request_stop), their result to the
+##    requester and who is making what (_rpc_rows, join fragment).
+const PROTOCOL_VERSION: int = 42
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

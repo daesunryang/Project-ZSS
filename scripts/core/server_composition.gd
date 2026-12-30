@@ -469,4 +469,10 @@ static func install_net_modules(service: NetworkService, config: CompositionConf
 	if container_net_error != OK:
 		container_net.free()
 		return container_net_error
+	# F-8 (docs/09 §14.33): intents to make something + who is making what.
+	var crafting_net: CraftingNetModule = CraftingNetModule.new()
+	error = service.register_module(crafting_net)
+	if error != OK:
+		crafting_net.free()
+		return error
 	return OK
