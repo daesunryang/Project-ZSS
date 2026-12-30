@@ -13,7 +13,14 @@
 - 고침: 서버의 취소 소식에 `emptied`를 더했다. 탄이 들어 있으면 `ReloadMotion`이 멈춘 자리에서 이어 약실을 채운다. 0.4초(`reload_stop_sec`) 안에 끝난다.
 - 짧은 시간에 끝내느라 손이 한 프레임에 최대 12cm까지 간다(보통 장전은 8.5cm까지). 가슴은 한 프레임에 2.7도까지 돈다.
 
+## 3. 바닥에 놓인 총의 부착물
+
+- 원인: 바닥 아이템 소식에 부착물이 없었고, 화면은 총 모델만 그렸다.
+- 고침: 소식에 `attachments`를 더했다(있을 때만). 화면은 손에 든 총과 같은 함수로 붙인 뒤 조각별로 묶어 그린다.
+- 총 다섯을 맨 것과 붙인 것으로 나란히 놓고 사진으로 보았다(`C:\LAST-HAVEN\zss-checks\gunfixes\shots\ground.png`). 처음에는 확장 탄창이 없는 총이 그려지지 않았다. 사진에서 찾아 고치고 시험에 넣었다.
+
 ## 검사
 
 - `reload_pose_test` 13개, `firearm_view_test` 22개, `shot_pose_test` 8개, `firearm_net_test` 13개 통과.
+- 바닥 총: `ground_transfer_presentation_test` 15개, `inventory_transactions_test` 15개, 통합 시험 셋(`ground_transfer_view`, `interest_view`, `container_view`) 통과. 결함 7개를 모두 잡는다(처음에 놓친 둘은 시험을 고쳤다).
 - 결함 10개를 하나씩 넣었다. 처음에 놓친 하나(멈출 때 몸통이 한 번에 돌아옴)는 시험을 더해 모두 잡는다.

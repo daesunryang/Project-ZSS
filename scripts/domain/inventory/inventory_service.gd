@@ -1017,15 +1017,19 @@ func world_position_of(item_instance_id: String) -> Vector3:
 	return _world_positions.get(item_instance_id, Vector3.ZERO)
 
 
-## Network/presentation view of one world item (no internal references).
+## Network/presentation view of one world item (no internal references). What is on
+## a gun is seen, so it has "attachments" when there is something.
 func describe_world_item(item_instance_id: String) -> Dictionary:
 	var item: ItemInstance = _items[item_instance_id]
-	return {
+	var entry: Dictionary = {
 		"item_instance_id": item.item_instance_id,
 		"definition_id": item.definition_id,
 		"quantity": item.quantity,
 		"position": _world_positions[item_instance_id],
 	}
+	if not item.attachments.is_empty():
+		entry[ItemInstance.KEY_ATTACHMENTS] = Array(item.attachments)
+	return entry
 
 
 ## Ids of the world items in memory that lie in one cell, sorted.

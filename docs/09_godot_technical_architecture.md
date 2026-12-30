@@ -658,7 +658,7 @@ Phase 1에는 "월드 아이템을 줍는다" 한 방향만 있었다. 이 절�
 |---|---|---|---|
 | C→S | `_rpc_request_drop(request_id: int, item_instance_id: String)` | 0 reliable | 아래 "요청 검증" 표 |
 | S→요청자 | `_rpc_drop_result(request_id: int, ok: bool, reason: String)` | 0 reliable | 서버 발신만 수용, 타입, `request_id` ≥ 0, `reason` 길이 ≤ 64, `ok`일 때만 `reason`이 빈 문자열 |
-| S→전체 | `_rpc_world_items_added(items: Array[Dictionary])` | 0 reliable | 서버 발신만 수용, 배열·항목 수 ≤ 64, 항목마다 `{item_instance_id: String 1~64자, definition_id: snake_case String ≤ 64자, quantity: int ≥ 1, position: Vector3(유한값)}`(join 스냅샷 `world_items` 항목과 같은 형식) |
+| S→전체 | `_rpc_world_items_added(items: Array[Dictionary])` | 0 reliable | 서버 발신만 수용, 배열·항목 수 ≤ 64, 항목마다 `{item_instance_id: String 1~64자, definition_id: snake_case String ≤ 64자, quantity: int ≥ 1, position: Vector3(유한값)}`(join 스냅샷 `world_items` 항목과 같은 형식). 무엇이 붙은 총이면 `attachments`(부착물 ID 목록, `ItemInstance.are_attachments`)가 더 있다. 없어도 되는 필드라 프로토콜 번호는 그대로다(2026-12-30) |
 | S→소유자 | `_rpc_inventory_items_removed(item_instance_ids: Array[String])` | 0 reliable | 서버 발신만 수용, 배열·항목 수 ≤ 64, 항목마다 String 1~64자 |
 | S→소유자 | `_rpc_inventory_item_changed(item: Dictionary)` | 0 reliable | 서버 발신만 수용, `ItemInstance.validate_dict` 통과, ID ≤ 64자, `location_type` = `inventory` |
 
@@ -713,7 +713,7 @@ Phase 1에는 "월드 아이템을 줍는다" 한 방향만 있었다. 이 절�
 
 | API | 계약 |
 |---|---|
-| `apply_world_item_added(entry: Dictionary) -> bool` | 검증 뒤 `world_items[id]`를 추가/교체한다(아는 필드 4개만 보관). 형식이 틀리면 false이고 바뀌지 않는다 |
+| `apply_world_item_added(entry: Dictionary) -> bool` | 검증 뒤 `world_items[id]`를 추가/교체한다(아는 필드 4개와 `attachments`만 보관). 형식이 틀리면 false이고 바뀌지 않는다 |
 | `static is_valid_world_item(entry: Variant) -> bool` | 위 표의 월드 아이템 형식 검사 |
 | `apply_inventory_item_removed(item_instance_id: String) -> bool` | `inventory`에서 그 항목을 지운다. 없으면 false이고 바뀌지 않는다 |
 | `get_inventory_item(item_instance_id: String) -> Dictionary` | 미러의 인벤토리 항목(`ItemInstance` 사전)의 사본 또는 `{}` |

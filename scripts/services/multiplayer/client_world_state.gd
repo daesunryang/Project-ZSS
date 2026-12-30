@@ -10,6 +10,8 @@ const KEY_ITEM_ID: String = "item_instance_id"
 const KEY_DEFINITION_ID: String = "definition_id"
 const KEY_QUANTITY: String = "quantity"
 const KEY_POSITION: String = "position"
+## Only on a gun with something on it.
+const KEY_ATTACHMENTS: String = ItemInstance.KEY_ATTACHMENTS
 ## Longest item / definition id accepted from the server.
 const ITEM_ID_MAX_LENGTH: int = IntentValidator.ENTITY_ID_MAX_LENGTH
 
@@ -94,7 +96,7 @@ func apply_world_items_removed(item_instance_ids: PackedStringArray) -> PackedSt
 
 ## True when `entry` is a world item as the server describes it:
 ## {item_instance_id: String 1..64, definition_id: snake_case String,
-##  quantity: int >= 1, position: finite Vector3}.
+##  quantity: int >= 1, position: finite Vector3}, and "attachments" or not.
 static func is_valid_world_item(entry: Variant) -> bool:
 	if typeof(entry) != TYPE_DICTIONARY:
 		return false
@@ -108,6 +110,8 @@ static func is_valid_world_item(entry: Variant) -> bool:
 	if str(item_id).is_empty() or str(item_id).length() > ITEM_ID_MAX_LENGTH:
 		return false
 	if str(definition_id).length() > ITEM_ID_MAX_LENGTH or not ItemInstance.is_valid_definition_id(str(definition_id)):
+		return false
+	if data.has(KEY_ATTACHMENTS) and not ItemInstance.are_attachments(data[KEY_ATTACHMENTS]):
 		return false
 	return int(quantity) >= 1 and (position as Vector3).is_finite()
 
@@ -124,6 +128,8 @@ func apply_world_item_added(entry: Dictionary) -> bool:
 		KEY_QUANTITY: int(entry[KEY_QUANTITY]),
 		KEY_POSITION: entry[KEY_POSITION],
 	}
+	if entry.has(KEY_ATTACHMENTS):
+		world_items[item_id][KEY_ATTACHMENTS] = (entry[KEY_ATTACHMENTS] as Array).duplicate()
 	changed.emit()
 	return true
 

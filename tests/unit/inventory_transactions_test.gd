@@ -108,7 +108,11 @@ func test_drop_moves_the_item_to_the_world_at_the_given_position() -> void:
 		"position": [DROP_AT.x, DROP_AT.y, DROP_AT.z],
 	})
 	assert_eq(_events, [result.event], "listeners are told once, with the same event")
-	assert_eq(_service.describe_world_item(item_id), {"item_instance_id": item_id, "definition_id": STACK, "quantity": 4, "position": DROP_AT})
+	var described: Dictionary = {"item_instance_id": item_id, "definition_id": STACK, "quantity": 4, "position": DROP_AT}
+	assert_eq(_service.describe_world_item(item_id), described)
+	_service.get_item(item_id).attachments = ["att_red_dot"]
+	described[ItemInstance.KEY_ATTACHMENTS] = ["att_red_dot"]
+	assert_eq(_service.describe_world_item(item_id), described, "what is on a gun is seen")
 
 
 func test_drop_failures_change_nothing() -> void:
@@ -423,6 +427,14 @@ func test_client_mirror_adds_world_items_and_removes_inventory_items() -> void:
 		assert_false(state.apply_world_item_added(bad if typeof(bad) == TYPE_DICTIONARY else {}))
 	assert_eq(state.world_items.size(), 1, "malformed entries change nothing")
 	assert_eq(changes[0], 2)
+	# What is on a gun comes along, and only when it is a list of ids.
+	var dressed: Dictionary = entry.duplicate()
+	dressed[ItemInstance.KEY_ATTACHMENTS] = ["att_red_dot"]
+	assert_true(state.apply_world_item_added(dressed))
+	assert_eq(state.world_items["item_000007"].get(ItemInstance.KEY_ATTACHMENTS, []), ["att_red_dot"])
+	for wrong: Variant in ["att_red_dot", [1], ["att_red_dot", "att_red_dot"], ["no id"], null]:
+		dressed[ItemInstance.KEY_ATTACHMENTS] = wrong
+		assert_false(state.apply_world_item_added(dressed), "rejected: %s" % str(wrong))
 
 	var carried: Dictionary = {"schema_version": 1, "item_instance_id": "item_000009", "definition_id": STACK, "quantity": 4, "location_type": "inventory", "location_id": "inventory_000001", "slot_id": "slot_0"}
 	assert_true(state.apply_inventory_item(carried))

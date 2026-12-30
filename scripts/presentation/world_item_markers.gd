@@ -24,6 +24,10 @@ var _entries: Dictionary[String, Dictionary] = {}
 var _ids: PackedStringArray = []
 var _transforms: Dictionary[String, Transform3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
+## A gun and what is on it -> rows of _pieces_with().
+var _fitted: Dictionary[String, Array] = {}
+## The pieces of such guns -> where they lie (Transform3D).
+var _piece_poses: Dictionary[Mesh, Array] = {}
 var _focus: Vector3 = Vector3.ZERO
 var _mesh: BoxMesh = BoxMesh.new()
 var _material: StandardMaterial3D = StandardMaterial3D.new()
@@ -65,6 +69,7 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 		if not ids_by_asset.has(asset):
 			ids_by_asset[asset] = PackedStringArray()
 		ids_by_asset[asset].append(item_id)
+	_piece_poses.clear()
 	for asset: String in ids_by_asset:
 		var imported: Mesh = StyleAModels.mesh_for(asset) if not asset.is_empty() else null
 		var mesh: Mesh = imported if imported != null else _mesh
@@ -81,17 +86,65 @@ func sync(world_items: Dictionary, focus: Vector3 = Vector3.ZERO, surface_height
 			var position: Vector3 = _entries[item_id][ClientWorldState.KEY_POSITION]
 			_transforms[item_id] = StyleAModels.body_transform(_mesh, position)
 			var lift: float = float(surface_height.call(position)) if imported != null and surface_height.is_valid() else 0.0
+			var ground: Vector3 = GroundHeight.lifted(position) + Vector3.UP * lift
+			var attachments: PackedStringArray = ItemInstance.attachments_of(_entries[item_id])
+			if imported != null and asset_name.begins_with(GUN_PREFIX) and not attachments.is_empty():
+				var pieces: Array[Array] = _pieces_with(asset_name, attachments)
+				var whole: AABB = pieces[0][1] * (pieces[0][0] as Mesh).get_aabb()
+				for piece: Array in pieces:
+					whole = whole.merge(piece[1] * (piece[0] as Mesh).get_aabb())
+				var fitted_pose: Transform3D = _ground_weapon_pose(whole, GROUND_GUN_BASIS)
+				_heights[item_id] = lift + (fitted_pose * whole).size.y
+				fitted_pose.origin += ground
+				for piece: Array in pieces:
+					(_piece_poses.get_or_add(piece[0], []) as Array).append(fitted_pose * (piece[1] as Transform3D))
+				continue
 			var pose: Transform3D = body_pose
-			pose.origin += GroundHeight.lifted(position) + Vector3.UP * lift
+			pose.origin += ground
 			poses.append(pose)
 			_heights[item_id] = lift + height
-		var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
-		batch.name = BATCH_NODE if _batches.is_empty() else BATCH_NODE + "_" + asset_name
-		batch.multimesh = StyleAModels.make_batch(mesh, poses)
-		batch.material_override = _material if imported == null else null
-		_root.add_child(batch)
-		_batches.append(batch)
+		if not poses.is_empty():
+			_add_batch(mesh, poses, asset_name, _material if imported == null else null)
+	for piece: Mesh in _piece_poses:
+		var poses: Array[Transform3D] = []
+		poses.assign(_piece_poses[piece])
+		_add_batch(piece, poses, "pieces", null)
 	_update_labels()
+
+
+func _add_batch(mesh: Mesh, poses: Array[Transform3D], batch_name: String, material: Material) -> void:
+	var batch: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	batch.name = BATCH_NODE if _batches.is_empty() else BATCH_NODE + "_" + batch_name
+	batch.multimesh = StyleAModels.make_batch(mesh, poses)
+	batch.material_override = material
+	_root.add_child(batch)
+	_batches.append(batch)
+
+
+## The gun and what is on it: rows [Mesh, Transform3D in the space of the gun]. A
+## lamp or a laser is off without a hand.
+func _pieces_with(firearm_id: String, attachments: PackedStringArray) -> Array[Array]:
+	var key: String = firearm_id + "|" + ",".join(attachments)
+	if not _fitted.has(key):
+		var gun: Node3D = StyleAActor.firearm_model(firearm_id)
+		GunAttachments.put_on(gun, attachments)
+		var body: MeshInstance3D = GunParts.mesh_of(gun)
+		var cut: Array[Mesh] = []
+		if GunAttachments.has_magazine(attachments):
+			cut = GunParts.cut(firearm_id, body.mesh)
+		var rows: Array[Array] = []
+		if cut.size() > 1 and cut[1] != null:
+			for index: int in cut.size():
+				if cut[index] != null:
+					rows.append([cut[index], GunAttachments.in_gun(gun, body) * (GunParts.lengthened(cut[1]) if index == 1 else Transform3D.IDENTITY)])
+		else:
+			rows.append([body.mesh, GunAttachments.in_gun(gun, body)])
+		for node: Node in gun.find_children("*", "MeshInstance3D", true, false):
+			if node != body:
+				rows.append([(node as MeshInstance3D).mesh, GunAttachments.in_gun(gun, node as Node3D)])
+		gun.free()
+		_fitted[key] = rows
+	return _fitted[key]
 
 
 ## Lays a held model flat (`lying`) and centres its bounds on the ground position.

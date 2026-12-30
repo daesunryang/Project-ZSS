@@ -405,6 +405,52 @@ func test_a_dropped_gun_lies_on_its_side_centred_on_the_item_position() -> void:
 	assert_true(is_equal_approx(markers.label_of("item_1").position.y, maxf(ground_bounds.size.y, settings.world_item_marker_size_m) + settings.world_item_label_margin_m), "label clears the lying gun (never below the marker height)")
 
 
+## What is on a gun lies on the ground with it, in the sockets it had in the hand.
+func test_a_dropped_gun_keeps_what_is_on_it() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	_root = Node3D.new()
+	tree.root.add_child(_root)
+	var markers := WorldItemMarkers.new(_root, ItemCatalog.load_directory(), ClientPresentationSettings.new())
+	const GUN: String = "gun_ars_short"
+	var dressed: Dictionary = _world_item("item_2", GUN, 1, Vector3(5.0, 0.0, 0.0))
+	dressed[ItemInstance.KEY_ATTACHMENTS] = ["att_scope_4x", "att_suppressor_rifle", "att_tactical_light", "att_ext_mag_rifle"]
+	markers.sync({"item_1": _world_item("item_1", GUN, 1, Vector3.ZERO), "item_2": dressed}, Vector3.ZERO, func(_position: Vector3) -> float: return 0.0)
+	var bare: Mesh = StyleAModels.mesh_for("items/" + GUN)
+	var cut: Array[Mesh] = GunParts.cut(GUN, bare)
+	# A headless MultiMesh does not give its poses back.
+	var found: Dictionary[Mesh, Transform3D] = {}
+	var whole: AABB = AABB()
+	for piece: Mesh in markers._piece_poses:
+		assert_eq(markers._piece_poses[piece].size(), 1)
+		found[piece] = markers._piece_poses[piece][0]
+		var bounds: AABB = found[piece] * piece.get_aabb()
+		whole = whole.merge(bounds) if whole.has_volume() else bounds
+	var middle: Vector3 = whole.get_center() - Vector3.UP * whole.size.y * 0.5
+	assert_true(middle.distance_to(Vector3(5.0, 0.0, 0.0)) < 0.002, "all of it lies on the ground where it was dropped, %s" % middle)
+	assert_false(found.has(bare), "the bare one lies there whole")
+	var gun: Transform3D = found[cut[0]]
+	assert_true(gun.origin.distance_to(Vector3(5.0, 0.0, 0.0)) < 0.5)
+	# In the hand it is GunAttachments that puts them there.
+	var held: Node3D = StyleAActor.firearm_model(GUN)
+	GunAttachments.put_on(held, ItemInstance.attachments_of(dressed))
+	for slot: String in ["top", "muzzle", "under"]:
+		var model: MeshInstance3D = GunParts.mesh_of(GunAttachments.on(held, slot))
+		assert_true(found.has(model.mesh) and found[model.mesh].is_equal_approx(gun * GunAttachments.in_gun(held, model)), slot)
+	held.free()
+	assert_true(found[cut[1]].is_equal_approx(gun * GunParts.lengthened(cut[1])), "the longer magazine")
+	assert_eq(markers._batches.size(), 1 + cut.size() + 3)
+	assert_eq(_root.find_children("*", "Light3D", true, false).size(), 0, "nobody holds the lamp")
+	dressed[ItemInstance.KEY_ATTACHMENTS] = ["att_red_dot"]
+	markers.sync({"item_2": dressed})
+	assert_eq(markers._piece_poses.size(), 2, "its own magazine: the gun is one piece")
+	assert_true(markers._piece_poses.has(bare))
+	# Without the photo-textured models a gun has no sockets: it lies there bare.
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A)
+	var plain := WorldItemMarkers.new(_root, ItemCatalog.load_directory(), ClientPresentationSettings.new())
+	plain.sync({"item_2": dressed})
+	assert_true(plain.body_instance_count() >= 1)
+
+
 func test_ground_items_lay_weapons_flat_and_fall_back_to_representative_then_box() -> void:
 	var settings: ClientPresentationSettings = ClientPresentationSettings.new()
 	_root = Node3D.new()
