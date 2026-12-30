@@ -74,6 +74,7 @@ var _held_until_sec: Dictionary[String, float] = {}
 ## The local player's gun shown for as long as it aims ("" = none).
 var _aimed_firearm_id: String = ""
 var _aimed_attachments: PackedStringArray = []
+var _aimed_item_id: String = ""
 var _local_player_id: String = ""
 var _next_shot_at_sec: float = 0.0
 ## The trigger was pulled and the hammer has not fallen on an empty chamber since.
@@ -298,22 +299,28 @@ func expected_spread_deg(firearm: FirearmDefinition, now_sec: float) -> float:
 ## Shows (firearm set) or hides (null) the aim of the local player standing
 ## at `origin` (drawn position, feet) and looking along `yaw`, and keeps the
 ## gun in its hand meanwhile. `emptied`: no round is in it; `attachments`: what is
-## on it (`firearm` has their effects: FirearmCatalog.fitted).
-func set_aim(firearm: FirearmDefinition, origin: Vector3, yaw: float, now_sec: float, emptied: bool = false, attachments: PackedStringArray = []) -> void:
+## on it (`firearm` has their effects: FirearmCatalog.fitted); `item_id`: which gun
+## of its kind it is.
+func set_aim(firearm: FirearmDefinition, origin: Vector3, yaw: float, now_sec: float, emptied: bool = false, attachments: PackedStringArray = [], item_id: String = "") -> void:
 	_aim = [] if firearm == null else [origin, yaw, firearm.range_m, expected_spread_deg(firearm, now_sec)]
-	_set_aimed_firearm("" if firearm == null else firearm.firearm_id, emptied, attachments)
+	_set_aimed_firearm("" if firearm == null else firearm.firearm_id, emptied, attachments, item_id)
 
 
-func _set_aimed_firearm(firearm_id: String, emptied: bool = false, attachments: PackedStringArray = []) -> void:
-	var same: bool = firearm_id == _aimed_firearm_id
+func _set_aimed_firearm(firearm_id: String, emptied: bool = false, attachments: PackedStringArray = [], item_id: String = "") -> void:
+	var same: bool = firearm_id == _aimed_firearm_id and item_id == _aimed_item_id
 	if same and attachments == _aimed_attachments:
 		return
+	var swapped: bool = not same and firearm_id == _aimed_firearm_id
 	_aimed_firearm_id = firearm_id
+	_aimed_item_id = item_id
 	_aimed_attachments = attachments.duplicate()
 	var actor: StyleAActor = _actor_of.call(_local_player_id) as StyleAActor if not _local_player_id.is_empty() else null
 	if actor == null:
 		return
 	if not firearm_id.is_empty():
+		if swapped:
+			# To the hand it is the gun it has already.
+			actor.hide_firearm()
 		actor.show_firearm(firearm_id, attachments)
 		if not same:
 			actor.set_firearm_emptied(emptied)
@@ -351,7 +358,8 @@ func on_event(event: Dictionary, now_sec: float) -> void:
 		actor.start_reload(duration_sec, bool(event.get(ClientFirearmState.KEY_EMPTIED, false)), int(event.get(ClientFirearmState.KEY_ROUNDS, 1)))
 		_held_until_sec[shooter_id] += duration_sec
 	elif actor != null and event_type == ClientFirearmState.EVENT_RELOAD_CANCELLED:
-		actor.stop_reload()
+		# The server lets the next shot go so long after rounds went in.
+		actor.stop_reload(0.0 if bool(event.get(ClientFirearmState.KEY_EMPTIED, true)) else _rules.reload_stop_sec)
 		if _held_until_sec.has(shooter_id):
 			_held_until_sec[shooter_id] = now_sec + HELD_SEC
 	elif actor != null and event_type == ClientFirearmState.EVENT_FIT_STARTED:
@@ -398,7 +406,7 @@ func _show_aiming(actor: StyleAActor, player_id: String, event: Dictionary, atta
 		var taken_up: bool = actor.shown_firearm_id() != firearm_id
 		if taken_up or not actor.is_reloading():
 			actor.show_firearm(firearm_id, attachments)
-		if taken_up:
+			# It may be another gun of the same kind.
 			actor.set_firearm_emptied(bool(event.get(ClientFirearmState.KEY_EMPTIED, false)))
 		_held_until_sec[player_id] = maxf(_held_until_sec.get(player_id, 0.0), now_sec + AIMED_SEC)
 	elif _held_until_sec.has(player_id) and not actor.is_reloading():

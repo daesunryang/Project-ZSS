@@ -128,7 +128,7 @@ static func to_public_event(server_event: Dictionary, sequence: int, include_dam
 		ClientFirearmState.KEY_WORLD_TIME: _number(server_event.get("world_time", null)),
 	}
 	# Whether the gun is empty, which everybody sees, not how many are left.
-	if is_shot or event_type == FirearmService.EVENT_RELOAD_STARTED or event_type == FirearmService.EVENT_AIMED:
+	if is_shot or event_type in [FirearmService.EVENT_RELOAD_STARTED, FirearmService.EVENT_RELOAD_CANCELLED, FirearmService.EVENT_AIMED]:
 		public[ClientFirearmState.KEY_EMPTIED] = int(server_event.get("rounds_left" if is_shot else "loaded_rounds", 1)) == 0
 	var attachments: Variant = server_event.get("attachments", null)
 	if typeof(attachments) == TYPE_ARRAY and not (attachments as Array).is_empty():

@@ -855,9 +855,10 @@ func gun_kick_rad() -> float:
 	return _aim.kick_rad() if is_instance_valid(_aim) and _firearm != null else 0.0
 
 
-func stop_reload() -> void:
+## `ready_sec`: AimPose.stop_reload.
+func stop_reload(ready_sec: float = 0.0) -> void:
 	if is_instance_valid(_aim):
-		_aim.stop_reload()
+		_aim.stop_reload(ready_sec)
 
 
 ## Where the muzzle of the gun in the hand is (world), by the pose of this

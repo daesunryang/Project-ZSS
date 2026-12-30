@@ -12,6 +12,9 @@ const PUMP_GUN: String = "gun_sg6_pump"
 const ALWAYS_OPENED: Array[GunParts.Action] = [GunParts.Action.BOLT, GunParts.Action.CYLINDER, GunParts.Action.BREAK]
 ## A hand or a gun is never faster than this from frame to frame.
 const STEP_M: float = 0.085
+## The same in the moment between a stopped reload and the shot.
+const STOP_STEP_M: float = 0.12
+const STOP_TURN_RAD: float = 0.06
 
 static var _firearms: FirearmCatalog = null
 
@@ -345,6 +348,68 @@ func test_a_cancelled_reload_goes_back_to_aiming_with_the_gun_as_it_was() -> voi
 		assert_true(_bone(actor, "LeftHand").origin.distance_to(hands[0]) < 0.03 and _bone(actor, "RightHand").origin.distance_to(hands[1]) < 0.03, id)
 		assert_true(actor._firearm_pivot.transform.is_equal_approx(grip), id)
 		actor.free()
+
+
+## The trigger ends a reload that goes round by round: a gun that was empty gets
+## its first round into the chamber and an open bolt is closed, by the hand that
+## does that, before the server lets the next shot go.
+func test_a_stopped_reload_makes_the_gun_ready_for_the_shot() -> void:
+	var stop_sec: float = FirearmSettings.new().reload_stop_sec
+	var actor: StyleAActor = _survivor("male")
+	var cases: Array[int] = [0]
+	actor.cases_out.connect(func(_at: Transform3D, _way: Vector3, count: int) -> void: cases[0] += count)
+	var heard: Array[String] = []
+	actor.gun_handled.connect(func(sound: String, _at: Vector3) -> void: heard.append(sound))
+	for id: String in [PUMP_GUN, "gun_l9_lever", "gun_h7_bolt"]:
+		var firearm: FirearmDefinition = _firearms.get_definition(id)
+		var bolt: bool = GunParts.action_of(id) == GunParts.Action.BOLT
+		var top: float = 2.0 if bolt else 1.0
+		actor.show_firearm(id)
+		_go(actor, 0.5)
+		var hands: Array[Vector3] = [_bone(actor, "LeftHand").origin, _bone(actor, "RightHand").origin]
+		var grip: Transform3D = actor._firearm_pivot.transform
+		var whole: Mesh = GunParts.mesh_of(actor._firearm).mesh
+		for emptied: bool in [true, false]:
+			for tenth: int in range(3, 10):
+				var name: String = "%s emptied %s at %d/10" % [id, emptied, tenth]
+				cases[0] = 0
+				actor.start_reload(firearm.reload_sec, emptied, firearm.magazine_size)
+				var opened: float = 0.0
+				for _frame: int in roundi(firearm.reload_sec * tenth / 10.0 / STEP_SEC):
+					_go(actor, STEP_SEC)
+					opened = maxf(opened, _aim(actor)._plan.part_at(_aim(actor)._reload_clock_sec / firearm.reload_sec))
+				heard.clear()
+				actor.stop_reload(stop_sec)
+				assert_false(_aim(actor).is_reloading(), name)
+				if emptied and tenth < 7 or bolt and _aim(actor)._plan.is_between_shots():
+					assert_true(_aim(actor)._plan.is_between_shots(), name)
+					assert_eq(_aim(actor)._plan.part_at(1.0), 0.0, "%s: closed by the hand" % name)
+				var last: Array[Vector3] = [_bone(actor, "LeftHand").origin, _bone(actor, "RightHand").origin, _gun(actor) * Vector3(0.0, 0.0, -0.2)]
+				var worst: float = 0.0
+				var chest: Basis = _bone(actor, "Spine2").basis.orthonormalized()
+				var worst_turn: float = 0.0
+				for _frame: int in roundi(stop_sec / STEP_SEC):
+					_go(actor, STEP_SEC)
+					var aim: AimPose = _aim(actor)
+					var turned: Basis = _bone(actor, "Spine2").basis.orthonormalized()
+					worst_turn = maxf(worst_turn, chest.get_rotation_quaternion().angle_to(turned.get_rotation_quaternion()))
+					chest = turned
+					if aim._plan != null:
+						opened = maxf(opened, aim._plan.part_at(aim._reload_clock_sec / aim._reload_sec))
+					var now: Array[Vector3] = [_bone(actor, "LeftHand").origin, _bone(actor, "RightHand").origin, _gun(actor) * Vector3(0.0, 0.0, -0.2)]
+					for index: int in now.size():
+						worst = maxf(worst, now[index].distance_to(last[index]))
+					last = now
+				assert_true(worst < STOP_STEP_M, "%s: a hand or the gun went %f m in a frame" % [name, worst])
+				assert_true(worst_turn < STOP_TURN_RAD, "%s: the chest turned %f rad in a frame" % [name, worst_turn])
+				assert_eq(opened > top * 0.9, emptied or bolt, "%s: opened as far as %f" % [name, opened])
+				assert_eq(cases[0], 1 if emptied else 0, "%s: the case of the last shot" % name)
+				if emptied and tenth < 7:
+					assert_true(heard.has("forward"), "%s: it is heard to close, %s" % [name, heard])
+				assert_true(_aim(actor)._plan == null and GunParts.mesh_of(actor._firearm).mesh == whole, "%s: closed before the next shot" % name)
+				assert_true(last[0].distance_to(hands[0]) < 0.03 and last[1].distance_to(hands[1]) < 0.03, "%s: aiming again" % name)
+				assert_true(actor._firearm_pivot.transform.is_equal_approx(grip), name)
+	actor.free()
 
 
 func test_a_gun_put_away_during_a_reload_leaves_nothing() -> void:

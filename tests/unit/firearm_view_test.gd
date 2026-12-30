@@ -326,6 +326,58 @@ func test_an_emptied_gun_is_seen_open() -> void:
 	assert_eq(aim._plan.part_at(0.0), 0.0, "an event without the word: a round is left")
 
 
+## Two guns of the same kind: the one taken up looks as it is, not as the last one.
+func test_another_gun_of_the_same_kind_is_another_gun() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	for id: String in [LOCAL, OTHER]:
+		_actors[id] = SurvivorParts.create("male").actor
+		tree.root.add_child(_actors[id])
+	var rifle: FirearmDefinition = _firearms.get_definition(RIFLE)
+	for emptied: bool in [true, false, true]:
+		_view.set_aim(rifle, Vector3.ZERO, 0.0, NOW, emptied, [], "item_%s" % emptied)
+		assert_eq((_actors[LOCAL].get_node("AimPose") as AimPose)._emptied, emptied, "the own gun")
+		var event: Dictionary = _handled(ClientFirearmState.EVENT_AIMED, OTHER)
+		event[ClientFirearmState.KEY_EMPTIED] = emptied
+		_view.on_event(event, NOW)
+		assert_eq((_actors[OTHER].get_node("AimPose") as AimPose)._emptied, emptied, "somebody else's")
+	# The same gun is not opened by the inventory before its last shot is seen.
+	_view.set_aim(rifle, Vector3.ZERO, 0.0, NOW, false, [], "item_a")
+	_view.set_aim(rifle, Vector3.ZERO, 0.0, NOW, true, [], "item_a")
+	assert_false((_actors[LOCAL].get_node("AimPose") as AimPose)._emptied)
+	# A reload stays with the gun it was begun with.
+	_view.on_event(_reload_event(ClientFirearmState.EVENT_RELOAD_STARTED), NOW)
+	assert_true(_actors[LOCAL].is_reloading())
+	_view.set_aim(rifle, Vector3.ZERO, 0.0, NOW, false, [], "item_b")
+	assert_false(_actors[LOCAL].is_reloading())
+
+
+## The server says whether something is in the gun when a reload ends early.
+func test_a_reload_that_put_rounds_in_ends_with_a_ready_gun() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	_actors[OTHER] = SurvivorParts.create("male").actor
+	tree.root.add_child(_actors[OTHER])
+	for loaded: bool in [true, false]:
+		var event: Dictionary = _handled(ClientFirearmState.EVENT_RELOAD_STARTED, OTHER)
+		event[ClientFirearmState.KEY_FIREARM_ID] = "gun_sg6_pump"
+		event[ClientFirearmState.KEY_DURATION] = 3.0
+		event[ClientFirearmState.KEY_EMPTIED] = true
+		event[ClientFirearmState.KEY_ROUNDS] = 5
+		_view.on_event(event, NOW)
+		var aim: AimPose = _actors[OTHER].get_node("AimPose") as AimPose
+		for _tick: int in 60:
+			aim._process(TICK)
+			_actors[OTHER]._animation.advance(TICK)
+		event = _handled(ClientFirearmState.EVENT_RELOAD_CANCELLED, OTHER)
+		event[ClientFirearmState.KEY_FIREARM_ID] = "gun_sg6_pump"
+		event[ClientFirearmState.KEY_EMPTIED] = not loaded
+		_view.on_event(event, NOW + 1.0)
+		assert_eq(aim._plan.is_between_shots(), loaded, "worked only with a round to bring into the chamber")
+		assert_eq(aim._stopping, not loaded)
+		for _tick: int in 60:
+			aim._process(TICK)
+			_actors[OTHER]._animation.advance(TICK)
+
+
 ## The case of somebody's shot lies on the ground they stand on.
 func test_a_shot_leaves_a_case_on_the_ground() -> void:
 	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)

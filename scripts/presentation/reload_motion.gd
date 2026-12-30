@@ -11,8 +11,9 @@ extends RefCounted
 ## one that puts something on the gun or takes it off (docs/11 §2.29).
 
 ## In whose space a place is. AIM: where that hand is on the aimed gun; PART:
-## the moving part of the gun; AIM_PART: the aiming hand rides on it (a pump).
-enum From { AIM, GUN, BELT, PART, AIM_PART }
+## the moving part of the gun; AIM_PART: the aiming hand rides on it (a pump);
+## WAS: where it was on the gun when a reload was stopped (a Transform3D).
+enum From { AIM, GUN, BELT, PART, AIM_PART, WAS }
 enum Thing { MAGAZINE, ROUNDS }
 
 ## [share, how far the grip moves (skeleton space: left +X, ahead +Z), turn of
@@ -73,6 +74,9 @@ const HANDFUL: int = 4
 const TO_BELT_SEC: float = 0.36
 const AT_BELT_SEC: float = 0.12
 const PUSH_SEC: float = 0.10
+## A hand that a stopped reload calls to the bolt, pump or lever has this much
+## farther to go than one between two shots.
+const COME_BACK_SEC: float = 0.20
 
 ## Into a recording of the hands, how long it is until its loudest moment.
 const BACK_PEAK_SEC: float = 0.10
@@ -106,13 +110,16 @@ var _action: GunParts.Action
 var _knob: Vector3
 var _between_shots: bool = false
 var _fitting: bool = false
+## How far the body was turned to the work that was stopped.
+var _was_turned: float = 0.0
 
 
 ## The reload of the gun `firearm_id`. `emptied`: its last round was fired;
 ## `rounds`: how many go in (0: it is only worked, for a gun of GunParts.BY_HAND).
 ## `place` (gun space): nothing goes in, something is put on there, `on_muzzle` or
-## somewhere nearer.
-func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Vector3 = Vector3.INF, on_muzzle: bool = false) -> void:
+## somewhere nearer. `stopped`: the gun is worked out of that reload, which ends at
+## its `moment` with the `hands` there (left, right; gun space).
+func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Vector3 = Vector3.INF, on_muzzle: bool = false, stopped: ReloadMotion = null, moment: float = 0.0, hands: Array[Transform3D] = []) -> void:
 	_id = firearm_id
 	_action = GunParts.action_of(firearm_id)
 	_knob = GunParts.GUNS[firearm_id].get(GunParts.KNOB, Vector3.ZERO)
@@ -124,6 +131,8 @@ func _init(firearm_id: String, long: bool, emptied: bool, rounds: int, place: Ve
 	elif rounds == 0:
 		_between_shots = true
 		end = _work_by_hand()
+		if stopped != null:
+			end += _go_on_from(stopped, moment, hands)
 	elif GunParts.GUNS[firearm_id].has(GunParts.MAGAZINE):
 		end = _change_magazine(long, emptied)
 		if _knob.y < 0.0:
@@ -476,6 +485,35 @@ func _work_by_hand() -> float:
 	return 1.0
 
 
+## _work_by_hand() out of a reload that is stopped: hands and gun come from where
+## they are, and what that has opened already is only closed. Returns how much
+## longer it takes.
+func _go_on_from(stopped: ReloadMotion, moment: float, hands: Array[Transform3D]) -> float:
+	var way: Array[Vector3] = stopped._gun_way(moment)
+	var open: float = stopped.part_at(moment)
+	var ready_sec: float = part[1][0]
+	var top_sec: float = cases_at
+	var top: float = part.reduce(func(most: float, key: Array) -> float: return maxf(most, key[1]), 0.0)
+	var was_open: bool = stopped.part.any(func(key: Array) -> bool: return float(key[0]) <= moment and float(key[1]) >= top)
+	var saved_sec: float = top_sec - ready_sec if was_open else 0.0
+	var rest: Array[Array] = part.slice(2).filter(func(key: Array) -> bool:
+		if float(key[0]) <= top_sec:
+			return not was_open and float(key[1]) > open
+		return not was_open or float(key[1]) < open)
+	for keys: Array[Array] in [gun, left, right, part]:
+		for key: Array in keys.slice(1):
+			key[0] = float(key[0]) + COME_BACK_SEC - (saved_sec if float(key[0]) > top_sec else 0.0)
+	cases_at = INF if was_open else top_sec + COME_BACK_SEC
+	part.assign([[0.0, open], [ready_sec + COME_BACK_SEC, open]] + rest)
+	gun[0] = [0.0, way[0], way[1]]
+	_was_turned = stopped.turned(moment)
+	if _action == GunParts.Action.PUMP:
+		left = [[0.0, From.WAS, hands[0], null, null, stopped.closed(false, moment)], [ready_sec + COME_BACK_SEC, From.AIM_PART], left[-1]]
+	else:
+		right.assign([[0.0, From.WAS, hands[1], null, null, stopped.closed(true, moment)]] + right.slice(2))
+	return COME_BACK_SEC - saved_sec
+
+
 func _lower_gun(until: float, shift: Vector3, turn: Vector3) -> void:
 	gun = [[0.0, Vector3.ZERO, Vector3.ZERO], [0.34, shift, turn], [until, shift, turn]]
 
@@ -484,14 +522,25 @@ func _lower_gun(until: float, shift: Vector3, turn: Vector3) -> void:
 
 ## The gun, from where it is aimed (skeleton space).
 func gun_at(moment: float, aimed: Transform3D) -> Transform3D:
+	var way: Array[Vector3] = _gun_way(moment)
+	return Transform3D(aimed.basis * Basis.from_euler(way[1]), aimed.origin + way[0])
+
+
+## Its shift and its turn.
+func _gun_way(moment: float) -> Array[Vector3]:
 	var next: int = _next(gun, moment)
 	var shifts: Array[Vector3] = []
 	var turns: Array[Vector3] = []
 	for index: int in _around(gun, next):
 		shifts.append(gun[index][1])
 		turns.append(gun[index][2])
-	var turn: Vector3 = _between(gun, next, moment, turns)
-	return Transform3D(aimed.basis * Basis.from_euler(turn), aimed.origin + _between(gun, next, moment, shifts))
+	return [_between(gun, next, moment, shifts), _between(gun, next, moment, turns)]
+
+
+## The bolt, pump or lever of a gun a hand works still has to move at `moment`
+## before the gun can fire.
+func is_unready(moment: float) -> bool:
+	return GunParts.BY_HAND.has(_action) and part.size() > 1 and moment < float(part[-1][0])
 
 
 ## How far the moving part is open.
@@ -518,6 +567,8 @@ func hand_at(on_right: bool, moment: float, held: Transform3D, belt: Transform3D
 				hand = held * aiming
 			From.AIM_PART:
 				hand = opened * aiming
+			From.WAS:
+				hand = held * (keys[index][2] as Transform3D)
 			From.BELT:
 				hand = belt * _placed(keys[index], on_right)
 			From.PART:
@@ -595,7 +646,9 @@ func rounds_place(on_right: bool) -> Vector3:
 
 
 ## How far the body is turned to the work, 0 .. 1.
-static func working(moment: float) -> float:
+func turned(moment: float) -> float:
+	if _between_shots:
+		return _was_turned * (1.0 - smoothstep(0.0, 0.6, moment))
 	return smoothstep(0.0, 0.15, moment) * (1.0 - smoothstep(0.80, 1.0, moment))
 
 

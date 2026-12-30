@@ -126,6 +126,8 @@ var _rounds: LooseRounds = LooseRounds.new()
 ## How the gun lies in the right hand, while that is away from the grip.
 var _pivot_rest: Transform3D = Transform3D.IDENTITY
 var _pivot_moved: bool = false
+## Where the hands are during a reload, left and right (gun space).
+var _hands_on_gun: Array[Transform3D] = [Transform3D.IDENTITY, Transform3D.IDENTITY]
 ## The kick, a spring that swings back once, and its speed.
 var _kick: float = 0.0
 var _kick_speed: float = 0.0
@@ -253,8 +255,16 @@ func fire(firearm: FirearmDefinition, emptied: bool) -> void:
 	_work_by_itself()
 
 
-## Back to aiming, the gun as it was before.
-func stop_reload() -> void:
+## Back to aiming, the gun as it was before. `ready_sec`: rounds went in and it can
+## fire again after that; what has to be done to the gun for that is done.
+func stop_reload(ready_sec: float = 0.0) -> void:
+	var moment: float = _reload_clock_sec / _reload_sec if is_reloading() else 0.0
+	if ready_sec > 0.0 and _amount > 0.0 and is_reloading() and _plan.is_unready(moment):
+		_plan = ReloadMotion.new(_gun_id, _is_long(), false, 0, Vector3.INF, false, _plan, moment, _hands_on_gun)
+		_reload_sec = minf(ready_sec * BY_HAND_SHARE, _plan.sec)
+		_reload_clock_sec = 0.0
+		_empty_hands()
+		return
 	_stopping = _reload_share > 0.0
 
 
@@ -473,7 +483,7 @@ func _lay_over() -> void:
 	var long: bool = _is_long()
 	var moment: float = _reload_clock_sec / _reload_sec if _reload_share > 0.0 else 0.0
 	var reloading: float = smoothstep(0.0, 1.0, _reload_share)
-	var working: float = 0.0 if _plan == null or _plan.is_between_shots() else ReloadMotion.working(moment) * reloading * share
+	var working: float = 0.0 if _plan == null else _plan.turned(moment) * reloading * share
 	var turn: float = (CHEST_TURN_RAD * share if long else 0.0) + RELOAD_CHEST_TURN_RAD * working
 	if _has_grip and (_shape[UNDER] as Vector3).z < FAR_GRIP_Z:
 		turn += FAR_TURN_RAD * share * (1.0 - working)
@@ -514,6 +524,7 @@ func _lay_over() -> void:
 	var moved: Transform3D = _plan.gun_at(moment, gun)
 	left = left.interpolate_with(_plan.hand_at(false, moment, moved, belt, aiming), reloading)
 	gun = gun.interpolate_with(moved, reloading)
+	_hands_on_gun[0] = gun.affine_inverse() * left
 	_lay_right(gun, share)
 	_lay_left(left, share, lerpf(1.0, _plan.closed(false, moment), reloading))
 	var gripping: Vector3 = _pose("RightHand").origin
@@ -534,6 +545,7 @@ func _take_right_away(gun: Transform3D, belt: Transform3D, moment: float, share:
 	var held: Transform3D = _rig.get_bone_global_pose(bone) * pivot.transform
 	var hand: Transform3D = _hand("RightHand")
 	var wanted: Transform3D = hand.interpolate_with(_plan.hand_at(true, moment, gun, belt, gun.affine_inverse() * hand), share)
+	_hands_on_gun[1] = gun.affine_inverse() * wanted
 	var elbow: Vector3 = _pose("RightArm").origin + RIGHT_ELBOW_M.lerp(RIGHT_ELBOW_UP_M, clampf(wanted.basis.y.y, 0.0, 1.0))
 	_bend("RightArm", "RightForeArm", "RightHand", wanted.origin, elbow)
 	_turn_to("RightHand", wanted.basis * _rig.get_bone_global_rest(_bone("RightHand")).basis.orthonormalized())

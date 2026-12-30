@@ -874,6 +874,10 @@ func test_public_event_projection_and_client_validation() -> void:
 	assert_eq([started[ClientFirearmState.KEY_EMPTIED], started[ClientFirearmState.KEY_ROUNDS]], [true, 2])
 	assert_eq(started[ClientFirearmState.KEY_DURATION], RELOAD_SEC)
 	assert_eq(ClientFirearmState.validate_event(started), "")
+	var stopped: Dictionary = {"event_type": FirearmService.EVENT_RELOAD_CANCELLED, "attacker_id": alice.player_id, "firearm_id": raw["firearm_id"], "position": raw["position"], "world_time": 1.0, "duration_sec": 0.0, "loaded_rounds": 1}
+	assert_eq(FirearmNetModule.to_public_event(stopped, 9, true)[ClientFirearmState.KEY_EMPTIED], false, "a reload that ends early leaves something in the gun, or nothing")
+	stopped["loaded_rounds"] = 0
+	assert_eq(FirearmNetModule.to_public_event(stopped, 9, true)[ClientFirearmState.KEY_EMPTIED], true)
 	var dressed: Dictionary = raw.duplicate()
 	dressed["attachments"] = [SIGHT]
 	assert_eq(FirearmNetModule.to_public_event(dressed, 7, true)[ItemInstance.KEY_ATTACHMENTS], [SIGHT], "what is on the gun is seen")

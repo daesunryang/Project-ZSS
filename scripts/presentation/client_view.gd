@@ -976,7 +976,7 @@ func _update_firearm_aim(aiming: bool) -> void:
 	var firearm: FirearmDefinition = _aimed_firearm() if aiming and _state != null and _state.players.has(_state.local_player_id) else null
 	var row: Dictionary = _gun_row() if firearm != null else {}
 	var emptied: bool = firearm != null and int(row.get(ItemInstance.KEY_LOADED_ROUNDS, 0)) == 0
-	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec(), emptied, ItemInstance.attachments_of(row))
+	_firearm_view.set_aim(firearm, GroundHeight.lifted(_state.position_of(_state.local_player_id)) if firearm != null else Vector3.ZERO, _yaw, _now_sec(), emptied, ItemInstance.attachments_of(row), str(row.get("item_instance_id", "")))
 	# The gun points where the view goes, not where the last snapshot says.
 	var actor: StyleAActor = _combat_actor(_state.local_player_id) if firearm != null else null
 	if actor != null:
