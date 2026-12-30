@@ -253,6 +253,7 @@ tools/test_changed.sh [<기준 커밋>] [--dry-run] [--list] [--no-smoke]
 | 전투·좀비·생존·내비게이션·자세 (도메인 코드, 그 네트워크 모듈과 미러, 조정값, 무기 정의), 소음, 이동 규칙, `tests/bot/` | 위에 더해 그 영역의 테스트와 **전투 봇** |
 | 저장 (`scripts/services/save/`, 월드 셀) | 위에 더해 저장·지속성 테스트 |
 | 건축·보관함·인벤토리·거래·맵·캐릭터·표시 | 위에 더해 그 영역의 테스트 |
+| 제작(요리법, 규칙, 통신, 창) | 위에 더해 `crafting_*` 테스트 |
 | 그림 루프 (`art/`, `tools/art_*`) | 위에 더해 그림 루프 테스트(`art_loop_test`, `art_metrics_test`) |
 | 성능 벤치 (`tools/perf_bench*`, `tools/perf_client.gd`) | 위에 더해 `perf_bench_digest_test` |
 | 바뀐 테스트 파일 | 그 파일 자신 |

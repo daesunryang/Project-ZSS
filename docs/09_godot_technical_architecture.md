@@ -797,7 +797,7 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 - **아이템 28종**(`resources/definitions/items/`): 통조림(콩·참치·과일), 라면, 과자, 초콜릿, 빵, 쌀, 밀가루, 생고기, 생선, 달걀, 감자, 채소, 과일, 조리된 결과(구운 고기·구운 생선·삶은 달걀·구운 감자·끓인 물, 조리 과정 없이 아이템만), 더러운 물, 주스, 탄산음료, 커피, 차, 우유, 에너지 음료, 술. 생수는 기존 `dev_water_bottle`("생수")을 그대로 쓴다.
 - **서버 규칙**: `SurvivalService.consume_food(player_id, hunger, thirst, fatigue, health, sickness_chance, source_id)`와 사전 검사 `check_consume_food(...)`. 허기·갈증·피로를 낮추고(0 아래로 안 감) 체력을 더한 뒤(최대 체력 위로 안 감), 탈 확률이 0보다 크면 그 플레이어의 저장되는 생존 RNG(`PlayerVitals.rng`, 감염 판정과 같은 것)로 `randf()`를 한 번 굴린다. 확률 0이면 굴리지 않아 RNG 상태가 그대로다(기존 감염 판정 순서가 바뀌지 않음). 탈이 나면 그 자리에서 체력 `SurvivalSettings.food_sickness_health_loss`(기본 8)를 잃고(단 `food_sickness_min_health` 기본 1 아래로는 안 내려감: 음식으로는 죽지 않는다) 갈증이 `food_sickness_thirst_gain`(기본 15) 오른다. **지속되는 질병 상태는 아직 없다**(질병 시스템이 생기면 이 자리를 바꾼다). 이벤트 `player_needs_reduced`에 `fatigue_reduced`, `health_restored`, `fatigue_after`, `health_after`, `sickness_chance`, `sick`, `sickness_health_lost`, `sickness_thirst_added`가 더해졌다. `reduce_needs`/`check_reduce_needs`는 그대로 있고 `consume_food`를 피로·체력·탈 0으로 부른다.
 - **`ItemConsumption`**: 먹기 효과에 `consume_food`를 쓴다. 성공 이벤트(`item_consumed`, `item_used_on_player`)에 `fatigue_reduced`, `health_restored`, `sick`, `sickness_health_lost`, `sickness_thirst_added`가 더해졌다. 다른 플레이어에게 먹이면 탈 판정은 먹은 쪽(대상)의 RNG로 한다. 검사 순서·거부 사유는 그대로다.
-- **루팅 표**: `dev_house`(부엌 음식·음료 고루, 생고기·생선은 드묾), `dev_store`(통조림·과자·음료 많음, 에너지 음료·술 드묾, 날것 없음), `dev_warehouse`(통조림·쌀·밀가루·더러운 물, 에너지 음료·술 드묾), `dev_clinic`(주스·차·초콜릿 조금)에 넣었다. 굴림 횟수와 "없음" 가중치는 그대로다. 조리 결과와 끓인 물은 루팅에 없다(F-8 요리로 얻음).
+- **루팅 표**: `dev_house`(부엌 음식·음료 고루, 생고기·생선은 드묾), `dev_store`(통조림·과자·음료 많음, 에너지 음료·술 드묾, 날것 없음), `dev_warehouse`(통조림·쌀·밀가루·더러운 물, 에너지 음료·술 드묾), `dev_clinic`(주스·차·초콜릿 조금)에 넣었다. 굴림 횟수와 "없음" 가중치는 그대로다. 조리 결과와 끓인 물은 루팅에 없다(모닥불에서 굽거나 만들어 얻는다, §14.33). 생고기·달걀은 F-8에서 더 흔해졌다.
 - **네트워크·저장**: 바뀌지 않았다. 체력·욕구 변화는 기존 소유자 스냅샷으로 간다. 탈이 났다는 사실은 따로 복제되지 않는다(클라이언트는 체력·갈증 변화만 본다). RNG 상태는 이미 생존 fragment에 저장된다.
 - **클라이언트**: 종류별 사용 키(`ConsumeIntentPolicy`)는 그대로다. 허기를 낮추면 음식 키(F), 갈증을 낮추면 물 키(G)가 고르므로 커피·술 등은 물 키로, 날고기는 음식 키로 쓰인다. 무엇을 먼저 고를지 고르는 화면은 없다(미러 순서의 첫 항목).
 - **테스트**: `tests/unit/food_drink_consumption_test.gd`.
@@ -2303,6 +2303,28 @@ row = {
 **루팅.** `grenade`(한 칸 3개)를 `gen_police`(가중치 0.1)와 `gen_armory`(0.3)에만 넣었다.
 
 테스트: `tests/unit/grenade_service_test.gd`, `grenade_view_test.gd`, `tests/integration/grenade_net_test.gd`(서버 1 + 클라이언트 2).
+
+### 14.33 제작과 요리(F-8, system id `crafting`, 모듈 `CraftingNet`)
+
+사용자 결정(2026-12-31, `notes/f8-crafting.md`): 제작 창은 마우스로 고르고, 스튜·볶음밥·잼에는 냄비가 필요하고, 첫 요리법은 일곱 가지다("추천대로 하자"). 설계(`notes/f8-crafting-design-2026-12-31.md`)는 "그대로". 수치는 전부 PROVISIONAL(docs/15 §56).
+
+**파일.** `scripts/domain/crafting/`: `RecipeDefinition`(`resources/definitions/recipes/*.tres`: 결과와 개수, 재료와 개수, 도구 후보, 불이 필요한지, 시간, 기술과 경험치, 닳은 정도를 물려주는 재료), `RecipeCatalog`(아이템 정의와 기술 정의에 없는 이름이면 서버가 시작하지 않는다), `CraftingRules`(무엇이 모자란지, 어느 묶음을 쓰는지. 순수 함수라 서버와 제작 창이 같은 답을 낸다), `CraftingService`(ServerSystem). 네트워크는 `crafting_net_module.gd`와 거울 `client_crafting_state.gd`, 화면은 docs/11 §2.32.
+
+**시작**(`try_start`). 요청에는 요리법 이름만 있다. 어느 불과 어느 묶음을 쓰는지는 서버가 정한다. 검증 순서(첫 실패가 이김, 실패하면 아무것도 바뀌지 않음): `not_online`, `player_dead`, `player_resting`, `player_prone`, `unknown_recipe`, `already_crafting`, `busy`(건축·굽기, 보관함, 거래, 장전·부착물, 휘두르기·쏘기·던지기의 쿨다운), `fire_out`(작업 거리 안에 타는 모닥불이 없음), `tool_missing`, `materials_missing`.
+
+**진행.** 틱마다 `행동 시간 × handling_multiplier × WORK_SPEED`만큼 나아간다(건축과 같은 식). 다음이면 멈추고 재료는 그대로 남는다. 다시 하면 처음부터다: 위의 사람 상태, `moved`(시작한 자리에서 0.5m), `interrupted`(맞음), `stopped`(스스로), `switched`(다른 일을 시작함. 그 일은 막지 않는다), `fire_out`, `tool_missing`, `materials_missing`. 다른 일은 `CraftingService`가 각 시스템에 물어서 안다. 그 시스템들은 제작을 모른다. 그래서 가장 나중에 등록한다.
+
+**완성.** 결과를 아무도 못 보는 분리 인벤토리에서 만들어 `InventoryService.exchange_items` 한 번으로 재료와 맞바꾼다. 재료가 비운 칸을 결과가 쓸 수 있다. 그래도 칸이 없으면 발밑에 놓는다. 방망이로 만든 무기는 그 방망이의 닳은 정도를 이어받고, 여럿이면 가장 덜 닳은 것을 쓴다. 경험치는 완성한 사람이 받는다(`SkillService.record_crafted`). 굽기도 하나에 요리 2점을 준다.
+
+**인원.** 만드는 사람은 불의 작업 인원(`max_workers_per_structure`)에 들지 않는다. 한 불에서 여럿이 만들 수 있다.
+
+**프로토콜 변경 있음: `BuildInfo.PROTOCOL_VERSION` 41 → 42.** RPC 4개(채널 0, 신뢰성 순서): `_rpc_request_start(request_id, recipe_id)`, `_rpc_request_stop(request_id)`, `_rpc_result(request_id, ok, reason)`(요청자만), `_rpc_rows(rows)`(접속한 모두). 행은 `{player_id, recipe_id, fire_id, done, left_sec, reason}`이고 `recipe_id`가 `""`이면 끝났다는 뜻이다. 자세처럼 모두에게 간다. 불은 번호만 가므로 그 불을 모르는 클라이언트는 자리를 알 수 없다. 진행은 매 틱 보내지 않는다: 클라이언트가 `left_sec`으로 막대를 그리고, 속도가 0.05 넘게 바뀔 때만 다시 알린다. 접속 조각에는 지금 만드는 사람이 있다. 검사 순서: `not_joined`, `bad_type`, `bad_sequence`, `rate_limited`(초당 5번), 그다음 규칙.
+
+**저장.** 형식은 바뀌지 않았다. 만들던 것은 저장하지 않는다: 서버가 꺼지거나 접속이 끊기면 재료가 남고 처음부터 한다.
+
+**아이템과 루팅.** 새 아이템 6개(스튜, 볶음밥, 잼, 샐러드, 냄비, 철사). 냄비는 집·가게·대형마트, 철사는 자재 창고·공장·창고에 넣었다. 생고기와 달걀은 집에서 더 자주 나오고 대형마트에도 나온다(docs/15 CR-05).
+
+테스트: `tests/unit/crafting_rules_test.gd`(자료, 모자란 것, 쓰는 묶음), `crafting_service_test.gd`(시작·멈춤·완성, 재료 수 보존, 가득 찬 가방, 닳은 방망이, 경험치), `client_crafting_state_test.gd`(거울의 행 검사와 막대), `tests/integration/crafting_net_test.gd`(실제 ENet 서버 + 클라이언트 2), 화면은 `crafting_window_test.gd`·`crafting_view_test.gd`·`campfire_cook_pose_test.gd`, 모델은 `crafting_item_models_test.gd`.
 
 ## 15. Phase 3 구현 현황
 

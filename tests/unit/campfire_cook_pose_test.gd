@@ -104,6 +104,10 @@ func test_a_pot_stands_upright_on_the_fire() -> void:
 		# From the pot back to a piece on the stick.
 		_frames(actor, 1, FIRE, "raw_potato")
 		assert_true(cook._stick.visible and cook._food.visible)
+		_frames(actor, 1, FIRE, CookPose.POT)
+		assert_true(cook._food.visible and not cook._stick.visible, "the stick goes when a pot follows")
+		_frames(actor, 1, null, CookPose.POT, true)
+		assert_false(cook._food.visible or cook._stick.visible, "the pot goes when work by hand follows")
 		_frames(actor, 60, null)
 		assert_true(cook.is_queued_for_deletion(), "gets up")
 		actor.free()
@@ -125,7 +129,7 @@ func test_work_without_a_fire_is_done_with_both_hands() -> void:
 		var right: Vector3 = _at(actor, "RightHand")
 		var left: Vector3 = _at(actor, "LeftHand")
 		var middle: Vector3 = (_at(actor, "RightArm") + _at(actor, "LeftArm")) * 0.5
-		assert_true(right.x < left.x and right.distance_to(left) < 0.3, "%s: side by side, %s %s" % [sex, right, left])
+		assert_true(right.x < left.x and right.distance_to(left) < 0.3 and right.distance_to(left) > 0.2, "%s: side by side and apart, %s %s" % [sex, right, left])
 		assert_true(right.z > middle.z + 0.15 and left.z > middle.z + 0.15 and right.y < middle.y and left.y < middle.y, "%s: in front of the chest" % sex)
 		_frames(actor, 20, null, CookPose.POT, true)
 		assert_true(_at(actor, "RightHand").distance_to(right) > 0.004, "the right hand works")
