@@ -38,3 +38,8 @@
 
 - "Particle Pack" 1.1 by Kenney, https://kenney.nl/assets/particle-pack, CC0 1.0 (public domain). No credit is required; this line is the record.
 - `assets/textures/firearm/muzzle_flash.png` is its `muzzle_02` to `muzzle_05` made smaller, side by side and coloured (pale core, orange edge).
+
+## Cooking pot (Poly Haven)
+
+- "Pot Enamel 01" by Kuutti Siitonen, https://polyhaven.com/a/pot_enamel_01, CC0 1.0 (public domain, downloaded 2026-12-31). No credit is required; this line is the record.
+- `assets/models/style_a/items/cooking_pot.glb` is that model made simpler (11,416 to 2,854 triangles) by `tools/blender/crafting_items.py`. The other items of that script (stew, fried rice, salad, jam, wire) are made by this project.
