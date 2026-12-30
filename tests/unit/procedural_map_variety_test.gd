@@ -35,8 +35,8 @@ const ADDED_TYPES: PackedStringArray = ["pharmacy", "gas_station", "school", "ch
 ## The layouts of homes (F-35): several households, several outer doors.
 const HOME_LAYOUTS: Array[int] = [ProceduralBuildingArchetype.Layout.HOUSE, ProceduralBuildingArchetype.Layout.UNITS]
 ## What the loot of a kind must be able to give, and must mostly be.
-const FOOD_AND_DRINK: PackedStringArray = ["dev_food_ration", "dev_water_bottle", "canned_beans", "canned_tuna", "canned_fruit", "instant_ramen", "snack_chips", "chocolate_bar", "bread", "rice", "flour", "raw_potato", "vegetable", "fruit", "juice", "soda", "coffee", "tea", "milk", "energy_drink", "alcohol"]
-const MATERIALS: PackedStringArray = ["dev_wood", "dev_nails"]
+const FOOD_AND_DRINK: PackedStringArray = ["dev_food_ration", "dev_water_bottle", "canned_beans", "canned_tuna", "canned_fruit", "instant_ramen", "snack_chips", "chocolate_bar", "bread", "rice", "flour", "raw_meat", "raw_egg", "raw_potato", "vegetable", "fruit", "juice", "soda", "coffee", "tea", "milk", "energy_drink", "alcohol"]
+const MATERIALS: PackedStringArray = ["dev_wood", "dev_nails", "wire"]
 
 
 func _settings() -> ProceduralMapSettings:
@@ -160,7 +160,7 @@ func test_loot_fits_the_kind_of_building() -> void:
 	assert_true(_loot_share(tables, table_of["police_station"], ["dev_bandage"]) >= 0.15, "and bandages")
 	assert_true(_loot_share(tables, table_of["fire_station"], ["melee_fire_axe", "melee_hatchet"]) >= 0.25, "a fire station has axes")
 	assert_true(_loot_share(tables, table_of["fire_station"], ["dev_bandage", "dev_cure"]) >= 0.2, "and medical supplies")
-	assert_true(_loot_share(tables, table_of["materials_warehouse"], MATERIALS) >= 0.7, "a materials warehouse is wood and nails")
+	assert_true(_loot_share(tables, table_of["materials_warehouse"], MATERIALS) >= 0.7, "a materials warehouse is wood, nails and wire")
 	assert_true(_loot_share(tables, table_of["factory"], MATERIALS) >= 0.3, "a factory has materials")
 	assert_true(_loot_share(tables, table_of["factory"], [], "melee_") >= 0.3, "and tools")
 	assert_true(_loot_share(tables, table_of["gun_store"], [], "melee_") >= 0.8, "a gun store sells weapons (melee until F-17)")

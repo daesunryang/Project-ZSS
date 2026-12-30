@@ -913,6 +913,9 @@ static func build_container_lines(phase: String, open_label: String, search_sec:
 ## Why the server did not let the player make something (F-8).
 static func format_crafting_refusal(reason: String) -> String:
 	match reason:
+		CraftingService.REASON_NOT_CRAFTING:
+			# Stopped just when it ended: how it ended was told already.
+			return ""
 		"player_resting":
 			return "누운 채로는 만들 수 없습니다"
 		PostureService.REASON_PLAYER_PRONE:

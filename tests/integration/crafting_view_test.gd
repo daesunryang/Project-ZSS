@@ -219,6 +219,21 @@ func test_a_refusal_is_told_and_the_stop_button_stops() -> void:
 	assert_eq(message.text, "제작을 그만뒀습니다")
 
 
+## The stop button and the last tick of the work cross on the way.
+func test_a_stop_that_comes_too_late_says_nothing() -> void:
+	if not await _start():
+		return
+	_window.open()
+	_window.show_message("샐러드 완성")
+	var answers: Array[String] = []
+	var module: CraftingNetModule = _network.get_module(CraftingNetModule.MODULE_NAME) as CraftingNetModule
+	module.craft_result.connect(func(_id: int, _ok: bool, reason: String) -> void: answers.append(reason))
+	module.request_stop()
+	assert_true(await _wait(func() -> bool: return not answers.is_empty()))
+	assert_eq(answers, [CraftingService.REASON_NOT_CRAFTING] as Array[String])
+	assert_eq((_window.find_child(CraftingWindow.NODE_MESSAGE, true, false) as Label).text, "샐러드 완성")
+
+
 func test_the_window_closes_when_the_player_is_hit_and_when_it_dies() -> void:
 	if not await _start():
 		return

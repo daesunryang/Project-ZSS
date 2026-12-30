@@ -130,6 +130,22 @@ func test_make_asks_for_the_chosen_recipe_and_a_running_work_can_be_stopped() ->
 	assert_eq(_stops, 1)
 
 
+## 1280x720 and larger show it in its own size.
+func test_the_whole_window_is_seen_in_a_small_game_window() -> void:
+	_window.open()
+	for size: Vector2 in [Vector2(1280.0, 720.0), Vector2(800.0, 450.0), Vector2(640.0, 480.0), Vector2(1920.0, 1080.0)]:
+		_canvas.size = size
+		await tree.process_frame
+		await tree.process_frame
+		var panel: Control = _find("Panel") as Control
+		var place: Rect2 = panel.get_global_transform() * Rect2(Vector2.ZERO, panel.size)
+		assert_true(Rect2(Vector2.ZERO, size).grow(1.0).encloses(place), "%s: %s" % [size, place])
+		assert_true((place.get_center() - size * 0.5).length() < 2.0, "in the middle: %s" % place)
+		assert_eq(place.size.x < CraftingWindow.PANEL_SIZE.x - 1.0, size.x < CraftingWindow.PANEL_SIZE.x, "smaller only when it must be: %s" % place)
+		var screen: Control = _find("Screen") as Control
+		assert_true((screen.get_global_transform() * screen.size - size).length() < 1.0, "no click goes past it: %s" % size)
+
+
 func test_the_hud_bar_stays_while_the_window_is_closed() -> void:
 	var hud: Control = _find(CraftingWindow.NODE_HUD) as Control
 	assert_false(hud.visible, "nothing is made")
@@ -187,7 +203,7 @@ func test_every_result_has_a_model_and_it_is_drawn_only_while_open() -> void:
 	assert_false(_window.is_processing())
 
 
-## Every reason the server can give has a sentence of its own.
+## What the player can do something about has a sentence of its own.
 func test_the_reasons_are_told_in_korean() -> void:
 	var refusals: PackedStringArray = ["player_resting", PostureService.REASON_PLAYER_PRONE, CraftingService.REASON_BUSY, CraftingService.REASON_ALREADY_CRAFTING, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, NetworkService.RATE_LIMITED]
 	for reason: String in refusals:

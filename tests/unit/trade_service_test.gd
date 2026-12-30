@@ -170,11 +170,12 @@ func test_shipped_settings_and_composition() -> void:
 	var shorter: TradeSettings = TradeSettings.new()
 	shorter.session_range_m = shorter.request_range_m - 0.5
 	assert_eq(shorter.validate().size(), 1, "the session range may not be shorter than the request range")
-	# The composition: the system is registered, last, and validated.
+	# The composition: the system is registered, after all but crafting (which
+	# asks it), and validated.
 	var world: ServerWorld = _world()
 	assert_not_null(_service(world), "the composition registers the trade system")
 	var ids: PackedStringArray = world.system_ids()
-	assert_eq(ids[ids.size() - 1], TradeService.SYSTEM_ID, "after the systems whose state it asks for: %s" % ", ".join(ids))
+	assert_eq(ids.slice(ids.size() - 2), PackedStringArray([TradeService.SYSTEM_ID, CraftingService.SYSTEM_ID]), "after the systems whose state it asks for: %s" % ", ".join(ids))
 	var config: CompositionConfig = CompositionConfig.from_defaults()
 	assert_eq(config.validate().size(), 0, "; ".join(config.validate()))
 	config.trade = broken

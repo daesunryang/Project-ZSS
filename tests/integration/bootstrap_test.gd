@@ -55,7 +55,8 @@ func test_client_session_has_world_and_presentation() -> void:
 	assert_eq(_bootstrap.get_role_name(), "client")
 	assert_eq(_bootstrap.get_world().get_world_id(), "client_test_world")
 	assert_not_null(_bootstrap.get_client_view())
-	assert_eq(_count_nodes_of_class(_bootstrap, "Camera3D"), 1)
+	var cameras: Array[Node] = _bootstrap.find_children("*", "Camera3D", true, false)
+	assert_eq(cameras.filter(func(camera: Node) -> bool: return camera.get_viewport() == _bootstrap.get_viewport()).size(), 1, "one camera in the world (the crafting window has its own small view)")
 	assert_null(_bootstrap.get_network(), "client without --connect stays offline")
 
 

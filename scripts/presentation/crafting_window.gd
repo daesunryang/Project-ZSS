@@ -89,6 +89,8 @@ func setup(recipes: RecipeCatalog, items: ItemCatalog, look: SettingsMenuSetting
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_screen()
 	_build_hud()
+	resized.connect(_fit)
+	_fit()
 	set_process(false)
 	choose(_recipes[0].recipe_id)
 
@@ -306,7 +308,6 @@ func _build_screen() -> void:
 	_screen.visible = false
 	_screen.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_screen)
-	_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel: PanelContainer = PanelContainer.new()
 	panel.name = "Panel"
 	panel.custom_minimum_size = PANEL_SIZE
@@ -327,6 +328,14 @@ func _build_screen() -> void:
 	_message = _label("", SettingsMenuTheme.WARNING)
 	_message.name = NODE_MESSAGE
 	layout.add_child(_message)
+
+
+## Covers the game window; in one the panel does not fit in, all of it is
+## drawn smaller.
+func _fit() -> void:
+	var share: float = clampf(minf(size.x / PANEL_SIZE.x, size.y / PANEL_SIZE.y), 0.1, 1.0)
+	_screen.scale = Vector2.ONE * share
+	_screen.size = size / share
 
 
 func _build_list() -> Control:

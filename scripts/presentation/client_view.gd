@@ -2616,7 +2616,7 @@ func _refresh_crafting() -> void:
 
 
 func _on_craft_result(_request_id: int, ok: bool, reason: String) -> void:
-	if not ok:
+	if not ok and reason != CraftingService.REASON_NOT_CRAFTING:
 		_crafting_window.show_message(ClientPresentationFormatter.format_crafting_refusal(reason))
 
 

@@ -9,9 +9,10 @@ const FIRE_TILE: Vector2i = Vector2i(6, 5)
 const BAT: String = "melee_wooden_bat"
 const NAIL_BAT: String = "melee_nail_bat"
 const GUN: String = "gun_k17_service"
+const ATTACHMENT: String = "att_ext_mag_pistol"
 const JUNK: String = "dev_melee_pipe"
 ## Everything else a player can do with its hands; each starts one of them.
-const OTHER_WORK: PackedStringArray = ["cook", "search", "trade", "reload", "swing", "shoot", "throw"]
+const OTHER_WORK: PackedStringArray = ["cook", "search", "trade", "reload", "fit", "swing", "shoot", "throw"]
 
 var _config: CompositionConfig = null
 var _world: ServerWorld = null
@@ -309,6 +310,20 @@ func test_a_small_step_does_not_stop_it_and_a_stopped_work_starts_anew() -> void
 	assert_eq(_carried("melee_spear"), 1)
 
 
+## Whichever way it leaves the bag.
+func test_a_tool_that_goes_to_somebody_else_ends_the_work() -> void:
+	for exchanged: bool in [false, true]:
+		_start()
+		_prepare(NAIL_BAT)
+		_begin(NAIL_BAT)
+		_run(1.0)
+		var hammer: String = _stack("melee_hammer")
+		var given: ActionResult = _world.inventory.exchange_items(_alice.inventory_id, [{InventoryService.OFFER_ITEM_ID: hammer, InventoryService.OFFER_QUANTITY: 1}], _bob.inventory_id, []) if exchanged else _world.inventory.transfer_item(_alice.inventory_id, hammer, _bob.inventory_id, 1)
+		assert_true(given.ok, given.reason)
+		_run(TICK)
+		assert_eq(_endings(), PackedStringArray([CraftingRules.REASON_TOOL_MISSING]), "exchanged: %s" % exchanged)
+
+
 func test_materials_that_go_in_the_last_tick_make_nothing() -> void:
 	_prepare(NAIL_BAT)
 	_begin(NAIL_BAT)
@@ -346,6 +361,9 @@ func _ready_for(other: String) -> void:
 		"reload":
 			_give(GUN)
 			_give("ammo_9mm", 5)
+		"fit":
+			_give(GUN)
+			_give(ATTACHMENT)
 		"shoot":
 			_give(GUN)
 			assert_true(_world.inventory.set_item_firearm_state(_alice.inventory_id, _stack(GUN), 5, 1.0).ok)
@@ -373,6 +391,8 @@ func _do(other: String) -> void:
 			result = trade.accept(_world, _alice.player_id, trade.session_of(_alice.player_id).session_id)
 		"reload":
 			result = guns.request_reload(_world, _alice.player_id, _stack(GUN))
+		"fit":
+			result = guns.request_fit(_world, _alice.player_id, _stack(ATTACHMENT), _stack(GUN))
 		"swing":
 			result = (_world.get_system(CombatService.SYSTEM_ID) as CombatService).request_melee_attack(_world, _alice.player_id, 0.0)
 		"shoot":

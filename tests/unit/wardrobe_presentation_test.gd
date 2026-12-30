@@ -21,17 +21,18 @@ func test_clothing_is_found_in_houses_and_stores_and_nothing_else_changed() -> v
 		assert_eq(clothing.quantities_max[index], 1, "one piece at a time")
 	assert_eq(clothing.subtable_count(), 0, "a sub-table has none of its own")
 	# The two building tables roll it as one more sub-table; their own items,
-	# weights and quantities are what they were.
+	# weights and quantities are what they were, but for F-8: a cooking pot, and
+	# more raw eggs and raw meat in the house.
 	var house: LootTable = tables.get_table("dev_house")
 	var store: LootTable = tables.get_table("dev_store")
 	assert_eq(Array(house.subtable_ids), ["melee_household", "wear_household"])
 	assert_eq(Array(house.subtable_weights), [1.0, 1.0])
 	assert_eq(Array(store.subtable_ids), ["melee_store", "wear_household"])
 	assert_eq(Array(store.subtable_weights), [1.0, 1.0])
-	assert_eq(house.entry_count(), 24)
-	assert_eq(Array(house.weights), [4.0, 4.0, 1.0, 1.5, 1.0, 1.0, 1.5, 1.5, 1.0, 1.0, 1.0, 0.5, 0.5, 0.75, 0.75, 0.75, 0.25, 0.25, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5])
+	assert_eq(house.entry_count(), 25)
+	assert_eq(Array(house.weights), [4.0, 4.0, 1.0, 1.5, 1.0, 1.0, 1.5, 1.5, 1.0, 1.0, 1.0, 0.5, 1.0, 0.75, 0.75, 0.75, 1.0, 0.25, 1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 1.0])
 	assert_eq(house.nothing_weight, 2.0)
-	assert_eq(store.entry_count(), 16)
+	assert_eq(store.entry_count(), 17)
 	assert_eq(store.nothing_weight, 1.0)
 	# Searching finds every piece somewhere, and clothing stays the rare find.
 	var found: Dictionary[String, int] = {}

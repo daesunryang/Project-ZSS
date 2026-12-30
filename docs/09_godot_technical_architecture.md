@@ -2308,7 +2308,7 @@ row = {
 
 사용자 결정(2026-12-31, `notes/f8-crafting.md`): 제작 창은 마우스로 고르고, 스튜·볶음밥·잼에는 냄비가 필요하고, 첫 요리법은 일곱 가지다("추천대로 하자"). 설계(`notes/f8-crafting-design-2026-12-31.md`)는 "그대로". 수치는 전부 PROVISIONAL(docs/15 §56).
 
-**파일.** `scripts/domain/crafting/`: `RecipeDefinition`(`resources/definitions/recipes/*.tres`: 결과와 개수, 재료와 개수, 도구 후보, 불이 필요한지, 시간, 기술과 경험치, 닳은 정도를 물려주는 재료), `RecipeCatalog`(아이템 정의와 기술 정의에 없는 이름이면 서버가 시작하지 않는다), `CraftingRules`(무엇이 모자란지, 어느 묶음을 쓰는지. 순수 함수라 서버와 제작 창이 같은 답을 낸다), `CraftingService`(ServerSystem). 네트워크는 `crafting_net_module.gd`와 거울 `client_crafting_state.gd`, 화면은 docs/11 §2.32.
+**파일.** `scripts/domain/crafting/`: `RecipeDefinition`(`resources/definitions/recipes/*.tres`: 결과와 개수, 재료와 개수, 도구 후보, 불이 필요한지, 시간, 기술과 경험치, 닳은 정도를 물려주는 재료), `RecipeCatalog`(아이템 정의에 없는 이름이 있으면 서버가 시작하지 않는다. 기술 이름이나 수가 잘못된 요리법은 오류로 적고 빼고 시작한다), `CraftingRules`(무엇이 모자란지, 어느 묶음을 쓰는지. 순수 함수라 서버와 제작 창이 같은 답을 낸다), `CraftingService`(ServerSystem). 네트워크는 `crafting_net_module.gd`와 거울 `client_crafting_state.gd`, 화면은 docs/11 §2.32.
 
 **시작**(`try_start`). 요청에는 요리법 이름만 있다. 어느 불과 어느 묶음을 쓰는지는 서버가 정한다. 검증 순서(첫 실패가 이김, 실패하면 아무것도 바뀌지 않음): `not_online`, `player_dead`, `player_resting`, `player_prone`, `unknown_recipe`, `already_crafting`, `busy`(건축·굽기, 보관함, 거래, 장전·부착물, 휘두르기·쏘기·던지기의 쿨다운), `fire_out`(작업 거리 안에 타는 모닥불이 없음), `tool_missing`, `materials_missing`.
 

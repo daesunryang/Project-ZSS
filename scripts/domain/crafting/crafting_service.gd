@@ -58,8 +58,9 @@ class Work extends RefCounted:
 var _recipes: RecipeCatalog
 ## player_id -> what it is making.
 var _works: Dictionary[String, Work] = {}
-## An inventory changed since the last step: look at the materials again.
-var _items_changed: bool = false
+## Inventories that changed since the last step: only their materials are
+## counted again (counting goes through every item of the world).
+var _changed: Dictionary[String, bool] = {}
 var _events: Array[Dictionary] = []
 
 
@@ -122,25 +123,27 @@ func drain_events() -> Array[Dictionary]:
 
 
 ## Hooks connected by ServerComposition: a hit interrupts the work, and a
-## change of any inventory has the materials looked at again. Both take
-## effect in this tick's step.
+## change of the player's inventory has the materials looked at again. Both
+## take effect in this tick's step.
 func on_player_damaged(player_id: String) -> void:
 	if _works.has(player_id):
 		_works[player_id].hurt = true
 
 
-func on_inventory_transaction(_event: Dictionary) -> void:
-	_items_changed = true
+func on_inventory_transaction(event: Dictionary) -> void:
+	for part: Dictionary in [event] + Array(event.get("sides", [])):
+		for key: String in ["inventory_id", "from_inventory_id", "to_inventory_id"]:
+			_changed[str(part.get(key, ""))] = true
 
 
 # ------------------------------------------------------------ ServerSystem
 
 func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
-	var look_at_items: bool = _items_changed
-	_items_changed = false
+	var changed: Dictionary[String, bool] = _changed
+	_changed = {}
 	for player_id: String in _works.keys():
 		var work: Work = _works[player_id]
-		var reason: String = _stop_reason(world, player_id, work, look_at_items)
+		var reason: String = _stop_reason(world, player_id, work, changed)
 		if not reason.is_empty():
 			_end(player_id, reason)
 			continue
@@ -176,7 +179,7 @@ func _block_reason(world: ServerWorld, player_id: String) -> String:
 	return world.player_attack_block_reason(player_id)
 
 
-func _stop_reason(world: ServerWorld, player_id: String, work: Work, look_at_items: bool) -> String:
+func _stop_reason(world: ServerWorld, player_id: String, work: Work, changed: Dictionary[String, bool]) -> String:
 	var blocked: String = _block_reason(world, player_id)
 	if not blocked.is_empty():
 		return blocked
@@ -186,7 +189,7 @@ func _stop_reason(world: ServerWorld, player_id: String, work: Work, look_at_ite
 		return STOP_MOVED
 	if _other_work(world, player_id):
 		return STOP_SWITCHED
-	if look_at_items:
+	if changed.has(world.get_player(player_id).inventory_id):
 		return _missing(world, player_id, work)
 	return "" if work.fire_id.is_empty() or _building(world).is_burning(work.fire_id) else CraftingRules.REASON_FIRE_OUT
 
@@ -239,8 +242,10 @@ func _finish(world: ServerWorld, player_id: String, work: Work) -> void:
 	var result: Array = [{InventoryService.OFFER_ITEM_ID: made, InventoryService.OFFER_QUANTITY: recipe.result_quantity}]
 	if not world.inventory.exchange_items(player.inventory_id, gives, bench, result).ok:
 		# No free slot even without the materials: it lies at the player's feet.
-		world.inventory.take_items(player.inventory_id, gives)
-		world.inventory.drop_item(bench, made, world.cell_id_at(player.position), player.position)
+		if world.inventory.drop_item(bench, made, world.cell_id_at(player.position), player.position).ok:
+			world.inventory.take_items(player.inventory_id, gives)
+		else:
+			GameLogger.error("crafting", "no place for the result", {"player_id": player_id, "recipe_id": recipe.recipe_id, "operation": "finish"})
 	# The materials that came to the bench whole are gone for good.
 	world.inventory.destroy_detached_inventory(bench)
 	(world.get_system(SkillService.SYSTEM_ID) as SkillService).record_crafted(player_id, recipe.skill_id, recipe.xp)
