@@ -170,7 +170,7 @@ func _update_target(camera: Camera3D) -> void:
 ## The finished fire closest to the player within `reach_m`, "" when none.
 ## Whoever stands at a fire can feed it and cook without aiming at the ground
 ## under it; taking it down still needs the aim.
-func _nearest_fire(reach_m: float) -> String:
+func _nearest_fire(reach_m: float, only_burning: bool = false) -> String:
 	var here: Vector3 = _local_position()
 	var low: Vector2i = _grid.tile_of(here - Vector3(reach_m, 0.0, reach_m)) - Vector2i.ONE
 	var high: Vector2i = _grid.tile_of(here + Vector3(reach_m, 0.0, reach_m)) + Vector2i.ONE
@@ -180,10 +180,17 @@ func _nearest_fire(reach_m: float) -> String:
 		for tile_x: int in range(low.x, high.x + 1):
 			var slot: Vector3i = Vector3i(tile_x, tile_z, StructureGrid.Layer.TILE)
 			var away_m: float = StructureGrid.flat_distance(here, _grid.slot_anchor(slot))
-			if away_m <= nearest_m and _fire_definition(_mirror.structure_id_at(slot)) != null:
-				nearest = _mirror.structure_id_at(slot)
+			var structure_id: String = _mirror.structure_id_at(slot)
+			if away_m <= nearest_m and _fire_definition(structure_id) != null and not (only_burning and int(_mirror.get_structure(structure_id)[ClientStructureState.KEY_FUEL]) == 0):
+				nearest = structure_id
 				nearest_m = away_m
 	return nearest
+
+
+## Whether a fire burns where the player can cook at it, as the server sees
+## it (BuildingService.nearest_burning_fire).
+func is_burning_fire_near() -> bool:
+	return not _nearest_fire(_building.work_range_m, true).is_empty()
 
 
 func _update_preview(camera: Camera3D, map: ClientWorldMap) -> void:

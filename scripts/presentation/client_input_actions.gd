@@ -40,6 +40,8 @@ const WEAR_RESTORE: StringName = &"wear_restore"
 ## Grooming (C plan step 4): trim hair and beard; wash the soil off.
 const TRIM: StringName = &"groom_trim"
 const WASH: StringName = &"groom_wash"
+## Opens and closes the crafting window (F-8, CraftingWindow).
+const CRAFT: StringName = &"craft"
 ## Trade (P2-T16): ask the player the camera looks at; accept a request /
 ## confirm the offers; decline / cancel; put more / fewer units of the
 ## selected stack into the own offer.
@@ -117,6 +119,7 @@ static func register(settings: CameraSettings, presentation: ClientPresentationS
 		_add_key_action(WEAR_RESTORE, presentation.wear_restore_key, settings.input_deadzone)
 		_add_key_action(TRIM, presentation.trim_key, settings.input_deadzone)
 		_add_key_action(WASH, presentation.wash_key, settings.input_deadzone)
+		_add_key_action(CRAFT, presentation.crafting_key, settings.input_deadzone)
 		_add_key_action(TRADE_REQUEST, presentation.trade_request_key, settings.input_deadzone)
 		_add_key_action(TRADE_ACCEPT, presentation.trade_accept_key, settings.input_deadzone)
 		_add_key_action(TRADE_DECLINE, presentation.trade_decline_key, settings.input_deadzone)

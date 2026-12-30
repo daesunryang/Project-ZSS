@@ -34,8 +34,10 @@ extends Node3D
 ## Children of a player's visual.
 const PLAYER_BODY_NODE: String = "Body"
 const PLAYER_TAG_NODE: String = "NameTag"
-## CanvasLayer of the settings screen: above the HUD (layer 1).
+## CanvasLayer of the settings screen: above the HUD (layer 1) and the
+## crafting window.
 const SETTINGS_LAYER: int = 10
+const CRAFTING_LAYER: int = 5
 
 var _settings: CameraSettings = null
 var _presentation: ClientPresentationSettings = null
@@ -231,6 +233,9 @@ var _dialogue_hud_key: String = ""
 ## game input is on.
 var _user_settings: UserSettingsController = null
 var _settings_menu: SettingsMenu = null
+## F-8: what the local player can make and who makes what.
+var _crafting_module: CraftingNetModule = null
+var _crafting_window: CraftingWindow = null
 
 
 func _ready() -> void:
@@ -306,6 +311,7 @@ func _ready() -> void:
 	_prepare_zombie_resources()
 	_creation_screen.create_requested.connect(_on_create_requested)
 	_setup_settings_menu()
+	_setup_crafting_window()
 	_apply_mouse_mode()
 	_update_camera()
 	_bind_network.call_deferred()
@@ -432,12 +438,14 @@ func _physics_process(delta: float) -> void:
 	_update_container_candidate()
 	_update_talk_candidate()
 	_update_map_hud()
-	# No game input while the character creation screen (P2-T9) or the
-	# settings screen (docs/11 §22) is open; the settings screen stops a
+	_refresh_crafting()
+	# No game input while the character creation screen (P2-T9), the settings
+	# screen (docs/11 §22) or the crafting window is open; the last two stop a
 	# moving character.
 	if not is_game_input_enabled():
 		_grenade_view.clear_aim()
-		if _settings_menu_blocks_input():
+		_update_firearm_aim(false)
+		if _settings_menu_blocks_input() or _crafting_window.blocks_game_input():
 			_send_stop_intent()
 		return
 	if Input.is_action_just_pressed(ClientInputActions.CAMERA_HEIGHT_UP):
@@ -618,6 +626,10 @@ func _bind_network() -> void:
 			_trade_state.notice_received.connect(_on_trade_notice)
 		if not _trade_module.trade_result.is_connected(_on_trade_result):
 			_trade_module.trade_result.connect(_on_trade_result)
+	_crafting_module = _network.get_module(CraftingNetModule.MODULE_NAME) as CraftingNetModule
+	if _crafting_module != null and not _crafting_module.craft_result.is_connected(_on_craft_result):
+		_crafting_module.craft_result.connect(_on_craft_result)
+		_crafting_module.client_state.crafting_ended.connect(_on_crafting_ended)
 	_character_module = _network.get_module(CharacterNetModule.MODULE_NAME) as CharacterNetModule
 	if _character_module != null:
 		_character_state = _character_module.client_state
@@ -1069,6 +1081,9 @@ func _on_survival_event(event: Dictionary) -> void:
 		if not _body_visuals.has_body_at(player_id, place) and _rise_hold.release_nearest(ZombieLook.ORIGIN_PLAYER, place):
 			_sync_zombie_visuals()
 	_combat_feel.on_survival_event(event, _state.local_player_id if _state != null else "")
+	# Nobody should have to look for the close button while something bites.
+	if str(event.get("event_type", "")) == SurvivalService.EVENT_PLAYER_WOUNDED and _state != null and str(event["player_id"]) == _state.local_player_id:
+		_crafting_window.close()
 	var notice: String = ClientPresentationFormatter.format_survival_notice(event)
 	if not notice.is_empty():
 		_show_consume_text(notice)
@@ -1541,7 +1556,7 @@ func _refresh_survival_hud() -> void:
 		"resting": _survival_state.is_resting(_survival_state.local_player_id),
 		"posture": PlayerPosture.name_of(_local_posture()),
 	}
-	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(_settings)
+	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(_settings, _presentation.crafting_key)
 	lines.append_array(ClientPresentationFormatter.build_survival_lines(vitals, _presentation))
 	var carried: Array[Dictionary] = _state.inventory if _state != null else ([] as Array[Dictionary])
 	lines.append_array(ClientPresentationFormatter.build_treatment_lines(vitals, carried, _item_catalog, _presentation))
@@ -2484,10 +2499,11 @@ func _local_posture() -> PlayerPosture.Kind:
 
 # ------------------------------------------------------------ character creation (P2-T9)
 
-## False while the character creation screen or the settings screen is open:
-## no move, attack, use, rest or pickup input is sent then.
+## False while the character creation screen, the settings screen or the
+## crafting window is open: no move, attack, use, rest or pickup input is
+## sent then.
 func is_game_input_enabled() -> bool:
-	return (_creation_screen == null or not _creation_screen.is_open()) and not _settings_menu_blocks_input()
+	return (_creation_screen == null or not _creation_screen.is_open()) and not _settings_menu_blocks_input() and not (_crafting_window != null and _crafting_window.blocks_game_input())
 
 
 func _on_character_state_changed() -> void:
@@ -2531,18 +2547,76 @@ func _on_create_result(_request_id: int, ok: bool, reason: String) -> void:
 		_creation_screen.show_server_reason(reason)
 
 
-## The mouse is free while the creation screen or the settings screen is
-## open and captured for the camera otherwise (never touched on a headless
-## display).
+## The mouse is free while the creation screen, the settings screen or the
+## crafting window is open and captured for the camera otherwise (never
+## touched on a headless display).
 func _apply_mouse_mode() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var screen_open: bool = (_creation_screen != null and _creation_screen.is_open()) or (_settings_menu != null and _settings_menu.is_open())
+	var screen_open: bool = (_creation_screen != null and _creation_screen.is_open()) or (_settings_menu != null and _settings_menu.is_open()) or (_crafting_window != null and _crafting_window.is_open())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if screen_open else Input.MOUSE_MODE_CAPTURED
 
 
 func _now_sec() -> float:
 	return float(Time.get_ticks_msec()) / 1000.0
+
+
+# ------------------------------------------------------------ crafting (F-8, docs/11 §2.32)
+
+## The crafting window (tools and tests).
+func crafting_window() -> CraftingWindow:
+	return _crafting_window
+
+
+func _setup_crafting_window() -> void:
+	_crafting_window = CraftingWindow.new()
+	_crafting_window.name = "CraftingWindow"
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.name = "CraftingLayer"
+	layer.layer = CRAFTING_LAYER
+	add_child(layer)
+	layer.add_child(_crafting_window)
+	_crafting_window.setup(RecipeCatalog.load_directory(), _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft())
+	_crafting_window.opened.connect(_apply_mouse_mode)
+	_crafting_window.closed.connect(_apply_mouse_mode)
+	_crafting_window.start_requested.connect(func(recipe_id: String) -> void: _crafting_module.request_start(recipe_id))
+	_crafting_window.stop_requested.connect(func() -> void: _crafting_module.request_stop())
+
+
+## True while the local player is in the world and alive.
+func _can_craft() -> bool:
+	return _crafting_module != null and _network.is_client() and _state.players.has(_state.local_player_id) and (_survival_state == null or not _survival_state.has_player(_state.local_player_id) or _survival_state.is_alive(_state.local_player_id))
+
+
+## Every tick: the window and its bar show what the player has and does.
+func _refresh_crafting() -> void:
+	if not _can_craft():
+		_crafting_window.close()
+		_crafting_window.refresh({}, false, "", 0.0)
+		return
+	var works: ClientCraftingState = _crafting_module.client_state
+	var carried: Dictionary[String, int] = {}
+	var fire_near: bool = false
+	if _crafting_window.is_open():
+		for row: Dictionary in _state.inventory:
+			var definition_id: String = str(row["definition_id"])
+			carried[definition_id] = int(carried.get(definition_id, 0)) + InventorySelectionPolicy.quantity_of_row(row)
+		fire_near = _build_presentation != null and _build_presentation.is_burning_fire_near()
+	_crafting_window.refresh(carried, fire_near, works.recipe_of(_state.local_player_id), works.share_of(_state.local_player_id))
+
+
+func _on_craft_result(_request_id: int, ok: bool, reason: String) -> void:
+	if not ok:
+		_crafting_window.show_message(ClientPresentationFormatter.format_crafting_refusal(reason))
+
+
+func _on_crafting_ended(player_id: String, recipe_id: String, reason: String) -> void:
+	if player_id != _state.local_player_id:
+		return
+	var text: String = ClientPresentationFormatter.format_crafting_end(_crafting_window.result_name(recipe_id), reason)
+	_crafting_window.show_message(text)
+	if not text.is_empty():
+		_show_consume_text(text)
 
 
 # ------------------------------------------------------------ settings screen (docs/11 §22)

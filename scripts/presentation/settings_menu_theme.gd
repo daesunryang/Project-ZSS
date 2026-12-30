@@ -72,6 +72,8 @@ static func build(menu: SettingsMenuSettings) -> Theme:
 	theme.set_stylebox(&"slider", &"HSlider", _track(menu.button_color.lightened(0.12), menu.panel_border_color))
 	theme.set_stylebox(&"grabber_area", &"HSlider", _track(menu.accent_color.darkened(0.15), menu.accent_color.darkened(0.15)))
 	theme.set_stylebox(&"grabber_area_highlight", &"HSlider", _track(menu.accent_color, menu.accent_color))
+	theme.set_stylebox(&"background", &"ProgressBar", _track(menu.button_color.lightened(0.12), menu.panel_border_color))
+	theme.set_stylebox(&"fill", &"ProgressBar", _track(menu.accent_color, menu.accent_color))
 
 	theme.set_type_variation(TITLE, &"Label")
 	theme.set_font(&"font", TITLE, bold)

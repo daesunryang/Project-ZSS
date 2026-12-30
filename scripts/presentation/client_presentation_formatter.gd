@@ -49,12 +49,12 @@ static func build_survival_lines(vitals: Dictionary, settings: ClientPresentatio
 	return lines
 
 
-## Always-visible movement key hint for the local client's configured keys.
-static func build_movement_lines(settings: CameraSettings) -> PackedStringArray:
-	return PackedStringArray(["이동 [%s/%s/%s/%s] | 달리기 [%s]" % [
+## Always-visible hint of the keys to move, run and open the crafting window.
+static func build_movement_lines(settings: CameraSettings, crafting_key: Key) -> PackedStringArray:
+	return PackedStringArray(["이동 [%s/%s/%s/%s] | 달리기 [%s] | 제작 [%s]" % [
 		key_label(settings.move_forward_key), key_label(settings.move_left_key),
 		key_label(settings.move_backward_key), key_label(settings.move_right_key),
-		key_label(settings.sprint_key),
+		key_label(settings.sprint_key), key_label(crafting_key),
 	]])
 
 
@@ -908,6 +908,53 @@ static func build_container_lines(phase: String, open_label: String, search_sec:
 	if first + listed < ids.size():
 		lines.append("  ... 아래 %d개" % (ids.size() - first - listed))
 	return lines
+
+
+## Why the server did not let the player make something (F-8).
+static func format_crafting_refusal(reason: String) -> String:
+	match reason:
+		"player_resting":
+			return "누운 채로는 만들 수 없습니다"
+		PostureService.REASON_PLAYER_PRONE:
+			return "엎드린 채로는 만들 수 없습니다"
+		CraftingService.REASON_BUSY:
+			return "하던 일을 먼저 끝내세요"
+		CraftingService.REASON_ALREADY_CRAFTING:
+			return "이미 만들고 있습니다"
+		CraftingRules.REASON_FIRE_OUT:
+			return "가까이에 타는 모닥불이 없습니다"
+		CraftingRules.REASON_TOOL_MISSING:
+			return "도구가 없습니다"
+		CraftingRules.REASON_MATERIALS_MISSING:
+			return "재료가 모자랍니다"
+		NetworkService.RATE_LIMITED:
+			return "요청이 너무 잦습니다"
+	return "제작 거부: %s" % reason
+
+
+## How the player's own work ended ("" for a dead character: the death
+## message says enough). `made`: the name of what it makes.
+static func format_crafting_end(made: String, reason: String) -> String:
+	match reason:
+		CraftingService.STOP_FINISHED:
+			return "%s 완성" % made
+		CraftingService.STOP_STOPPED:
+			return "제작을 그만뒀습니다"
+		CraftingService.STOP_MOVED:
+			return "움직여서 제작이 멈췄습니다"
+		CraftingService.STOP_INTERRUPTED:
+			return "공격을 받아 제작이 멈췄습니다"
+		CraftingService.STOP_SWITCHED:
+			return "다른 일을 해서 제작이 멈췄습니다"
+		CraftingRules.REASON_FIRE_OUT:
+			return "불이 꺼져 제작이 멈췄습니다"
+		CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING:
+			return "재료나 도구가 없어져 제작이 멈췄습니다"
+		"player_resting", PostureService.REASON_PLAYER_PRONE:
+			return "누워서 제작이 멈췄습니다"
+		"player_dead":
+			return ""
+	return "제작이 멈췄습니다: %s" % reason
 
 
 ## Server answer to a container request of any kind (open, close, take,

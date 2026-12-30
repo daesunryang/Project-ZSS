@@ -111,10 +111,11 @@ func test_far_zombie_values_must_be_usable() -> void:
 func test_movement_hud_names_walk_and_run_keys() -> void:
 	var settings: CameraSettings = CameraSettings.new()
 	settings.sprint_key = KEY_SHIFT
-	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(settings)
+	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(settings, ClientPresentationSettings.new().crafting_key)
 	assert_eq(lines.size(), 1)
 	assert_true(lines[0].contains("이동 [W/A/S/D]"), lines[0])
 	assert_true(lines[0].contains("달리기 [Shift]"), lines[0])
+	assert_true(lines[0].contains("제작 [Tab]"), lines[0])
 
 
 func test_client_view_stacks_the_left_hud_blocks_in_documented_order() -> void:

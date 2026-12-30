@@ -164,6 +164,8 @@ const ENVIRONMENT_MODEL_SETS: PackedStringArray = [ENVIRONMENT_MODEL_SET_STYLE_A
 ## Intent only; the server decides (and limits). Free keys next to Enter.
 @export var trim_key: Key = KEY_SEMICOLON
 @export var wash_key: Key = KEY_APOSTROPHE
+## Opens and closes the crafting window (F-8). The 26 letters are taken.
+@export var crafting_key: Key = KEY_TAB
 
 ## Trade (P2-T16, docs/00 ADR-022, docs/15 P2-243..P2-245). The request key
 ## asks the player the camera looks at (the candidate of
@@ -415,7 +417,7 @@ func validate() -> PackedStringArray:
 		errors.append("treat_target_range_m must be > 0")
 	if treat_target_half_angle_deg <= 0.0 or treat_target_half_angle_deg > 180.0:
 		errors.append("treat_target_half_angle_deg must be within (0, 180]")
-	var item_keys: Dictionary[String, Key] = {"select_previous_key": select_previous_key, "select_next_key": select_next_key, "drop_key": drop_key, "drop_stack_modifier_key": drop_stack_modifier_key, "wear_toggle_key": wear_toggle_key, "wear_restore_key": wear_restore_key, "trim_key": trim_key, "wash_key": wash_key}
+	var item_keys: Dictionary[String, Key] = {"select_previous_key": select_previous_key, "select_next_key": select_next_key, "drop_key": drop_key, "drop_stack_modifier_key": drop_stack_modifier_key, "wear_toggle_key": wear_toggle_key, "wear_restore_key": wear_restore_key, "trim_key": trim_key, "wash_key": wash_key, "crafting_key": crafting_key}
 	for key_name: String in item_keys:
 		if item_keys[key_name] == KEY_NONE:
 			errors.append("%s must not be KEY_NONE" % key_name)
@@ -516,6 +518,7 @@ func assigned_keys() -> Dictionary[String, Key]:
 		"wear_restore_key": wear_restore_key,
 		"trim_key": trim_key,
 		"wash_key": wash_key,
+		"crafting_key": crafting_key,
 		"trade_request_key": trade_request_key,
 		"trade_accept_key": trade_accept_key,
 		"trade_decline_key": trade_decline_key,
