@@ -25,6 +25,8 @@ const SINK_M: float = 0.006
 ## The palm touches the handle.
 const FLOAT_M: float = 0.003
 const SLICE_M: float = 0.005
+## The middle of the pan in its model: the handle points to +Z.
+const PAN_MIDDLE: Vector3 = Vector3(0.0, 0.02, -0.10)
 ## Slices from the end of the handle to above the hand on a shovel.
 const HAND_SLICES: int = 80
 ## No weapon in the hand, and one that is held by its body instead of a handle.
@@ -72,6 +74,24 @@ func test_work_gloves_hold_every_weapon() -> void:
 
 func test_half_gloves_hold_every_weapon() -> void:
 	_check_hold("half", ["hands", "gloves_half"])
+
+
+## The pan is made to stand on the ground. In the swing its flat bottom leads.
+func test_the_frying_pan_hits_with_its_bottom() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	var parts := _spawn("male")
+	var actor := parts.actor
+	var contact := (load(CombatFeelSettings.DEFAULT_PATH) as CombatFeelSettings).swing_contact_sec
+	var pans: Array[Transform3D] = []
+	for sec: float in [contact - 0.03, contact]:
+		actor.play_attack(StyleAActor.SWING, 0.0, "frying_pan")
+		actor.seek_swing_contact(sec)
+		var hand := actor._skeleton.get_bone_global_pose(actor._skeleton.find_bone(StyleAActor.RIGHT_HAND_BONE))
+		pans.append(hand * actor._weapon_pivot.transform * actor._weapon.transform * (actor._weapon.get_child(0) as Node3D).transform)
+	var way := (pans[1] * PAN_MIDDLE - pans[0] * PAN_MIDDLE).normalized()
+	var bottom := -pans[1].basis.y.normalized()
+	assert_true(way.dot(bottom) > 0.7, "the pan moves along its bottom by %.2f" % way.dot(bottom))
+	actor.free()
 
 
 ## The opened fingers belong to the weapon: they do not open more with every

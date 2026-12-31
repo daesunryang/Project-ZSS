@@ -71,6 +71,12 @@ const REPRESENTATIVES: Dictionary[String, String] = {
 	"melee_wooden_bat": "item_bat", "melee_metal_bat": "item_bat",
 	"melee_nail_bat": "item_bat", "melee_barbed_wire_bat": "item_bat",
 }
+## A cooking tool is made to stand on the ground. In the hand the end of its
+## handle is at the origin, the handle runs up +Y and the bottom faces -X, the
+## side that leads in the swing.
+const HELD_POSES: Dictionary[String, Transform3D] = {
+	"frying_pan": Transform3D(Basis(Vector3.BACK, -0.083) * Basis(Vector3.FORWARD, Vector3.RIGHT, Vector3.DOWN), Vector3(-0.0509, 0.2372, 0.0)),
+}
 # Legacy floor models point along +X and have an elevated handle.
 const FLOOR_GRIP_HEIGHT_M: Dictionary[String, float] = {
 	"item_bat": 0.045, "item_blade": 0.025, "item_axe": 0.035, "item_pipe": 0.038,
@@ -956,7 +962,12 @@ static func _held_mesh(definition_id: String) -> MeshInstance3D:
 static func _weapon_model(definition_id: String) -> Node3D:
 	var held: MeshInstance3D = _held_mesh(definition_id)
 	if held != null:
-		return held
+		if not HELD_POSES.has(definition_id):
+			return held
+		held.transform = HELD_POSES[definition_id]
+		var holder := Node3D.new()
+		holder.add_child(held)
+		return holder
 	var representative: String = REPRESENTATIVES.get(definition_id, "")
 	if representative.is_empty():
 		return null

@@ -10,6 +10,7 @@ extends RefCounted
 ## 1 = flat hand). Measured on both sexes; a weapon without a row stays as it is.
 const ROWS: Dictionary[String, Array] = {
 	"dev_melee_pipe": [-0.016, 0.0, 0.018, 24.0, 0.25, 0.25, 0.40, 0.45],
+	"frying_pan": [-0.009, 0.0, 0.012, 18.0, 0.15, 0.10, 0.25, 0.30],
 	"melee_barbed_wire_bat": [-0.014, 0.0, 0.016, 18.0, 0.20, 0.20, 0.35, 0.40],
 	# Nearer the end, so that the thumb clears the side handle.
 	"melee_baton": [-0.011, 0.015, 0.013, 15.0, 0.15, 0.10, 0.25, 0.35],
