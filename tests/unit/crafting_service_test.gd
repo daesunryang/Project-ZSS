@@ -11,6 +11,7 @@ const NAIL_BAT: String = "melee_nail_bat"
 const HATCHET: String = "melee_hatchet"
 const GUN: String = "gun_k17_service"
 const ATTACHMENT: String = "att_ext_mag_pistol"
+const DISMANTLE: String = "dismantle_gun"
 const JUNK: String = "dev_melee_pipe"
 ## Everything else a player can do with its hands; each starts one of them.
 const OTHER_WORK: PackedStringArray = ["cook", "search", "trade", "reload", "fit", "swing", "shoot", "throw"]
@@ -103,9 +104,9 @@ func _refusal(recipe_id: String) -> String:
 	return _crafting.try_start(_world, _alice.player_id, recipe_id).reason
 
 
-func _run(seconds: float) -> void:
-	for tick: int in range(roundi(seconds / TICK)):
-		_world.step_systems(TICK)
+func _run(seconds: float, tick_sec: float = TICK) -> void:
+	for tick: int in range(roundi(seconds / tick_sec)):
+		_world.step_systems(tick_sec)
 
 
 ## Why the work ended, from the recorded events (none = it goes on).
@@ -144,7 +145,8 @@ func test_every_recipe_turns_its_materials_into_its_result() -> void:
 		var before: Dictionary = _all_units()
 		var xp_before: int = _skills().xp_of(_alice.player_id, recipe.skill_id)
 		_begin(recipe.recipe_id)
-		_run(recipe.work_sec - 0.5)
+		# The many guns take a minute and more each: longer steps.
+		_run(recipe.work_sec - 0.5, TICK if recipe.group.is_empty() else 0.5)
 		assert_eq(_all_units(), before, recipe.recipe_id + ": nothing changes before it is done")
 		_run(1.0)
 		var after: Dictionary = before.duplicate()
@@ -322,6 +324,78 @@ func test_a_broken_gun_is_repaired_and_keeps_its_rounds() -> void:
 	assert_true(guns.request_fire(_world, _alice.player_id, 0.0, _stack(GUN)).ok)
 
 
+## F-18: the parts, the rounds in it and what is on it.
+func test_a_gun_comes_apart_and_gives_back_what_is_in_and_on_it() -> void:
+	_give(GUN)
+	_give("melee_wrench")
+	var gun: String = _stack(GUN)
+	assert_true(_world.inventory.set_item_attachments(_alice.inventory_id, gun, [ATTACHMENT]).ok)
+	assert_true(_world.inventory.set_item_firearm_state(_alice.inventory_id, gun, 20, 0.4).ok)
+	var before: Dictionary = _all_units()
+	assert_eq(_repair(gun, DISMANTLE), "")
+	assert_eq(_crafting.rows()[0]["recipe_id"], DISMANTLE)
+	_run(_recipe(DISMANTLE).work_sec - 0.5)
+	assert_eq(_all_units(), before, "nothing changes before it is done")
+	_run(1.0)
+	assert_eq(_all_units(), {"melee_wrench": 1, "firearm_parts": 2, "ammo_9mm": 20, ATTACHMENT: 1})
+	assert_eq([_carried("firearm_parts"), _carried("ammo_9mm"), _carried(ATTACHMENT)], [2, 20, 1], "all of it in the bag")
+	assert_eq(_endings(), PackedStringArray([CraftingService.STOP_FINISHED]))
+	assert_eq(_skills().xp_of(_alice.player_id, SkillCatalog.CRAFTING), 5)
+	assert_eq(_repair(gun, DISMANTLE), CraftingRules.REASON_ITEM_MISSING, "it is gone")
+
+
+func test_a_broken_gun_comes_apart_and_what_finds_no_room_lies_at_the_feet() -> void:
+	_give("melee_wrench")
+	_give(GUN)
+	var gun: String = _stack(GUN)
+	assert_true(_world.inventory.set_item_attachments(_alice.inventory_id, gun, [ATTACHMENT]).ok)
+	assert_true(_world.inventory.set_item_firearm_state(_alice.inventory_id, gun, 7, 0.0).ok)
+	while _world.inventory.items_in_inventory(_alice.inventory_id).size() < _world.inventory.capacity_of(_alice.inventory_id):
+		_give(JUNK)
+	var before: Dictionary = _all_units()
+	assert_eq(_repair(gun, DISMANTLE), "")
+	_run(_recipe(DISMANTLE).work_sec + TICK)
+	var after: Dictionary = before.duplicate()
+	after.erase(GUN)
+	after.merge({"firearm_parts": 2, "ammo_9mm": 7, ATTACHMENT: 1})
+	assert_eq(_all_units(), after, "nothing is lost")
+	assert_eq(["firearm_parts", "ammo_9mm", ATTACHMENT].filter(func(item_id: String) -> bool: return _carried(item_id) > 0).size(), 1, "one of the three has the slot of the gun")
+
+
+func test_a_gun_that_leaves_the_hands_or_is_fired_is_not_taken_apart() -> void:
+	var guns: FirearmService = _world.get_system(FirearmService.SYSTEM_ID) as FirearmService
+	_give(GUN)
+	_give("melee_wrench")
+	var gun: String = _stack(GUN)
+	assert_true(_world.inventory.set_item_firearm_state(_alice.inventory_id, gun, 5, 1.0).ok)
+	assert_eq(_repair(gun, DISMANTLE), "")
+	_run(1.0)
+	assert_true(guns.request_fire(_world, _alice.player_id, 0.0, gun).ok, "it still fires")
+	_run(TICK)
+	assert_eq(_endings(), PackedStringArray([CraftingService.STOP_SWITCHED]))
+	_run(3.0)
+	assert_eq(_repair(gun, DISMANTLE), "")
+	assert_true(_world.inventory.drop_item(_alice.inventory_id, gun, _world.cell_id_at(SPAWN), SPAWN).ok)
+	_run(TICK)
+	assert_eq(_endings(), PackedStringArray([CraftingRules.REASON_ITEM_MISSING]))
+	_run(_recipe(DISMANTLE).work_sec)
+	assert_eq([_carried("firearm_parts"), _world.inventory.get_item(gun).loaded_rounds], [0, 4])
+
+
+## F-18: what comes off the bench is empty and new, and it fires.
+func test_a_gun_that_was_made_is_new_and_empty() -> void:
+	var guns: FirearmService = _world.get_system(FirearmService.SYSTEM_ID) as FirearmService
+	_prepare(GUN)
+	_begin(GUN)
+	_run(_recipe(GUN).work_sec + TICK)
+	var gun: ItemInstance = _world.inventory.get_item(_stack(GUN))
+	assert_eq([gun.loaded_rounds, gun.condition, gun.attachments.size()], [0, 1.0, 0])
+	_give("ammo_9mm", 5)
+	assert_true(guns.request_reload(_world, _alice.player_id, gun.item_instance_id).ok)
+	_run(4.0)
+	assert_true(guns.request_fire(_world, _alice.player_id, 0.0, gun.item_instance_id).ok)
+
+
 func test_a_skilled_player_needs_less() -> void:
 	var hatchet: String = _worn_hatchet(0.1, 2)
 	assert_eq(_repair(hatchet), CraftingRules.REASON_MATERIALS_MISSING)
@@ -342,6 +416,8 @@ func test_what_a_repair_is_refused_for() -> void:
 	assert_eq(_repair(hatchet, "repair_wood"), CraftingRules.REASON_ITEM_MISSING, "not with nails")
 	assert_eq(_repair(""), CraftingService.REASON_UNKNOWN_RECIPE, "a repair of nothing")
 	assert_eq(_repair(hatchet, "melee_spear"), CraftingService.REASON_UNKNOWN_RECIPE, "nothing is made out of it")
+	assert_eq(_repair("", DISMANTLE), CraftingService.REASON_UNKNOWN_RECIPE, "nothing is taken apart")
+	assert_eq(_repair(hatchet, DISMANTLE), CraftingRules.REASON_ITEM_MISSING, "a hatchet has no parts")
 	_lie_down()
 	assert_eq(_repair(hatchet), PostureService.REASON_PLAYER_PRONE)
 

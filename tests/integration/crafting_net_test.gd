@@ -267,6 +267,33 @@ func test_a_worn_weapon_is_repaired() -> void:
 	await _assert_items_match(clients, "repaired")
 
 
+## F-18: the owner's mirror gets the parts, the rounds and the attachment, and nobody else
+## can ask for it.
+func test_a_gun_is_taken_apart() -> void:
+	var apart: RecipeDefinition = RecipeCatalog.load_directory().get_recipe("dismantle_gun").duplicate() as RecipeDefinition
+	apart.work_sec = WORK_SEC
+	_config.recipes.add(apart)
+	var clients: Array[NetworkService] = await _start(["alice", "bob"])
+	if clients.is_empty():
+		return
+	var alice: NetworkService = clients[0]
+	var alice_id: String = alice.client_state.local_player_id
+	_give(alice, {"gun_k17_service": 1, "melee_wrench": 1})
+	var gun: String = ConstructionTestKit.stacks(_world, _world.get_player(alice_id), "gun_k17_service")[0]
+	assert_true(_world.inventory.set_item_attachments(_bag(alice), gun, ["att_red_dot"]).ok)
+	assert_true(_world.inventory.set_item_firearm_state(_bag(alice), gun, 6, 1.0).ok)
+	var refused: Array[Array] = _results_of(clients[1])
+	var bobs: int = _module(clients[1]).request_start("dismantle_gun", gun)
+	assert_true(await _wait(func() -> bool: return not refused.is_empty()))
+	assert_eq(refused, [[bobs, false, CraftingRules.REASON_ITEM_MISSING]] as Array[Array])
+	var endings: Array[Array] = _endings_of(alice)
+	_module(alice).request_start("dismantle_gun", gun)
+	assert_true(await _wait(func() -> bool: return not endings.is_empty()), "it ends")
+	assert_eq(endings, [[alice_id, "dismantle_gun", CraftingService.STOP_FINISHED]] as Array[Array])
+	assert_eq([_carried(alice, "gun_k17_service"), _carried(alice, "firearm_parts"), _carried(alice, "ammo_9mm"), _carried(alice, "att_red_dot")], [0, 2, 6, 1])
+	await _assert_items_match(clients, "taken apart")
+
+
 func test_malformed_and_hurried_requests_change_nothing() -> void:
 	var clients: Array[NetworkService] = await _start(["alice"])
 	if clients.is_empty():

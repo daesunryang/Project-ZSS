@@ -43,10 +43,12 @@ func _button(node_name: String) -> Button:
 	return _find(node_name) as Button
 
 
-## recipe id -> what the list says beside it.
-func _reasons() -> Dictionary[String, String]:
+## recipe id -> what the first list (`guns`: that of guns and rounds) says beside it.
+func _reasons(guns: bool = false) -> Dictionary[String, String]:
 	var reasons: Dictionary[String, String] = {}
 	for recipe: RecipeDefinition in _recipes.all():
+		if recipe.group.is_empty() == guns:
+			continue
 		reasons[recipe.recipe_id] = (_button(CraftingWindow.ROW_PREFIX + recipe.recipe_id).get_node(CraftingWindow.NODE_REASON) as Label).text
 	return reasons
 
@@ -89,10 +91,10 @@ func _row(definition_id: String, condition: float, slot: int, quantity: int = 1)
 	return item.to_dict()
 
 
-## The repair list from its top, "text | what is missing".
-func _worn() -> PackedStringArray:
+## The repair list from its top, "text | what is missing"; or that of what can be taken apart.
+func _worn(prefix: String = CraftingWindow.REPAIR_ROW_PREFIX) -> PackedStringArray:
 	var lines: PackedStringArray = []
-	for row: Node in _window.find_children(CraftingWindow.REPAIR_ROW_PREFIX + "*", "Button", true, false):
+	for row: Node in _window.find_children(prefix + "*", "Button", true, false):
 		lines.append("%s | %s" % [(row as Button).text, (row.get_node(CraftingWindow.NODE_REASON) as Label).text])
 	return lines
 
@@ -129,7 +131,59 @@ func test_every_recipe_is_listed_and_says_what_is_missing_first() -> void:
 		assert_true(row.encloses(reason) and absf(row.get_center().y - reason.get_center().y) <= 1.0, "the reason is inside its row: %s %s" % [row, reason])
 	for recipe: RecipeDefinition in _recipes.all():
 		_window.refresh(_bag(_all_for(recipe.recipe_id)), true, "", 0.0)
-		assert_eq(_reasons()[recipe.recipe_id], "", recipe.recipe_id + " can be made")
+		assert_eq(_reasons(not recipe.group.is_empty())[recipe.recipe_id], "", recipe.recipe_id + " can be made")
+
+
+## F-18: guns and their rounds have a list of their own.
+func test_guns_and_rounds_are_made_in_the_second_list() -> void:
+	_window.open()
+	assert_false(_button(CraftingWindow.ROW_PREFIX + "gun_k17_service").is_visible_in_tree(), "not among the food")
+	_button(CraftingWindow.NODE_GUNS_TAB).pressed.emit()
+	assert_true(_button(CraftingWindow.ROW_PREFIX + "ammo_9mm").is_visible_in_tree())
+	assert_false(_button(CraftingWindow.ROW_PREFIX + "stew").is_visible_in_tree())
+	assert_eq(_reasons(true).size(), 42)
+	assert_eq(_texts()[0], "9mm 탄 x10", "the first one is chosen")
+	_window.refresh(_bag({"gunpowder": 1, "bullet_casings": 10, "scrap_metal": 4, "firearm_parts": 5, "melee_wrench": 1}), false, "", 0.0)
+	var reasons: Dictionary[String, String] = _reasons(true)
+	assert_eq([reasons["ammo_9mm"], reasons["gun_k17_service"], reasons["gun_r6_service"], reasons["gun_db_side_by_side"]], ["망치 없음", "", "총 부품 모자람", "고철 모자람"])
+	_button(CraftingWindow.ROW_PREFIX + "gun_k17_service").pressed.emit()
+	assert_eq(_texts()[0], "K17 제식 권총")
+	assert_eq(Array(_needs()), ["재료 총 부품 5/4", "고철 4/4", "도구 렌치", "곳 아무 데서나", "시간 60초"])
+	_button(CraftingWindow.NODE_MAKE).pressed.emit()
+	assert_eq(_started, ["gun_k17_service"] as Array[String])
+	_window.refresh(_bag({}), false, "gun_k17_service", 0.5)
+	assert_eq(((_find(CraftingWindow.NODE_WORK) as Control).get_child(0) as Label).text, "K17 제식 권총 만드는 중")
+	# Each list keeps what was chosen in it.
+	_button(CraftingWindow.NODE_MAKING_TAB).pressed.emit()
+	assert_eq(_texts()[0], "스튜 x2")
+	_button(CraftingWindow.NODE_GUNS_TAB).pressed.emit()
+	assert_eq(_texts()[0], "K17 제식 권총")
+
+
+func test_carried_guns_are_taken_apart_in_the_last_list() -> void:
+	_window.open()
+	_button(CraftingWindow.NODE_DISMANTLE_TAB).pressed.emit()
+	assert_true((_find(CraftingWindow.NODE_NO_GUNS) as Label).is_visible_in_tree(), "no gun is carried")
+	assert_false(_button(CraftingWindow.NODE_MAKE).is_visible_in_tree())
+	var loaded: Dictionary = _row("gun_k17_service", 1.0, 0)
+	loaded["loaded_rounds"] = 5
+	loaded["attachments"] = ["att_red_dot"]
+	var bag: Array[Dictionary] = [loaded, _row("gun_h7_bolt", 0.0, 1), _row("melee_hammer", 0.5, 2)]
+	_window.refresh(bag, false, "", 0.0)
+	assert_eq(_worn(CraftingWindow.DISMANTLE_ROW_PREFIX), PackedStringArray(["H7 볼트액션 소총 부서짐 | 렌치 없음", "K17 제식 권총 | 렌치 없음"]), "new ones too, the most worn first")
+	assert_eq(_texts(), PackedStringArray(["H7 볼트액션 소총", "나오는 것: 총 부품 2"]))
+	bag.append(_row("melee_wrench", 1.0, 3))
+	_window.refresh(bag, false, "", 0.0)
+	_button(CraftingWindow.DISMANTLE_ROW_PREFIX + "item_000001").pressed.emit()
+	assert_eq(_texts(), PackedStringArray(["K17 제식 권총", "나오는 것: 총 부품 2, 남은 탄 5, 레드 도트"]))
+	assert_eq(Array(_needs()), ["도구 렌치", "곳 아무 데서나", "시간 20초"])
+	var ask: Button = _button(CraftingWindow.NODE_MAKE)
+	assert_eq([ask.disabled, ask.text], [false, "분해하기"])
+	ask.pressed.emit()
+	assert_eq(_started, ["dismantle_gun item_000001"] as Array[String])
+	_window.refresh(bag, false, "dismantle_gun", 0.5)
+	assert_eq(((_find(CraftingWindow.NODE_WORK) as Control).get_child(0) as Label).text, "K17 제식 권총 분해하는 중")
+	assert_eq([_window.result_name("dismantle_gun"), _window.work_name("dismantle_gun")], ["K17 제식 권총", "분해"])
 
 
 func test_the_details_count_what_the_player_has() -> void:
@@ -199,7 +253,7 @@ func test_worn_weapons_are_listed_and_repaired_in_the_second_list() -> void:
 	_window.choose_item("item_000001")
 	_window.close()
 	assert_eq(((_find(CraftingWindow.NODE_HUD) as Control).get_child(0).get_child(0) as Label).text, "소방도끼 고치는 중")
-	assert_eq([_window.result_name("repair_metal"), _window.is_repair("repair_metal"), _window.is_repair("stew")], ["소방도끼", true, false])
+	assert_eq([_window.result_name("repair_metal"), _window.work_name("repair_metal"), _window.work_name("stew")], ["소방도끼", "수리", "제작"])
 	# Repaired: it goes down the list, or off it, and the next one is chosen.
 	_window.open()
 	bag[0]["condition"] = 1.0
@@ -216,17 +270,26 @@ func test_a_bag_full_of_worn_weapons_does_not_stretch_the_window() -> void:
 	for slot: int in 24:
 		bag.append(_row("melee_barbed_wire_bat", 0.01 * slot, slot))
 	_window.open()
-	_window.show_repairs(true)
 	_window.refresh(bag, false, "", 0.0)
-	await tree.process_frame
-	await tree.process_frame
 	assert_eq(_worn().size(), 24)
-	assert_eq((_find("Panel") as Control).size, CraftingWindow.PANEL_SIZE)
-	for slot: int in [0, 5]:
-		var row: Button = _button(CraftingWindow.REPAIR_ROW_PREFIX + "item_%06d" % (slot + 1))
+	var rows: Dictionary[CraftingWindow.Page, Array] = {
+		CraftingWindow.Page.REPAIR: [_button(CraftingWindow.REPAIR_ROW_PREFIX + "item_000001"), _button(CraftingWindow.REPAIR_ROW_PREFIX + "item_000006")],
+		CraftingWindow.Page.GUNS: _window.find_children(CraftingWindow.ROW_PREFIX + "*", "Button", true, false).filter(func(row: Node) -> bool: return not _recipes.get_recipe(str(row.name).trim_prefix(CraftingWindow.ROW_PREFIX)).group.is_empty()),
+	}
+	assert_eq(rows[CraftingWindow.Page.GUNS].size(), 42)
+	for page: CraftingWindow.Page in rows:
+		_window.show_page(page)
+		await tree.process_frame
+		await tree.process_frame
+		assert_eq((_find("Panel") as Control).size, CraftingWindow.PANEL_SIZE)
+		_assert_words_do_not_touch(rows[page])
+
+
+func _assert_words_do_not_touch(rows: Array) -> void:
+	for row: Button in rows:
 		var reason: Label = row.get_node(CraftingWindow.NODE_REASON) as Label
 		var words: float = row.get_theme_font(&"font").get_string_size(row.text, HORIZONTAL_ALIGNMENT_LEFT, -1, row.get_theme_font_size(&"font_size")).x + reason.get_theme_font(&"font").get_string_size(reason.text, HORIZONTAL_ALIGNMENT_LEFT, -1, reason.get_theme_font_size(&"font_size")).x
-		assert_true(words + 3.0 * SettingsMenuTheme.BUTTON_PADDING.x < row.size.x, "the words do not touch: %.0f of %.0f px" % [words, row.size.x])
+		assert_true(words + 3.0 * SettingsMenuTheme.BUTTON_PADDING.x < row.size.x, "%s: the words do not touch: %.0f of %.0f px" % [row.text, words, row.size.x])
 
 
 ## 1280x720 and larger show it in its own size.
@@ -297,7 +360,7 @@ func test_every_result_has_a_model_and_it_is_drawn_only_while_open() -> void:
 	for recipe: RecipeDefinition in _recipes.all():
 		_window.choose(recipe.recipe_id)
 		assert_not_null(model.mesh, recipe.recipe_id + " has a model")
-	_window.show_repairs(true)
+	_window.show_page(CraftingWindow.Page.REPAIR)
 	for recipe_id: String in ["repair_wood", "repair_metal", "repair_machine", "repair_gun"]:
 		for item_id: String in _recipes.get_recipe(recipe_id).repairs:
 			_window.refresh([_row(item_id, 0.5, 0)], false, "", 0.0)
@@ -315,10 +378,13 @@ func test_the_reasons_are_told_in_korean() -> void:
 		assert_false(ClientPresentationFormatter.format_crafting_refusal(reason).contains(reason), reason)
 	var ends: PackedStringArray = [CraftingService.STOP_FINISHED, CraftingService.STOP_STOPPED, CraftingService.STOP_MOVED, CraftingService.STOP_INTERRUPTED, CraftingService.STOP_SWITCHED, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, "player_resting", PostureService.REASON_PLAYER_PRONE]
 	for reason: String in ends:
-		for repair: bool in [false, true]:
-			var text: String = ClientPresentationFormatter.format_crafting_end("스튜", reason, repair)
+		var works: PackedStringArray = [ClientPresentationFormatter.WORK_MAKING, ClientPresentationFormatter.WORK_REPAIR, ClientPresentationFormatter.WORK_DISMANTLING]
+		for work: String in works:
+			var text: String = ClientPresentationFormatter.format_crafting_end("스튜", reason, work)
 			assert_false(text.is_empty() or text.contains(reason), reason)
-			assert_false(text.contains("제작" if repair else "수리"), text)
-	assert_eq(ClientPresentationFormatter.format_crafting_end("삽", CraftingService.STOP_FINISHED, true), "삽 수리 완료")
+			assert_false(Array(works).any(func(other: String) -> bool: return other != work and text.contains(other)), text)
+	assert_eq(ClientPresentationFormatter.format_crafting_end("삽", CraftingService.STOP_FINISHED, "수리"), "삽 수리 완료")
+	assert_eq(ClientPresentationFormatter.format_crafting_end("삽", CraftingService.STOP_STOPPED, "분해"), "분해를 그만뒀습니다")
+	assert_eq(ClientPresentationFormatter.format_crafting_end("삽", CraftingService.STOP_MOVED, "분해"), "움직여서 분해가 멈췄습니다")
 	assert_eq(ClientPresentationFormatter.format_crafting_end("스튜", CraftingService.STOP_FINISHED), "스튜 완성")
 	assert_eq(ClientPresentationFormatter.format_crafting_end("스튜", "player_dead"), "")

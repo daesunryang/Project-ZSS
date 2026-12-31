@@ -7,7 +7,8 @@ extends RefCounted
 const REASON_FIRE_OUT: String = BuildingService.REASON_FIRE_OUT
 const REASON_TOOL_MISSING: String = "tool_missing"
 const REASON_MATERIALS_MISSING: String = BuildingService.REASON_MATERIALS_MISSING
-## What a repair is about is not carried, or is not repaired this way.
+## What a repair is about, or is to be taken apart, is not carried, or does not
+## belong to the recipe.
 const REASON_ITEM_MISSING: String = "item_missing"
 const REASON_NOT_WORN: String = "not_worn"
 
@@ -39,14 +40,14 @@ static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], 
 	return ""
 
 
-## The first thing missing to repair the item `item_id` out of `items` ("" =
-## nothing). The thing itself is not one of the tools.
-static func missing_to_repair(recipe: RecipeDefinition, items: Array[ItemInstance], item_id: String, fire_near: bool) -> String:
+## The first thing missing to repair the item `item_id` out of `items`, or to take
+## it apart ("" = nothing). The thing itself is not one of the tools.
+static func missing_for_item(recipe: RecipeDefinition, items: Array[ItemInstance], item_id: String, fire_near: bool) -> String:
 	var others: Array[ItemInstance] = items.duplicate()
 	for item: ItemInstance in items:
-		if item.item_instance_id == item_id and recipe.repairs.has(item.definition_id):
+		if item.item_instance_id == item_id and (recipe.repairs.has(item.definition_id) or recipe.dismantles.has(item.definition_id)):
 			others.erase(item)
-			return REASON_NOT_WORN if item.condition >= ItemInstance.MAX_UNIT_VALUE else missing(recipe, carried_of(others), fire_near)
+			return REASON_NOT_WORN if recipe.dismantles.is_empty() and item.condition >= ItemInstance.MAX_UNIT_VALUE else missing(recipe, carried_of(others), fire_near)
 	return REASON_ITEM_MISSING
 
 

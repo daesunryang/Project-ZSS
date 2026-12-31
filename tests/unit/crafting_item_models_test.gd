@@ -19,6 +19,9 @@ const SIZES_M: Dictionary[String, Array] = {
 	"grill_grate": [0.42, 0.50, 0.01, 0.03],
 	"wire": [0.13, 0.20, 0.03, 0.08],
 	"scrap_metal": [0.15, 0.22, 0.04, 0.08],
+	"gunpowder": [0.07, 0.10, 0.11, 0.15],
+	"bullet_casings": [0.08, 0.13, 0.015, 0.04],
+	"firearm_parts": [0.13, 0.19, 0.02, 0.05],
 }
 
 

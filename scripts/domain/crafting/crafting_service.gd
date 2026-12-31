@@ -1,24 +1,25 @@
 class_name CraftingService
 extends ServerSystem
-## Players make things from what they carry (F-8, docs/09 §14.33) and repair
-## what is worn with it (F-10). System id
+## Players make things from what they carry (F-8, docs/09 §14.33), repair
+## what is worn with it (F-10) and take guns apart (F-18). System id
 ## "crafting"; registered LAST by ServerComposition, so its step sees what
 ## this tick did to whoever is at work.
 ##
-## A request names a recipe, and the item when it is to be repaired: which
+## A request names a recipe, and the item when it is to be repaired or taken apart: which
 ## fire and which stacks are used is decided here. A repair takes fewer
 ## materials at a higher repair level (SkillService.reduced_costs, the level
 ## at the start), gives CraftingRules.REPAIR_SHARE of the durability back and
-## can be done again and again. The work goes on by itself, `handling_multiplier` *
+## can be done again and again. What is taken apart leaves; the parts come, and what was
+## in and on it (FirearmService.contents_of). The work goes on by itself, `handling_multiplier` *
 ## PlayerModifier.WORK_SPEED seconds of work a second (like building), until
 ## it is done or something in _stop_reason() ends it. Nothing is used up
 ## before it is done; then the materials leave and the result arrives in one
 ## transaction. A stopped work starts from the beginning.
 ##
 ## Refusals of try_start, first failure wins: not_online, player_dead,
-## player_resting, player_prone, unknown_recipe (also a repair without an
-## item, or an item without a repair), already_crafting, busy (another work of
-## _other_work), then what CraftingRules.missing or missing_to_repair names.
+## player_resting, player_prone, unknown_recipe (also a recipe that needs an
+## item without one, or the reverse), already_crafting, busy (another work of
+## _other_work), then what CraftingRules.missing or missing_for_item names.
 ##
 ## Rows (rows(), drain_events(), ActionResult.event; JSON-safe):
 ##   {player_id, recipe_id, fire_id ("" = no fire), done (0..1), left_sec
@@ -52,7 +53,7 @@ const MAX_PENDING_EVENTS: int = 256
 
 class Work extends RefCounted:
 	var recipe: RecipeDefinition = null
-	## The item that is repaired, "" = something is made.
+	## The item that is repaired or taken apart, "" = something is made.
 	var item_id: String = ""
 	var fire_id: String = ""
 	var from: Vector3 = Vector3.ZERO
@@ -83,7 +84,7 @@ func try_start(world: ServerWorld, player_id: String, recipe_id: String, item_id
 	var recipe: RecipeDefinition = _recipes.get_recipe(recipe_id)
 	var reason: String = _block_reason(world, player_id)
 	if reason.is_empty():
-		if recipe == null or recipe.repairs.is_empty() != item_id.is_empty():
+		if recipe == null or recipe.needs_item() == item_id.is_empty():
 			reason = REASON_UNKNOWN_RECIPE
 		elif _works.has(player_id):
 			reason = REASON_ALREADY_CRAFTING
@@ -212,7 +213,7 @@ func _stop_reason(world: ServerWorld, player_id: String, work: Work, changed: Di
 func _missing(world: ServerWorld, player_id: String, work: Work) -> String:
 	var items: Array[ItemInstance] = world.inventory.items_in_inventory(world.get_player(player_id).inventory_id)
 	var at_fire: bool = not work.fire_id.is_empty() and _building(world).is_burning(work.fire_id)
-	return CraftingRules.missing(work.recipe, CraftingRules.carried_of(items), at_fire) if work.item_id.is_empty() else CraftingRules.missing_to_repair(work.recipe, items, work.item_id, at_fire)
+	return CraftingRules.missing(work.recipe, CraftingRules.carried_of(items), at_fire) if work.item_id.is_empty() else CraftingRules.missing_for_item(work.recipe, items, work.item_id, at_fire)
 
 
 ## True while the player does something else with its hands. Asked instead of
@@ -238,7 +239,12 @@ func _speed_of(world: ServerWorld, player_id: String) -> float:
 
 func _finish(world: ServerWorld, player_id: String, work: Work) -> void:
 	var recipe: RecipeDefinition = work.recipe
-	if not (_make(world, player_id, recipe) if work.item_id.is_empty() else _repair(world, player_id, work)):
+	var is_done: bool
+	if work.item_id.is_empty():
+		is_done = _make(world, player_id, recipe)
+	else:
+		is_done = _repair(world, player_id, work) if recipe.dismantles.is_empty() else _dismantle(world, player_id, work)
+	if not is_done:
 		GameLogger.error("crafting", "the result could not be made", {"player_id": player_id, "recipe_id": recipe.recipe_id, "item_id": work.item_id, "operation": "finish"})
 		_end(player_id, CraftingRules.REASON_MATERIALS_MISSING)
 		return
@@ -251,6 +257,22 @@ func _repair(world: ServerWorld, player_id: String, work: Work) -> bool:
 	var bag: String = world.get_player(player_id).inventory_id
 	var item: ItemInstance = world.inventory.get_item(work.item_id)
 	return item != null and world.inventory.take_items(bag, CraftingRules.materials_of(work.recipe, world.inventory.items_in_inventory(bag))).ok and world.inventory.set_item_condition(bag, work.item_id, CraftingRules.repaired(item.condition)).ok
+
+
+## The gun leaves; its parts and what was in and on it come. False: nothing
+## changed.
+func _dismantle(world: ServerWorld, player_id: String, work: Work) -> bool:
+	var player: PlayerState = world.get_player(player_id)
+	var guns: FirearmService = world.get_system(FirearmService.SYSTEM_ID) as FirearmService
+	var gun: ItemInstance = world.inventory.get_item(work.item_id)
+	if gun == null:
+		return false
+	var back: Dictionary[String, int] = guns.contents_of(gun)
+	back[work.recipe.result_id] = work.recipe.result_quantity
+	if not world.inventory.take_items(player.inventory_id, [{InventoryService.OFFER_ITEM_ID: work.item_id, InventoryService.OFFER_QUANTITY: 1}]).ok:
+		return false
+	guns.give_back(world, player, back)
+	return true
 
 
 ## The materials leave and the result arrives. False: nothing changed.

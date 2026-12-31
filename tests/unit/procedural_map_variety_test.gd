@@ -163,7 +163,7 @@ func test_loot_fits_the_kind_of_building() -> void:
 	assert_true(_loot_share(tables, table_of["materials_warehouse"], MATERIALS) >= 0.7, "a materials warehouse is wood, nails, wire and scrap metal")
 	assert_true(_loot_share(tables, table_of["factory"], MATERIALS) >= 0.3, "a factory has materials")
 	assert_true(_loot_share(tables, table_of["factory"], [], "melee_") >= 0.3, "and tools")
-	assert_true(_loot_share(tables, table_of["gun_store"], [], "melee_") >= 0.8, "a gun store sells weapons (melee until F-17)")
+	assert_true(_loot_share(tables, table_of["gun_store"], ["gunpowder", "bullet_casings", "firearm_parts"], "melee_") >= 0.8, "a gun store sells weapons and what guns are made of")
 	assert_true(_loot_share(tables, table_of["pharmacy"], ["dev_bandage", "dev_cure", "alcohol"]) >= 0.6, "a pharmacy is medical")
 	assert_true(_loot_share(tables, table_of["hospital"], ["dev_bandage", "dev_cure", "alcohol"]) >= 0.6)
 	# The hook for F-17: the armoury table of police stations and gun stores.

@@ -2649,7 +2649,7 @@ func _on_craft_result(_request_id: int, ok: bool, reason: String) -> void:
 func _on_crafting_ended(player_id: String, recipe_id: String, reason: String) -> void:
 	if player_id != _state.local_player_id:
 		return
-	var text: String = ClientPresentationFormatter.format_crafting_end(_crafting_window.result_name(recipe_id), reason, _crafting_window.is_repair(recipe_id))
+	var text: String = ClientPresentationFormatter.format_crafting_end(_crafting_window.result_name(recipe_id), reason, _crafting_window.work_name(recipe_id))
 	_crafting_window.show_message(text)
 	if not text.is_empty():
 		_show_consume_text(text)

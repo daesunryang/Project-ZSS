@@ -1,5 +1,6 @@
 """Build the items of the crafting and cooking frame (docs/09 14.33) with Blender 5.3:
-stew, fried_rice, salad, jam, wire, scrap_metal and cooking_pot; the other things to cook with
+stew, fried_rice, salad, jam, wire, scrap_metal and cooking_pot; what guns and rounds are made
+of (gunpowder, bullet_casings, firearm_parts); the other things to cook with
 (frying_pan, ramen_pot, kettle, grill_grate), what they look like at work
 (*_full, only shown on a fire) and what is made in them (cooked_ramen, mixed_grill).
 
@@ -739,6 +740,11 @@ def scrap_metal():
         (ring(head, round_line(0.0002, 18), 0.0062, True), rust, (0, 90, -20), (-0.066, -0.042, 0.0088)),
         (ring(round_line(0.0046, 12), round_line(0.0002, 12), 0.040, False), rust, (0, 90, -20), (-0.066, -0.042, 0.0088)),
     ]
+    return laid(pieces)
+
+
+def laid(pieces):
+    """Pieces of `patch` surfaces on one mesh, baked from themselves."""
     low, highs, islands = Low(), [], []
     for index, (parts, mat, turned_by, at) in enumerate(pieces):
         turn = (Matrix.Rotation(math.radians(turned_by[2]), 3, "Z") @ Matrix.Rotation(math.radians(turned_by[1]), 3, "Y") @ Matrix.Rotation(math.radians(turned_by[0]), 3, "X"))
@@ -771,6 +777,133 @@ def scrap_metal():
         spots = [(x + (u if lying else v) * scale, y + (v if lying else u) * scale) for u, v in flat]
         low.add(points, faces, [[spots[i] for i in face] for face in faces])
     return low, highs
+
+
+# ------------------------------------------------------------ what guns and rounds are made of
+
+def gunpowder():
+    """A tin of powder with a screw cap; a flame on its label instead of words."""
+    body = [(0.0, 0.0030), (0.0375, 0.0030), (0.0385, 0.0), (0.0405, 0.0004), (0.0412, 0.0022), (0.0400, 0.0045), (0.0398, 0.0070), (0.0398, 0.0980), (0.0400, 0.1005),
+            (0.0412, 0.1028), (0.0405, 0.1045), (0.0385, 0.1050), (0.0330, 0.1072), (0.0225, 0.1110), (0.0185, 0.1125)]
+    lid = [(0.0195, 0.1115), (0.0208, 0.1120), (0.0210, 0.1135), (0.0210, 0.1262), (0.0202, 0.1278), (0.0180, 0.1283), (0.0, 0.1280)]
+    red = material("red", ["4a3a33", "5c1a15", "6e1f18", "7a261c"], 42, (0.38, 0.62), 0.0002, 220, metal=0.2)
+    tin = material("tin", ["6d6a62", "918e85", "a9a69b"], 60, (0.30, 0.52), 0.0002, 200, metal=1.0)
+    paper = material("paper", ["b9a67c", "cdbd94", "d8caa4"], 40, (0.78, 0.92), 0.0002, 300)
+    orange = material("orange", ["b5581c", "c8671f", "cf7430"], 70, (0.70, 0.88))
+    ink = material("ink", ["1f1b19", "2b2622"], 60, (0.7, 0.85))
+    top = add("lid", *turned(dense(lid, 0.0006), 200), tin)
+    for v in top.data.vertices:  # the knurled side
+        if 0.1145 < v.co.z < 0.1255 and math.hypot(v.co.x, v.co.y) > 0.0205:
+            k = 1.0 + 0.02 * math.cos(math.atan2(v.co.y, v.co.x) * 40)
+            v.co.x, v.co.y = v.co.x * k, v.co.y * k
+    wide, high, radius, middle = 0.066, 0.062, 0.0402, 0.0525
+    points, faces, _flat = patch([[(radius * math.sin(u), -radius * math.cos(u), middle + high * (j / 248 - 0.5)) for u in [wide / radius * (i / 264 - 0.5) for i in range(265)]] for j in range(249)])
+    label = add("label", points, faces, paper)
+    at = lambda p: (radius * math.atan2(p.x, -p.y), p.z - middle)  # along the label, up it
+
+    def flame(p, size, foot):
+        """Three tongues that stand on one round base."""
+        u, v = at(p)
+        for lean, wide, tall in ((0.10, 0.30, 1.0), (-0.24, 0.22, 0.66), (0.30, 0.20, 0.58)):
+            up = (v - foot) / (size * tall)
+            if 0.0 < up < 1.0:
+                half = math.sqrt(1 - (1 - up / 0.3) ** 2) if up < 0.3 else ((1 - up) / 0.7) ** 0.85
+                if abs(u - size * lean * (0.35 + 0.9 * up * up)) < size * wide * half:
+                    return True
+        return False
+    away = lambda p: sum(map(abs, at(p)))
+    paint(label, orange, lambda p: away(p) < 0.0245)
+    paint(label, ink, lambda p: 0.0215 < away(p) < 0.0235 or flame(p, 0.0240, -0.0115) and not flame(p, 0.0095, -0.0095) or 0.0275 < abs(at(p)[1]) < 0.0285)
+    low = Low()
+    low.lathe(body, (0.004, 0.004, 0.992, 0.60), 36)
+    low.lathe(lid, (0.004, 0.63, 0.992, 0.20), 36)
+    return low, [lathe("tin", body, red), top, label]
+
+
+def bullet_casings():
+    """Spent brass in a heap: each lies on the ground or on those already there."""
+    rng = random.Random(5)
+    kinds = (  # radius, length, radius at the mouth, how far the straight part goes
+        (0.0050, 0.0190, 0.0049, 0.97), (0.0060, 0.0230, 0.0059, 0.97), (0.0056, 0.0390, 0.0043, 0.78), (0.0049, 0.0445, 0.0033, 0.80))
+    low, lying = Low(), []
+    near = lambda a, b, c, d: min((a.lerp(b, i / 8) - c.lerp(d, j / 8)).length for i in range(9) for j in range(9))
+    for index in range(16):
+        radius, length, mouth, straight = kinds[index % 4]
+        best = None
+        for _try in range(60):
+            a, out = rng.uniform(0, math.tau), 0.050 * math.sqrt(rng.random())
+            yaw, z = rng.uniform(0, math.tau), radius
+            half = Vector((math.cos(yaw), math.sin(yaw), 0)) * length / 2
+            spot = Vector((out * math.cos(a), out * math.sin(a), 0))
+            while any(near(spot - half + Vector((0, 0, z)), spot + half + Vector((0, 0, z)), c, d) < radius + r for c, d, r in lying):
+                z += 0.0004
+            score = z + 0.16 * out
+            if best is None or score < best[0]:
+                best = (score, spot + Vector((0, 0, z)), half, yaw)
+        _score, middle, half, yaw = best
+        lying.append((middle - half, middle + half, radius))
+        profile = [(0.0, 0.0006), (radius * 0.45, 0.0006), (radius * 0.50, 0.0), (radius * 0.98, 0.0), (radius, 0.0012), (radius * 0.84, 0.0016), (radius * 0.84, 0.0026), (radius * 0.99, 0.0034),
+                   (radius * 0.97, length * straight), (mouth, length * min(straight + 0.10, 0.985)), (mouth, length), (mouth - 0.0006, length), (mouth - 0.0007, length * 0.55), (0.0, length * 0.54)]
+        column, row = index % 4, index // 4
+        start = len(low.points)
+        low.lathe(profile, (0.004 + column * 0.249, 0.004 + row * 0.249, 0.241, 0.241), 9)
+        turn = Matrix.Rotation(yaw, 3, "Z") @ Matrix.Rotation(math.pi / 2, 3, "Y") @ Matrix.Rotation(rng.uniform(0, 6.3), 3, "Z")
+        for i in range(start, len(low.points)):
+            low.points[i] = tuple(turn @ Vector(low.points[i]) + middle - half)
+    low.material = material("brass", ["4d3a22", "8a6a35", "b08a47", "c39c55"], 90, (0.26, 0.50), 0.0001, 400, metal=0.95, island=0.18)
+    return low, []
+
+
+def firearm_parts():
+    """Taken out of guns: a barrel, a bolt, a slide, springs, a hammer, a trigger and pins."""
+    blued = material("blued", ["15171a", "24272b", "33373c", "4a4038"], 40, (0.30, 0.52), 0.0001, 260, metal=0.85)
+    steel = material("steel", ["55534f", "7b7974", "96938c", "6e5a48"], 50, (0.26, 0.48), 0.0001, 260, metal=0.95)
+    black = material("black", ["1c1b1a", "2a2826", "3a3632", "54402f"], 60, (0.48, 0.70), 0.0002, 300, metal=0.6)
+    spring_wire = material("spring", ["5d5a55", "85827b", "9c988f"], 60, (0.28, 0.45), metal=0.95)
+
+    def rod(radius, length, hole=0.0002, sides=16):
+        return ring(round_line(radius, sides), round_line(hole, sides), length, False)
+
+    def shell(half):  # part of a slide: open below, round above
+        return sheet([(-0.0098, 0.0), (-0.0098, 0.0150), (-0.0084, 0.0186), (-0.0050, 0.0206), (0.0050, 0.0206), (0.0084, 0.0186), (0.0098, 0.0150), (0.0098, 0.0)], half, 0.0026)
+
+    def block(wide, half, thick):
+        return sheet([(-wide, 0.0), (wide, 0.0)], half, thick)
+
+    def on_slide(run, across, up):
+        return tuple(Vector((-0.070, -0.022, up)) + Matrix.Rotation(math.radians(-16), 3, "Z") @ Vector((run, across, 0)))
+
+    def coil(radius, length, turns, thick):
+        steps = 9
+        line = [Vector((radius * math.cos(math.tau * i / steps), radius * math.sin(math.tau * i / steps), length * i / (turns * steps))) for i in range(turns * steps + 1)]
+        points, _faces = tube(line, thick, 4)
+        rows = [[*points[i * 4:i * 4 + 4], points[i * 4]][::-1] for i in range(len(line))]
+        cuts = [*range(0, len(rows) - 1, steps * 2), len(rows) - 1]
+        return [patch(rows[a:b + 1]) for a, b in zip(cuts, cuts[1:])]
+    hammer = [(-0.004, -0.010), (0.006, -0.009), (0.007, 0.002), (0.012, 0.012), (0.008, 0.016), (0.000, 0.011), (-0.006, 0.004), (-0.007, -0.004)]
+    along = lambda yaw: (0, 90, yaw)
+    spot = lambda x, y, z, yaw, run: tuple(Vector((x, y, z)) + Vector((math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0)) * run)
+    pieces = [
+        (rod(0.0080, 0.112, 0.0046, 18), blued, along(24), spot(-0.062, 0.018, 0.0118, 24, 0.026)),
+        (rod(0.0116, 0.027, 0.0050, 18), blued, along(24), (-0.062, 0.018, 0.0118)),
+        (shell(0.0240), black, (0, 0, 74), on_slide(0.024, 0, 0)),
+        (shell(0.0190), black, (0, 0, 74), on_slide(0.095, 0, 0)),
+        (sheet([(-0.0098, 0.0), (-0.0098, 0.0150), (-0.0084, 0.0186), (-0.0040, 0.0206)], 0.0145, 0.0026), black, (0, 0, 74), on_slide(0.062, 0, 0)),
+        (block(0.0098, 0.0145, 0.0052), black, (0, 0, 74), on_slide(0.062, 0, 0.0004)),
+        (block(0.0055, 0.0022, 0.0030), black, (0, 0, 74), on_slide(0.004, 0, 0.0230)),
+        (block(0.0012, 0.0028, 0.0030), black, (0, 0, 74), on_slide(0.109, 0, 0.0230)),
+        (rod(0.0088, 0.058), steel, along(20), (0.012, 0.004, 0.0089)),
+        (rod(0.0066, 0.012), steel, along(20), spot(0.012, 0.004, 0.0089, 20, 0.058)),
+        (rod(0.0034, 0.030, sides=10), steel, (0, 78, -70), spot(0.012, 0.004, 0.0095, 20, 0.014)),
+        (rod(0.0060, 0.0100, sides=12), steel, (0, 78, -70), spot(*spot(0.012, 0.004, 0.0155, 20, 0.014), -70, 0.026)),
+        (coil(0.0052, 0.062, 9, 0.0008), spring_wire, along(-16), (-0.044, -0.056, 0.0061)),
+        (coil(0.0034, 0.024, 6, 0.0006), spring_wire, along(10), (0.050, -0.020, 0.0041)),
+        (ring(hammer, [(p[0] * 0.3 - 0.0002, p[1] * 0.3 - 0.0035) for p in hammer], 0.0060, True), steel, (0, 0, 35), (0.066, -0.046, 0.0)),
+        (sheet([(0.012, 0.0), (0.004, 0.0012), (-0.004, 0.0052), (-0.009, 0.0120)], 0.0034, 0.0030), black, (0, 0, 120), (-0.052, 0.050, 0.0)),
+        (rod(0.0021, 0.026, sides=8), steel, along(-20), (-0.026, 0.072, 0.0021)),
+        (rod(0.0017, 0.020, sides=8), steel, along(12), (-0.072, -0.052, 0.0017)),
+    ]
+    return laid(pieces)
 
 
 # ------------------------------------------------------------ things to cook with
@@ -1074,6 +1207,7 @@ def cooking_pot(folder):
 # ------------------------------------------------------------
 
 MADE = {"stew": (stew, 1024), "fried_rice": (fried_rice, 1024), "salad": (salad, 1024), "jam": (jam, 512), "wire": (wire, 512), "scrap_metal": (scrap_metal, 1024),
+        "gunpowder": (gunpowder, 1024), "bullet_casings": (bullet_casings, 1024), "firearm_parts": (firearm_parts, 1024),
         "cooked_ramen": (cooked_ramen, 1024), "mixed_grill": (mixed_grill, 1024),
         "frying_pan": (frying_pan, 1024), "ramen_pot": (ramen_pot, 1024), "kettle": (kettle, 1024), "grill_grate": (grill_grate, 1024),
         "frying_pan_full": (lambda: frying_pan(True), 1024), "ramen_pot_full": (lambda: ramen_pot(True), 1024), "grill_grate_full": (lambda: grill_grate(True), 1024)}

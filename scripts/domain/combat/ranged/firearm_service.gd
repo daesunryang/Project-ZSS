@@ -13,6 +13,7 @@ extends ServerSystem
 ##   add_target_source(source)            what a shot can hit besides zombies
 ##   cooldown_remaining(player_id) / bloom_of(player_id) / is_reloading(player_id)
 ##   is_fitting(player_id)
+##   contents_of(item) / give_back(world, player, quantities)  when a gun is taken apart (F-18)
 ##   request_aim(world, player_id, aiming, item_instance_id) -> ActionResult
 ##   drain_events() -> Array[Dictionary]  (network read surface)
 ##
@@ -590,9 +591,19 @@ func _spend(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition,
 	GameLogger.info("firearms", "firearm broke", log_data)
 
 
+## What is in a gun and on it: item definition id -> units.
+func contents_of(item: ItemInstance) -> Dictionary[String, int]:
+	var contents: Dictionary[String, int] = {}
+	for attachment_id: String in item.attachments:
+		contents[attachment_id] = 1
+	if item.loaded_rounds > 0:
+		contents[_firearms.get_definition(item.definition_id).ammo_item_id] = item.loaded_rounds
+	return contents
+
+
 ## What came off a gun goes to the player: into the inventory, and what finds no
 ## room there to the ground at the feet.
-func _give_back(world: ServerWorld, player: PlayerState, quantities: Dictionary[String, int]) -> void:
+func give_back(world: ServerWorld, player: PlayerState, quantities: Dictionary[String, int]) -> void:
 	if quantities.is_empty():
 		return
 	var added: ActionResult = world.inventory.add_items(player.inventory_id, quantities)
@@ -714,7 +725,7 @@ func _refit(world: ServerWorld, player: PlayerState, gun: ItemInstance, kept: Pa
 		back[fitted.ammo_item_id] = surplus
 		world.inventory.set_item_firearm_state(player.inventory_id, gun.item_instance_id, gun.loaded_rounds - surplus, gun.condition)
 	world.inventory.set_item_attachments(player.inventory_id, gun.item_instance_id, kept)
-	_give_back(world, player, back)
+	give_back(world, player, back)
 
 
 ## The trigger was pulled during a reload: one that goes round by round ends, if

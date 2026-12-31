@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "gun_v9_compact"
+order = 42
+group = "기관단총"
+result_id = "gun_v9_compact"
+result_quantity = 1
+ingredients = Dictionary[String, int]({
+"firearm_parts": 10,
+"scrap_metal": 6
+})
+any_tool_of = PackedStringArray("melee_wrench")
+work_sec = 90.0
+skill_id = "crafting"
+xp = 20

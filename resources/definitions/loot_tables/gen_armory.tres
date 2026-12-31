@@ -5,12 +5,12 @@
 [resource]
 script = ExtResource("1_loot")
 subtable_ids = PackedStringArray("firearms_military", "ammo_military", "attachments_military")
-subtable_weights = PackedFloat32Array(2, 4, 1.5)
+subtable_weights = PackedFloat32Array(2.5, 5, 1.875)
 table_id = "gen_armory"
 rolls_min = 1
 rolls_max = 2
-nothing_weight = 2.0
-item_definition_ids = PackedStringArray("melee_baton", "melee_stun_baton", "melee_hunting_knife", "melee_machete", "dev_bandage", "grenade")
-weights = PackedFloat32Array(4, 3, 2, 1, 3, 0.3)
-quantities_min = PackedInt32Array(1, 1, 1, 1, 1, 1)
-quantities_max = PackedInt32Array(1, 1, 1, 1, 3, 1)
+nothing_weight = 0.0
+item_definition_ids = PackedStringArray("melee_baton", "melee_stun_baton", "melee_hunting_knife", "melee_machete", "dev_bandage", "grenade", "gunpowder", "bullet_casings", "firearm_parts")
+weights = PackedFloat32Array(4, 3, 2, 1, 3, 0.375, 1.5, 2.25, 2)
+quantities_min = PackedInt32Array(1, 1, 1, 1, 1, 1, 1, 10, 1)
+quantities_max = PackedInt32Array(1, 1, 1, 1, 3, 1, 3, 30, 3)

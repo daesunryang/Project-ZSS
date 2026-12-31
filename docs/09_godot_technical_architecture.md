@@ -2304,7 +2304,7 @@ row = {
 
 테스트: `tests/unit/grenade_service_test.gd`, `grenade_view_test.gd`, `tests/integration/grenade_net_test.gd`(서버 1 + 클라이언트 2).
 
-### 14.33 제작, 요리, 무기 수리(F-8·F-10, system id `crafting`, 모듈 `CraftingNet`)
+### 14.33 제작, 요리, 무기 수리, 총·탄 제작과 분해(F-8·F-10·F-18, system id `crafting`, 모듈 `CraftingNet`)
 
 사용자 결정(2026-12-31, `notes/f8-crafting.md`): 제작 창은 마우스로 고르고, 스튜·볶음밥·잼에는 냄비가 필요하고, 첫 요리법은 일곱 가지다("추천대로 하자"). 설계(`notes/f8-crafting-design-2026-12-31.md`)는 "그대로". 같은 날 "요리 모델 냄비 말고도 후라이팬등 여러가지"와 "추천대오"(`notes/f8-cookware.md`)로 도구 넷과 요리법 셋이 늘었다: 볶음밥은 프라이팬, 끓인 라면은 양은 냄비, 고기 채소 구이는 석쇠, 끓인 물 셋은 주전자, 스튜와 잼은 냄비를 쓴다. 수치는 전부 PROVISIONAL(docs/15 §56).
 
@@ -2338,7 +2338,16 @@ row = {
 - **모르는 채로 보이는 곳.** 보관함, 바닥, 거래의 행에는 `condition`이 없다(전부터). 부서진 무기도 거기서는 이름만 보인다(docs/15 WR-08).
 - **고철**(`scrap_metal`, 10개씩 쌓임)은 자재 창고, 공장, 창고의 루팅 표에 있다(docs/15 WR-05).
 
-테스트: `tests/unit/crafting_rules_test.gd`(자료, 모자란 것, 쓰는 묶음, 수리), `crafting_service_test.gd`(시작·멈춤·완성, 재료 수 보존, 가득 찬 가방, 닳은 방망이, 경험치, 수리의 거부와 재료 감소), `client_crafting_state_test.gd`(거울의 행 검사와 막대), `tests/integration/crafting_net_test.gd`(실제 ENet 서버 + 클라이언트 2, 수리 포함), 부서진 무기는 `combat_melee_variety_test.gd`·`combat_durability_net_test.gd`·`npc_scavenge_test.gd`·`npc_social_test.gd`, 화면은 `crafting_window_test.gd`·`crafting_view_test.gd`·`campfire_cook_pose_test.gd`, 모델은 `crafting_item_models_test.gd`.
+**총과 탄 만들기, 총 분해(F-18, 2026-12-31).** 사용자 결정(`notes/f18-gun-crafting.md`): 만들 수 있는 총은 "모두", 분해는 "넣자", 총 수리 재료는 "그대로". 새 시스템도 새 메시지도 없다.
+
+- **요리법 43개.** 탄 7가지(망치), 총 35정(렌치), 분해 하나(`dismantle_gun`, 렌치). 재료 수는 docs/15 GC-01~GC-03. `RecipeDefinition.group`이 있으면 제작 창의 "총·탄약"에 그 이름의 제목 아래로 들어간다. 만든 총은 새것이고 비어 있다.
+- **분해.** `RecipeDefinition.dismantles`(분해할 수 있는 물건들)가 있으면 재료 대신 고른 물건 하나를 없앤다. 수리처럼 요청에 인스턴스 ID가 있어야 한다(`needs_item()`). 거부 순서도 수리와 같고 `not_worn`만 없다: 새것도 부서진 것도 분해된다. 분해 중에 그 총이 손을 떠나면 `item_missing`, 쏘거나 장전하면 `switched`로 멈춘다.
+- **돌아오는 것.** 총 부품 2개, 총에 남은 탄, 붙어 있던 부착물. 무엇이 들어 있는지는 `FirearmService.contents_of`가, 돌려주는 것은 총이 부서질 때와 같은 `give_back`이 정한다. 칸이 없으면 발밑에 놓인다.
+- **늘어나지 않는다.** 가장 싼 총도 부품 4개가 들고 분해하면 2개다(`crafting_rules_test.gd`가 35정 모두 확인한다).
+- **프로토콜 45 → 46.** 메시지는 그대로다. 새 아이템과 요리법을 모르는 이전 클라이언트를 막는다.
+- **루팅.** 새 아이템 셋(`gunpowder` 10개씩, `bullet_casings` 50개씩, `firearm_parts` 10개씩 쌓임)을 총포상, 무기고, 경찰서에, 화약과 총 부품은 공장에도 넣었다. "없음"과 하위 표의 가중치를 함께 바꿔 총과 탄이 나오는 양은 전과 같다(계산, docs/15 GC-04).
+
+테스트: `tests/unit/crafting_rules_test.gd`(자료, 모자란 것, 쓰는 묶음, 수리, 총·탄의 재료, 분해), `crafting_service_test.gd`(시작·멈춤·완성, 재료 수 보존, 가득 찬 가방, 닳은 방망이, 경험치, 수리의 거부와 재료 감소, 분해에서 돌아오는 것), `client_crafting_state_test.gd`(거울의 행 검사와 막대), `tests/integration/crafting_net_test.gd`(실제 ENet 서버 + 클라이언트 2, 수리와 분해 포함), 부서진 무기는 `combat_melee_variety_test.gd`·`combat_durability_net_test.gd`·`npc_scavenge_test.gd`·`npc_social_test.gd`, 화면은 `crafting_window_test.gd`·`crafting_view_test.gd`·`campfire_cook_pose_test.gd`, 모델은 `crafting_item_models_test.gd`.
 
 ## 15. Phase 3 구현 현황
 

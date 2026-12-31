@@ -45,9 +45,10 @@ func before_each() -> void:
 		if own.recipe_id == QUICK:
 			own.work_sec = QUICK_SEC
 		_config.recipes.add(own)
-	var repair: RecipeDefinition = shipped.get_recipe("repair_metal").duplicate() as RecipeDefinition
-	repair.work_sec = QUICK_SEC
-	_config.recipes.add(repair)
+	for recipe_id: String in ["repair_metal", "dismantle_gun"]:
+		var own: RecipeDefinition = shipped.get_recipe(recipe_id).duplicate() as RecipeDefinition
+		own.work_sec = QUICK_SEC
+		_config.recipes.add(own)
 	_cluster = NetTestCluster.new(tree, net_settings, _config)
 	_world = ServerComposition.create_world(WORLD, _config)
 	_world.seed_new_world(_config.dev_seed)
@@ -238,6 +239,21 @@ func test_a_weapon_that_broke_is_told_and_repaired_in_the_window() -> void:
 	assert_false(_notice().contains("부서졌습니다"), _notice())
 
 
+## F-18: a gun of the bag becomes parts, in the last list.
+func test_a_gun_is_taken_apart_in_the_window() -> void:
+	if not await _start():
+		return
+	await _carry({"gun_k17_service": 1, "melee_wrench": 1})
+	await _tap(KEY_TAB)
+	_button(CraftingWindow.NODE_DISMANTLE_TAB).pressed.emit()
+	await _ticks(2)
+	assert_false(_button(CraftingWindow.NODE_MAKE).disabled, "it can be taken apart")
+	_button(CraftingWindow.NODE_MAKE).pressed.emit()
+	assert_true(await _wait(func() -> bool: return _notice() == "K17 제식 권총 분해 완료"), "told: " + _notice())
+	assert_true(await _wait(func() -> bool: return _mirrored() == ({"melee_wrench": 1, "firearm_parts": 2} as Dictionary[String, int])), "parts are in the bag")
+	assert_false(_button(CraftingWindow.NODE_MAKE).is_visible_in_tree(), "no gun is left")
+
+
 func test_a_refusal_is_told_and_the_stop_button_stops() -> void:
 	if not await _start():
 		return
@@ -325,6 +341,9 @@ func test_the_window_says_what_the_server_answers() -> void:
 			assert_true(placed.ok, "setup: " + placed.reason)
 			assert_true(await _wait(func() -> bool: return _view._build_presentation.is_burning_fire_near()), "the client sees the fire burn")
 		for recipe: RecipeDefinition in _config.recipes.all():
+			if at_fire and not recipe.group.is_empty():
+				# Guns and rounds are the same with and without a fire: looked at once.
+				continue
 			var everything: Dictionary[String, int] = _all_for(recipe)
 			var cases: Array[Dictionary] = [everything, {} as Dictionary[String, int]]
 			for item_id: String in everything:
@@ -341,7 +360,7 @@ func test_the_window_says_what_the_server_answers() -> void:
 				if answer.ok:
 					_crafting().try_stop(_world, _player_id)
 				checked += 1
-	assert_eq(checked, 2 * (10 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3), "every case was looked at")
+	assert_eq(checked, 2 * (10 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3) + 7 * 6 + 26 * 5 + 9 * 6, "every case was looked at")
 	# The wood burns up: the campfire is still there, but nothing cooks on it.
 	var definition: StructureDefinition = _config.structures.get_definition("campfire")
 	_world.clock.world_time_sec += float(definition.fuel_unit_sec) * float(definition.fuel_capacity)

@@ -935,6 +935,11 @@ static func build_container_lines(phase: String, open_label: String, search_sec:
 
 
 ## Why the server did not let the player make or repair something (F-8, F-10).
+const WORK_MAKING: String = "제작"
+const WORK_REPAIR: String = "수리"
+const WORK_DISMANTLING: String = "분해"
+
+
 static func format_crafting_refusal(reason: String) -> String:
 	match reason:
 		CraftingService.REASON_NOT_CRAFTING:
@@ -953,7 +958,7 @@ static func format_crafting_refusal(reason: String) -> String:
 		CraftingRules.REASON_MATERIALS_MISSING:
 			return "재료가 모자랍니다"
 		CraftingRules.REASON_ITEM_MISSING:
-			return "고칠 물건이 없습니다"
+			return "그 물건을 가지고 있지 않습니다"
 		CraftingRules.REASON_NOT_WORN:
 			return "닳지 않았습니다"
 		NetworkService.RATE_LIMITED:
@@ -962,15 +967,15 @@ static func format_crafting_refusal(reason: String) -> String:
 
 
 ## How the player's own work ended ("" for a dead character: the death
-## message says enough). `thing`: the name of what it makes, or repairs
-## (`repair`, F-10).
-static func format_crafting_end(thing: String, reason: String, repair: bool = false) -> String:
-	var stopped: String = "%s 멈췄습니다" % ("수리가" if repair else "제작이")
+## message says enough). `thing`: the name of what it makes, repairs or takes
+## apart; `work`: WORK_*.
+static func format_crafting_end(thing: String, reason: String, work: String = WORK_MAKING) -> String:
+	var stopped: String = "%s%s 멈췄습니다" % [work, "이" if work == WORK_MAKING else "가"]
 	match reason:
 		CraftingService.STOP_FINISHED:
-			return "%s %s" % [thing, "수리 완료" if repair else "완성"]
+			return "%s %s" % [thing, "완성" if work == WORK_MAKING else work + " 완료"]
 		CraftingService.STOP_STOPPED:
-			return "%s 그만뒀습니다" % ("수리를" if repair else "제작을")
+			return "%s%s 그만뒀습니다" % [work, "을" if work == WORK_MAKING else "를"]
 		CraftingService.STOP_MOVED:
 			return "움직여서 " + stopped
 		CraftingService.STOP_INTERRUPTED:
@@ -982,7 +987,7 @@ static func format_crafting_end(thing: String, reason: String, repair: bool = fa
 		CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING:
 			return "재료나 도구가 없어져 " + stopped
 		CraftingRules.REASON_ITEM_MISSING:
-			return "고칠 물건이 없어져 " + stopped
+			return "그 물건이 없어져 " + stopped
 		"player_resting", PostureService.REASON_PLAYER_PRONE:
 			return "누워서 " + stopped
 		"player_dead":

@@ -29,6 +29,33 @@ const APPROVED_REPAIRS: Array[Array] = [
 	["repair_gun", [], {"scrap_metal": 6}, ["melee_wrench"], 30.0],
 	["repair_metal", [], {"scrap_metal": 4}, ["melee_hammer", "melee_wrench"], 20.0],
 ]
+## What takes a gun apart and what is made of it (notes/f18-gun-crafting.md): rounds ->
+## [how many, gunpowder, seconds]; as many casings, one scrap metal, a hammer.
+const APPROVED_ROUNDS: Dictionary[String, Array] = {
+	"ammo_9mm": [10, 1, 20.0], "ammo_45": [8, 1, 20.0], "ammo_357": [6, 1, 20.0], "ammo_556": [10, 2, 25.0],
+	"ammo_762x39": [10, 2, 25.0], "ammo_762": [5, 2, 25.0], "ammo_12ga": [5, 2, 25.0],
+}
+## Kind of gun -> [heading, parts of a common one, scrap metal, wood, seconds]; a rarer one
+## takes MORE_PARTS more. With a wrench.
+const APPROVED_GUNS: Dictionary[FirearmDefinition.Kind, Array] = {
+	FirearmDefinition.Kind.PISTOL: ["권총", 4, 4, 0, 60.0],
+	FirearmDefinition.Kind.REVOLVER: ["리볼버", 4, 4, 0, 60.0],
+	FirearmDefinition.Kind.SMG: ["기관단총", 4, 6, 0, 90.0],
+	FirearmDefinition.Kind.HUNTING_RIFLE: ["사냥 소총", 6, 6, 2, 90.0],
+	FirearmDefinition.Kind.SNIPER_RIFLE: ["저격소총", 6, 8, 0, 120.0],
+	FirearmDefinition.Kind.ASSAULT_RIFLE: ["돌격소총", 6, 8, 0, 120.0],
+	FirearmDefinition.Kind.PUMP_SHOTGUN: ["펌프 산탄총", 6, 6, 0, 90.0],
+	FirearmDefinition.Kind.DOUBLE_SHOTGUN: ["쌍열 산탄총", 4, 6, 2, 60.0],
+}
+const MORE_PARTS: Array[int] = [0, 2, 6, 10]
+## Loot table -> {what is found there: share of a roll}: as many guns, rounds, attachments and
+## grenades as before F-18.
+const SHARES_AS_BEFORE: Dictionary = {
+	"gen_gun_store": {"firearms_civilian": 4.0 / 30.5, "ammo_civilian": 6.0 / 30.5, "attachments_civilian": 2.5 / 30.5},
+	"gen_police": {"firearms_police": 1.5 / 26.6, "ammo_police": 3.0 / 26.6, "attachments_police": 1.0 / 26.6, "grenade": 0.1 / 26.6},
+	"gen_armory": {"firearms_military": 2.0 / 22.8, "ammo_military": 4.0 / 22.8, "attachments_military": 1.5 / 22.8, "grenade": 0.3 / 22.8},
+	"gen_factory": {"dev_wood": 3.0 / 31.0, "scrap_metal": 4.0 / 31.0},
+}
 ## New item -> [stack, hunger, thirst, health].
 const ITEMS: Dictionary = {
 	"stew": [5, 45.0, 25.0, 6.0],
@@ -44,6 +71,9 @@ const ITEMS: Dictionary = {
 	"grill_grate": [1, 0.0, 0.0, 0.0],
 	"wire": [10, 0.0, 0.0, 0.0],
 	"scrap_metal": [10, 0.0, 0.0, 0.0],
+	"gunpowder": [10, 0.0, 0.0, 0.0],
+	"bullet_casings": [50, 0.0, 0.0, 0.0],
+	"firearm_parts": [10, 0.0, 0.0, 0.0],
 }
 ## Loot table -> {item: [weight, fewest, most]}.
 const LOOT: Dictionary = {
@@ -52,7 +82,10 @@ const LOOT: Dictionary = {
 	"dev_store": {"cooking_pot": [0.5, 1, 1], "frying_pan": [0.5, 1, 1], "ramen_pot": [0.5, 1, 1], "kettle": [0.5, 1, 1], "grill_grate": [0.5, 1, 1]},
 	"gen_supermarket": {"cooking_pot": [0.75, 1, 1], "frying_pan": [0.75, 1, 1], "ramen_pot": [0.75, 1, 1], "kettle": [0.75, 1, 1], "grill_grate": [0.75, 1, 1], "raw_meat": [1.0, 1, 2], "raw_egg": [1.0, 1, 6]},
 	"gen_materials": {"wire": [4.0, 2, 6], "scrap_metal": [5.0, 1, 4]},
-	"gen_factory": {"wire": [3.0, 1, 4], "scrap_metal": [4.0, 1, 4]},
+	"gen_factory": {"wire": [3.0, 1, 4], "scrap_metal": [4.0, 1, 4], "gunpowder": [0.5, 1, 2], "firearm_parts": [1.0, 1, 2]},
+	"gen_gun_store": {"gunpowder": [2.0, 1, 3], "bullet_casings": [2.5, 10, 25], "firearm_parts": [2.0, 1, 3]},
+	"gen_armory": {"gunpowder": [1.5, 1, 3], "bullet_casings": [2.25, 10, 30], "firearm_parts": [2.0, 1, 3]},
+	"gen_police": {"gunpowder": [0.75, 1, 2], "bullet_casings": [1.25, 10, 20], "firearm_parts": [1.0, 1, 2]},
 	"dev_warehouse": {"wire": [1.0, 1, 3], "scrap_metal": [2.0, 1, 3]},
 }
 
@@ -62,8 +95,10 @@ func after_each() -> void:
 
 
 func test_the_recipes_are_the_approved_ones() -> void:
-	var recipes: Array[RecipeDefinition] = RecipeCatalog.load_directory().all()
-	assert_eq(recipes.size(), APPROVED.size())
+	var all: Array[RecipeDefinition] = RecipeCatalog.load_directory().all()
+	assert_eq(all.size(), APPROVED.size() + APPROVED_ROUNDS.size() + 35)
+	var recipes: Array[RecipeDefinition] = all.slice(0, APPROVED.size())
+	assert_true(recipes.all(func(recipe: RecipeDefinition) -> bool: return recipe.group.is_empty()), "none of them is a gun or its rounds")
 	for index: int in mini(recipes.size(), APPROVED.size()):
 		var recipe: RecipeDefinition = recipes[index]
 		var row: Array = APPROVED[index]
@@ -72,6 +107,49 @@ func test_the_recipes_are_the_approved_ones() -> void:
 		assert_eq(Dictionary(recipe.ingredients), row[2] as Dictionary, recipe.recipe_id)
 		assert_eq(Array(recipe.any_tool_of), row[3] as Array, recipe.recipe_id)
 		assert_eq([recipe.needs_fire, recipe.work_sec, recipe.skill_id, recipe.xp, recipe.wear_from], [row[4], row[5], row[6], row[7], row[8]], recipe.recipe_id)
+
+
+## The user, 2026-12-31, asked which guns can be made: "모두".
+func test_all_rounds_and_all_guns_can_be_made_as_approved() -> void:
+	var firearms: FirearmCatalog = FirearmCatalog.load_directory()
+	var recipes: Array[RecipeDefinition] = RecipeCatalog.load_directory().all().slice(APPROVED.size())
+	var headings: PackedStringArray = []
+	var made: Dictionary[String, bool] = {}
+	for recipe: RecipeDefinition in recipes:
+		if headings.is_empty() or headings[-1] != recipe.group:
+			headings.append(recipe.group)
+		made[recipe.result_id] = true
+		assert_eq([recipe.recipe_id, recipe.needs_fire, recipe.skill_id, recipe.wear_from], [recipe.result_id, false, SkillCatalog.CRAFTING, ""], recipe.recipe_id)
+		if APPROVED_ROUNDS.has(recipe.recipe_id):
+			var row: Array = APPROVED_ROUNDS[recipe.recipe_id]
+			assert_eq(Dictionary(recipe.ingredients), {"gunpowder": row[1], "bullet_casings": row[0], "scrap_metal": 1}, recipe.recipe_id)
+			assert_eq([recipe.result_quantity, recipe.work_sec, recipe.xp, Array(recipe.any_tool_of), recipe.group], [row[0], row[2], 5, ["melee_hammer"], "탄약"], recipe.recipe_id)
+			continue
+		var gun: FirearmDefinition = firearms.get_definition(recipe.recipe_id)
+		assert_not_null(gun, recipe.recipe_id)
+		if gun == null:
+			continue
+		var row: Array = APPROVED_GUNS[gun.kind]
+		var needs: Dictionary = {"firearm_parts": int(row[1]) + MORE_PARTS[gun.rarity], "scrap_metal": row[2]}
+		if int(row[3]) > 0:
+			needs["dev_wood"] = row[3]
+		assert_eq(Dictionary(recipe.ingredients), needs, recipe.recipe_id)
+		assert_eq([recipe.result_quantity, recipe.work_sec, recipe.xp, Array(recipe.any_tool_of), recipe.group], [1, row[4], 20, ["melee_wrench"], row[0]], recipe.recipe_id)
+	for firearm_id: String in firearms.firearm_ids():
+		assert_true(made.has(firearm_id) and made.has(firearms.get_definition(firearm_id).ammo_item_id), "%s and its rounds" % firearm_id)
+	assert_eq(headings, PackedStringArray(["탄약", "권총", "리볼버", "기관단총", "사냥 소총", "저격소총", "돌격소총", "펌프 산탄총", "쌍열 산탄총"]), "each heading once")
+
+
+func test_every_gun_comes_apart_into_fewer_parts_than_it_takes() -> void:
+	var recipes: RecipeCatalog = RecipeCatalog.load_directory()
+	var apart: RecipeDefinition = recipes.get_recipe("dismantle_gun")
+	assert_eq([apart.result_id, apart.result_quantity, Array(apart.any_tool_of), apart.work_sec, apart.skill_id, apart.xp], ["firearm_parts", 2, ["melee_wrench"], 20.0, SkillCatalog.CRAFTING, 5])
+	assert_false(recipes.all().has(apart), "it is not in the list of what can be made")
+	for firearm_id: String in FirearmCatalog.load_directory().firearm_ids():
+		assert_eq(recipes.dismantle_of(firearm_id), apart, firearm_id)
+		assert_true(recipes.get_recipe(firearm_id).ingredients["firearm_parts"] > apart.result_quantity, "%s: nothing is won by making it and taking it apart" % firearm_id)
+	assert_eq(apart.dismantles.size(), 35)
+	assert_null(recipes.dismantle_of("melee_hatchet"))
 
 
 func test_every_weapon_can_be_repaired_as_approved() -> void:
@@ -108,14 +186,24 @@ func test_a_repair_gives_half_back_and_the_thing_itself_is_no_tool() -> void:
 	var hammer: ItemInstance = _item("a", "melee_hammer", 1, 0, 0.5)
 	var scrap: ItemInstance = _item("b", "scrap_metal", 4, 1)
 	var items: Array[ItemInstance] = [hammer, scrap]
-	assert_eq(CraftingRules.missing_to_repair(metal, items, "a", false), CraftingRules.REASON_TOOL_MISSING, "a hammer does not hit itself")
+	assert_eq(CraftingRules.missing_for_item(metal, items, "a", false), CraftingRules.REASON_TOOL_MISSING, "a hammer does not hit itself")
 	items.append(_item("c", "melee_hammer", 1, 2))
-	assert_eq(CraftingRules.missing_to_repair(metal, items, "a", false), "")
-	assert_eq(CraftingRules.missing_to_repair(metal, items, "c", false), CraftingRules.REASON_NOT_WORN)
-	assert_eq(CraftingRules.missing_to_repair(metal, items, "b", false), CraftingRules.REASON_ITEM_MISSING, "scrap is not repaired")
-	assert_eq(CraftingRules.missing_to_repair(metal, items, "x", false), CraftingRules.REASON_ITEM_MISSING)
+	assert_eq(CraftingRules.missing_for_item(metal, items, "a", false), "")
+	assert_eq(CraftingRules.missing_for_item(metal, items, "c", false), CraftingRules.REASON_NOT_WORN)
+	assert_eq(CraftingRules.missing_for_item(metal, items, "b", false), CraftingRules.REASON_ITEM_MISSING, "scrap is not repaired")
+	assert_eq(CraftingRules.missing_for_item(metal, items, "x", false), CraftingRules.REASON_ITEM_MISSING)
 	scrap.quantity = 3
-	assert_eq(CraftingRules.missing_to_repair(metal, items, "a", false), CraftingRules.REASON_MATERIALS_MISSING)
+	assert_eq(CraftingRules.missing_for_item(metal, items, "a", false), CraftingRules.REASON_MATERIALS_MISSING)
+
+
+func test_new_and_broken_guns_come_apart_with_a_wrench() -> void:
+	var apart: RecipeDefinition = RecipeCatalog.load_directory().get_recipe("dismantle_gun")
+	var items: Array[ItemInstance] = [_item("a", "gun_k17_service", 1, 0), _item("b", "gun_h7_bolt", 1, 1, 0.0)]
+	assert_eq(CraftingRules.missing_for_item(apart, items, "a", false), CraftingRules.REASON_TOOL_MISSING)
+	items.append(_item("c", "melee_wrench", 1, 2))
+	for item_id: String in ["a", "b"]:
+		assert_eq(CraftingRules.missing_for_item(apart, items, item_id, false), "", item_id)
+	assert_eq(CraftingRules.missing_for_item(apart, items, "c", false), CraftingRules.REASON_ITEM_MISSING, "a wrench is no gun")
 
 
 func test_the_new_items_do_what_was_approved() -> void:
@@ -138,6 +226,14 @@ func test_the_loot_tables_hold_what_the_recipes_need() -> void:
 			assert_true(at >= 0, "%s in %s" % [item_id, table_id])
 			if at >= 0:
 				assert_eq([table.weights[at], table.quantities_min[at], table.quantities_max[at]], LOOT[table_id][item_id], "%s in %s" % [item_id, table_id])
+	for table_id: String in SHARES_AS_BEFORE:
+		var table: LootTable = tables.get_table(table_id)
+		var total: float = table.nothing_weight
+		for weight: float in Array(table.weights) + Array(table.subtable_weights):
+			total += weight
+		for what: String in SHARES_AS_BEFORE[table_id]:
+			var weight: float = table.subtable_weights[table.subtable_ids.find(what)] if table.subtable_ids.has(what) else table.weights[table.item_definition_ids.find(what)]
+			assert_true(absf(weight / total - float(SHARES_AS_BEFORE[table_id][what])) < 0.0001, "%s in %s: %.4f of a roll" % [what, table_id, weight / total])
 	for table_id: String in tables.table_ids():
 		for made: String in ["stew", "fried_rice", "cooked_ramen", "mixed_grill", "jam", "boiled_water", "salad"]:
 			assert_false(tables.get_table(table_id).item_definition_ids.has(made), "%s is made, not found (%s)" % [made, table_id])
@@ -162,13 +258,22 @@ func test_recipe_data_that_cannot_work_is_named() -> void:
 		func(recipe: RecipeDefinition) -> void: recipe.result_id = "",
 		func(recipe: RecipeDefinition) -> void: recipe.repairs = ["melee_hatchet"],
 		func(recipe: RecipeDefinition) -> void: _make_it_repair(recipe, recipe.ingredients.keys()[0]),
+		func(recipe: RecipeDefinition) -> void: recipe.dismantles = ["melee_hatchet"],
+		func(recipe: RecipeDefinition) -> void: _make_it_dismantle(recipe, "melee_hatchet", ""),
+		func(recipe: RecipeDefinition) -> void:
+			_make_it_dismantle(recipe, "melee_hatchet", "")
+			recipe.repairs = ["melee_hatchet"],
 	]
 	for index: int in broken.size():
 		var recipe: RecipeDefinition = _recipe()
 		broken[index].call(recipe)
 		assert_false(recipe.validate().is_empty(), "fault %d" % index)
 		assert_ne(RecipeCatalog.new().add(recipe), OK, "fault %d" % index)
+	var apart: RecipeDefinition = _recipe()
+	_make_it_dismantle(apart, "melee_hatchet", "scrap_metal")
+	assert_true(apart.validate().is_empty(), "setup: a good one that takes something apart")
 	var unknown: Array[Callable] = [
+		func(recipe: RecipeDefinition) -> void: _make_it_dismantle(recipe, "no_such_item", "scrap_metal"),
 		func(recipe: RecipeDefinition) -> void: _make_it_repair(recipe, "no_such_item"),
 		func(recipe: RecipeDefinition) -> void: recipe.result_id = "no_such_item",
 		func(recipe: RecipeDefinition) -> void: recipe.ingredients = {BATS: 1, "no_such_item": 1},
@@ -238,6 +343,13 @@ func _make_it_repair(recipe: RecipeDefinition, item_id: String) -> void:
 	recipe.result_id = ""
 	recipe.wear_from = ""
 	recipe.repairs = [item_id]
+
+
+func _make_it_dismantle(recipe: RecipeDefinition, item_id: String, result_id: String) -> void:
+	recipe.result_id = result_id
+	recipe.wear_from = ""
+	recipe.ingredients = {}
+	recipe.dismantles = [item_id]
 
 
 func _item(item_id: String, definition_id: String, quantity: int, slot: int, condition: float = 1.0) -> ItemInstance:

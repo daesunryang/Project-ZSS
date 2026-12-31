@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "dismantle_gun"
+order = 70
+result_id = "firearm_parts"
+result_quantity = 2
+dismantles = PackedStringArray("gun_ars_short", "gun_bp3_bullpup", "gun_c10_classic", "gun_c45_smg", "gun_cr7_carbine", "gun_db_coach", "gun_db_over_under", "gun_db_sawn_off", "gun_db_side_by_side", "gun_dr_semi_sniper", "gun_ds9_target", "gun_h30_semi", "gun_h7_bolt", "gun_hm_mountain", "gun_hx45_heavy", "gun_k17_service", "gun_k45_military", "gun_kr5_rifle", "gun_kr62_rifle", "gun_l9_lever", "gun_p9_compact", "gun_q9_machine_pistol", "gun_r6_service", "gun_r6_snub", "gun_r8_longbarrel", "gun_rx_hunter", "gun_s24_marksman", "gun_s308_precision", "gun_sg5_field", "gun_sg6_pump", "gun_sgs_short", "gun_sgt_tactical", "gun_t9_tactical", "gun_tl_longshot", "gun_v9_compact")
+any_tool_of = PackedStringArray("melee_wrench")
+work_sec = 20.0
+skill_id = "crafting"
+xp = 5

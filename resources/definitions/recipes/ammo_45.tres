@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "ammo_45"
+order = 21
+group = "탄약"
+result_id = "ammo_45"
+result_quantity = 8
+ingredients = Dictionary[String, int]({
+"gunpowder": 1,
+"bullet_casings": 8,
+"scrap_metal": 1
+})
+any_tool_of = PackedStringArray("melee_hammer")
+work_sec = 20.0
+skill_id = "crafting"
+xp = 5

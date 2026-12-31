@@ -2,16 +2,21 @@ class_name RecipeDefinition
 extends Resource
 ## One thing a player can make (F-8, docs/09 §14.33): what goes in, what
 ## comes out, where and how long. Or, with `repairs` instead of a result, how
-## worn things are repaired (F-10). Static data; every number is PROVISIONAL
+## worn things are repaired (F-10); or, with `dismantles` instead of
+## ingredients, what a thing comes apart into (F-18). Static data; every number is PROVISIONAL
 ## (docs/15 §56).
 
 @export var recipe_id: String = ""
 ## Place in the crafting window, lowest first.
 @export var order: int = 0
+## Heading in the list of guns and rounds, "" = in the first list.
+@export var group: String = ""
 @export var result_id: String = ""
 @export_range(1, 1000) var result_quantity: int = 1
 ## The items this repairs, one at a time (CraftingRules.repaired).
 @export var repairs: PackedStringArray = []
+## The items this takes apart, one at a time; the item is used up.
+@export var dismantles: PackedStringArray = []
 ## Item definition id -> units used up.
 @export var ingredients: Dictionary[String, int] = {}
 ## One of these must be carried; it is not used up. Empty = no tool.
@@ -27,16 +32,21 @@ extends Resource
 @export var wear_from: String = ""
 
 
+## True when the player has to say which of its things it is about.
+func needs_item() -> bool:
+	return not (repairs.is_empty() and dismantles.is_empty())
+
+
 func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if not ItemInstance.is_valid_definition_id(recipe_id):
 		errors.append("recipe_id '%s' must be snake_case" % recipe_id)
-	if result_id.is_empty() == repairs.is_empty():
-		errors.append("%s: either makes something or repairs something" % recipe_id)
+	if result_id.is_empty() == repairs.is_empty() or not repairs.is_empty() and not dismantles.is_empty():
+		errors.append("%s: either makes something, repairs something or takes something apart" % recipe_id)
 	if result_quantity < 1:
 		errors.append("%s: result_quantity must be >= 1" % recipe_id)
-	if ingredients.is_empty():
-		errors.append("%s: a recipe needs ingredients" % recipe_id)
+	if ingredients.is_empty() == dismantles.is_empty():
+		errors.append("%s: takes either ingredients or something apart" % recipe_id)
 	for item_id: String in ingredients:
 		if ingredients[item_id] < 1:
 			errors.append("%s: needs at least 1 %s" % [recipe_id, item_id])
