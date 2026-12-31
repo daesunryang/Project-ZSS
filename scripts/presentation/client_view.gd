@@ -38,6 +38,8 @@ const PLAYER_TAG_NODE: String = "NameTag"
 ## crafting window.
 const SETTINGS_LAYER: int = 10
 const CRAFTING_LAYER: int = 5
+## How far from the middle of a fire a pan stands when others cook there too.
+const SHARED_FIRE_M: float = 0.15
 
 var _settings: CameraSettings = null
 var _presentation: ClientPresentationSettings = null
@@ -236,6 +238,7 @@ var _settings_menu: SettingsMenu = null
 ## F-8: what the local player can make and who makes what.
 var _crafting_module: CraftingNetModule = null
 var _crafting_window: CraftingWindow = null
+var _recipes: RecipeCatalog = null
 
 
 func _ready() -> void:
@@ -418,20 +421,28 @@ func _process(delta: float) -> void:
 
 
 ## Whoever cooks kneels at the fire (docs/11 §2.23), and so does whoever
-## makes something: with a pot on the fire, or without a fire by hand (§2.32).
+## makes something: with the recipe's pot or pan on the fire, or without a fire
+## by hand (§2.32).
 func _tend_fires() -> void:
 	if _build_presentation == null:
 		return
 	var works: ClientCraftingState = _crafting_module.client_state if _crafting_module != null else ClientCraftingState.new()
 	var pots: PackedStringArray = []
+	var busy_fires: Array = _player_actors.keys().map(works.fire_of)
 	for player_id: String in _player_actors:
 		if works.recipe_of(player_id).is_empty():
 			_player_actors[player_id].tend(_build_presentation.cooking_place(player_id), _build_presentation.food_over_fire(player_id))
 			continue
 		var fire: Variant = _build_presentation.fire_place(works.fire_of(player_id))
-		_player_actors[player_id].tend(fire, CookPose.POT, fire == null)
+		var recipe: RecipeDefinition = _recipes.get_recipe(works.recipe_of(player_id))
 		if fire != null:
 			pots.append(works.fire_of(player_id))
+			if busy_fires.count(works.fire_of(player_id)) > 1:
+				# shortcut: each pan stands on its cook's side; those of two who
+				# kneel shoulder to shoulder still touch.
+				var side: Vector3 = _player_actors[player_id].global_position - (fire as Vector3)
+				fire = (fire as Vector3) + Vector3(side.x, 0.0, side.z).limit_length(SHARED_FIRE_M)
+		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null)
 	_build_presentation.visuals().show_pots(pots)
 
 
@@ -2586,7 +2597,8 @@ func _setup_crafting_window() -> void:
 	layer.layer = CRAFTING_LAYER
 	add_child(layer)
 	layer.add_child(_crafting_window)
-	_crafting_window.setup(RecipeCatalog.load_directory(), _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft())
+	_recipes = RecipeCatalog.load_directory()
+	_crafting_window.setup(_recipes, _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft())
 	_crafting_window.opened.connect(_apply_mouse_mode)
 	_crafting_window.closed.connect(_apply_mouse_mode)
 	_crafting_window.start_requested.connect(func(recipe_id: String) -> void: _crafting_module.request_start(recipe_id))

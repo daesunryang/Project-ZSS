@@ -1,10 +1,10 @@
 class_name CookPose
 extends BodyPose
 ## A survivor who cooks: down on the right knee, the left hand on the thigh,
-## a stick with the food held over the fire and turned now and then. With a
-## pot on the fire (F-8) there is no stick: the right hand tends the pot. Who
-## makes something away from a fire kneels too, and works with both hands in
-## front of the chest.
+## a stick with the food held over the fire and turned now and then. What a
+## recipe needs (F-8) stands on the fire instead: an open pan is stirred with
+## the stick, to a pot with a lid the open hand is held out. Who makes something
+## away from a fire kneels too, and works with both hands in front of the chest.
 ## Presentation only (docs/11 §2.23); StyleAActor.tend() makes and ends it.
 ##
 ## Whoever walks leaves the pose too. All numbers PROVISIONAL.
@@ -38,10 +38,19 @@ const CAN: String = "canned_beans"
 const CAN_SIZE_M: float = 0.13
 ## The part of the can that is below the tip of the stick.
 const CAN_BELOW: float = 0.85
-## Stands on the wood in its real size; the open hand is held out to it, up
-## and down a little.
-const POT: String = "cooking_pot"
-const POT_HEIGHT_M: float = 0.22
+## What stands on the wood in its real size, by the tool of the recipe: [model,
+## how far from its middle and how high the stick goes round in it]. Without
+## the two numbers it is closed: the hand is held out, up and down a little.
+const WARE: Dictionary[String, Array] = {
+	"cooking_pot": ["cooking_pot"], "kettle": ["kettle"],
+	"frying_pan": ["frying_pan_full", 0.055, 0.032], "ramen_pot": ["ramen_pot_full", 0.045, 0.055], "grill_grate": ["grill_grate_full", 0.06, 0.018],
+}
+const WARE_HEIGHT_M: float = 0.22
+## Its handle points to the right of the cook.
+const HANDLE_TURN_RAD: float = 0.7
+const STIR_SEC: float = 2.4
+## How much of the round in the pan the hand goes.
+const STIR_HAND: float = 0.35
 const TEND_WRIST_M: Vector3 = Vector3(0.05, -0.27, 0.42)
 const TEND_RISE_M: float = 0.02
 const TEND_SEC: float = 2.8
@@ -64,6 +73,8 @@ var _stick: MeshInstance3D = MeshInstance3D.new()
 var _food: MeshInstance3D = MeshInstance3D.new()
 var _food_id: String = ""
 var _in_a_can: bool = false
+## The row of WARE that stands on the fire, [] = the food is on the stick.
+var _ware: Array = []
 var _place: Vector3 = Vector3.ZERO
 ## The work the pose was last laid for; it keeps that while it ends.
 var _at_fire: bool = true
@@ -91,13 +102,16 @@ func _init(actor: StyleAActor) -> void:
 	_food.visible = false
 
 
-## What hangs over the fire: the model the ground shows for this item.
+## What hangs over the fire (the model the ground shows for this item), or
+## the tool of a recipe that stands on it.
 func set_food(definition_id: String) -> void:
 	if definition_id == _food_id:
 		return
 	_food_id = definition_id
 	_in_a_can = definition_id in IN_A_CAN
-	_food.mesh = StyleAModels.mesh_for("items/" + (CAN if _in_a_can else definition_id)) if not definition_id.is_empty() else null
+	_ware = WARE.get(definition_id, [])
+	var model: String = CAN if _in_a_can else definition_id if _ware.is_empty() else str(_ware[0])
+	_food.mesh = StyleAModels.mesh_for("items/" + model) if not model.is_empty() else null
 
 
 func _process(delta: float) -> void:
@@ -116,7 +130,7 @@ func _process(delta: float) -> void:
 	if _rig == null or _amount < 0.6 or not _at_fire:
 		_stick.visible = false
 		_food.visible = false
-	elif _food_id == POT:
+	elif _ware.size() == 1:
 		_stick.visible = false
 	if fire == null and not by_hand and _amount == 0.0:
 		queue_free()
@@ -179,19 +193,24 @@ func _lay_arms(share: float) -> void:
 	wrist = _pose("RightHand").origin
 	elbow = _pose("RightForeArm").origin
 	shoulder = _pose("RightArm").origin
-	if _food_id == POT:
-		var tending: Vector3 = TEND_WRIST_M + Vector3.UP * TEND_RISE_M * sin(_clock_sec * TAU / TEND_SEC)
-		_bend("RightArm", "RightForeArm", "RightHand", wrist.lerp(shoulder + tending, share), elbow.lerp(shoulder + RIGHT_ELBOW_M, share))
-		_food.visible = _amount >= 0.6
-		_food.global_transform = Transform3D(Basis.IDENTITY, _place + Vector3.UP * POT_HEIGHT_M)
-		return
-	_bend("RightArm", "RightForeArm", "RightHand", wrist.lerp(shoulder + RIGHT_WRIST_M, share), elbow.lerp(shoulder + RIGHT_ELBOW_M, share))
-	_close_hand(share)
-	# The stick goes from the hand to the food, whatever is between them.
-	var to_rig: Transform3D = _rig.global_transform.affine_inverse()
 	var back: Vector3 = _actor.global_position - _place
 	back.y = 0.0
+	if not _ware.is_empty():
+		_food.visible = _amount >= 0.6
+		_food.global_transform = Transform3D(Basis(Vector3.UP, atan2(back.x, back.z) + HANDLE_TURN_RAD), _place + Vector3.UP * WARE_HEIGHT_M)
+	if _ware.size() == 1:
+		var tending: Vector3 = TEND_WRIST_M + Vector3.UP * TEND_RISE_M * sin(_clock_sec * TAU / TEND_SEC)
+		_bend("RightArm", "RightForeArm", "RightHand", wrist.lerp(shoulder + tending, share), elbow.lerp(shoulder + RIGHT_ELBOW_M, share))
+		return
+	# The stick goes from the hand to the food, whatever is between them.
+	var to_rig: Transform3D = _rig.global_transform.affine_inverse()
+	var stir: Vector3 = Vector3.ZERO
 	var food: Vector3 = to_rig * (_place + Vector3.UP * FOOD_HEIGHT_M + back.limit_length(FOOD_FROM_MIDDLE_M))
+	if not _ware.is_empty():
+		stir = Vector3.RIGHT.rotated(Vector3.UP, _clock_sec * TAU / STIR_SEC) * float(_ware[1])
+		food = to_rig * (_place + Vector3.UP * (WARE_HEIGHT_M + float(_ware[2]))) + stir
+	_bend("RightArm", "RightForeArm", "RightHand", wrist.lerp(shoulder + RIGHT_WRIST_M + stir * STIR_HAND, share), elbow.lerp(shoulder + RIGHT_ELBOW_M, share))
+	_close_hand(share)
 	var hand: Transform3D = _pose("RightHand")
 	var along: Vector3 = (food - _grip()).normalized()
 	var handle: Vector3 = (hand.basis * (_rig.get_bone_global_rest(_bone("RightHand")).basis.inverse() * StyleAActor.GRIP_DIRECTION)).normalized()
@@ -213,13 +232,14 @@ func _hold(grip: Vector3, food: Vector3) -> void:
 	var from: Vector3 = _rig.global_transform * grip
 	var to: Vector3 = _rig.global_transform * food
 	var along: Vector3 = (to - from).normalized()
-	to = from + along * maxf(from.distance_to(to), STICK_MIN_M)
+	if _ware.is_empty():
+		to = from + along * maxf(from.distance_to(to), STICK_MIN_M)
 	# A turn now and then, half a round at a time.
 	var turns: float = floorf(_clock_sec / TURN_EVERY_SEC) + smoothstep(0.0, TURN_SEC, fmod(_clock_sec, TURN_EVERY_SEC))
 	var basis_along: Basis = Basis(Quaternion(Vector3.UP, along)) * Basis(Vector3.UP, turns * PI)
 	from -= along * STICK_BUTT_M
 	_stick.global_transform = Transform3D(basis_along * Basis.from_scale(Vector3(1.0, from.distance_to(to), 1.0)), (from + to) * 0.5)
-	if _food.mesh == null:
+	if _food.mesh == null or not _ware.is_empty():
 		return
 	var box: AABB = _food.mesh.get_aabb()
 	if _in_a_can:

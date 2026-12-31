@@ -303,7 +303,7 @@ func test_the_window_says_what_the_server_answers() -> void:
 				if answer.ok:
 					_crafting().try_stop(_world, _player_id)
 				checked += 1
-	assert_eq(checked, 2 * (7 * 2 + 5 + 4 + 2 + 2 + 2 + 3 + 3), "every case was looked at")
+	assert_eq(checked, 2 * (10 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3), "every case was looked at")
 	# The wood burns up: the campfire is still there, but nothing cooks on it.
 	var definition: StructureDefinition = _config.structures.get_definition("campfire")
 	_world.clock.world_time_sec += float(definition.fuel_unit_sec) * float(definition.fuel_capacity)
@@ -328,7 +328,7 @@ func test_what_somebody_else_makes_is_seen_and_not_told() -> void:
 	var actor: StyleAActor = _view._player_actors[other_id]
 	assert_true(_crafting().try_start(_world, other_id, "jam").ok)
 	assert_true(await _wait(func() -> bool: return actor._cook != null and actor._cook.fire != null), "the other tends the pot")
-	assert_eq(actor._cook._food_id, CookPose.POT)
+	assert_eq(actor._cook._food_id, "cooking_pot")
 	var fires: Array[Node] = _view.find_children("Campfire_*", "", true, false)
 	assert_eq(fires.size(), 1)
 	assert_true((fires[0] as CampfireView).cooking, "it sizzles")
@@ -340,3 +340,30 @@ func test_what_somebody_else_makes_is_seen_and_not_told() -> void:
 	_crafting().try_stop(_world, other_id)
 	assert_true(await _wait(func() -> bool: return not is_instance_valid(actor._cook) or not actor._cook.by_hand), "and gets up")
 	assert_eq(_notice(), "", "nothing is told")
+
+
+## Two who cook at one fire: each sees the right things, apart from each other.
+func test_two_at_one_fire_have_their_own_pans_beside_each_other() -> void:
+	if not await _start():
+		return
+	var fire_id: String = str((_world.get_system(BuildingService.SYSTEM_ID) as BuildingService).place_completed_structure(_world, "campfire", FIRE_TILE, 0).event[BuildingService.KEY_STRUCTURE_ID])
+	assert_true(await _wait(func() -> bool: return _view._build_presentation.fire_place(fire_id) != null), "setup: the fire")
+	var middle: Vector3 = _view._build_presentation.fire_place(fire_id)
+	var other: NetworkService = await _cluster.join_client("other_cook")
+	var other_id: String = other.client_state.local_player_id
+	assert_true(await _wait(func() -> bool: return _view._player_actors.has(other_id)), "setup: the other is seen")
+	_world.get_player(other_id).position = middle + Vector3(1.2, 0.0, 0.0)
+	_world.get_player(_player_id).position = middle + Vector3(-1.2, 0.0, 0.0)
+	assert_true(await _wait(func() -> bool: return _view._player_actors[other_id].global_position.x > middle.x + 1.0 and _view._player_actors[_player_id].global_position.x < middle.x - 1.0), "setup: on two sides")
+	assert_true(_world.inventory.add_items(_world.get_player(other_id).inventory_id, _all_for(_config.recipes.get_recipe("fried_rice"))).ok, "setup")
+	assert_true(_crafting().try_start(_world, other_id, "fried_rice").ok)
+	var theirs: StyleAActor = _view._player_actors[other_id]
+	assert_true(await _wait(func() -> bool: return theirs._cook != null and theirs._cook.fire != null), "one cooks")
+	assert_eq(theirs._cook._food_id, "frying_pan")
+	assert_true((theirs._cook.fire as Vector3).is_equal_approx(middle), "alone in the middle")
+	await _carry(_all_for(_config.recipes.get_recipe("cooked_ramen")))
+	assert_true(_crafting().try_start(_world, _player_id, "cooked_ramen").ok)
+	var own: StyleAActor = _view._player_actors[_player_id]
+	assert_true(await _wait(func() -> bool: return own._cook != null and own._cook.fire != null and not (theirs._cook.fire as Vector3).is_equal_approx(middle)), "both cook")
+	assert_eq(own._cook._food_id, "ramen_pot")
+	assert_true(absf((theirs._cook.fire as Vector3).x - (own._cook.fire as Vector3).x - 2.0 * ClientView.SHARED_FIRE_M) < 0.02, "each on its own side: %s %s" % [theirs._cook.fire, own._cook.fire])

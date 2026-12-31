@@ -265,7 +265,7 @@ func test_whatever_stops_the_work_leaves_the_materials() -> void:
 		ServerWorld.REASON_NOT_ONLINE: func() -> void: _world.leave(_alice.player_id),
 		CraftingService.STOP_STOPPED: func() -> void: assert_true(_crafting.try_stop(_world, _alice.player_id).ok),
 		CraftingRules.REASON_FIRE_OUT: func() -> void: _world.clock.world_time_sec += 1.0e6,
-		CraftingRules.REASON_TOOL_MISSING: func() -> void: _put_down("cooking_pot"),
+		CraftingRules.REASON_TOOL_MISSING: func() -> void: _put_down("frying_pan"),
 		CraftingRules.REASON_MATERIALS_MISSING: func() -> void: _put_down("rice"),
 	}
 	for reason: String in causes:

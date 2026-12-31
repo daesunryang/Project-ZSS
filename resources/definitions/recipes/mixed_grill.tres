@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "mixed_grill"
+order = 4
+result_id = "mixed_grill"
+result_quantity = 2
+ingredients = Dictionary[String, int]({
+"raw_meat": 1,
+"vegetable": 1
+})
+any_tool_of = PackedStringArray("grill_grate")
+needs_fire = true
+work_sec = 30.0
+skill_id = "cooking"
+xp = 10

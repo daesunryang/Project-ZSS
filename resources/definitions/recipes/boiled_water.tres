@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "boiled_water"
+order = 6
+result_id = "boiled_water"
+result_quantity = 3
+ingredients = Dictionary[String, int]({
+"dirty_water": 3
+})
+any_tool_of = PackedStringArray("kettle")
+needs_fire = true
+work_sec = 15.0
+skill_id = "cooking"
+xp = 6

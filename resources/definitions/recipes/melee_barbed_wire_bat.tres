@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1_recipe")
 recipe_id = "melee_barbed_wire_bat"
-order = 7
+order = 10
 result_id = "melee_barbed_wire_bat"
 result_quantity = 1
 ingredients = Dictionary[String, int]({

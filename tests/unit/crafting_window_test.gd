@@ -83,11 +83,11 @@ func _key(key: Key, pressed: bool = true) -> void:
 func test_every_recipe_is_listed_and_says_what_is_missing_first() -> void:
 	_window.open()
 	assert_eq(_reasons(), {
-		"stew": "불 없음", "fried_rice": "불 없음", "jam": "불 없음", "salad": "채소 없음",
+		"stew": "불 없음", "fried_rice": "불 없음", "cooked_ramen": "불 없음", "mixed_grill": "불 없음", "jam": "불 없음", "boiled_water": "불 없음", "salad": "채소 없음",
 		"melee_spear": "도구 없음", "melee_nail_bat": "망치 없음", "melee_barbed_wire_bat": "망치 없음"})
 	_window.refresh({"vegetable": 1, "melee_hammer": 1, "melee_machete": 1, "dev_wood": 1, "melee_wooden_bat": 1, "dev_nails": 9}, true, "", 0.0)
 	assert_eq(_reasons(), {
-		"stew": "냄비 없음", "fried_rice": "냄비 없음", "jam": "냄비 없음", "salad": "채소 모자람",
+		"stew": "냄비 없음", "fried_rice": "프라이팬 없음", "cooked_ramen": "양은 냄비 없음", "mixed_grill": "석쇠 없음", "jam": "냄비 없음", "boiled_water": "주전자 없음", "salad": "채소 모자람",
 		"melee_spear": "목재 모자람", "melee_nail_bat": "못 모자람", "melee_barbed_wire_bat": "철사 없음"})
 	await tree.process_frame
 	for row_name: String in ["stew", "melee_spear"]:

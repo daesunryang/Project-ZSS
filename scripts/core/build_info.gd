@@ -218,7 +218,9 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 42: crafting. New module CraftingNet: the intents to make something and to
 ##    stop (_rpc_request_start, _rpc_request_stop), their result to the
 ##    requester and who is making what (_rpc_rows, join fragment).
-const PROTOCOL_VERSION: int = 42
+## 43: cookware. Six more items and three more recipes, and fried rice needs a
+##    pan: a protocol 42 client would show other needs than the server has.
+const PROTOCOL_VERSION: int = 43
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

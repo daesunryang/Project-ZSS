@@ -5,13 +5,16 @@ extends TestCase
 
 const BATS: String = "melee_wooden_bat"
 const KNIVES: Array = ["melee_kitchen_knife", "melee_hunting_knife", "melee_machete"]
-## The approved table (notes/f8-crafting-design-2026-12-31.md §4), in the
-## order of the window: [recipe and result, how many, ingredients, tools (one
+## The approved tables (notes/f8-crafting-design-2026-12-31.md §4 and
+## notes/f8-cookware.md), in the order of the window: [recipe and result, how many, ingredients, tools (one
 ## of them), at a fire, seconds, skill, experience, wears like].
 const APPROVED: Array[Array] = [
 	["stew", 2, {"raw_meat": 1, "raw_potato": 1, "vegetable": 1, "dev_water_bottle": 1}, ["cooking_pot"], true, 40.0, "cooking", 10, ""],
-	["fried_rice", 2, {"rice": 1, "raw_egg": 1, "vegetable": 1}, ["cooking_pot"], true, 25.0, "cooking", 10, ""],
+	["fried_rice", 2, {"rice": 1, "raw_egg": 1, "vegetable": 1}, ["frying_pan"], true, 25.0, "cooking", 10, ""],
+	["cooked_ramen", 1, {"instant_ramen": 1, "raw_egg": 1, "dev_water_bottle": 1}, ["ramen_pot"], true, 20.0, "cooking", 10, ""],
+	["mixed_grill", 2, {"raw_meat": 1, "vegetable": 1}, ["grill_grate"], true, 30.0, "cooking", 10, ""],
 	["jam", 2, {"fruit": 3}, ["cooking_pot"], true, 30.0, "cooking", 10, ""],
+	["boiled_water", 3, {"dirty_water": 3}, ["kettle"], true, 15.0, "cooking", 6, ""],
 	["salad", 1, {"vegetable": 2, "fruit": 1}, [], false, 10.0, "cooking", 5, ""],
 	["melee_spear", 1, {"dev_wood": 2}, KNIVES, false, 20.0, "crafting", 10, ""],
 	["melee_nail_bat", 1, {BATS: 1, "dev_nails": 10}, ["melee_hammer"], false, 25.0, "crafting", 10, BATS],
@@ -23,14 +26,21 @@ const ITEMS: Dictionary = {
 	"fried_rice": [5, 30.0, 0.0, 4.0],
 	"jam": [10, 20.0, 0.0, 3.0],
 	"salad": [5, 40.0, 20.0, 6.0],
+	"cooked_ramen": [5, 50.0, 30.0, 4.0],
+	"mixed_grill": [5, 35.0, 0.0, 6.0],
 	"cooking_pot": [1, 0.0, 0.0, 0.0],
+	"frying_pan": [1, 0.0, 0.0, 0.0],
+	"ramen_pot": [1, 0.0, 0.0, 0.0],
+	"kettle": [1, 0.0, 0.0, 0.0],
+	"grill_grate": [1, 0.0, 0.0, 0.0],
 	"wire": [10, 0.0, 0.0, 0.0],
 }
 ## Loot table -> {item: [weight, fewest, most]}.
 const LOOT: Dictionary = {
-	"dev_house": {"cooking_pot": [1.0, 1, 1], "raw_meat": [1.0, 1, 1], "raw_egg": [1.0, 1, 4]},
-	"dev_store": {"cooking_pot": [0.5, 1, 1]},
-	"gen_supermarket": {"cooking_pot": [0.75, 1, 1], "raw_meat": [1.0, 1, 2], "raw_egg": [1.0, 1, 6]},
+	"dev_house": {"cooking_pot": [1.0, 1, 1], "raw_meat": [1.0, 1, 1], "raw_egg": [1.0, 1, 4],
+			"frying_pan": [1.0, 1, 1], "ramen_pot": [0.75, 1, 1], "kettle": [0.75, 1, 1], "grill_grate": [0.5, 1, 1], "dirty_water": [1.0, 1, 2]},
+	"dev_store": {"cooking_pot": [0.5, 1, 1], "frying_pan": [0.5, 1, 1], "ramen_pot": [0.5, 1, 1], "kettle": [0.5, 1, 1], "grill_grate": [0.5, 1, 1]},
+	"gen_supermarket": {"cooking_pot": [0.75, 1, 1], "frying_pan": [0.75, 1, 1], "ramen_pot": [0.75, 1, 1], "kettle": [0.75, 1, 1], "grill_grate": [0.75, 1, 1], "raw_meat": [1.0, 1, 2], "raw_egg": [1.0, 1, 6]},
 	"gen_materials": {"wire": [4.0, 2, 6]},
 	"gen_factory": {"wire": [3.0, 1, 4]},
 	"dev_warehouse": {"wire": [1.0, 1, 3]},
@@ -41,7 +51,7 @@ func after_each() -> void:
 	GameLogger.set_capture(false)
 
 
-func test_the_seven_recipes_are_the_approved_ones() -> void:
+func test_the_recipes_are_the_approved_ones() -> void:
 	var recipes: Array[RecipeDefinition] = RecipeCatalog.load_directory().all()
 	assert_eq(recipes.size(), APPROVED.size())
 	for index: int in mini(recipes.size(), APPROVED.size()):
@@ -75,7 +85,7 @@ func test_the_loot_tables_hold_what_the_recipes_need() -> void:
 			if at >= 0:
 				assert_eq([table.weights[at], table.quantities_min[at], table.quantities_max[at]], LOOT[table_id][item_id], "%s in %s" % [item_id, table_id])
 	for table_id: String in tables.table_ids():
-		for made: String in ["stew", "fried_rice", "jam", "salad"]:
+		for made: String in ["stew", "fried_rice", "cooked_ramen", "mixed_grill", "jam", "boiled_water", "salad"]:
 			assert_false(tables.get_table(table_id).item_definition_ids.has(made), "%s is made, not found (%s)" % [made, table_id])
 
 

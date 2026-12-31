@@ -13,7 +13,7 @@ ingredients = Dictionary[String, int]({
 "raw_egg": 1,
 "vegetable": 1
 })
-any_tool_of = PackedStringArray("cooking_pot")
+any_tool_of = PackedStringArray("frying_pan")
 needs_fire = true
 work_sec = 25.0
 skill_id = "cooking"
