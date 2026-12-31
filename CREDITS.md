@@ -54,4 +54,4 @@
 ## Cooking pot (Poly Haven)
 
 - "Pot Enamel 01" by Kuutti Siitonen, https://polyhaven.com/a/pot_enamel_01, CC0 1.0 (public domain, downloaded 2026-12-31). No credit is required; this line is the record.
-- `assets/models/style_a/items/cooking_pot.glb` is that model made simpler (11,416 to 2,854 triangles) by `tools/blender/crafting_items.py`. The other items of that script (stew, fried rice, salad, jam, wire, cooked ramen, mixed grill, frying pan, ramen pot, kettle, grill grate) are made by this project.
+- `assets/models/style_a/items/cooking_pot.glb` is that model made simpler (11,416 to 2,854 triangles) by `tools/blender/crafting_items.py`. The other items of that script (stew, fried rice, salad, jam, wire, cooked ramen, mixed grill, frying pan, ramen pot, kettle, grill grate, scrap metal) are made by this project.

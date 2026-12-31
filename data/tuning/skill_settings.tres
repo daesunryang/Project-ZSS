@@ -8,7 +8,6 @@ max_level = 10
 level_xp = PackedInt32Array(100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200)
 max_cost_reduction_percent = 50
 building_xp_per_structure = 10
-repair_xp_per_repair = 10
 melee_xp_per_hit = 2
 medical_xp_per_treatment = 5
 sprint_sec_per_running_xp = 10.0
