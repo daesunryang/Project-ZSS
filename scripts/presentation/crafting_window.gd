@@ -2,7 +2,8 @@ class_name CraftingWindow
 extends Control
 ## The crafting window and the small bar that is left of it while it is
 ## closed (F-8, docs/11 §2.32): what can be made, what it takes, what of that
-## the player has. It looks like the settings screen (SettingsMenuTheme).
+## the player has; and in a second list what is worn and can be repaired
+## (F-10). It looks like the settings screen (SettingsMenuTheme).
 ##
 ## What it says about "can be made" is CraftingRules' answer to what the
 ## client knows; the server decides. It sends nothing itself: the owner
@@ -15,10 +16,16 @@ extends Control
 
 signal opened
 signal closed
-signal start_requested(recipe_id: String)
+## `item_id`: what is to be repaired, "" = something is made.
+signal start_requested(recipe_id: String, item_id: String)
 signal stop_requested
 
 const ROW_PREFIX: String = "Recipe_"
+## ... of the second list, before an item instance id.
+const REPAIR_ROW_PREFIX: String = "Repair_"
+const NODE_MAKING_TAB: String = "MakingTab"
+const NODE_REPAIR_TAB: String = "RepairTab"
+const NODE_NOTHING_WORN: String = "NothingWorn"
 const NODE_REASON: String = "Reason"
 const NODE_NEEDS: String = "Needs"
 const NODE_MAKE: String = "MakeButton"
@@ -44,23 +51,43 @@ const CAMERA_PITCH_RAD: float = 0.35
 const SLANT_RAD: float = 1.2
 const SLANT_FROM: float = 2.0
 
+var _catalog: RecipeCatalog = null
 var _recipes: Array[RecipeDefinition] = []
 var _items: ItemCatalog = null
 var _look: SettingsMenuSettings = null
+var _skills: SkillSettings = null
 ## () -> bool: whether the player may open the window now.
 var _may_open: Callable = Callable()
 var _open: bool = false
 ## The key that closed the window; game input stays off until it is released.
 var _held_key: Key = KEY_NONE
 var _chosen: RecipeDefinition = null
+## Which list is shown.
+var _repairing: bool = false
+var _chosen_item_id: String = ""
+## The name of what this player last asked to have repaired: the server's
+## rows name the recipe only.
+var _asked: String = ""
 ## What the player has, as last told by refresh().
+var _inventory: Array[Dictionary] = []
+var _bag: Array[ItemInstance] = []
 var _carried: Dictionary[String, int] = {}
+## What of it is worn and can be repaired, the most worn first.
+var _worn: Array[ItemInstance] = []
 var _fire_near: bool = false
 ## The recipe the player is making now, "" = none.
 var _working: String = ""
+var _repair_level: int = SkillSettings.MIN_LEVEL
 
 var _screen: Control = null
 var _rows: Dictionary[String, Button] = {}
+var _making_tab: Button = null
+var _repair_tab: Button = null
+var _making_list: Control = null
+var _repair_list: ScrollContainer = null
+var _worn_rows: BoxContainer = null
+var _nothing_worn: Label = null
+var _details: Control = null
 var _title: Label = null
 var _effect: Label = null
 var _needs: GridContainer = null
@@ -80,9 +107,11 @@ var _model: MeshInstance3D = null
 
 
 func setup(recipes: RecipeCatalog, items: ItemCatalog, look: SettingsMenuSettings, may_open: Callable) -> void:
+	_catalog = recipes
 	_recipes = recipes.all()
 	_items = items
 	_look = look
+	_skills = SkillSettings.load_or_default()
 	_may_open = may_open
 	theme = SettingsMenuTheme.build(look)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -115,16 +144,25 @@ func close() -> void:
 	_set_open(false)
 
 
-## Shows what the player has now: item definition id -> units, whether a fire
-## burns within reach, what it is making ("" = nothing) and how far it is.
-func refresh(carried: Dictionary[String, int], fire_near: bool, working: String, share: float) -> void:
+## Shows what the player has now: the rows of its inventory
+## (ItemInstance.to_dict), whether a fire burns within reach, what it is
+## making ("" = nothing), how far it is, and its repair level.
+func refresh(inventory: Array[Dictionary], fire_near: bool, working: String, share: float, repair_level: int = SkillSettings.MIN_LEVEL) -> void:
 	_bar.value = share
 	_hud_bar.value = share
-	if carried == _carried and fire_near == _fire_near and working == _working:
+	if inventory == _inventory and fire_near == _fire_near and working == _working and repair_level == _repair_level:
 		return
-	_carried = carried
+	_inventory = inventory.duplicate(true)
 	_fire_near = fire_near
 	_working = working
+	_repair_level = repair_level
+	_bag.clear()
+	for row: Dictionary in _inventory:
+		var item: ItemInstance = ItemInstance.from_dict(row)
+		if item != null:
+			_bag.append(item)
+	_carried = CraftingRules.carried_of(_bag)
+	_list_worn()
 	_show_all()
 
 
@@ -133,7 +171,18 @@ func choose(recipe_id: String) -> void:
 	for recipe: RecipeDefinition in _recipes:
 		if recipe.recipe_id == recipe_id:
 			_chosen = recipe
-	_show_model()
+	_show_all()
+
+
+## Selects a thing of the repair list.
+func choose_item(item_id: String) -> void:
+	_chosen_item_id = item_id
+	_show_all()
+
+
+## Shows what can be made, or what can be repaired.
+func show_repairs(on: bool) -> void:
+	_repairing = on
 	_show_all()
 
 
@@ -143,17 +192,27 @@ func missing_for(recipe: RecipeDefinition) -> String:
 	return CraftingRules.missing(recipe, _carried, _fire_near)
 
 
+## The same for the repair of a thing it carries.
+func missing_for_item(item: ItemInstance) -> String:
+	return CraftingRules.missing_to_repair(_repair_of(item), _bag, item.item_instance_id, _fire_near)
+
+
 ## One line at the bottom: what the server said ("" clears it).
 func show_message(text: String) -> void:
 	_message.text = text
 
 
-## The name of what a recipe makes ("" for an unknown recipe).
+## The name of what a recipe makes, or of what was last asked to be repaired
+## ("" for an unknown recipe).
 func result_name(recipe_id: String) -> String:
-	for recipe: RecipeDefinition in _recipes:
-		if recipe.recipe_id == recipe_id:
-			return _name_of(recipe.result_id)
-	return ""
+	var recipe: RecipeDefinition = _catalog.get_recipe(recipe_id)
+	if recipe == null:
+		return ""
+	return _name_of(recipe.result_id) if recipe.repairs.is_empty() else _asked
+
+
+func is_repair(recipe_id: String) -> bool:
+	return _catalog.get_recipe(recipe_id) != null and not _catalog.get_recipe(recipe_id).repairs.is_empty()
 
 
 func _set_open(on: bool) -> void:
@@ -194,49 +253,98 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------ what it shows
 
 func _show_all() -> void:
-	var making: bool = not _working.is_empty()
-	_hud.visible = making and not _open
-	_hud_name.text = "%s 만드는 중" % result_name(_working)
+	var busy: bool = not _working.is_empty()
+	_hud.visible = busy and not _open
+	_hud_name.text = "%s %s 중" % [result_name(_working), "고치는" if is_repair(_working) else "만드는"]
 	if not _open:
 		return
+	_making_tab.set_pressed_no_signal(not _repairing)
+	_repair_tab.set_pressed_no_signal(_repairing)
+	_making_list.visible = not _repairing
+	_repair_list.visible = _repairing
+	_nothing_worn.visible = _worn.is_empty()
 	for recipe: RecipeDefinition in _recipes:
-		var row: Button = _rows[recipe.recipe_id]
-		var lacks: String = _lacks_text(recipe)
-		row.set_pressed_no_signal(recipe == _chosen)
-		row.add_theme_color_override(&"font_color", Color.WHITE if lacks.is_empty() else _look.note_color.darkened(0.25))
-		(row.get_node(NODE_REASON) as Label).text = lacks
-	_title.text = _name_of(_chosen.result_id) + (" x%d" % _chosen.result_quantity if _chosen.result_quantity > 1 else "")
-	_effect.text = _effect_text(_items.get_definition(_chosen.result_id))
-	_show_needs()
-	_make.visible = not making
-	_make.disabled = not missing_for(_chosen).is_empty()
-	_work.visible = making
+		_show_row(_rows[recipe.recipe_id], recipe == _chosen, _lacks_text(recipe, missing_for(recipe)))
+	var chosen_item: ItemInstance = null
+	for item: ItemInstance in _worn:
+		var is_chosen: bool = item.item_instance_id == _chosen_item_id
+		_show_row(_worn_rows.get_node(REPAIR_ROW_PREFIX + item.item_instance_id) as Button, is_chosen, _lacks_text(_repair_of(item), missing_for_item(item)))
+		if is_chosen:
+			chosen_item = item
+	_details.visible = not _repairing or chosen_item != null
+	if not _details.visible:
+		return
+	if _repairing:
+		_title.text = _name_of(chosen_item.definition_id)
+		_effect.text = "%s → %s" % [ClientPresentationFormatter.wear_text(chosen_item.condition), ClientPresentationFormatter.wear_text(CraftingRules.repaired(chosen_item.condition))]
+		_show_needs(_repair_of(chosen_item), CraftingRules.carried_of(_bag.filter(func(item: ItemInstance) -> bool: return item != chosen_item)))
+		_show_model(chosen_item.definition_id)
+	else:
+		_title.text = _name_of(_chosen.result_id) + (" x%d" % _chosen.result_quantity if _chosen.result_quantity > 1 else "")
+		_effect.text = _effect_text(_items.get_definition(_chosen.result_id))
+		_show_needs(_chosen, _carried)
+		_show_model(_chosen.result_id)
+	_make.text = "고치기" if _repairing else "만들기"
+	_make.visible = not busy
+	_make.disabled = not (missing_for_item(chosen_item) if _repairing else missing_for(_chosen)).is_empty()
+	_work.visible = busy
 	_work_name.text = _hud_name.text
 
 
-func _show_needs() -> void:
+func _show_row(row: Button, is_chosen: bool, lacks: String) -> void:
+	row.set_pressed_no_signal(is_chosen)
+	row.add_theme_color_override(&"font_color", Color.WHITE if lacks.is_empty() else _look.note_color.darkened(0.25))
+	(row.get_node(NODE_REASON) as Label).text = lacks
+
+
+## Lists the worn things anew; the chosen one stays chosen while it is there.
+func _list_worn() -> void:
+	_worn = _bag.filter(func(item: ItemInstance) -> bool: return item.condition < ItemInstance.MAX_UNIT_VALUE and _catalog.repair_of(item.definition_id) != null)
+	_worn.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool:
+		if a.condition != b.condition:
+			return a.condition < b.condition
+		return InventoryService.slot_index_of(a.slot_id) < InventoryService.slot_index_of(b.slot_id))
+	for old: Node in _worn_rows.get_children():
+		_worn_rows.remove_child(old)
+		old.queue_free()
+	var is_there: bool = false
+	for item: ItemInstance in _worn:
+		is_there = is_there or item.item_instance_id == _chosen_item_id
+		_worn_rows.add_child(_list_row(REPAIR_ROW_PREFIX + item.item_instance_id, "%s %s" % [_name_of(item.definition_id), ClientPresentationFormatter.wear_text(item.condition)], choose_item.bind(item.item_instance_id)))
+	if not is_there and not _worn.is_empty():
+		_chosen_item_id = _worn[0].item_instance_id
+
+
+## The repair of a thing with the materials this player needs for it.
+func _repair_of(item: ItemInstance) -> RecipeDefinition:
+	var recipe: RecipeDefinition = _catalog.repair_of(item.definition_id).duplicate() as RecipeDefinition
+	recipe.ingredients = SkillRules.reduced_costs(recipe.ingredients, _repair_level, _skills)
+	return recipe
+
+
+func _show_needs(recipe: RecipeDefinition, carried: Dictionary[String, int]) -> void:
 	for old: Node in _needs.get_children():
 		_needs.remove_child(old)
 		old.queue_free()
 	var title: String = "재료"
-	for item_id: String in _chosen.ingredients:
-		var has: int = int(_carried.get(item_id, 0))
-		var wanted: int = _chosen.ingredients[item_id]
+	for item_id: String in recipe.ingredients:
+		var has: int = int(carried.get(item_id, 0))
+		var wanted: int = recipe.ingredients[item_id]
 		_add_need(title, "%s %d/%d" % [_name_of(item_id), has, wanted] + ("" if has >= wanted else "  모자람"), has >= wanted)
 		title = ""
-	if not _chosen.any_tool_of.is_empty():
+	if not recipe.any_tool_of.is_empty():
 		var carried_tool: String = ""
 		var names: PackedStringArray = []
-		for tool_id: String in _chosen.any_tool_of:
+		for tool_id: String in recipe.any_tool_of:
 			names.append(_name_of(tool_id))
-			if carried_tool.is_empty() and _carried.has(tool_id):
+			if carried_tool.is_empty() and carried.has(tool_id):
 				carried_tool = _name_of(tool_id)
 		_add_need("도구", carried_tool if not carried_tool.is_empty() else "%s  없음" % " 또는 ".join(names), not carried_tool.is_empty())
-	if _chosen.needs_fire:
+	if recipe.needs_fire:
 		_add_need("곳", "타는 모닥불 옆" if _fire_near else "타는 모닥불 옆  불 없음", _fire_near)
 	else:
 		_add_need("곳", "아무 데서나", true)
-	_add_need("시간", "%d초" % roundi(_chosen.work_sec), true)
+	_add_need("시간", "%d초" % roundi(recipe.work_sec), true)
 
 
 func _add_need(title: String, text: String, fulfilled: bool) -> void:
@@ -245,8 +353,8 @@ func _add_need(title: String, text: String, fulfilled: bool) -> void:
 
 
 ## The first thing missing, in a few words for the list ("" = nothing).
-func _lacks_text(recipe: RecipeDefinition) -> String:
-	match missing_for(recipe):
+func _lacks_text(recipe: RecipeDefinition, reason: String) -> String:
+	match reason:
 		CraftingRules.REASON_FIRE_OUT:
 			return "불 없음"
 		CraftingRules.REASON_TOOL_MISSING:
@@ -277,9 +385,9 @@ func _name_of(item_id: String) -> String:
 	return ClientPresentationFormatter.item_display_name(item_id, _items)
 
 
-## Puts the model of the chosen thing on the turntable, as large as fits.
-func _show_model() -> void:
-	var mesh: Mesh = StyleAModels.mesh_for(StyleAModels.item_asset_for(_chosen.result_id))
+## Puts the model of a thing on the turntable, as large as fits.
+func _show_model(item_id: String) -> void:
+	var mesh: Mesh = StyleAModels.mesh_for(StyleAModels.item_asset_for(item_id))
 	_model.mesh = mesh
 	if mesh == null:
 		return
@@ -316,15 +424,23 @@ func _build_screen() -> void:
 	panel.add_child(layout)
 	var header: BoxContainer = _box(false, 12)
 	layout.add_child(header)
-	var heading: Label = _label("제작", SettingsMenuTheme.TITLE)
-	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(heading)
-	header.add_child(_button(NODE_CLOSE, "닫기", close))
+	header.add_child(_label("제작", SettingsMenuTheme.TITLE))
+	_making_tab = _button(NODE_MAKING_TAB, "만들기", show_repairs.bind(false))
+	_repair_tab = _button(NODE_REPAIR_TAB, "수리", show_repairs.bind(true))
+	for tab: Button in [_making_tab, _repair_tab]:
+		tab.toggle_mode = true
+		header.add_child(tab)
+	var close_button: Button = _button(NODE_CLOSE, "닫기", close)
+	close_button.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
+	header.add_child(close_button)
 	var columns: BoxContainer = _box(false, 24)
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	layout.add_child(columns)
-	columns.add_child(_build_list())
-	columns.add_child(_build_details())
+	_making_list = _build_list()
+	columns.add_child(_making_list)
+	columns.add_child(_build_repair_list())
+	_details = _build_details()
+	columns.add_child(_details)
 	_message = _label("", SettingsMenuTheme.WARNING)
 	_message.name = NODE_MESSAGE
 	layout.add_child(_message)
@@ -346,19 +462,41 @@ func _build_list() -> Control:
 		if recipe.skill_id != skill:
 			skill = recipe.skill_id
 			list.add_child(_label(COOKING_TITLE if skill == SkillCatalog.COOKING else WEAPONS_TITLE, SettingsMenuTheme.HEADING))
-		var row: Button = _button(ROW_PREFIX + recipe.recipe_id, _name_of(recipe.result_id), choose.bind(recipe.recipe_id))
-		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		row.toggle_mode = true
-		var reason: Label = _label("", SettingsMenuTheme.WARNING)
-		reason.name = NODE_REASON
-		reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		reason.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(reason)
-		reason.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		reason.offset_right = -SettingsMenuTheme.BUTTON_PADDING.x
-		list.add_child(row)
-		_rows[recipe.recipe_id] = row
+		_rows[recipe.recipe_id] = _list_row(ROW_PREFIX + recipe.recipe_id, _name_of(recipe.result_id), choose.bind(recipe.recipe_id))
+		list.add_child(_rows[recipe.recipe_id])
 	return list
+
+
+## Filled by _list_worn: it can be as long as the bag is large.
+func _build_repair_list() -> Control:
+	_repair_list = ScrollContainer.new()
+	_repair_list.custom_minimum_size.x = LIST_WIDTH_PX
+	_repair_list.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var list: BoxContainer = _box(true, 6)
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_repair_list.add_child(list)
+	list.add_child(_label("닳은 무기", SettingsMenuTheme.HEADING))
+	_nothing_worn = _label("고칠 것이 없습니다", SettingsMenuTheme.NOTE)
+	_nothing_worn.name = NODE_NOTHING_WORN
+	list.add_child(_nothing_worn)
+	_worn_rows = _box(true, 6)
+	list.add_child(_worn_rows)
+	return _repair_list
+
+
+## A button of a list with what is missing for it at its right end.
+func _list_row(node_name: String, text: String, pressed: Callable) -> Button:
+	var row: Button = _button(node_name, text, pressed)
+	row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	row.toggle_mode = true
+	var reason: Label = _label("", SettingsMenuTheme.WARNING)
+	reason.name = NODE_REASON
+	reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	reason.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(reason)
+	reason.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	reason.offset_right = -SettingsMenuTheme.BUTTON_PADDING.x
+	return row
 
 
 func _build_details() -> Control:
@@ -376,9 +514,7 @@ func _build_details() -> Control:
 	_needs.add_theme_constant_override(&"v_separation", 2)
 	_needs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	details.add_child(_needs)
-	_make = _button(NODE_MAKE, "만들기", func() -> void:
-		show_message("")
-		start_requested.emit(_chosen.recipe_id))
+	_make = _button(NODE_MAKE, "", _ask)
 	details.add_child(_make)
 	_work = _box(false, 12)
 	_work.name = NODE_WORK
@@ -390,6 +526,18 @@ func _build_details() -> Control:
 	_work.add_child(_button(NODE_STOP, "그만두기", stop_requested.emit))
 	details.add_child(_work)
 	return details
+
+
+func _ask() -> void:
+	show_message("")
+	if not _repairing:
+		start_requested.emit(_chosen.recipe_id, "")
+		return
+	for item: ItemInstance in _worn:
+		if item.item_instance_id == _chosen_item_id:
+			_asked = _name_of(item.definition_id)
+			start_requested.emit(_catalog.repair_of(item.definition_id).recipe_id, item.item_instance_id)
+			return
 
 
 func _build_preview() -> Control:

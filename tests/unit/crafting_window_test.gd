@@ -1,5 +1,5 @@
 extends TestCase
-## CraftingWindow (F-8, docs/11 §2.32): what it shows and asks for, without a
+## CraftingWindow (F-8, F-10, docs/11 §2.32): what it shows and asks for, without a
 ## server. In a client session: tests/integration/crafting_view_test.gd.
 
 var _canvas: Control = null
@@ -23,7 +23,7 @@ func before_each() -> void:
 	_window = CraftingWindow.new()
 	_canvas.add_child(_window)
 	_window.setup(_recipes, ItemCatalog.load_directory(), SettingsMenuSettings.load_or_default(), func() -> bool: return _may_open)
-	_window.start_requested.connect(func(recipe_id: String) -> void: _started.append(recipe_id))
+	_window.start_requested.connect(func(recipe_id: String, item_id: String) -> void: _started.append(recipe_id + ("" if item_id.is_empty() else " " + item_id)))
 	_window.stop_requested.connect(func() -> void: _stops += 1)
 
 
@@ -69,6 +69,39 @@ func _all_for(recipe_id: String) -> Dictionary[String, int]:
 	return carried
 
 
+## An inventory as the client mirrors it: item id -> units, new.
+func _bag(units: Dictionary) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for definition_id: String in units:
+		rows.append(_row(definition_id, 1.0, rows.size(), int(units[definition_id])))
+	return rows
+
+
+func _row(definition_id: String, condition: float, slot: int, quantity: int = 1) -> Dictionary:
+	var item: ItemInstance = ItemInstance.new()
+	item.item_instance_id = "item_%06d" % (slot + 1)
+	item.definition_id = definition_id
+	item.quantity = quantity
+	item.condition = condition
+	item.location_type = ItemInstance.LOCATION_INVENTORY
+	item.location_id = "inventory_000001"
+	item.slot_id = "%s%d" % [InventoryService.SLOT_PREFIX, slot]
+	return item.to_dict()
+
+
+## The repair list from its top, "text | what is missing".
+func _worn() -> PackedStringArray:
+	var lines: PackedStringArray = []
+	for row: Node in _window.find_children(CraftingWindow.REPAIR_ROW_PREFIX + "*", "Button", true, false):
+		lines.append("%s | %s" % [(row as Button).text, (row.get_node(CraftingWindow.NODE_REASON) as Label).text])
+	return lines
+
+
+func _texts() -> PackedStringArray:
+	var details: Node = _find(CraftingWindow.NODE_NEEDS).get_parent()
+	return PackedStringArray([(details.get_child(1) as Label).text, (details.get_child(2) as Label).text])
+
+
 func _key(key: Key, pressed: bool = true) -> void:
 	var event: InputEventKey = InputEventKey.new()
 	event.keycode = key
@@ -85,7 +118,7 @@ func test_every_recipe_is_listed_and_says_what_is_missing_first() -> void:
 	assert_eq(_reasons(), {
 		"stew": "불 없음", "fried_rice": "불 없음", "cooked_ramen": "불 없음", "mixed_grill": "불 없음", "jam": "불 없음", "boiled_water": "불 없음", "salad": "채소 없음",
 		"melee_spear": "도구 없음", "melee_nail_bat": "망치 없음", "melee_barbed_wire_bat": "망치 없음"})
-	_window.refresh({"vegetable": 1, "melee_hammer": 1, "melee_machete": 1, "dev_wood": 1, "melee_wooden_bat": 1, "dev_nails": 9}, true, "", 0.0)
+	_window.refresh(_bag({"vegetable": 1, "melee_hammer": 1, "melee_machete": 1, "dev_wood": 1, "melee_wooden_bat": 1, "dev_nails": 9}), true, "", 0.0)
 	assert_eq(_reasons(), {
 		"stew": "냄비 없음", "fried_rice": "프라이팬 없음", "cooked_ramen": "양은 냄비 없음", "mixed_grill": "석쇠 없음", "jam": "냄비 없음", "boiled_water": "주전자 없음", "salad": "채소 모자람",
 		"melee_spear": "목재 모자람", "melee_nail_bat": "못 모자람", "melee_barbed_wire_bat": "철사 없음"})
@@ -95,39 +128,105 @@ func test_every_recipe_is_listed_and_says_what_is_missing_first() -> void:
 		var reason: Rect2 = (_button(CraftingWindow.ROW_PREFIX + row_name).get_node(CraftingWindow.NODE_REASON) as Label).get_global_rect()
 		assert_true(row.encloses(reason) and absf(row.get_center().y - reason.get_center().y) <= 1.0, "the reason is inside its row: %s %s" % [row, reason])
 	for recipe: RecipeDefinition in _recipes.all():
-		_window.refresh(_all_for(recipe.recipe_id), true, "", 0.0)
+		_window.refresh(_bag(_all_for(recipe.recipe_id)), true, "", 0.0)
 		assert_eq(_reasons()[recipe.recipe_id], "", recipe.recipe_id + " can be made")
 
 
 func test_the_details_count_what_the_player_has() -> void:
 	_window.open()
 	_window.choose("stew")
-	_window.refresh({"raw_meat": 3, "vegetable": 1, "dev_water_bottle": 1}, false, "", 0.0)
+	_window.refresh(_bag({"raw_meat": 3, "vegetable": 1, "dev_water_bottle": 1}), false, "", 0.0)
 	assert_eq(Array(_needs()), ["재료 생고기 3/1", "감자 0/1  모자람", "채소 1/1", "생수 1/1", "도구 냄비  없음", "곳 타는 모닥불 옆  불 없음", "시간 40초"])
 	assert_true(_button(CraftingWindow.NODE_MAKE).disabled)
-	_window.refresh(_all_for("stew"), true, "", 0.0)
+	_window.refresh(_bag(_all_for("stew")), true, "", 0.0)
 	assert_eq(Array(_needs()).slice(4), ["도구 냄비", "곳 타는 모닥불 옆", "시간 40초"])
 	assert_false(_button(CraftingWindow.NODE_MAKE).disabled)
 	_window.choose("melee_spear")
 	assert_eq(Array(_needs()), ["재료 목재 0/2  모자람", "도구 부엌칼 또는 사냥칼 또는 마체테  없음", "곳 아무 데서나", "시간 20초"])
-	_window.refresh({"dev_wood": 2, "melee_machete": 1}, false, "", 0.0)
+	_window.refresh(_bag({"dev_wood": 2, "melee_machete": 1}), false, "", 0.0)
 	assert_eq(_needs()[1], "도구 마체테", "any of the knives will do")
 
 
 func test_make_asks_for_the_chosen_recipe_and_a_running_work_can_be_stopped() -> void:
 	_window.open()
 	_button(CraftingWindow.ROW_PREFIX + "salad").pressed.emit()
-	_window.refresh(_all_for("salad"), false, "", 0.0)
+	_window.refresh(_bag(_all_for("salad")), false, "", 0.0)
 	_button(CraftingWindow.NODE_MAKE).pressed.emit()
 	assert_eq(_started, ["salad"] as Array[String])
 	var work: Control = _find(CraftingWindow.NODE_WORK) as Control
 	assert_false(work.visible)
-	_window.refresh(_all_for("salad"), false, "salad", 0.25)
+	_window.refresh(_bag(_all_for("salad")), false, "salad", 0.25)
 	assert_true(work.visible, "a bar in the place of the button")
 	assert_false(_button(CraftingWindow.NODE_MAKE).visible)
 	assert_eq((work.get_child(1) as ProgressBar).value, 0.25)
 	_button(CraftingWindow.NODE_STOP).pressed.emit()
 	assert_eq(_stops, 1)
+
+
+## F-10: the most worn first, what is missing, and what comes out of it.
+func test_worn_weapons_are_listed_and_repaired_in_the_second_list() -> void:
+	_window.open()
+	_window.refresh(_bag({"dev_wood": 5}), false, "", 0.0)
+	_button(CraftingWindow.NODE_REPAIR_TAB).pressed.emit()
+	assert_false(_button(CraftingWindow.ROW_PREFIX + "stew").is_visible_in_tree(), "one list at a time")
+	assert_true((_find(CraftingWindow.NODE_NOTHING_WORN) as Label).is_visible_in_tree(), "nothing is worn")
+	assert_false(_button(CraftingWindow.NODE_MAKE).is_visible_in_tree(), "so nothing can be asked for")
+	var bag: Array[Dictionary] = [
+		_row("melee_hammer", 0.5, 0), _row("melee_fire_axe", 0.372, 1), _row("melee_wooden_bat", 0.0, 2), _row("melee_katana", 1.0, 3),
+		_row("scrap_metal", 1.0, 4, 3), _row("gun_k17_service", 0.2, 5)]
+	_window.refresh(bag, false, "", 0.0)
+	assert_eq(_worn(), PackedStringArray(["나무 방망이 부서짐 | 목재 없음", "소방도끼 37% | 고철 모자람", "망치 50% | 도구 없음"]), "no gun, nothing new, and a hammer does not repair itself")
+	assert_false((_find(CraftingWindow.NODE_NOTHING_WORN) as Label).visible)
+	assert_eq(_texts(), PackedStringArray(["나무 방망이", "부서짐 → 50%"]), "the first one is chosen")
+	_button(CraftingWindow.REPAIR_ROW_PREFIX + "item_000002").pressed.emit()
+	assert_eq(_texts(), PackedStringArray(["소방도끼", "37% → 87%"]))
+	assert_eq(Array(_needs()), ["재료 고철 3/4  모자람", "도구 망치", "곳 아무 데서나", "시간 20초"])
+	var ask: Button = _button(CraftingWindow.NODE_MAKE)
+	assert_true(ask.disabled)
+	# A better repairer needs less (level 10: half).
+	_window.refresh(bag, false, "", 0.0, 10)
+	assert_eq(_needs()[0], "재료 고철 3/2")
+	assert_eq([ask.disabled, ask.text], [false, "고치기"])
+	_button(CraftingWindow.REPAIR_ROW_PREFIX + "item_000001").pressed.emit()
+	assert_eq(_needs()[1], "도구 망치 또는 렌치  없음")
+	assert_eq(_texts()[1], "50% → 100%")
+	_window.choose_item("item_000002")
+	ask.pressed.emit()
+	assert_eq(_started, ["repair_metal item_000002"] as Array[String])
+	_window.refresh(bag, false, "repair_metal", 0.5, 10)
+	assert_eq(((_find(CraftingWindow.NODE_WORK) as Control).get_child(0) as Label).text, "소방도끼 고치는 중")
+	# Still the same one while another is looked at, and in the small bar.
+	_window.choose_item("item_000001")
+	_window.close()
+	assert_eq(((_find(CraftingWindow.NODE_HUD) as Control).get_child(0).get_child(0) as Label).text, "소방도끼 고치는 중")
+	assert_eq([_window.result_name("repair_metal"), _window.is_repair("repair_metal"), _window.is_repair("stew")], ["소방도끼", true, false])
+	# Repaired: it goes down the list, or off it, and the next one is chosen.
+	_window.open()
+	bag[0]["condition"] = 1.0
+	_window.refresh(bag, false, "", 0.0, 10)
+	assert_eq(_worn().size(), 2)
+	assert_eq(_texts()[0], "나무 방망이")
+	_button(CraftingWindow.NODE_MAKING_TAB).pressed.emit()
+	assert_true(_button(CraftingWindow.ROW_PREFIX + "stew").is_visible_in_tree())
+	assert_eq(_button(CraftingWindow.NODE_MAKE).text, "만들기")
+
+
+func test_a_bag_full_of_worn_weapons_does_not_stretch_the_window() -> void:
+	var bag: Array[Dictionary] = []
+	for slot: int in 24:
+		bag.append(_row("melee_barbed_wire_bat", 0.01 * slot, slot))
+	_window.open()
+	_window.show_repairs(true)
+	_window.refresh(bag, false, "", 0.0)
+	await tree.process_frame
+	await tree.process_frame
+	assert_eq(_worn().size(), 24)
+	assert_eq((_find("Panel") as Control).size, CraftingWindow.PANEL_SIZE)
+	for slot: int in [0, 5]:
+		var row: Button = _button(CraftingWindow.REPAIR_ROW_PREFIX + "item_%06d" % (slot + 1))
+		var reason: Label = row.get_node(CraftingWindow.NODE_REASON) as Label
+		var words: float = row.get_theme_font(&"font").get_string_size(row.text, HORIZONTAL_ALIGNMENT_LEFT, -1, row.get_theme_font_size(&"font_size")).x + reason.get_theme_font(&"font").get_string_size(reason.text, HORIZONTAL_ALIGNMENT_LEFT, -1, reason.get_theme_font_size(&"font_size")).x
+		assert_true(words + 3.0 * SettingsMenuTheme.BUTTON_PADDING.x < row.size.x, "the words do not touch: %.0f of %.0f px" % [words, row.size.x])
 
 
 ## 1280x720 and larger show it in its own size.
@@ -149,7 +248,7 @@ func test_the_whole_window_is_seen_in_a_small_game_window() -> void:
 func test_the_hud_bar_stays_while_the_window_is_closed() -> void:
 	var hud: Control = _find(CraftingWindow.NODE_HUD) as Control
 	assert_false(hud.visible, "nothing is made")
-	_window.refresh({}, false, "stew", 0.5)
+	_window.refresh(_bag({}), false, "stew", 0.5)
 	assert_true(hud.visible)
 	assert_eq((hud.get_child(0).get_child(0) as Label).text, "스튜 만드는 중")
 	await tree.process_frame
@@ -160,7 +259,7 @@ func test_the_hud_bar_stays_while_the_window_is_closed() -> void:
 	assert_false(hud.visible, "the window has its own bar")
 	_window.close()
 	assert_true(hud.visible)
-	_window.refresh({}, false, "", 0.0)
+	_window.refresh(_bag({}), false, "", 0.0)
 	assert_false(hud.visible, "it is done")
 
 
@@ -198,6 +297,12 @@ func test_every_result_has_a_model_and_it_is_drawn_only_while_open() -> void:
 	for recipe: RecipeDefinition in _recipes.all():
 		_window.choose(recipe.recipe_id)
 		assert_not_null(model.mesh, recipe.recipe_id + " has a model")
+	_window.show_repairs(true)
+	for recipe_id: String in ["repair_wood", "repair_metal", "repair_machine"]:
+		for item_id: String in _recipes.get_recipe(recipe_id).repairs:
+			_window.refresh([_row(item_id, 0.5, 0)], false, "", 0.0)
+			assert_eq(model.mesh, StyleAModels.mesh_for(StyleAModels.item_asset_for(item_id)), item_id)
+			assert_not_null(model.mesh, item_id + " has a model")
 	_window.close()
 	assert_eq(viewport.render_target_update_mode, SubViewport.UPDATE_DISABLED)
 	assert_false(_window.is_processing())
@@ -205,12 +310,15 @@ func test_every_result_has_a_model_and_it_is_drawn_only_while_open() -> void:
 
 ## What the player can do something about has a sentence of its own.
 func test_the_reasons_are_told_in_korean() -> void:
-	var refusals: PackedStringArray = ["player_resting", PostureService.REASON_PLAYER_PRONE, CraftingService.REASON_BUSY, CraftingService.REASON_ALREADY_CRAFTING, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, NetworkService.RATE_LIMITED]
+	var refusals: PackedStringArray = ["player_resting", PostureService.REASON_PLAYER_PRONE, CraftingService.REASON_BUSY, CraftingService.REASON_ALREADY_CRAFTING, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, CraftingRules.REASON_NOT_WORN, NetworkService.RATE_LIMITED]
 	for reason: String in refusals:
 		assert_false(ClientPresentationFormatter.format_crafting_refusal(reason).contains(reason), reason)
-	var ends: PackedStringArray = [CraftingService.STOP_FINISHED, CraftingService.STOP_STOPPED, CraftingService.STOP_MOVED, CraftingService.STOP_INTERRUPTED, CraftingService.STOP_SWITCHED, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, "player_resting", PostureService.REASON_PLAYER_PRONE]
+	var ends: PackedStringArray = [CraftingService.STOP_FINISHED, CraftingService.STOP_STOPPED, CraftingService.STOP_MOVED, CraftingService.STOP_INTERRUPTED, CraftingService.STOP_SWITCHED, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, "player_resting", PostureService.REASON_PLAYER_PRONE]
 	for reason: String in ends:
-		var text: String = ClientPresentationFormatter.format_crafting_end("스튜", reason)
-		assert_false(text.is_empty() or text.contains(reason), reason)
+		for repair: bool in [false, true]:
+			var text: String = ClientPresentationFormatter.format_crafting_end("스튜", reason, repair)
+			assert_false(text.is_empty() or text.contains(reason), reason)
+			assert_false(text.contains("제작" if repair else "수리"), text)
+	assert_eq(ClientPresentationFormatter.format_crafting_end("삽", CraftingService.STOP_FINISHED, true), "삽 수리 완료")
 	assert_eq(ClientPresentationFormatter.format_crafting_end("스튜", CraftingService.STOP_FINISHED), "스튜 완성")
 	assert_eq(ClientPresentationFormatter.format_crafting_end("스튜", "player_dead"), "")

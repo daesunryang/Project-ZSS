@@ -279,6 +279,15 @@ func test_inventory_hud_lists_names_and_quantities_of_the_stacks() -> void:
 		"  hud_water x4",
 		"  hud_unknown x1",
 	]), "one line per stack, the id when there is no name, malformed rows skipped")
+	# F-10: what is worn shows how much is left.
+	inventory[0]["condition"] = 0.5
+	for wear: Array in [[1.0, "x1"], [0.999, "99%"], [0.37, "37%"], [0.001, "1%"], [0.0, "부서짐"]]:
+		inventory[1]["condition"] = wear[0]
+		assert_eq(Array(ClientPresentationFormatter.build_inventory_lines(inventory, catalog, "", settings)).slice(1, 3), ["  Canned Beans 50% x2", "  Pipe " + str(wear[1])])
+	inventory[0]["condition"] = 1.0
+	inventory[1]["condition"] = 1.0
+	assert_eq(ClientPresentationFormatter.format_weapon_broke("소방도끼"), "소방도끼가 부서졌습니다")
+	assert_eq(ClientPresentationFormatter.format_weapon_broke("창"), "창이 부서졌습니다")
 	settings.hud_inventory_line_count = 2
 	assert_eq(ClientPresentationFormatter.build_inventory_lines(inventory, catalog, "", settings), PackedStringArray([
 		"소지품 (5) | 선택 [Z/X] 내려놓기 [Q] 묶음째 [Ctrl+Q]",

@@ -127,6 +127,8 @@ var _item_catalog: ItemCatalog = null
 var _consume_result_until_sec: float = 0.0
 ## Hash of the inventory mirror the HUD summary was built from.
 var _inventory_signature: int = 0
+## Ids of the carried items that are not broken (see _tell_what_broke).
+var _whole_items: Dictionary[String, bool] = {}
 ## Lie down / get up requests go through the survival module (P2-T8).
 var _survival_module: SurvivalNetModule = null
 ## Flood guard of the rest key (same rule as the attack guard).
@@ -1674,6 +1676,7 @@ func _refresh_inventory_hud() -> void:
 	if _inventory_label.visible and signature == _inventory_signature:
 		return
 	_inventory_signature = signature
+	_tell_what_broke()
 	var lines: PackedStringArray = ClientPresentationFormatter.build_inventory_lines(_state.inventory, _item_catalog, _selected_item_id, _presentation, PackedStringArray(worn.values()))
 	var wardrobe_line: String = ClientPresentationFormatter.wardrobe_hint_line(_state.inventory, _wearables, worn, _presentation)
 	if not wardrobe_line.is_empty():
@@ -1688,6 +1691,19 @@ func _refresh_inventory_hud() -> void:
 	_inventory_label.visible = true
 	# The survival HUD counts the carried bandages.
 	_refresh_survival_hud()
+
+
+## A weapon that was whole when the inventory was last looked at and is broken
+## now broke in the player's hands (F-10); one it got broken did not.
+func _tell_what_broke() -> void:
+	var whole: Dictionary[String, bool] = {}
+	for row: Dictionary in _state.inventory:
+		var item_id: String = str(row["item_instance_id"])
+		if float(row.get("condition", ItemInstance.MAX_UNIT_VALUE)) > 0.0:
+			whole[item_id] = true
+		elif _whole_items.has(item_id):
+			_show_consume_text(ClientPresentationFormatter.format_weapon_broke(ClientPresentationFormatter.item_display_name(str(row["definition_id"]), _item_catalog)))
+	_whole_items = whole
 
 
 ## The carried stack the inventory cursor is on ("" = nothing is carried).
@@ -2601,7 +2617,7 @@ func _setup_crafting_window() -> void:
 	_crafting_window.setup(_recipes, _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft())
 	_crafting_window.opened.connect(_apply_mouse_mode)
 	_crafting_window.closed.connect(_apply_mouse_mode)
-	_crafting_window.start_requested.connect(func(recipe_id: String) -> void: _crafting_module.request_start(recipe_id))
+	_crafting_window.start_requested.connect(func(recipe_id: String, item_id: String) -> void: _crafting_module.request_start(recipe_id, item_id))
 	_crafting_window.stop_requested.connect(func() -> void: _crafting_module.request_stop())
 
 
@@ -2614,17 +2630,15 @@ func _can_craft() -> bool:
 func _refresh_crafting() -> void:
 	if not _can_craft():
 		_crafting_window.close()
-		_crafting_window.refresh({}, false, "", 0.0)
+		_crafting_window.refresh([], false, "", 0.0)
 		return
 	var works: ClientCraftingState = _crafting_module.client_state
-	var carried: Dictionary[String, int] = {}
+	var inventory: Array[Dictionary] = []
 	var fire_near: bool = false
 	if _crafting_window.is_open():
-		for row: Dictionary in _state.inventory:
-			var definition_id: String = str(row["definition_id"])
-			carried[definition_id] = int(carried.get(definition_id, 0)) + InventorySelectionPolicy.quantity_of_row(row)
+		inventory = _state.inventory
 		fire_near = _build_presentation != null and _build_presentation.is_burning_fire_near()
-	_crafting_window.refresh(carried, fire_near, works.recipe_of(_state.local_player_id), works.share_of(_state.local_player_id))
+	_crafting_window.refresh(inventory, fire_near, works.recipe_of(_state.local_player_id), works.share_of(_state.local_player_id), _skill_state.level_of(SkillCatalog.REPAIR) if _skill_state != null else SkillSettings.MIN_LEVEL)
 
 
 func _on_craft_result(_request_id: int, ok: bool, reason: String) -> void:
@@ -2635,7 +2649,7 @@ func _on_craft_result(_request_id: int, ok: bool, reason: String) -> void:
 func _on_crafting_ended(player_id: String, recipe_id: String, reason: String) -> void:
 	if player_id != _state.local_player_id:
 		return
-	var text: String = ClientPresentationFormatter.format_crafting_end(_crafting_window.result_name(recipe_id), reason)
+	var text: String = ClientPresentationFormatter.format_crafting_end(_crafting_window.result_name(recipe_id), reason, _crafting_window.is_repair(recipe_id))
 	_crafting_window.show_message(text)
 	if not text.is_empty():
 		_show_consume_text(text)

@@ -311,10 +311,34 @@ static func build_inventory_lines(inventory: Array[Dictionary], catalog: ItemCat
 		var entry: Dictionary = rows[ids[index]]
 		var definition_id: Variant = entry.get("definition_id", null)
 		var item_name: String = item_display_name(str(definition_id), catalog) if typeof(definition_id) == TYPE_STRING else "?"
-		lines.append("%s %s x%d%s" % [">" if ids[index] == selected_id else " ", item_name, InventorySelectionPolicy.quantity_of_row(entry), WORN_MARK if worn_ids.has(ids[index]) else ""])
+		lines.append("%s %s %s%s" % [">" if ids[index] == selected_id else " ", item_name, _amount_text(entry), WORN_MARK if worn_ids.has(ids[index]) else ""])
 	if first + listed < ids.size():
 		lines.append("  ... 아래 %d개" % (ids.size() - first - listed))
 	return lines
+
+
+## "x3" for a new stack; what is worn shows how much is left instead (F-10):
+## "37%", "부서짐", "50% x3".
+static func _amount_text(entry: Dictionary) -> String:
+	var quantity: int = InventorySelectionPolicy.quantity_of_row(entry)
+	var condition: float = float(entry.get("condition", ItemInstance.MAX_UNIT_VALUE))
+	if condition >= ItemInstance.MAX_UNIT_VALUE:
+		return "x%d" % quantity
+	return wear_text(condition) + ("" if quantity == 1 else " x%d" % quantity)
+
+
+## How much of a thing is left (ItemInstance.condition).
+static func wear_text(condition: float) -> String:
+	if condition <= 0.0:
+		return "부서짐"
+	return "100%" if condition >= ItemInstance.MAX_UNIT_VALUE else "%d%%" % clampi(roundi(condition * 100.0), 1, 99)
+
+
+## A melee weapon of the player broke (F-10).
+static func format_weapon_broke(weapon_name: String) -> String:
+	# 이 after a final consonant, 가 after a vowel (the order of the Hangul block).
+	var last: int = weapon_name.unicode_at(weapon_name.length() - 1) - 0xAC00
+	return "%s%s 부서졌습니다" % [weapon_name, "이" if last >= 0 and last % 28 != 0 else "가"]
 
 
 ## The wardrobe key line (C plan 3E-2) under the inventory list: shown only
@@ -910,54 +934,60 @@ static func build_container_lines(phase: String, open_label: String, search_sec:
 	return lines
 
 
-## Why the server did not let the player make something (F-8).
+## Why the server did not let the player make or repair something (F-8, F-10).
 static func format_crafting_refusal(reason: String) -> String:
 	match reason:
 		CraftingService.REASON_NOT_CRAFTING:
 			# Stopped just when it ended: how it ended was told already.
 			return ""
 		"player_resting":
-			return "누운 채로는 만들 수 없습니다"
+			return "누운 채로는 할 수 없습니다"
 		PostureService.REASON_PLAYER_PRONE:
-			return "엎드린 채로는 만들 수 없습니다"
-		CraftingService.REASON_BUSY:
+			return "엎드린 채로는 할 수 없습니다"
+		CraftingService.REASON_BUSY, CraftingService.REASON_ALREADY_CRAFTING:
 			return "하던 일을 먼저 끝내세요"
-		CraftingService.REASON_ALREADY_CRAFTING:
-			return "이미 만들고 있습니다"
 		CraftingRules.REASON_FIRE_OUT:
 			return "가까이에 타는 모닥불이 없습니다"
 		CraftingRules.REASON_TOOL_MISSING:
 			return "도구가 없습니다"
 		CraftingRules.REASON_MATERIALS_MISSING:
 			return "재료가 모자랍니다"
+		CraftingRules.REASON_ITEM_MISSING:
+			return "고칠 물건이 없습니다"
+		CraftingRules.REASON_NOT_WORN:
+			return "닳지 않았습니다"
 		NetworkService.RATE_LIMITED:
 			return "요청이 너무 잦습니다"
 	return "제작 거부: %s" % reason
 
 
 ## How the player's own work ended ("" for a dead character: the death
-## message says enough). `made`: the name of what it makes.
-static func format_crafting_end(made: String, reason: String) -> String:
+## message says enough). `thing`: the name of what it makes, or repairs
+## (`repair`, F-10).
+static func format_crafting_end(thing: String, reason: String, repair: bool = false) -> String:
+	var stopped: String = "%s 멈췄습니다" % ("수리가" if repair else "제작이")
 	match reason:
 		CraftingService.STOP_FINISHED:
-			return "%s 완성" % made
+			return "%s %s" % [thing, "수리 완료" if repair else "완성"]
 		CraftingService.STOP_STOPPED:
-			return "제작을 그만뒀습니다"
+			return "%s 그만뒀습니다" % ("수리를" if repair else "제작을")
 		CraftingService.STOP_MOVED:
-			return "움직여서 제작이 멈췄습니다"
+			return "움직여서 " + stopped
 		CraftingService.STOP_INTERRUPTED:
-			return "공격을 받아 제작이 멈췄습니다"
+			return "공격을 받아 " + stopped
 		CraftingService.STOP_SWITCHED:
-			return "다른 일을 해서 제작이 멈췄습니다"
+			return "다른 일을 해서 " + stopped
 		CraftingRules.REASON_FIRE_OUT:
-			return "불이 꺼져 제작이 멈췄습니다"
+			return "불이 꺼져 " + stopped
 		CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING:
-			return "재료나 도구가 없어져 제작이 멈췄습니다"
+			return "재료나 도구가 없어져 " + stopped
+		CraftingRules.REASON_ITEM_MISSING:
+			return "고칠 물건이 없어져 " + stopped
 		"player_resting", PostureService.REASON_PLAYER_PRONE:
-			return "누워서 제작이 멈췄습니다"
+			return "누워서 " + stopped
 		"player_dead":
 			return ""
-	return "제작이 멈췄습니다: %s" % reason
+	return "%s: %s" % [stopped, reason]
 
 
 ## Server answer to a container request of any kind (open, close, take,

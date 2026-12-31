@@ -45,6 +45,9 @@ func before_each() -> void:
 		if own.recipe_id == QUICK:
 			own.work_sec = QUICK_SEC
 		_config.recipes.add(own)
+	var repair: RecipeDefinition = shipped.get_recipe("repair_metal").duplicate() as RecipeDefinition
+	repair.work_sec = QUICK_SEC
+	_config.recipes.add(repair)
 	_cluster = NetTestCluster.new(tree, net_settings, _config)
 	_world = ServerComposition.create_world(WORLD, _config)
 	_world.seed_new_world(_config.dev_seed)
@@ -200,6 +203,41 @@ func test_the_window_opens_over_the_game_and_a_salad_is_made_with_it() -> void:
 	assert_false((_window.find_child(CraftingWindow.NODE_HUD, true, false) as Control).visible, "nothing is made any more")
 
 
+## F-10: the player is told that a weapon broke, finds it in the second list
+## and repairs it there.
+func test_a_weapon_that_broke_is_told_and_repaired_in_the_window() -> void:
+	if not await _start():
+		return
+	await _carry({"melee_hatchet": 1, "melee_hammer": 1, "scrap_metal": 4})
+	var hatchet: String = ConstructionTestKit.stacks(_world, _world.get_player(_player_id), "melee_hatchet")[0]
+	assert_true(_world.inventory.set_item_condition(_bag(), hatchet, 0.01).ok)
+	await _ticks(SETTLE_TICKS)
+	assert_eq(_notice(), "", "a worn one is not told")
+	assert_true(_world.inventory.set_item_condition(_bag(), hatchet, 0.0).ok)
+	assert_true(await _wait(func() -> bool: return _notice() == "손도끼가 부서졌습니다"), "told: " + _notice())
+	assert_true((_view.get_node("%InventoryLabel") as Label).text.contains("손도끼 부서짐"), "and seen in the bag")
+	await _tap(KEY_TAB)
+	_button(CraftingWindow.NODE_REPAIR_TAB).pressed.emit()
+	await _ticks(2)
+	assert_false(_button(CraftingWindow.NODE_MAKE).disabled, "it can be repaired")
+	_button(CraftingWindow.NODE_MAKE).pressed.emit()
+	assert_true(await _wait(func() -> bool: return _notice() == "손도끼 수리 완료"), "told: " + _notice())
+	assert_eq(_world.inventory.get_item(hatchet).condition, 0.5)
+	assert_true(await _wait(func() -> bool: return _mirrored() == ({"melee_hatchet": 1, "melee_hammer": 1} as Dictionary[String, int])), "the scrap metal is gone")
+	# One that comes broken into the bag did not break now.
+	(_view.get_node("%ConsumeResultLabel") as Label).visible = false
+	assert_true(_world.inventory.set_item_condition(_bag(), hatchet, 0.0).ok)
+	assert_true(await _wait(func() -> bool: return not _notice().is_empty()), "setup: broken again")
+	assert_true(_world.inventory.drop_item(_bag(), hatchet, _world.cell_id_at(SPAWN), SPAWN).ok)
+	assert_true(await _wait(func() -> bool: return not _mirrored().has("melee_hatchet")), "setup: put down")
+	await _ticks(2)
+	(_view.get_node("%ConsumeResultLabel") as Label).visible = false
+	_network.request_pickup(hatchet)
+	assert_true(await _wait(func() -> bool: return _mirrored().has("melee_hatchet")), "setup: picked up")
+	await _ticks(2)
+	assert_false(_notice().contains("부서졌습니다"), _notice())
+
+
 func test_a_refusal_is_told_and_the_stop_button_stops() -> void:
 	if not await _start():
 		return
@@ -207,7 +245,7 @@ func test_a_refusal_is_told_and_the_stop_button_stops() -> void:
 	_window.open()
 	_window.choose(SLOW)
 	await _ticks(2)
-	_window.start_requested.emit("stew")
+	_window.start_requested.emit("stew", "")
 	var message: Label = _window.find_child(CraftingWindow.NODE_MESSAGE, true, false) as Label
 	assert_true(await _wait(func() -> bool: return message.text == "가까이에 타는 모닥불이 없습니다"), "the server's reason: " + message.text)
 	_button(CraftingWindow.NODE_MAKE).pressed.emit()
