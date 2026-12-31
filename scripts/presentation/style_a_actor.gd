@@ -79,6 +79,9 @@ const HELD_POSES: Dictionary[String, Transform3D] = {
 	"frying_pan": Transform3D(Basis(Vector3.BACK, -0.083) * Basis(Vector3.FORWARD, Vector3.RIGHT, Vector3.DOWN), Vector3(-0.0509, 0.2372, 0.0)),
 	"cooking_pot": Transform3D(Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN), Vector3(-0.1245, 0.087, -0.1005)),
 }
+## Every other weapon model looks along +X (the edge, the claw, the hook), so the
+## hand holds it turned half round its handle.
+const FRONT_FIRST: Transform3D = Transform3D(Basis(Vector3.LEFT, Vector3.UP, Vector3.FORWARD), Vector3.ZERO)
 # Legacy floor models point along +X and have an elevated handle.
 const FLOOR_GRIP_HEIGHT_M: Dictionary[String, float] = {
 	"item_bat": 0.045, "item_blade": 0.025, "item_axe": 0.035, "item_pipe": 0.038,
@@ -964,9 +967,7 @@ static func _held_mesh(definition_id: String) -> MeshInstance3D:
 static func _weapon_model(definition_id: String) -> Node3D:
 	var held: MeshInstance3D = _held_mesh(definition_id)
 	if held != null:
-		if not HELD_POSES.has(definition_id):
-			return held
-		held.transform = HELD_POSES[definition_id]
+		held.transform = HELD_POSES.get(definition_id, FRONT_FIRST)
 		var holder := Node3D.new()
 		holder.add_child(held)
 		return holder

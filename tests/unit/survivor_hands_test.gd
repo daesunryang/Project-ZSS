@@ -39,6 +39,8 @@ const HAND_SLICES: int = 80
 ## No weapon in the hand, one that is held by its body instead of a handle, and
 ## one that is held by an ear (test_the_pot_is_held_by_its_ear).
 const NOT_GRIPPED: PackedStringArray = ["unarmed", "melee_chainsaw", "cooking_pot"]
+## Weapons whose head sticks out to one side: that side is the one that hits.
+const ONE_SIDED: PackedStringArray = ["dev_melee_pipe", "melee_crowbar", "melee_fire_axe", "melee_hatchet", "melee_kitchen_knife", "melee_sickle"]
 ## The sliders that reach the hand, one by one, together, and the plain body
 ## again. All together move the hand by 0.098.
 const BODIES: Array[Dictionary] = [{}, {"arms": 1.0}, {"arms": -1.0}, {"shoulders": 1.0}, {"frame": -1.0}, {"muscle": 1.0},
@@ -84,6 +86,31 @@ func test_half_gloves_hold_every_weapon() -> void:
 	_check_hold("half", ["hands", "gloves_half"])
 
 
+## The models look along +X (the edge, the claw, the hook), and that side leads
+## when the swing hits. Cooking tools have their own tests below.
+func test_the_edge_of_every_weapon_leads() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	var contact := (load(CombatFeelSettings.DEFAULT_PATH) as CombatFeelSettings).swing_contact_sec
+	for sex: String in VIEW.SEXES:
+		var actor := _spawn(sex).actor
+		for weapon: String in MeleeWeaponCatalog.load_directory().weapon_ids():
+			if weapon == "unarmed" or StyleAActor.HELD_POSES.has(weapon):
+				continue
+			var places: Array[Transform3D] = []
+			for sec: float in [contact - 0.03, contact]:
+				actor.play_attack(StyleAActor.SWING, 0.0, weapon)
+				actor.seek_swing_contact(sec)
+				places.append(_model_place(actor))
+			var box := (actor._weapon.get_child(0) as MeshInstance3D).get_aabb()
+			var head := Vector3(0.0, box.end.y * 0.85, 0.0)
+			var way := places[1].basis.inverse() * (places[1] * head - places[0] * head)
+			way.y = 0.0
+			assert_true(way.normalized().x > 0.9, "%s %s moves along its front by %.2f" % [sex, weapon, way.normalized().x])
+			if weapon in ONE_SIDED:
+				assert_true(box.end.x > -1.2 * box.position.x, "the front of the model of %s is +X" % weapon)
+		actor.free()
+
+
 ## The pan is made to stand on the ground. In the swing its flat bottom leads.
 func test_the_frying_pan_hits_with_its_bottom() -> void:
 	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
@@ -94,8 +121,7 @@ func test_the_frying_pan_hits_with_its_bottom() -> void:
 	for sec: float in [contact - 0.03, contact]:
 		actor.play_attack(StyleAActor.SWING, 0.0, "frying_pan")
 		actor.seek_swing_contact(sec)
-		var hand := actor._skeleton.get_bone_global_pose(actor._skeleton.find_bone(StyleAActor.RIGHT_HAND_BONE))
-		pans.append(hand * actor._weapon_pivot.transform * actor._weapon.transform * (actor._weapon.get_child(0) as Node3D).transform)
+		pans.append(_model_place(actor))
 	var way := (pans[1] * PAN_MIDDLE - pans[0] * PAN_MIDDLE).normalized()
 	var bottom := -pans[1].basis.y.normalized()
 	assert_true(way.dot(bottom) > 0.7, "the pan moves along its bottom by %.2f" % way.dot(bottom))
@@ -113,7 +139,7 @@ func test_the_pot_is_held_by_its_ear() -> void:
 		for gloves: Array in [["none", "hands"], ["work", "gloves_work"], ["half", "gloves_half"]]:
 			parts.set_look({"outer": "none", "top": "tee", "gloves": gloves[0]})
 			_swing_contact(parts, "cooking_pot")
-			var pot := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * actor._weapon_pivot.transform * actor._weapon.transform * (actor._weapon.get_child(0) as Node3D).transform
+			var pot := _model_place(actor)
 			var part := _part(parts, gloves[1])
 			var owners := _owners(part, rig)
 			var skin := _skinned(part, rig)
@@ -312,8 +338,9 @@ func _check_hold(gloves: String, ids: PackedStringArray) -> void:
 					# The handle runs along y; +z is the palm side of the hand.
 					var tip := to_weapon * _mean(skin, tips[finger])
 					var wrap := tip.z - (to_weapon * _joint(rig, "Right", finger + "1")).z
-					assert_true(wrap > WRAP_M and Vector2(tip.x, tip.z).length() < HANDLE_REACH_M,
-							"%s gloves %s, %s: %s tip %s, %.1f mm round the handle" % [sex, gloves, weapon, finger, tip.snappedf(0.001), wrap * 1000.0])
+					var reach := Vector2(tip.x, tip.z).distance_to(_middle(outlines[roundi(tip.y / SLICE_M)]))
+					assert_true(wrap > WRAP_M and reach < HANDLE_REACH_M,
+							"%s gloves %s, %s: %s tip %.1f mm from the middle of the handle, %.1f mm round it" % [sex, gloves, weapon, finger, reach * 1000.0, wrap * 1000.0])
 				for v: int in skin.size():
 					if not owners[v].begins_with("mixamorig_RightHand"):
 						continue
@@ -328,6 +355,13 @@ func _check_hold(gloves: String, ids: PackedStringArray) -> void:
 			assert_true(deepest < SINK_M and palm > -FLOAT_M,
 					"%s gloves %s, %s: %.1f mm deep, palm %.1f mm" % [sex, gloves, weapon, deepest * 1000.0, palm * 1000.0])
 		parts.actor.free()
+
+
+func _middle(outline: PackedVector2Array) -> Vector2:
+	var box := Rect2(outline[0], Vector2.ZERO)
+	for point: Vector2 in outline:
+		box = box.expand(point)
+	return box.get_center()
 
 
 ## Positive inside the outline.
@@ -400,6 +434,12 @@ func _largest_turn(from: Array[Quaternion], to: Array[Quaternion]) -> float:
 	for i: int in from.size():
 		largest = maxf(largest, from[i].angle_to(to[i]))
 	return largest
+
+
+## Where the model in the hand is, in the space of the skeleton.
+func _model_place(actor: StyleAActor) -> Transform3D:
+	var hand := actor._skeleton.get_bone_global_pose(actor._skeleton.find_bone(StyleAActor.RIGHT_HAND_BONE))
+	return hand * actor._weapon_pivot.transform * actor._weapon.transform * (actor._weapon.get_child(0) as Node3D).transform
 
 
 func _spawn(sex: String) -> SurvivorParts:
