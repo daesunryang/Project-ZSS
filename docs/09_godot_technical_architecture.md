@@ -2216,7 +2216,7 @@ row = {
 **부착물**(2026-12-28, 사용자 결정 "이대로 진행"). 13종의 아이템이고 정의는 `AttachmentDefinition`(`resources/definitions/attachments/`: 자리 `slot`, 맞는 총 종류 `fits`, 효과 몫, 다는 시간 `fit_sec`)이다. 총에 붙은 것은 `ItemInstance.attachments`(ID 목록, 비었으면 쓰지 않는 필드)에 있어 탄처럼 총과 함께 옮겨지고 저장된다. 효과는 `FirearmCatalog.fitted(firearm_id, attachments)` 한 곳에서 총 정의의 사본에 곱한다. 서버의 규칙, 장전 시간과 탄창 크기, 소음, 클라이언트의 HUD와 퍼짐 표시가 모두 그 사본을 읽는다. 원본 정의는 바뀌지 않는다.
 
 - `request_fit(world, player_id, item_instance_id, firearm_item_id) -> ActionResult`: 이름 댄 아이템이 부착물이면 `firearm_item_id`의 총에(맞지 않거나 ""이면 가진 총 가운데 맞는 첫 총에) 달고, 총이면 마지막에 단 것을 뗀다. 사유: 발사 검증의 1·3·4, `firearm_fitting`, `firearm_reloading`, `no_attachment`(총도 부착물도 아니거나 내 것이 아님), `nothing_fitted`, `no_fitting_gun`, 총 이름이 틀리면 `no_firearm`·`not_a_firearm`. `fit_sec`이 지난 뒤에 옮긴다. 같은 자리에 있던 것은 소지품으로 돌아온다. 확장 탄창을 떼어 넘치는 탄도 돌아온다. 그 사이 눕거나 죽거나 총이나 부착물이 없어지면 취소된다.
-- 총이 부서지면 붙어 있던 것은 소지품으로 돌아온다.
+- 총이 부서지면 붙어 있던 것은 소지품으로 돌아온다. 총은 `condition` 0으로 남고(gun-repair, 2026-12-31), 탄창의 탄도 확장 탄창을 떼어 넘치는 것만 돌아오고 나머지는 총에 남는다. 부서진 총은 어느 요청에서도 총으로 치지 않는다(`no_firearm`): 쏘기, 장전, 들기, 부착물 달기. 화면도 건너뛴다(`FirearmView._whole`).
 - `request_aim(world, player_id, aiming, item_instance_id) -> ActionResult`: 총을 들거나 내린다. 규칙에는 쓰지 않고 남에게 보이는 것만 정한다. 들고 있는 동안 `AIM_REPEAT_SEC` 1초마다 다시 알려서 늦게 온 사람도 1초 안에 본다. 눕거나 죽거나 나가거나 그 총이 없어지면 서버가 내린다.
 
 **이벤트**(JSON-safe, `drain_events`, 최대 `max_pending_events` 256개):
@@ -2326,13 +2326,14 @@ row = {
 
 **아이템과 루팅.** 새 아이템 12개(스튜, 볶음밥, 잼, 샐러드, 끓인 라면, 고기 채소 구이, 철사, 도구 다섯: 냄비, 프라이팬, 양은 냄비, 주전자, 석쇠). 도구는 집·가게·대형마트, 더러운 물은 창고와 집, 철사는 자재 창고·공장·창고에 넣었다. 생고기와 달걀은 집에서 더 자주 나오고 대형마트에도 나온다(docs/15 CR-05).
 
-**무기 수리(F-10, 2026-12-31).** 사용자 결정(`notes/f10-repair-design-2026-12-31.md`): 부서진 무기를 남겨 고칠 수 있게 하기 "그렇게 해", 새 재료 고철 "그래". 총은 이번에 넣지 않았다. 새 시스템 없이 제작에 "고치는 일"을 더했다.
+**무기 수리(F-10, 2026-12-31).** 사용자 결정(`notes/f10-repair-design-2026-12-31.md`): 부서진 무기를 남겨 고칠 수 있게 하기 "그렇게 해", 새 재료 고철 "그래". 총은 그다음에 더했다("고칠 수 있게 하고"). 새 시스템 없이 제작에 "고치는 일"을 더했다.
 
 - **부서진 물건.** `ItemInstance.is_broken()`은 `condition`이 0이라는 뜻이다. `CombatService`는 마지막으로 맞힌 뒤 무기를 없애지 않고 0으로 둔다. 부서진 것은 무기 고르기, `CraftingRules.carried_of`(도구와 재료의 수)와 `materials_of`, NPC가 자기 물건을 세는 곳(`NpcSurvivalSense.items_of`), 무장했는지 보는 곳(`NpcSocial`)에서 빠진다. NPC의 무기는 전처럼 사라진다(`NpcFighting`).
-- **요리법.** `RecipeDefinition.repairs`(고칠 수 있는 물건들)가 있으면 수리이고 결과 물건은 없다. 셋이다: `repair_wood`, `repair_metal`, `repair_machine`. `RecipeCatalog.all()`은 만드는 것만 주고, 물건의 수리는 `repair_of(item_id)`로 찾는다.
+- **요리법.** `RecipeDefinition.repairs`(고칠 수 있는 물건들)가 있으면 수리이고 결과 물건은 없다. 넷이다: `repair_wood`, `repair_metal`, `repair_machine`, `repair_gun`(총 35정). `RecipeCatalog.all()`은 만드는 것만 주고, 물건의 수리는 `repair_of(item_id)`로 찾는다.
 - **시작.** 요청에 고칠 물건의 인스턴스 ID가 더 있다. 물건 없는 수리와 물건을 붙인 제작은 `unknown_recipe`다. 그다음은 `item_missing`(가지고 있지 않거나 이 방법으로 고치는 물건이 아님), `not_worn`(닳지 않음), 그리고 제작과 같은 도구와 재료 검사다. 고치는 물건 자신은 도구로 세지 않는다. 재료는 시작할 때의 수리 레벨로 줄인다(`SkillService.reduced_costs`).
 - **진행과 완성.** 시간, 속도, 멈추는 까닭은 제작과 같다. 고치던 물건이 손을 떠나도 `item_missing`으로 멈춘다. 끝나면 재료를 없애고 `condition`에 `CraftingRules.REPAIR_SHARE`(0.5)를 더한다(1까지).
 - **프로토콜 43 → 44.** `_rpc_request_start(request_id, recipe_id, item_id)`에 셋째 값이 생겼다("" = 만들기). 행에는 고치는 물건이 없다: 다른 사람에게는 요리법만 보인다.
+- **프로토콜 44 → 45**(gun-repair): 메시지는 그대로다. 부서진 총을 멀쩡한 총으로 아는 이전 클라이언트를 막는다.
 - **저장.** 형식은 그대로다. 부서진 물건은 `condition` 0으로 저장된다.
 - **모르는 채로 보이는 곳.** 보관함, 바닥, 거래의 행에는 `condition`이 없다(전부터). 부서진 무기도 거기서는 이름만 보인다(docs/15 WR-08).
 - **고철**(`scrap_metal`, 10개씩 쌓임)은 자재 창고, 공장, 창고의 루팅 표에 있다(docs/15 WR-05).

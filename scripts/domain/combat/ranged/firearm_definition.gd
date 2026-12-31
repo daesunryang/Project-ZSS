@@ -60,7 +60,7 @@ const HALF_TURN_DEG: float = 180.0
 @export_range(0.0, 1.0) var reload_fixed_share: float = 0.35
 ## The bolt waits behind and no round lies in the chamber (submachine guns).
 @export var open_bolt: bool = false
-## Shots the gun lasts when new. Kept per item as ItemInstance.condition =
+## Shots the gun lasts when new; at 0 it is broken until it is repaired (F-10). Kept per item as ItemInstance.condition =
 ## shots left / max (see uses_left), like a melee weapon's hits.
 @export_range(1, 100000) var max_durability: int = MIN_DURABILITY_SHOTS
 ## NoiseService loudness of one shot (FD-9: heard about 60 m away).

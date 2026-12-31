@@ -105,6 +105,19 @@ func test_the_cursor_chooses_the_gun_and_the_hud_line_counts_its_rounds() -> voi
 	assert_eq(FirearmView.hud_text([], "", _firearms, _items, false), "")
 
 
+func test_a_broken_gun_is_passed_over() -> void:
+	var inventory: Array[Dictionary] = _inventory()
+	inventory[3]["condition"] = 0.0
+	inventory.append(_row("item_000006", "att_suppressor_rifle", 5))
+	assert_eq(FirearmView.request_item_id(inventory, "item_000004", _firearms), "")
+	assert_eq(FirearmView.gun_row(inventory, "item_000004", _firearms)["item_instance_id"], "item_000003", "the next gun is aimed")
+	assert_eq(FirearmView.fit_target(inventory, "item_000006", "item_000004", _firearms), "", "nothing goes on it")
+	assert_false(FirearmView.is_for_fitting(inventory, "item_000004", _firearms))
+	assert_eq(FirearmView.fit_line(inventory, "item_000004", _firearms, _items, "K"), "")
+	inventory[2]["condition"] = 0.0
+	assert_eq(FirearmView.hud_text(inventory, "item_000004", _firearms, _items, false), "", "no gun left")
+
+
 func test_results_are_worded_and_the_interval_refusal_is_quiet() -> void:
 	assert_eq(FirearmView.result_text(true, ""), "")
 	assert_eq(FirearmView.result_text(false, FirearmService.REASON_ON_COOLDOWN), "", "a held trigger must not flicker texts")

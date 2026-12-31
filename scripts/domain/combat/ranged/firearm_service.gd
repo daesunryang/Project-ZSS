@@ -452,12 +452,13 @@ static func player_block_reason(world: ServerWorld, player_id: String) -> String
 
 
 ## The carried gun a request means: the named item, or for "" the gun in the
-## lowest slot. Null (and _item_reason) when there is none.
+## lowest slot. Null (and _item_reason) when there is none. A broken gun (F-10)
+## is none.
 func _firearm_item(world: ServerWorld, player: PlayerState, item_instance_id: String) -> ItemInstance:
 	_item_reason = REASON_NO_FIREARM
 	if not item_instance_id.is_empty():
 		var named: ItemInstance = world.inventory.get_item(item_instance_id)
-		if named == null or named.location_type != ItemInstance.LOCATION_INVENTORY or named.location_id != player.inventory_id:
+		if named == null or named.location_type != ItemInstance.LOCATION_INVENTORY or named.location_id != player.inventory_id or named.is_broken():
 			return null
 		if not _firearms.has(named.definition_id):
 			_item_reason = REASON_NOT_A_FIREARM
@@ -465,7 +466,7 @@ func _firearm_item(world: ServerWorld, player: PlayerState, item_instance_id: St
 		return named
 	var best: ItemInstance = null
 	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
-		if _firearms.has(item.definition_id) and (best == null or InventoryService.slot_index_of(item.slot_id) < InventoryService.slot_index_of(best.slot_id)):
+		if _firearms.has(item.definition_id) and not item.is_broken() and (best == null or InventoryService.slot_index_of(item.slot_id) < InventoryService.slot_index_of(best.slot_id)):
 			best = item
 	return best
 
@@ -483,7 +484,7 @@ func _gun_for(world: ServerWorld, player: PlayerState, attachment_id: String, fi
 	var best: ItemInstance = null
 	var best_rank: Array = []
 	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
-		if not _firearms.can_fit(item.definition_id, attachment_id) or not (firearm_item_id.is_empty() or item.item_instance_id == firearm_item_id):
+		if item.is_broken() or not _firearms.can_fit(item.definition_id, attachment_id) or not (firearm_item_id.is_empty() or item.item_instance_id == firearm_item_id):
 			continue
 		var rank: Array = [0 if _firearms.attachment_in(item.attachments, slot).is_empty() else 1, InventoryService.slot_index_of(item.slot_id)]
 		if best == null or rank < best_rank:
@@ -570,27 +571,22 @@ static func free_path_end(world: ServerWorld, origin: Vector3, yaw: float, range
 
 
 ## Takes the round and the use of an accepted shot off the gun; at 0 uses
-## the gun breaks and leaves the game. A refused inventory change is logged
-## and loses only that change.
+## the gun is broken and what was on it comes back. A refused inventory change
+## is logged and loses only that change.
 func _spend(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition, item: ItemInstance, rounds_left: int, uses_left: int, event: Dictionary) -> void:
 	var log_data: Dictionary = {"player_id": player.player_id, "entity_id": item.item_instance_id, "firearm_id": firearm.firearm_id, "operation": "fire_spend"}
-	if uses_left > 0:
-		var changed: ActionResult = world.inventory.set_item_firearm_state(player.inventory_id, item.item_instance_id, rounds_left, firearm.condition_for_uses(uses_left))
-		if not changed.ok:
-			log_data["reason"] = changed.reason
-			GameLogger.error("firearms", "firearm state change rejected", log_data)
+	var changed: ActionResult = world.inventory.set_item_firearm_state(player.inventory_id, item.item_instance_id, rounds_left, firearm.condition_for_uses(uses_left))
+	if not changed.ok:
+		log_data["reason"] = changed.reason
+		GameLogger.error("firearms", "firearm state change rejected", log_data)
 		return
-	var attachments: PackedStringArray = item.attachments
-	var broken: ActionResult = world.inventory.remove_item(player.inventory_id, item.item_instance_id, 1)
-	if not broken.ok:
-		log_data["reason"] = broken.reason
-		GameLogger.error("firearms", "broken firearm not removed", log_data)
+	if uses_left > 0:
 		return
 	event["firearm_broke"] = true
 	var back: Dictionary[String, int] = {}
-	for attachment_id: String in attachments:
+	for attachment_id: String in item.attachments:
 		back[attachment_id] = 1
-	_give_back(world, player, back)
+	_refit(world, player, item, [], back)
 	GameLogger.info("firearms", "firearm broke", log_data)
 
 
@@ -689,13 +685,13 @@ func _step_fit(world: ServerWorld, player_id: String) -> void:
 	GameLogger.info("firearms", "fitted", {"player_id": player_id, "entity_id": gun_id, "attachments": ",".join(gun.attachments), "operation": "step_fit"})
 
 
-## A gun that stays up is reported again; one that is gone, or whose owner may
+## A gun that stays up is reported again; one that is gone or broken, or whose owner may
 ## not fight any more, is lowered.
 func _step_aim(world: ServerWorld, player_id: String) -> void:
 	var player: PlayerState = world.get_player(player_id)
 	if player == null:
 		_aims.erase(player_id)
-	elif _carried(world, player, str(_aims[player_id]["item_id"])) == null or not player_block_reason(world, player_id).is_empty():
+	elif _firearm_item(world, player, str(_aims[player_id]["item_id"])) == null or not player_block_reason(world, player_id).is_empty():
 		_lower(world, player)
 	elif _clock.action_time_sec >= float(_aims[player_id]["next_at"]):
 		request_aim(world, player_id, true, str(_aims[player_id]["item_id"]))

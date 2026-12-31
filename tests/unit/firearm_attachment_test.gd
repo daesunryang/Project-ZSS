@@ -271,12 +271,18 @@ func test_a_full_backpack_and_a_broken_gun_lose_nothing() -> void:
 	assert_eq(lying.size(), 1, "no room: it lies at the feet")
 	if lying.size() == 1:
 		assert_true(world.inventory.world_position_of(lying[0]).distance_to(alice.position) < 1.0)
-	# The last shot: the gun is gone, its place takes the sight.
+	# The last shot: the gun stays, so the sight has no place in the bag either.
 	_load(world, alice, gun_id, 1, _firearms.get_definition(SAMPLE_PISTOL).condition_for_uses(1))
 	var shot: ActionResult = _service(world).request_fire(world, alice.player_id, 0.0, gun_id)
 	assert_true(shot.ok and bool(shot.event["firearm_broke"]), shot.reason)
-	assert_null(world.inventory.get_item(gun_id))
-	assert_eq(_carried(world, alice, DOT), 1, "it comes back")
+	assert_true(world.inventory.get_item(gun_id).is_broken())
+	assert_eq([world.inventory.get_item(gun_id).attachments.size(), _carried(world, alice, DOT)], [0, 0])
+	assert_eq(Array(world.inventory.world_item_ids()).filter(func(item_id: String) -> bool: return world.inventory.get_item(item_id).definition_id == DOT).size(), 1, "it comes back, to the feet")
+	var pipes: Array[ItemInstance] = world.inventory.items_in_inventory(alice.inventory_id).filter(func(item: ItemInstance) -> bool: return item.definition_id == "dev_melee_pipe")
+	assert_true(world.remove_player_item(alice.player_id, pipes[0].item_instance_id, 1).ok)
+	var sight: String = _give(world, alice, DOT)
+	assert_eq(_service(world).request_fit(world, alice.player_id, sight, "").reason, FirearmService.REASON_NO_FITTING_GUN, "nothing goes on a broken gun")
+	assert_eq(_service(world).request_fit(world, alice.player_id, sight, gun_id).reason, FirearmService.REASON_NO_FIREARM)
 
 
 func test_fitting_ends_when_its_conditions_are_gone() -> void:

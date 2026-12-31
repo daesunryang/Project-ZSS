@@ -223,7 +223,9 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 44: repair. _rpc_request_start of CraftingNet has a third value, the item
 ##    that is to be repaired; the condition of a broken melee weapon is 0 and
 ##    it stays in the inventory.
-const PROTOCOL_VERSION: int = 44
+## 45: gun-repair. A broken gun stays in the inventory too, with condition 0: a
+##    protocol 44 client would aim it.
+const PROTOCOL_VERSION: int = 45
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

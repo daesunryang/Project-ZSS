@@ -122,13 +122,18 @@ func _init(firearms: FirearmCatalog, rules: FirearmSettings, actor_of: Callable)
 
 # ------------------------------------------------------------ pure rules
 
+## The rows of what is not broken (F-10): no broken gun is aimed or fitted.
+static func _whole(inventory: Array[Dictionary]) -> Array[Dictionary]:
+	return inventory.filter(func(entry: Dictionary) -> bool: return float(entry.get("condition", ItemInstance.MAX_UNIT_VALUE)) > 0.0)
+
+
 ## The inventory row (ItemInstance dictionary of the local mirror) of the
 ## gun the next request means: the cursor's stack when that is a gun,
 ## otherwise the first gun in cursor order (what the server takes for "").
 ## {} when no gun is carried.
 static func gun_row(inventory: Array[Dictionary], selected_id: String, firearms: FirearmCatalog) -> Dictionary:
 	var rows: Dictionary[String, Dictionary] = {}
-	for entry: Dictionary in inventory:
+	for entry: Dictionary in _whole(inventory):
 		if firearms.has(str(entry.get("definition_id", ""))):
 			rows[str(entry["item_instance_id"])] = entry
 	if rows.has(selected_id):
@@ -142,7 +147,7 @@ static func gun_row(inventory: Array[Dictionary], selected_id: String, firearms:
 ## The item id a fire or reload request carries: the cursor's stack when it
 ## is a gun, otherwise "" (the server then takes the first gun).
 static func request_item_id(inventory: Array[Dictionary], selected_id: String, firearms: FirearmCatalog) -> String:
-	for entry: Dictionary in inventory:
+	for entry: Dictionary in _whole(inventory):
 		if str(entry["item_instance_id"]) == selected_id and firearms.has(str(entry.get("definition_id", ""))):
 			return selected_id
 	return ""
@@ -200,7 +205,7 @@ static func fit_line(inventory: Array[Dictionary], selected_id: String, firearms
 ## The stack under the cursor is an attachment or a gun: the wear key puts it on a
 ## gun, or takes off what was put on last.
 static func is_for_fitting(inventory: Array[Dictionary], selected_id: String, firearms: FirearmCatalog) -> bool:
-	for entry: Dictionary in inventory:
+	for entry: Dictionary in _whole(inventory):
 		if str(entry["item_instance_id"]) == selected_id:
 			var definition_id: String = str(entry.get("definition_id", ""))
 			return firearms.has(definition_id) or firearms.get_attachment(definition_id) != null
@@ -211,7 +216,7 @@ static func is_for_fitting(inventory: Array[Dictionary], selected_id: String, fi
 ## was on last, when it takes it, else the first in cursor order; "" for none.
 static func fit_target(inventory: Array[Dictionary], selected_id: String, last_gun_id: String, firearms: FirearmCatalog) -> String:
 	var kinds: Dictionary[String, String] = {}
-	for entry: Dictionary in inventory:
+	for entry: Dictionary in _whole(inventory):
 		kinds[str(entry["item_instance_id"])] = str(entry.get("definition_id", ""))
 	var attachment_id: String = kinds.get(selected_id, "")
 	for item_id: String in PackedStringArray([last_gun_id]) + InventorySelectionPolicy.ordered_item_ids(inventory):

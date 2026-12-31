@@ -175,7 +175,7 @@ func test_worn_weapons_are_listed_and_repaired_in_the_second_list() -> void:
 		_row("melee_hammer", 0.5, 0), _row("melee_fire_axe", 0.372, 1), _row("melee_wooden_bat", 0.0, 2), _row("melee_katana", 1.0, 3),
 		_row("scrap_metal", 1.0, 4, 3), _row("gun_k17_service", 0.2, 5)]
 	_window.refresh(bag, false, "", 0.0)
-	assert_eq(_worn(), PackedStringArray(["나무 방망이 부서짐 | 목재 없음", "소방도끼 37% | 고철 모자람", "망치 50% | 도구 없음"]), "no gun, nothing new, and a hammer does not repair itself")
+	assert_eq(_worn(), PackedStringArray(["나무 방망이 부서짐 | 목재 없음", "K17 제식 권총 20% | 렌치 없음", "소방도끼 37% | 고철 모자람", "망치 50% | 도구 없음"]), "nothing new, and a hammer does not repair itself")
 	assert_false((_find(CraftingWindow.NODE_NOTHING_WORN) as Label).visible)
 	assert_eq(_texts(), PackedStringArray(["나무 방망이", "부서짐 → 50%"]), "the first one is chosen")
 	_button(CraftingWindow.REPAIR_ROW_PREFIX + "item_000002").pressed.emit()
@@ -204,7 +204,7 @@ func test_worn_weapons_are_listed_and_repaired_in_the_second_list() -> void:
 	_window.open()
 	bag[0]["condition"] = 1.0
 	_window.refresh(bag, false, "", 0.0, 10)
-	assert_eq(_worn().size(), 2)
+	assert_eq(_worn().size(), 3)
 	assert_eq(_texts()[0], "나무 방망이")
 	_button(CraftingWindow.NODE_MAKING_TAB).pressed.emit()
 	assert_true(_button(CraftingWindow.ROW_PREFIX + "stew").is_visible_in_tree())
@@ -298,7 +298,7 @@ func test_every_result_has_a_model_and_it_is_drawn_only_while_open() -> void:
 		_window.choose(recipe.recipe_id)
 		assert_not_null(model.mesh, recipe.recipe_id + " has a model")
 	_window.show_repairs(true)
-	for recipe_id: String in ["repair_wood", "repair_metal", "repair_machine"]:
+	for recipe_id: String in ["repair_wood", "repair_metal", "repair_machine", "repair_gun"]:
 		for item_id: String in _recipes.get_recipe(recipe_id).repairs:
 			_window.refresh([_row(item_id, 0.5, 0)], false, "", 0.0)
 			assert_eq(model.mesh, StyleAModels.mesh_for(StyleAModels.item_asset_for(item_id)), item_id)

@@ -20,12 +20,13 @@ const APPROVED: Array[Array] = [
 	["melee_nail_bat", 1, {BATS: 1, "dev_nails": 10}, ["melee_hammer"], false, 25.0, "crafting", 10, BATS],
 	["melee_barbed_wire_bat", 1, {BATS: 1, "wire": 2}, ["melee_hammer"], false, 30.0, "crafting", 10, BATS],
 ]
-## What repairs what (notes/f10-repair-design-2026-12-31.md §4): [recipe, the
-## things it repairs, ingredients, tools (one of them), seconds]. A weapon
-## that is in no other row is of metal.
+## What repairs what (notes/f10-repair-design-2026-12-31.md §4, notes/gun-repair.md):
+## [recipe, the things it repairs, ingredients, tools (one of them), seconds].
+## `[]`: every gun, and at last every weapon that is in no other row, of metal.
 const APPROVED_REPAIRS: Array[Array] = [
 	["repair_wood", [BATS, "melee_nail_bat", "melee_barbed_wire_bat", "melee_spear"], {"dev_wood": 2, "dev_nails": 6}, ["melee_hammer"], 20.0],
 	["repair_machine", ["melee_chainsaw", "melee_stun_baton"], {"scrap_metal": 4, "wire": 2}, ["melee_wrench"], 30.0],
+	["repair_gun", [], {"scrap_metal": 6}, ["melee_wrench"], 30.0],
 	["repair_metal", [], {"scrap_metal": 4}, ["melee_hammer", "melee_wrench"], 20.0],
 ]
 ## New item -> [stack, hunger, thirst, health].
@@ -73,28 +74,31 @@ func test_the_recipes_are_the_approved_ones() -> void:
 		assert_eq([recipe.needs_fire, recipe.work_sec, recipe.skill_id, recipe.xp, recipe.wear_from], [row[4], row[5], row[6], row[7], row[8]], recipe.recipe_id)
 
 
-func test_every_melee_weapon_can_be_repaired_as_approved() -> void:
+func test_every_weapon_can_be_repaired_as_approved() -> void:
 	var recipes: RecipeCatalog = RecipeCatalog.load_directory()
 	var weapons: MeleeWeaponCatalog = MeleeWeaponCatalog.load_directory()
-	var metal: PackedStringArray = []
+	var guns: PackedStringArray = FirearmCatalog.load_directory().firearm_ids()
+	assert_eq(guns.size(), 35)
+	var left: PackedStringArray = guns.duplicate()
 	for weapon_id: String in weapons.weapon_ids():
 		if weapons.get_definition(weapon_id).wears():
-			metal.append(weapons.get_definition(weapon_id).item_definition_id)
+			left.append(weapons.get_definition(weapon_id).item_definition_id)
 	for row: Array in APPROVED_REPAIRS:
 		var recipe: RecipeDefinition = recipes.get_recipe(row[0])
 		assert_not_null(recipe, row[0])
 		if recipe == null:
 			continue
-		var things: Array = row[1] if not (row[1] as Array).is_empty() else Array(metal)
+		var things: Array = row[1] if not (row[1] as Array).is_empty() else Array(guns if row[0] == "repair_gun" else left)
 		for item_id: String in things:
 			assert_eq(recipes.repair_of(item_id), recipe, item_id)
-			metal.remove_at(metal.find(item_id))
+			left.remove_at(left.find(item_id))
 		assert_eq(recipe.repairs.size(), things.size(), row[0])
 		assert_eq(Dictionary(recipe.ingredients), row[2] as Dictionary, row[0])
 		assert_eq(Array(recipe.any_tool_of), row[3] as Array, row[0])
 		assert_eq([recipe.work_sec, recipe.skill_id, recipe.xp, recipe.needs_fire, recipe.result_id], [row[4], SkillCatalog.REPAIR, 10, false, ""], row[0])
 		assert_false(recipes.all().has(recipe), "it makes nothing")
-	for other: String in ["dev_wood", "gun_k17_service", ""]:
+	assert_eq(left.size(), 0)
+	for other: String in ["dev_wood", "att_red_dot", ""]:
 		assert_null(recipes.repair_of(other), other)
 
 

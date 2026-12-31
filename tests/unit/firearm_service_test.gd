@@ -764,7 +764,8 @@ func test_the_last_use_breaks_the_gun() -> void:
 	var alice: PlayerState = world.join("alice")
 	var gun_id: String = _give_gun(world, alice)
 	var spare_id: String = _give_gun(world, alice)
-	assert_true(world.inventory.set_item_firearm_state(alice.inventory_id, gun_id, 2, _rifle.condition_for_uses(2)).ok)
+	assert_true(world.inventory.set_item_firearm_state(alice.inventory_id, gun_id, 3, _rifle.condition_for_uses(2)).ok)
+	assert_true(_service(world).request_aim(world, alice.player_id, true, gun_id).ok)
 	var first: ActionResult = _fire(world, alice, gun_id)
 	assert_eq(first.event["durability_left"], 1)
 	assert_eq(first.event["firearm_broke"], false)
@@ -774,12 +775,20 @@ func test_the_last_use_breaks_the_gun() -> void:
 	assert_eq(last.event["durability_left"], 0)
 	assert_eq(last.event["firearm_broke"], true)
 	assert_eq((last.event["pellets"] as Array).size(), 1, "the last shot still flies")
-	assert_null(world.inventory.get_item(gun_id), "the broken gun is gone")
+	assert_true(world.inventory.get_item(gun_id).is_broken(), "the broken gun stays in the bag")
+	assert_eq(world.inventory.get_item(gun_id).loaded_rounds, 1, "with the round it still has")
+	_service(world).drain_events()
 	_run(world, RIFLE_INTERVAL + TICK)
-	assert_eq(_fire(world, alice, gun_id).reason, FirearmService.REASON_NO_FIREARM)
+	assert_eq(_service(world).drain_events().map(func(event: Dictionary) -> String: return event["event_type"]), [FirearmService.EVENT_LOWERED])
+	_give(world, alice, AMMO, 5)
+	for refused: ActionResult in [_fire(world, alice, gun_id), _reload(world, alice, gun_id), _service(world).request_aim(world, alice.player_id, true, gun_id)]:
+		assert_eq(refused.reason, FirearmService.REASON_NO_FIREARM)
 	var next: ActionResult = _fire(world, alice)
 	assert_true(next.ok, "the next carried gun is used")
 	assert_eq(next.event["item_instance_id"], spare_id)
+	_run(world, RIFLE_INTERVAL + TICK)
+	assert_true(world.inventory.set_item_condition(alice.inventory_id, gun_id, 0.5).ok)
+	assert_eq(_fire(world, alice).event["durability_left"], RIFLE_SHOTS / 2 - 1, "repaired, it is the first gun again and fires that round")
 
 
 func test_without_an_item_id_the_gun_in_the_lowest_slot_fires() -> void:

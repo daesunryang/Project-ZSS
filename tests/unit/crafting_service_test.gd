@@ -309,6 +309,19 @@ func test_a_repair_gives_half_of_the_durability_back() -> void:
 	assert_eq(_repair(hatchet), CraftingRules.REASON_NOT_WORN)
 
 
+func test_a_broken_gun_is_repaired_and_keeps_its_rounds() -> void:
+	var guns: FirearmService = _world.get_system(FirearmService.SYSTEM_ID) as FirearmService
+	_give(GUN)
+	_give("melee_wrench")
+	_give("scrap_metal", 6)
+	assert_true(_world.inventory.set_item_firearm_state(_alice.inventory_id, _stack(GUN), 3, 0.0).ok)
+	assert_eq(guns.request_fire(_world, _alice.player_id, 0.0, _stack(GUN)).reason, FirearmService.REASON_NO_FIREARM)
+	assert_eq(_repair(_stack(GUN), "repair_gun"), "")
+	_run(_recipe("repair_gun").work_sec + TICK)
+	assert_eq([_condition(_stack(GUN)), _world.inventory.get_item(_stack(GUN)).loaded_rounds, _carried("scrap_metal"), _carried("melee_wrench")], [0.5, 3, 0, 1])
+	assert_true(guns.request_fire(_world, _alice.player_id, 0.0, _stack(GUN)).ok)
+
+
 func test_a_skilled_player_needs_less() -> void:
 	var hatchet: String = _worn_hatchet(0.1, 2)
 	assert_eq(_repair(hatchet), CraftingRules.REASON_MATERIALS_MISSING)
