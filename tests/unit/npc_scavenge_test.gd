@@ -571,6 +571,12 @@ func test_a_cornered_npc_fights_the_zombie_with_its_best_weapon() -> void:
 	_put(world, carried, PIPE, 1)
 	var pipe: MeleeWeaponDefinition = fighting.weapon_of(world, carried)
 	assert_eq(pipe.weapon_id, PIPE, "the best weapon it carries")
+	var broken: ItemInstance = world.inventory.items_in_inventory(carried).filter(func(item: ItemInstance) -> bool: return item.definition_id == PIPE)[0]
+	var weapons_before: int = int(run.decider.survival().supplies(world, carried)[NpcSurvivalSense.SUPPLY_WEAPONS])
+	assert_true(world.inventory.set_item_condition(carried, broken.item_instance_id, 0.0).ok)
+	assert_eq(fighting.weapon_of(world, carried).weapon_id, KNIFE, "not a broken one (F-10)")
+	assert_eq(int(run.decider.survival().supplies(world, carried)[NpcSurvivalSense.SUPPLY_WEAPONS]), weapons_before - 1, "which it does not count as a weapon")
+	assert_true(world.inventory.set_item_condition(carried, broken.item_instance_id, 1.0).ok)
 	# It stands at home with nothing to do; fleeing is blocked (the flee
 	# action just failed: it is on its retry cooldown).
 	run.behaviours.cancel(world, run.npcs(), npc)

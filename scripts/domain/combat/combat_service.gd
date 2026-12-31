@@ -59,9 +59,9 @@ extends ServerSystem
 ## MeleeWeaponDefinition.uses_left), so they are saved and replicated with
 ## the item as before: InventoryService.set_item_condition announces the
 ## change and InventoryNetModule sends the owner the changed item. At 0 uses
-## the item breaks: it is removed (InventoryService.remove_item), the owner
-## is told it is gone, and the next swing uses the next carried weapon or
-## bare hands. Bare hands never wear.
+## the item breaks (ItemInstance.is_broken): it stays in the bag to be
+## repaired (F-10, CraftingService), and the next swing uses the next carried
+## weapon that is whole or bare hands. Bare hands never wear.
 ##
 ## Events (drain_events and ActionResult.event; JSON-safe):
 ##   melee_attack {event_type, attacker_id, weapon_id, aim_yaw (wrapped to
@@ -279,14 +279,15 @@ func _resolve_weapon(world: ServerWorld, player: PlayerState) -> MeleeWeaponDefi
 	return carried if carried != null else _weapons.get_definition(_settings.unarmed_weapon_id)
 
 
-## Definition ids of the player's items ordered by numeric slot index
+## Definition ids of the player's unbroken items ordered by numeric slot index
 ## (InventoryService sorts slot ids as text: "slot_10" before "slot_2").
 func _carried_definition_ids(world: ServerWorld, player: PlayerState) -> PackedStringArray:
 	var items: Array[ItemInstance] = world.inventory.items_in_inventory(player.inventory_id)
 	items.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool: return _slot_index(a.slot_id) < _slot_index(b.slot_id))
 	var definition_ids: PackedStringArray = []
 	for item: ItemInstance in items:
-		definition_ids.append(item.definition_id)
+		if not item.is_broken():
+			definition_ids.append(item.definition_id)
 	return definition_ids
 
 
@@ -295,14 +296,14 @@ static func _slot_index(slot_id: String) -> int:
 
 
 ## The carried item that grants `weapon` and wears when it hits: the one in
-## the lowest slot (numeric order). Null for bare hands or when no carried
+## the lowest slot (numeric order) that is not broken. Null for bare hands or when no carried
 ## item grants it.
 func _weapon_item(world: ServerWorld, player: PlayerState, weapon: MeleeWeaponDefinition) -> ItemInstance:
 	if not weapon.wears() or weapon.item_definition_id.is_empty():
 		return null
 	var best: ItemInstance = null
 	for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
-		if item.definition_id != weapon.item_definition_id:
+		if item.definition_id != weapon.item_definition_id or item.is_broken():
 			continue
 		if best == null or _slot_index(item.slot_id) < _slot_index(best.slot_id):
 			best = item
@@ -310,19 +311,16 @@ func _weapon_item(world: ServerWorld, player: PlayerState, weapon: MeleeWeaponDe
 
 
 ## Takes one use off the item of a weapon that hit (FD-3); at 0 uses the
-## item breaks and leaves the game. Fills in durability_left / weapon_broke.
+## item is broken. Fills in durability_left / weapon_broke.
 ## A refused inventory change is logged and loses only the wear.
 func _wear(world: ServerWorld, player: PlayerState, weapon: MeleeWeaponDefinition, item: ItemInstance, event: Dictionary) -> void:
 	var uses: int = maxi(weapon.uses_left(item.condition) - 1, 0)
 	event["durability_left"] = uses
-	if uses > 0:
-		var worn: ActionResult = world.inventory.set_item_condition(player.inventory_id, item.item_instance_id, weapon.condition_for_uses(uses))
-		if not worn.ok:
-			GameLogger.error("combat", "weapon wear rejected", {"player_id": player.player_id, "entity_id": item.item_instance_id, "weapon_id": weapon.weapon_id, "reason": worn.reason, "operation": "melee_wear"})
+	var worn: ActionResult = world.inventory.set_item_condition(player.inventory_id, item.item_instance_id, weapon.condition_for_uses(uses))
+	if not worn.ok:
+		GameLogger.error("combat", "weapon wear rejected", {"player_id": player.player_id, "entity_id": item.item_instance_id, "weapon_id": weapon.weapon_id, "reason": worn.reason, "operation": "melee_wear"})
 		return
-	var broken: ActionResult = world.inventory.remove_item(player.inventory_id, item.item_instance_id, 1)
-	if not broken.ok:
-		GameLogger.error("combat", "broken weapon not removed", {"player_id": player.player_id, "entity_id": item.item_instance_id, "weapon_id": weapon.weapon_id, "reason": broken.reason, "operation": "melee_break"})
+	if uses > 0:
 		return
 	event["weapon_broke"] = true
 	GameLogger.info("combat", "weapon broke", {"player_id": player.player_id, "entity_id": item.item_instance_id, "weapon_id": weapon.weapon_id, "operation": "melee_break"})

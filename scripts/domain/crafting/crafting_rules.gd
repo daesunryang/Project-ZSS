@@ -9,10 +9,13 @@ const REASON_TOOL_MISSING: String = "tool_missing"
 const REASON_MATERIALS_MISSING: String = BuildingService.REASON_MATERIALS_MISSING
 
 
-## Item definition id -> units, of a set of carried stacks.
+## Item definition id -> units, of a set of carried stacks. What is broken
+## (F-10) is neither a tool nor a material.
 static func carried_of(items: Array[ItemInstance]) -> Dictionary[String, int]:
 	var carried: Dictionary[String, int] = {}
 	for item: ItemInstance in items:
+		if item.is_broken():
+			continue
 		carried[item.definition_id] = int(carried.get(item.definition_id, 0)) + item.quantity
 	return carried
 
@@ -35,7 +38,7 @@ static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], 
 ## first slots are used first; of the ingredient the result wears like, the
 ## least worn one.
 static func materials_of(recipe: RecipeDefinition, items: Array[ItemInstance]) -> Array:
-	var stacks: Array[ItemInstance] = items.duplicate()
+	var stacks: Array[ItemInstance] = items.filter(func(item: ItemInstance) -> bool: return not item.is_broken())
 	stacks.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool:
 		if a.definition_id != b.definition_id:
 			return a.definition_id < b.definition_id

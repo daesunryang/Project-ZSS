@@ -64,6 +64,11 @@ func copy_state_from(source: ItemInstance) -> void:
 	attachments = source.attachments.duplicate()
 
 
+## Worn out (F-10): it stays in the bag, does nothing and can be repaired.
+func is_broken() -> bool:
+	return condition <= 0.0
+
+
 ## True when the units of `other` carry the same per-item state, so they may
 ## share a stack with these.
 func has_same_state(other: ItemInstance) -> bool:

@@ -48,8 +48,8 @@ const MAX_DURABILITY_USES: int = 200
 ## NoiseSettings.frequency_profiles entry used for the swing noise.
 @export var noise_frequency_profile: String = "broadband"
 ## Hits the weapon lasts when new (FD-3: MIN..MAX_DURABILITY_USES). Each hit
-## on a zombie takes one use (CombatService); at 0 the item breaks and is
-## gone. Kept per item as ItemInstance.condition = uses left / max (see
+## on a zombie takes one use (CombatService); at 0 the item is broken until
+## it is repaired (F-10). Kept per item as ItemInstance.condition = uses left / max (see
 ## uses_left). Ignored for UNARMED weapons.
 @export_range(1, 10000) var max_durability: int = 100
 @export var rarity: Rarity = Rarity.COMMON

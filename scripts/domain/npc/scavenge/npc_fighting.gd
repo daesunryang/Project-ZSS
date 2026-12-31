@@ -18,7 +18,7 @@ extends RefCounted
 ##   - ZombieService.apply_damage_to_zombie(zombie, damage, npc id): the
 ##     zombie notices its attacker like a player's;
 ##   - a hit takes one use off the weapon item; at 0 uses it breaks and is
-##     gone (FD-3);
+##     gone (FD-3): unlike a player's it is not kept, no NPC repairs (F-10);
 ##   - the swing is heard (NoiseService), hit or miss.
 ## What an NPC does not have: stamina (a swing costs none) and the handling
 ## factor of arm wounds (docs/15 F29-009). F-32 adds swings at hostile players.

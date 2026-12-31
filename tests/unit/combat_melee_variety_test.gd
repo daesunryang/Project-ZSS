@@ -1,7 +1,7 @@
 extends TestCase
 ## F-3 (FD-3): the shipped melee weapons, their durability (one use per hit,
-## kept in ItemInstance.condition, decided on the server), breaking at 0,
-## durability across save -> recreate -> load, and the weapon loot pools
+## kept in ItemInstance.condition, decided on the server), breaking at 0
+## (F-10: a broken weapon stays in the bag and hits nobody), durability across save -> recreate -> load, and the weapon loot pools
 ## (sub-tables themselves: loot_roll_test.gd).
 
 const WORLD: String = "melee_variety_test_world"
@@ -335,18 +335,17 @@ func test_a_weapon_breaks_at_zero_and_the_next_weapon_takes_over() -> void:
 		assert_eq(result.event["weapon_id"], CLUB)
 	assert_eq(_uses_left(world, club), 1)
 	assert_eq(_uses_left(world, stick), 100, "only the weapon that hits wears")
-	var removed: Array[Dictionary] = []
-	world.inventory.transaction_committed.connect(func(event: Dictionary) -> void: removed.append(event))
+	var changes: Array[Dictionary] = []
+	world.inventory.transaction_committed.connect(func(event: Dictionary) -> void: changes.append(event))
 	var last: ActionResult = _attack(world, alice)
 	assert_true(last.ok, last.reason)
 	assert_eq(last.event["weapon_id"], CLUB, "the last hit is still the club's")
 	assert_eq(last.event["durability_left"], 0)
 	assert_eq(last.event["weapon_broke"], true)
 	assert_eq(last.event["damage"], CLUB_DAMAGE, "the breaking hit still lands in full")
-	assert_null(world.inventory.get_item(club), "the broken club is gone")
-	assert_eq(removed.size(), 1)
-	assert_eq(removed[0]["event_type"], InventoryService.EVENT_ITEM_REMOVED)
-	assert_eq(removed[0]["remaining_quantity"], 0)
+	assert_true(world.inventory.get_item(club).is_broken(), "the broken club stays in the bag")
+	assert_eq(changes.size(), 1)
+	assert_eq([changes[0]["event_type"], changes[0]["condition"]], [InventoryService.EVENT_ITEM_CONDITION_CHANGED, 0.0])
 	assert_eq(combat.weapon_for(world, alice.player_id).weapon_id, STICK, "the next carried weapon takes over")
 	var next: ActionResult = _attack(world, alice)
 	assert_eq(next.event["weapon_id"], STICK)
@@ -355,9 +354,14 @@ func test_a_weapon_breaks_at_zero_and_the_next_weapon_takes_over() -> void:
 	assert_true(world.inventory.set_item_condition(alice.inventory_id, stick, 0.01).ok)
 	assert_eq(_attack(world, alice).event["weapon_broke"], true)
 	assert_eq(combat.weapon_for(world, alice.player_id).weapon_id, UNARMED, "nothing left: bare hands")
-	assert_eq(world.inventory.items_in_inventory(alice.inventory_id).size(), 0)
+	assert_eq(world.inventory.items_in_inventory(alice.inventory_id).size(), 2)
+	changes.clear()
 	var bare: ActionResult = _attack(world, alice)
-	assert_eq(bare.event["weapon_id"], UNARMED)
+	assert_eq([bare.event["weapon_id"], bare.event["hit"], bare.event["weapon_broke"]], [UNARMED, true, false])
+	assert_eq(changes, [] as Array[Dictionary], "a broken weapon does not wear")
+	# Repaired it is used again.
+	assert_true(world.inventory.set_item_condition(alice.inventory_id, club, 0.5).ok)
+	assert_eq(_attack(world, alice).event["weapon_item_id"], club)
 
 
 func test_two_copies_wear_one_after_the_other_lowest_slot_first() -> void:
@@ -431,4 +435,10 @@ func test_durability_survives_save_recreate_load_and_keeps_wearing() -> void:
 		if bool(result.event["weapon_broke"]):
 			break
 	assert_eq(broke_after, CLUB_USES - hits, "breaks after the saved uses left")
-	assert_null(restored.inventory.get_item(club))
+	assert_true(restored.inventory.get_item(club).is_broken())
+	# Broken it is saved and loaded too.
+	documents = restored.to_documents()
+	var again: ServerWorld = ServerComposition.create_world(WORLD, _config)
+	assert_eq(again.restore_documents(documents["world_state"], documents["players"]).size(), 0)
+	again.join("alice")
+	assert_true(again.inventory.get_item(club).is_broken())

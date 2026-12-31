@@ -107,12 +107,13 @@ func weapon_of(definition: ItemDefinition) -> MeleeWeaponDefinition:
 	return _weapons.for_item(definition.definition_id) if _weapons != null and definition != null else null
 
 
-## The items of an inventory in slot order ([] for an unknown one).
+## The items of an inventory in slot order ([] for an unknown one). An NPC
+## cannot repair: it looks past what is broken (F-10).
 static func items_of(world: ServerWorld, inventory_id: String) -> Array[ItemInstance]:
 	var held: Array[ItemInstance] = []
 	if world == null or inventory_id.is_empty() or not world.inventory.has_inventory(inventory_id):
 		return held
-	held = world.inventory.items_in_inventory(inventory_id)
+	held = world.inventory.items_in_inventory(inventory_id).filter(func(item: ItemInstance) -> bool: return not item.is_broken())
 	held.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool: return InventoryService.slot_index_of(a.slot_id) < InventoryService.slot_index_of(b.slot_id))
 	return held
 

@@ -91,8 +91,7 @@ extends NetModule
 ## the world goes to the joined peers that are told about the cell it lies in
 ## (P3-2, NetworkService.peers_interested_in; definition, quantity,
 ## position); an item that leaves an inventory or changes its quantity or
-## its condition (F-3: a melee weapon wears down per hit, and is removed when
-## it breaks) goes to the owner only. Nobody is sent another player's inventory. Late joiners
+## its condition (F-3: a melee weapon wears down per hit, 0 = broken) goes to the owner only. Nobody is sent another player's inventory. Late joiners
 ## get the world items of their cells and their own inventory in the join
 ## snapshot (NetworkService).
 ##

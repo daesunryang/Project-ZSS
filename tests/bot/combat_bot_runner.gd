@@ -513,7 +513,8 @@ func _carried_weapon(state: ClientWorldState) -> MeleeWeaponDefinition:
 	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return _slot_index(a) < _slot_index(b))
 	var definition_ids: PackedStringArray = []
 	for item: Dictionary in items:
-		definition_ids.append(str(item.get("definition_id", "")))
+		if float(item.get("condition", 1.0)) > 0.0:
+			definition_ids.append(str(item.get("definition_id", "")))
 	var weapon: MeleeWeaponDefinition = _config.melee_weapons.pick_for_items(definition_ids, _config.combat.inventory_weapon_rule)
 	return weapon if weapon != null else _config.melee_weapons.get_definition(_config.combat.unarmed_weapon_id)
 

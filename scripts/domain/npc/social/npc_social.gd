@@ -584,7 +584,7 @@ func _is_armed(world: ServerWorld, player: PlayerState) -> bool:
 	var armed: bool = false
 	if _weapons != null and world.inventory.has_inventory(player.inventory_id):
 		for item: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
-			if _weapons.for_item(item.definition_id) != null:
+			if not item.is_broken() and _weapons.for_item(item.definition_id) != null:
 				armed = true
 				break
 	_armed[player.player_id] = armed

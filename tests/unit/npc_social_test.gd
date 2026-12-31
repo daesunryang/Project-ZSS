@@ -178,6 +178,13 @@ func _give_player(world: ServerWorld, definition_id: String, quantity: int = 1) 
 	assert_true(world.try_pickup(player.player_id, item_id).ok, "test setup: pick up " + definition_id)
 
 
+func _set_condition(world: ServerWorld, definition_id: String, condition: float) -> void:
+	var bag: String = _alice(world).inventory_id
+	for item: ItemInstance in world.inventory.items_in_inventory(bag):
+		if item.definition_id == definition_id:
+			assert_true(world.inventory.set_item_condition(bag, item.item_instance_id, condition).ok)
+
+
 func _give_npc(world: ServerWorld, npc_id: String, definition_id: String, quantity: int = 1) -> void:
 	assert_false(world.inventory.spawn_detached_item(NpcSurvivalSense.inventory_of(_npc(world, npc_id)), definition_id, quantity).is_empty(), "test setup: the NPC gets " + definition_id)
 
@@ -324,6 +331,10 @@ func test_an_armed_player_is_taken_differently_and_a_gone_one_forgotten() -> voi
 	_run(world, 1.0)
 	assert_eq(NpcSocialState.reaction_of(_npc(world, timid_id)), NpcReactionRules.WARY, "a timid NPC watches an unarmed stranger")
 	_give_player(world, PIPE)
+	_set_condition(world, PIPE, 0.0)
+	_run(world, 1.0)
+	assert_eq(NpcSocialState.reaction_of(_npc(world, timid_id)), NpcReactionRules.WARY, "a broken weapon scares nobody (F-10)")
+	_set_condition(world, PIPE, 1.0)
 	_run(world, 1.0)
 	assert_eq(NpcSocialState.reaction_of(_npc(world, timid_id)), NpcReactionRules.HIDE, "with a weapon in the player's hands it keeps its distance")
 	world.leave(_alice(world).player_id)
@@ -603,8 +614,10 @@ func test_a_trade_swaps_one_for_one_in_one_transaction() -> void:
 	_give_npc(world, npc_id, FOOD, 3)
 	_give_player(world, BANDAGE)
 	_give_player(world, WOOD)
+	_give_player(world, PIPE)
+	_set_condition(world, PIPE, 0.0)
 	var offers: Dictionary = _choose(world, npc_id, nothing, NpcDialogue.CHOICE_TRADE)
-	assert_eq(_choice_ids(offers), PackedStringArray(["trade:0", "back"]), "a bandage is worth food to it, wood is not")
+	assert_eq(_choice_ids(offers), PackedStringArray(["trade:0", "back"]), "a bandage is worth food to it, wood and a broken weapon are not")
 	var text: String = str((offers[NpcDialogue.KEY_CHOICES] as Array)[0][1])
 	assert_true(text.contains("붕대") and text.contains("전투식량"), text)
 	var done: Dictionary = _choose(world, npc_id, offers, "trade:0")

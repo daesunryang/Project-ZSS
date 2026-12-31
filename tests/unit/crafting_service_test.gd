@@ -253,6 +253,22 @@ func test_two_cooks_share_a_fire_and_newcomers_are_told() -> void:
 	assert_eq([_carried("stew"), ConstructionTestKit.carried(_world, _bob, "jam")], [2, 2])
 
 
+func test_what_is_broken_is_neither_a_tool_nor_a_material() -> void:
+	_prepare(NAIL_BAT)
+	for part: String in ["melee_hammer", BAT]:
+		assert_true(_world.inventory.set_item_condition(_alice.inventory_id, _stack(part), 0.0).ok)
+		assert_eq(_refusal(NAIL_BAT), CraftingRules.REASON_TOOL_MISSING if part == "melee_hammer" else CraftingRules.REASON_MATERIALS_MISSING, part)
+		assert_true(_world.inventory.set_item_condition(_alice.inventory_id, _stack(part), 0.3).ok)
+	# With a whole bat in a later slot that one is taken.
+	assert_true(_world.inventory.set_item_condition(_alice.inventory_id, _stack(BAT), 0.0).ok)
+	var broken: String = _stack(BAT)
+	_give(BAT)
+	_begin(NAIL_BAT)
+	_run(_recipe(NAIL_BAT).work_sec + TICK)
+	assert_eq(ConstructionTestKit.stacks(_world, _alice, BAT), PackedStringArray([broken]))
+	assert_eq(_world.inventory.get_item(_stack(NAIL_BAT)).condition, 1.0)
+
+
 # ------------------------------------------------------------ stopping
 
 func test_whatever_stops_the_work_leaves_the_materials() -> void:

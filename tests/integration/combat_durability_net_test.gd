@@ -1,8 +1,8 @@
 extends TestCase
 ## F-3 (FD-3) over the network: a melee weapon wears down on the server, one
 ## use per hit, and breaks at 0. The owner's client mirror follows through
-## the existing inventory messages (the changed item's condition, then the
-## item's removal); other clients are told nothing about that inventory.
+## the existing inventory messages (the changed item's condition, 0 for a
+## broken one, F-10); other clients are told nothing about that inventory.
 ## No new message: BuildInfo.PROTOCOL_VERSION is unchanged.
 
 const WORLD: String = "combat_durability_net_test_world"
@@ -169,10 +169,10 @@ func test_wear_and_break_reach_the_owner_only() -> void:
 	assert_true(_world.inventory.set_item_condition(alice_inventory, club, weapon.condition_for_uses(1)).ok)
 	assert_true(await _wait(func() -> bool: return _mirrored_condition(a, club) == weapon.condition_for_uses(1)), "alice sees the last use")
 	assert_eq(await _swing(a), [true, ""])
-	assert_true(await _wait(func() -> bool: return not a.client_state.has_inventory_item(club)), "the broken club left alice's mirror")
-	assert_null(_world.inventory.get_item(club), "the club is gone on the server")
-	assert_eq(a_removed, [club])
+	assert_true(await _wait(func() -> bool: return _mirrored_condition(a, club) == 0.0), "alice sees that it broke")
+	assert_true(_world.inventory.get_item(club).is_broken(), "so it is on the server")
+	assert_eq(a_removed, [] as Array[String])
 	assert_eq((_world.get_system(CombatService.SYSTEM_ID) as CombatService).weapon_for(_world, alice_id).weapon_id, "unarmed")
 	await _settle()
 	assert_eq(_inventory_module(b).owner_message_count, b_owner_messages, "bob is told nothing about alice's inventory")
-	assert_eq(a.client_state.inventory.size(), 0)
+	assert_eq(a.client_state.inventory.size(), 1)
