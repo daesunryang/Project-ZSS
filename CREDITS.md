@@ -36,8 +36,15 @@
 
 ## Reload sounds (freesound.org)
 
-- `rifle_*`, `ak_*`, `smg_*`, `bolt_*`, `lever_*`, `pump_*`, `double_*` and `hands_*` in `assets/audio/firearm/` that end in `out`, `click`, `round`, `seat`, `back`, `forward`, `slam`, `shut`, `down`, `pouch`, `shells` or `up` (and a number) are cut by `tools/audio/reload_sounds.mjs` out of the recordings below. Every page said CC0 1.0 (public domain) on 2026-12-31. No credit is required; this list is the record. The recordings themselves are not in this repository (the public preview files were used).
-- "AR15 Various Sounds" by wadaltmon, https://freesound.org/people/wadaltmon/sounds/263513/ (`rifle_*`)
+- `ar_*`, `kr_*`, `rifle_*`, `ak_*`, `smg_*`, `bolt_*`, `lever_*`, `pump_*`, `double_*` and `hands_*` in `assets/audio/firearm/` that end in `out`, `click`, `round`, `seat`, `back`, `forward`, `slam`, `shut`, `down`, `pouch`, `shells` or `up` (and a number) are cut by `tools/audio/reload_sounds.mjs` out of the recordings below. Every page said CC0 1.0 (public domain) on 2026-12-31. No credit is required; this list is the record. The recordings themselves are not in this repository (the public preview files were used).
+- "AR15 Various Sounds" by wadaltmon, https://freesound.org/people/wadaltmon/sounds/263513/ (`rifle_*`, `ar_*`)
+- "AR15 chambering 2.aif" by ceremonialchapstick, https://freesound.org/people/ceremonialchapstick/sounds/142893/ (`ar_slam`)
+- "AR15 pistol load and chamber" by michorvath, https://freesound.org/people/michorvath/sounds/427599/ (`ar_out`, `ar_slam`)
+- "LoadMagazine.wav" (an AR-15) by TampaJoey, https://freesound.org/people/TampaJoey/sounds/588734/ (`ar_seat`)
+- "Wasr RPK Charge Foreward1.mp3" by Pjkasinski3, https://freesound.org/people/Pjkasinski3/sounds/171631/ (`kr_slam`)
+- "Wasr RPK Charge Back1.mp3" by Pjkasinski3, https://freesound.org/people/Pjkasinski3/sounds/171632/ (`kr_back`)
+- "AK-47 Assault Rifle being unloaded and reloaded" (airsoft) by serøutōnin--deprivəd, https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/674742/ (`kr_out`, `kr_seat`)
+- "A rifle being moved around and handled w/ magazine removals" (airsoft) by serøutōnin--deprivəd, https://freesound.org/people/ser%C3%B8ut%C5%8Dnin--depriv%C9%99d/sounds/725403/ (`kr_out`, `kr_seat`)
 - "UZI Reloading" by KeshaFilm, https://freesound.org/people/KeshaFilm/sounds/628693/ (`smg_*`)
 - "Mosin Nagant Bolt Action Cycle" by Zott820, https://freesound.org/people/Zott820/sounds/370345/ (`bolt_click`, `bolt_back`, `bolt_forward`, `bolt_shut`)
 - "Bolt Action Rifle Reload" (Mauser K98) by AugustSandberg, https://freesound.org/people/AugustSandberg/sounds/508747/ (`bolt_round`)
@@ -45,7 +52,7 @@
 - "Remington 870 12 gauge shotgun pump racking cha chock" by TotallyPhilip, https://freesound.org/people/TotallyPhilip/sounds/755495/ (`pump_back`, `pump_forward`)
 - "Loading Shotgun.wav" by Dentrabert, https://freesound.org/people/Dentrabert/sounds/673317/ (`pump_round`, `double_round`)
 - "Single Barreled Shotgun Loading.wav" by sentryx86, https://freesound.org/people/sentryx86/sounds/52202/ (`double_click`, `double_seat`)
-- "AK47 chambering.aif" by ceremonialchapstick, https://freesound.org/people/ceremonialchapstick/sounds/142892/ (`ak_*`)
+- "AK47 chambering.aif" by ceremonialchapstick, https://freesound.org/people/ceremonialchapstick/sounds/142892/ (`ak_*`, `kr_back`, `kr_slam`)
 - "EQUIPTact_DumpPouch_DropMagazine_05" by mosszaaa, https://freesound.org/people/mosszaaa/sounds/736382/ (the dull knock under all of the above, `hands_pouch`)
 - "Foley_Cloth_Movement_Jacket_96khz.wav" by Nox_Sound, https://freesound.org/people/Nox_Sound/sounds/555307/ (`hands_down`, `hands_up`)
 - "Nylon Jacket or Raincoat" by IENBA, https://freesound.org/people/IENBA/sounds/658410/ (`hands_pouch`, `hands_shells`)

@@ -113,8 +113,8 @@ func test_a_long_burst_needs_no_more_players() -> void:
 func test_the_hands_are_heard_doing_what_they_do() -> void:
 	assert_eq(_names(PISTOL, false, 12), PackedStringArray(["click", "seat"]), "a round is left: nobody touches the slide")
 	assert_eq(_names(PISTOL, true, 17), PackedStringArray(["click", "seat", "slam"]))
-	assert_eq(_names("gun_ars_short", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "rifle_slam"]), "the catch")
-	assert_eq(_names("gun_kr62_rifle", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "ak_back", "ak_slam"]), "the handle")
+	assert_eq(_names("gun_s24_marksman", true, 10), PackedStringArray(["rifle_out", "rifle_seat", "rifle_slam"]), "the catch")
+	assert_eq(_names("gun_dr_semi_sniper", true, 10), PackedStringArray(["rifle_out", "rifle_seat", "ak_back", "ak_slam"]), "the handle")
 	assert_eq(_names("gun_v9_compact", true, 25), PackedStringArray(["smg_out", "smg_seat", "smg_back"]), "stays open")
 	assert_eq(_names("gun_t9_tactical", true, 36), PackedStringArray(["smg_out", "smg_seat", "smg_back", "smg_forward"]), "pushed home by the hand")
 	assert_eq(_names("gun_q9_machine_pistol", true, 33), PackedStringArray(["smg_out", "smg_seat", "smg_slam"]), "a slide, but no pistol")
@@ -127,9 +127,18 @@ func test_the_hands_are_heard_doing_what_they_do() -> void:
 	assert_eq(_names("gun_db_coach", true, 2), PackedStringArray(["double_click", "double_round", "double_seat"]))
 
 
+## The user, 2026-12-31: "돌격 소총들만 좀 더 고쳐보자".
+func test_the_assault_rifles_and_no_others_have_sounds_of_their_own() -> void:
+	for id: String in _firearms.firearm_ids():
+		var kind: String = _names(id, true, 1)[0].get_slice("_", 0)
+		assert_eq(kind in ["ar", "kr"], _firearms.get_definition(id).kind == FirearmDefinition.Kind.ASSAULT_RIFLE, "%s: %s" % [id, kind])
+	assert_eq(_names("gun_ars_short", true, 30), PackedStringArray(["ar_out", "ar_seat", "ar_slam"]), "the catch")
+	assert_eq(_names("gun_kr62_rifle", true, 30), PackedStringArray(["kr_out", "kr_seat", "kr_back", "kr_slam"]), "the handle")
+
+
 func test_between_the_metal_the_hands_are_heard_moving() -> void:
-	assert_eq(_names("gun_ars_short", false, 12, true), PackedStringArray(["hands_down", "rifle_out", "hands_pouch", "rifle_seat", "hands_up"]))
-	assert_eq(_names("gun_ars_short", true, 30, true), PackedStringArray(["hands_down", "rifle_out", "hands_pouch", "rifle_seat", "hands_up", "rifle_slam"]), "one move with the catch")
+	assert_eq(_names("gun_ars_short", false, 12, true), PackedStringArray(["hands_down", "ar_out", "hands_pouch", "ar_seat", "hands_up"]))
+	assert_eq(_names("gun_ars_short", true, 30, true), PackedStringArray(["hands_down", "ar_out", "hands_pouch", "ar_seat", "hands_up", "ar_slam"]), "one move with the catch")
 	assert_eq(_names(PUMP_GUN, false, 5, true), PackedStringArray(["hands_down", "hands_shells", "pump_round", "pump_round", "pump_round", "pump_round", "hands_shells", "pump_round", "hands_up"]), "by the handful")
 	assert_eq(_names("gun_l9_lever", false, 1, true), PackedStringArray(["hands_down", "hands_shells", "bolt_round", "hands_up"]), "the right hand too")
 	assert_eq(_names("gun_s308_precision", true, 5, true)[2], "hands_pouch", "a bolt and a magazine")
@@ -181,7 +190,7 @@ func _loudest(stream: AudioStream) -> Vector2:
 
 
 func test_it_is_heard_the_moment_the_hand_does_it() -> void:
-	for id: String in [PISTOL, "gun_s24_marksman", "gun_kr62_rifle", "gun_h7_bolt", PUMP_GUN]:
+	for id: String in [PISTOL, "gun_s24_marksman", "gun_cr7_carbine", "gun_kr62_rifle", "gun_h7_bolt", PUMP_GUN]:
 		var gun: FirearmDefinition = _firearms.get_definition(id)
 		var plan: ReloadMotion = ReloadMotion.new(id, id != PISTOL, true, gun.magazine_size)
 		if plan.out_to < INF:
