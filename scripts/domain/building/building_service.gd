@@ -45,7 +45,9 @@ extends ServerSystem
 ##   6. the piece is within placement range of
 ##      the player's SERVER position            too_far
 ##   7. the piece's cell is in memory           cell_not_loaded
-##   8. its slot is free                        slot_occupied
+##   8. its slot is free, and what stands on
+##      the same tile leaves it room
+##      (StructureDefinition.shares_tile_with) slot_occupied
 ##   9. no living player or zombie stands in a
 ##      blocking piece's way                    blocked_by_entity
 ##  10. the cell holds fewer than the limit     structure_limit
@@ -850,6 +852,29 @@ func nearest_burning_fire(position: Vector3) -> String:
 	return nearest
 
 
+## True while this structure is a workbench that stands.
+func is_workbench(structure_id: String) -> bool:
+	var structure: StructureInstance = get_structure(structure_id)
+	return structure != null and structure.is_standing() and _catalog.get_definition(structure.definition_id).is_workbench
+
+
+## The standing workbench closest to `position` within the work range, "" = none.
+func nearest_workbench(position: Vector3) -> String:
+	var nearest: String = ""
+	var nearest_m: float = _settings.work_range_m
+	var reach: Vector3 = Vector3(nearest_m, 0.0, nearest_m)
+	var low: Vector2i = grid.tile_of(position - reach)
+	var high: Vector2i = grid.tile_of(position + reach)
+	for z: int in range(low.y, high.y + 1):
+		for x: int in range(low.x, high.x + 1):
+			var slot: Vector3i = Vector3i(x, z, StructureGrid.Layer.FURNITURE)
+			var distance_m: float = StructureGrid.flat_distance(position, grid.slot_anchor(slot))
+			if distance_m <= nearest_m and is_workbench(structure_id_at(slot)):
+				nearest = structure_id_at(slot)
+				nearest_m = distance_m
+	return nearest
+
+
 ## What everybody may know about a structure (replication row):
 ##   {structure_id, definition_id, x, z, rotation, state, door_open,
 ##    health_fraction (0..1), progress (0..1), delivered: {item definition
@@ -1083,6 +1108,9 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 		return ActionResult.failure(REASON_CELL_NOT_LOADED)
 	if _slots.has(StructureGrid.slot_key(slot)):
 		return ActionResult.failure(REASON_SLOT_OCCUPIED)
+	var beside: StructureInstance = get_structure(structure_id_at(StructureGrid.across_tile(slot)))
+	if beside != null and not definition.shares_tile_with(_catalog.get_definition(beside.definition_id)):
+		return ActionResult.failure(REASON_SLOT_OCCUPIED)
 	if not _static_owners.is_empty() and _is_on_static(slot):
 		return ActionResult.failure(REASON_TERRAIN)
 	var door_open: bool = definition.is_door and _settings.door_starts_open
@@ -1276,8 +1304,8 @@ func _structure_blocks(key: int) -> bool:
 
 ## True when a slot is water or a tree, or an edge of one (F-34).
 func _is_on_static(slot: Vector3i) -> bool:
-	if slot.z == StructureGrid.Layer.TILE:
-		return _static_tiles.has(StructureGrid.slot_key(slot))
+	if slot.z == StructureGrid.Layer.TILE or slot.z == StructureGrid.Layer.FURNITURE:
+		return is_static_tile(Vector2i(slot.x, slot.y))
 	var edge_key: int = StructureGrid.slot_key(slot)
 	if _static_edges.has(edge_key) and int(_static_edges[edge_key]) > int(_static_buildable.get(edge_key, 0)):
 		return true

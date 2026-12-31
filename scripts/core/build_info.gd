@@ -227,7 +227,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    protocol 44 client would aim it.
 ## 46: gun crafting. Three more items and 43 more recipes; _rpc_request_start of
 ##    CraftingNet may name a gun that is to be taken apart.
-const PROTOCOL_VERSION: int = 46
+## 47: workbench. A structure row may name the piece "workbench", a tile may
+##    hold a floor and furniture on it, guns are made at a workbench only, and
+##    a row of CraftingNet has "place_id" instead of "fire_id".
+const PROTOCOL_VERSION: int = 47
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

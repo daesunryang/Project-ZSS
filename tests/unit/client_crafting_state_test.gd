@@ -26,13 +26,13 @@ func after_each() -> void:
 
 
 func _row(player_id: String, recipe_id: String, done: float = 0.0, left_sec: float = 10.0, reason: String = "", fire_id: String = "") -> Dictionary:
-	return {"player_id": player_id, "recipe_id": recipe_id, "fire_id": fire_id, "done": done, "left_sec": left_sec, "reason": reason}
+	return {"player_id": player_id, "recipe_id": recipe_id, "place_id": fire_id, "done": done, "left_sec": left_sec, "reason": reason}
 
 
 func test_the_progress_goes_on_by_itself_but_never_past_the_end() -> void:
-	assert_eq([_state.recipe_of(ALICE), _state.fire_of(ALICE), _state.share_of(ALICE, 0)], ["", "", 0.0])
+	assert_eq([_state.recipe_of(ALICE), _state.place_of(ALICE), _state.share_of(ALICE, 0)], ["", "", 0.0])
 	assert_eq(_state.apply_rows([_row(ALICE, "stew", 0.5, 20.0, "", "structure_000001")], 1000), 1)
-	assert_eq([_state.recipe_of(ALICE), _state.fire_of(ALICE)], ["stew", "structure_000001"])
+	assert_eq([_state.recipe_of(ALICE), _state.place_of(ALICE)], ["stew", "structure_000001"])
 	assert_eq(_state.share_of(ALICE, 1000), 0.5)
 	assert_true(is_equal_approx(_state.share_of(ALICE, 11000), 0.75))
 	assert_eq(_state.share_of(ALICE, 900000), 1.0, "done is what the server says, not the clock")

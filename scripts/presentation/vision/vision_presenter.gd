@@ -276,7 +276,7 @@ func _on_structure(structure_id: String) -> void:
 	if entry.is_empty():
 		return
 	var slot: Vector3i = _structures.slot_of(structure_id)
-	if slot.z == StructureGrid.Layer.TILE:
+	if slot.z == StructureGrid.Layer.TILE or slot.z == StructureGrid.Layer.FURNITURE:
 		return
 	var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
 	_slots[structure_id] = slot

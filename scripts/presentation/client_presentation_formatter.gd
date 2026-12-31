@@ -953,6 +953,8 @@ static func format_crafting_refusal(reason: String) -> String:
 			return "하던 일을 먼저 끝내세요"
 		CraftingRules.REASON_FIRE_OUT:
 			return "가까이에 타는 모닥불이 없습니다"
+		CraftingRules.REASON_BENCH_MISSING:
+			return "가까이에 작업대가 없습니다"
 		CraftingRules.REASON_TOOL_MISSING:
 			return "도구가 없습니다"
 		CraftingRules.REASON_MATERIALS_MISSING:
@@ -984,6 +986,8 @@ static func format_crafting_end(thing: String, reason: String, work: String = WO
 			return "다른 일을 해서 " + stopped
 		CraftingRules.REASON_FIRE_OUT:
 			return "불이 꺼져 " + stopped
+		CraftingRules.REASON_BENCH_MISSING:
+			return "작업대가 없어져 " + stopped
 		CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING:
 			return "재료나 도구가 없어져 " + stopped
 		CraftingRules.REASON_ITEM_MISSING:

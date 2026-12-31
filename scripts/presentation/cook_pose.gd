@@ -4,7 +4,8 @@ extends BodyPose
 ## a stick with the food held over the fire and turned now and then. What a
 ## recipe needs (F-8) stands on the fire instead: an open pan is stirred with
 ## the stick, to a pot with a lid the open hand is held out. Who makes something
-## away from a fire kneels too, and works with both hands in front of the chest.
+## away from a fire kneels too, and works with both hands in front of the chest;
+## at a workbench it stands, turned to the bench, with both hands over its top.
 ## Presentation only (docs/11 §2.23); StyleAActor.tend() makes and ends it.
 ##
 ## Whoever walks leaves the pose too. All numbers PROVISIONAL.
@@ -60,6 +61,10 @@ const WORK_RIGHT_M: Vector3 = Vector3(-0.12, -0.20, 0.29)
 const WORK_LEFT_M: Vector3 = Vector3(0.13, -0.30, 0.26)
 const WORK_STROKE_M: Vector3 = Vector3(0.02, -0.01, 0.035)
 const WORK_STROKE_SEC: float = 1.1
+## At a workbench: how far the wrists are from the middle between the shoulder
+## joints (x, z) and how high over the ground (y); its top is at 0.92 m.
+const BENCH_RIGHT_M: Vector3 = Vector3(-0.12, 1.04, 0.32)
+const BENCH_LEFT_M: Vector3 = Vector3(0.13, 1.02, 0.30)
 const TURN_EVERY_SEC: float = 2.6
 const TURN_SEC: float = 0.7
 
@@ -67,6 +72,8 @@ const TURN_SEC: float = 0.7
 ## unless there is work without one.
 var fire: Variant = null
 var by_hand: bool = false
+## The workbench (world place) the work without a fire is done at; null = none.
+var bench: Variant = null
 
 var _clock_sec: float = 0.0
 var _stick: MeshInstance3D = MeshInstance3D.new()
@@ -78,6 +85,7 @@ var _ware: Array = []
 var _place: Vector3 = Vector3.ZERO
 ## The work the pose was last laid for; it keeps that while it ends.
 var _at_fire: bool = true
+var _at_bench: bool = false
 
 
 func _init(actor: StyleAActor) -> void:
@@ -115,11 +123,12 @@ func set_food(definition_id: String) -> void:
 
 
 func _process(delta: float) -> void:
-	var kneels: bool = (fire != null or by_hand) and _actor._locomotion == StyleAActor.IDLE
-	if kneels:
+	var works: bool = (fire != null or by_hand) and _actor._locomotion == StyleAActor.IDLE
+	if works:
 		_at_fire = fire != null
-		_place = fire if _at_fire else _actor.global_position
-	_move(kneels, KNEEL_SEC, RISE_SEC, delta)
+		_at_bench = not _at_fire and bench != null
+		_place = fire if _at_fire else bench if _at_bench else _actor.global_position
+	_move(works, KNEEL_SEC, RISE_SEC, delta)
 	_clock_sec += delta
 	if _actor._firearm_pivot != null:
 		_actor._firearm_pivot.visible = _amount == 0.0
@@ -140,6 +149,17 @@ func _lay_over() -> void:
 	if _amount <= 0.0:
 		return
 	var share: float = _eased()
+	if not _at_bench:
+		_kneel(share)
+	for part: String in LEAN_RAD:
+		_turn_to(part, Basis(Vector3.RIGHT, LEAN_RAD[part] * share) * _pose(part).basis)
+	if _at_fire:
+		_lay_arms(share)
+	else:
+		_work_by_hand(share)
+
+
+func _kneel(share: float) -> void:
 	var hips: Transform3D = _pose("Hips")
 	var left_foot: Transform3D = _pose("LeftFoot")
 	var right_foot: Transform3D = _pose("RightFoot")
@@ -165,12 +185,6 @@ func _lay_over() -> void:
 	ankle = Vector3(joint.x + 0.02, left_foot.origin.y, joint.z + thigh_m * FRONT_FOOT)
 	_bend("LeftUpLeg", "LeftLeg", "LeftFoot", left_foot.origin.lerp(ankle, share), left_knee.lerp(ankle + Vector3(0.03, shin_m, 0.10), share))
 	_turn_to("LeftFoot", left_foot.basis)
-	for part: String in LEAN_RAD:
-		_turn_to(part, Basis(Vector3.RIGHT, LEAN_RAD[part] * share) * _pose(part).basis)
-	if _at_fire:
-		_lay_arms(share)
-	else:
-		_work_by_hand(share)
 
 
 ## The left hand holds still what the right one works on.
@@ -178,9 +192,15 @@ func _work_by_hand(share: float) -> void:
 	var right: Vector3 = _pose("RightArm").origin
 	var left: Vector3 = _pose("LeftArm").origin
 	var middle: Vector3 = (right + left) * 0.5
+	var right_to: Vector3 = middle + WORK_RIGHT_M
+	var left_to: Vector3 = middle + WORK_LEFT_M
+	if _at_bench:
+		middle.y = 0.0
+		right_to = middle + BENCH_RIGHT_M
+		left_to = middle + BENCH_LEFT_M
 	var stroke: Vector3 = WORK_STROKE_M * sin(_clock_sec * TAU / WORK_STROKE_SEC)
-	_bend("RightArm", "RightForeArm", "RightHand", _pose("RightHand").origin.lerp(middle + WORK_RIGHT_M + stroke, share), _pose("RightForeArm").origin.lerp(right + RIGHT_ELBOW_M, share))
-	_bend("LeftArm", "LeftForeArm", "LeftHand", _pose("LeftHand").origin.lerp(middle + WORK_LEFT_M, share), _pose("LeftForeArm").origin.lerp(left + LEFT_ELBOW_M, share))
+	_bend("RightArm", "RightForeArm", "RightHand", _pose("RightHand").origin.lerp(right_to + stroke, share), _pose("RightForeArm").origin.lerp(right + RIGHT_ELBOW_M, share))
+	_bend("LeftArm", "LeftForeArm", "LeftHand", _pose("LeftHand").origin.lerp(left_to, share), _pose("LeftForeArm").origin.lerp(left + LEFT_ELBOW_M, share))
 	_close_hand(share)
 
 

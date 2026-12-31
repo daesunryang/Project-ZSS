@@ -6,7 +6,7 @@ extends RefCounted
 const NO_HIT: Dictionary = {"hit": false}
 const AIM_SAMPLE_STEP_FRACTION: float = 0.25
 const AIM_RANGE_EPSILON_M: float = 0.0001
-const TARGET_LAYERS: Array[int] = [StructureGrid.Layer.TILE, StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z]
+const TARGET_LAYERS: Array[int] = [StructureGrid.Layer.TILE, StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z, StructureGrid.Layer.FURNITURE]
 
 
 ## Opacity multiplier for this client's player visual. Build mode is local
@@ -155,7 +155,7 @@ static func target_structure(ray_origin: Vector3, ray_direction: Vector3, player
 			slots.append(mirror.slot_of(structure_id))
 	for slot: Vector3i in slots:
 		var structure_id: String = mirror.structure_id_at(slot)
-		if structure_id.is_empty():
+		if structure_id.is_empty() or _is_behind(slot, mirror):
 			continue
 		var anchor: Vector3 = grid.slot_anchor(slot)
 		var relative: Vector3 = anchor - ray_origin
@@ -168,6 +168,22 @@ static func target_structure(ray_origin: Vector3, ray_direction: Vector3, player
 			best_id = structure_id
 			best_along = along
 	return best_id
+
+
+## Of a floor and what stands on it only one can be aimed at: the furniture,
+## but the floor while only that is still being built.
+static func _is_behind(slot: Vector3i, mirror: ClientStructureState) -> bool:
+	var across: Vector3i = StructureGrid.across_tile(slot)
+	if across == slot or mirror.structure_id_at(across).is_empty():
+		return false
+	var is_furniture: bool = slot.z == StructureGrid.Layer.FURNITURE
+	var base: Dictionary = mirror.get_structure(mirror.structure_id_at(across if is_furniture else slot))
+	var on_it: Dictionary = mirror.get_structure(mirror.structure_id_at(slot if is_furniture else across))
+	return (_stands(on_it) and not _stands(base)) == is_furniture
+
+
+static func _stands(entry: Dictionary) -> bool:
+	return str(entry.get(ClientStructureState.KEY_STATE, "")) in ["completed", "damaged"]
 
 
 ## True when a standing piece that stops movement (a wall, a closed door)
@@ -209,6 +225,6 @@ static func _stops_sight(slot: Vector3i, mirror: ClientStructureState, catalog: 
 		return false
 	var entry: Dictionary = mirror.get_structure(structure_id)
 	var definition: StructureDefinition = catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
-	if definition == null or not definition.blocks_movement or not (str(entry.get(ClientStructureState.KEY_STATE, "")) in ["completed", "damaged"]):
+	if definition == null or not definition.blocks_movement or not _stands(entry):
 		return false
 	return not (definition.is_door and entry.get(ClientStructureState.KEY_DOOR_OPEN, false) == true)

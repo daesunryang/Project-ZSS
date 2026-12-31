@@ -130,7 +130,7 @@ func test_every_recipe_is_listed_and_says_what_is_missing_first() -> void:
 		var reason: Rect2 = (_button(CraftingWindow.ROW_PREFIX + row_name).get_node(CraftingWindow.NODE_REASON) as Label).get_global_rect()
 		assert_true(row.encloses(reason) and absf(row.get_center().y - reason.get_center().y) <= 1.0, "the reason is inside its row: %s %s" % [row, reason])
 	for recipe: RecipeDefinition in _recipes.all():
-		_window.refresh(_bag(_all_for(recipe.recipe_id)), true, "", 0.0)
+		_window.refresh(_bag(_all_for(recipe.recipe_id)), true, "", 0.0, SkillSettings.MIN_LEVEL, true)
 		assert_eq(_reasons(not recipe.group.is_empty())[recipe.recipe_id], "", recipe.recipe_id + " can be made")
 
 
@@ -143,12 +143,20 @@ func test_guns_and_rounds_are_made_in_the_second_list() -> void:
 	assert_false(_button(CraftingWindow.ROW_PREFIX + "stew").is_visible_in_tree())
 	assert_eq(_reasons(true).size(), 42)
 	assert_eq(_texts()[0], "9mm 탄 x10", "the first one is chosen")
-	_window.refresh(_bag({"gunpowder": 1, "bullet_casings": 10, "scrap_metal": 4, "firearm_parts": 5, "melee_wrench": 1}), false, "", 0.0)
+	var bag: Array[Dictionary] = _bag({"gunpowder": 1, "bullet_casings": 10, "scrap_metal": 4, "firearm_parts": 5, "melee_wrench": 1})
+	# A fire is no workbench (F-12); rounds need none.
+	_window.refresh(bag, true, "", 0.0)
 	var reasons: Dictionary[String, String] = _reasons(true)
+	assert_eq([reasons["ammo_9mm"], reasons["gun_k17_service"], reasons["gun_r6_service"]], ["망치 없음", "작업대 없음", "작업대 없음"])
+	_button(CraftingWindow.ROW_PREFIX + "gun_k17_service").pressed.emit()
+	assert_eq(_needs()[3], "곳 작업대 옆  작업대 없음")
+	assert_true(_button(CraftingWindow.NODE_MAKE).disabled)
+	_window.refresh(bag, false, "", 0.0, SkillSettings.MIN_LEVEL, true)
+	reasons = _reasons(true)
 	assert_eq([reasons["ammo_9mm"], reasons["gun_k17_service"], reasons["gun_r6_service"], reasons["gun_db_side_by_side"]], ["망치 없음", "", "총 부품 모자람", "고철 모자람"])
 	_button(CraftingWindow.ROW_PREFIX + "gun_k17_service").pressed.emit()
 	assert_eq(_texts()[0], "K17 제식 권총")
-	assert_eq(Array(_needs()), ["재료 총 부품 5/4", "고철 4/4", "도구 렌치", "곳 아무 데서나", "시간 60초"])
+	assert_eq(Array(_needs()), ["재료 총 부품 5/4", "고철 4/4", "도구 렌치", "곳 작업대 옆", "시간 60초"])
 	_button(CraftingWindow.NODE_MAKE).pressed.emit()
 	assert_eq(_started, ["gun_k17_service"] as Array[String])
 	_window.refresh(_bag({}), false, "gun_k17_service", 0.5)
@@ -373,10 +381,10 @@ func test_every_result_has_a_model_and_it_is_drawn_only_while_open() -> void:
 
 ## What the player can do something about has a sentence of its own.
 func test_the_reasons_are_told_in_korean() -> void:
-	var refusals: PackedStringArray = ["player_resting", PostureService.REASON_PLAYER_PRONE, CraftingService.REASON_BUSY, CraftingService.REASON_ALREADY_CRAFTING, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, CraftingRules.REASON_NOT_WORN, NetworkService.RATE_LIMITED]
+	var refusals: PackedStringArray = ["player_resting", PostureService.REASON_PLAYER_PRONE, CraftingService.REASON_BUSY, CraftingService.REASON_ALREADY_CRAFTING, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_BENCH_MISSING, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, CraftingRules.REASON_NOT_WORN, NetworkService.RATE_LIMITED]
 	for reason: String in refusals:
 		assert_false(ClientPresentationFormatter.format_crafting_refusal(reason).contains(reason), reason)
-	var ends: PackedStringArray = [CraftingService.STOP_FINISHED, CraftingService.STOP_STOPPED, CraftingService.STOP_MOVED, CraftingService.STOP_INTERRUPTED, CraftingService.STOP_SWITCHED, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, "player_resting", PostureService.REASON_PLAYER_PRONE]
+	var ends: PackedStringArray = [CraftingService.STOP_FINISHED, CraftingService.STOP_STOPPED, CraftingService.STOP_MOVED, CraftingService.STOP_INTERRUPTED, CraftingService.STOP_SWITCHED, CraftingRules.REASON_FIRE_OUT, CraftingRules.REASON_BENCH_MISSING, CraftingRules.REASON_TOOL_MISSING, CraftingRules.REASON_MATERIALS_MISSING, CraftingRules.REASON_ITEM_MISSING, "player_resting", PostureService.REASON_PLAYER_PRONE]
 	for reason: String in ends:
 		var works: PackedStringArray = [ClientPresentationFormatter.WORK_MAKING, ClientPresentationFormatter.WORK_REPAIR, ClientPresentationFormatter.WORK_DISMANTLING]
 		for work: String in works:

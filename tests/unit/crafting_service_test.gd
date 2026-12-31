@@ -6,6 +6,7 @@ extends TestCase
 const TICK: float = 0.05
 const SPAWN: Vector3 = Vector3(5.5, 0.0, 5.5)
 const FIRE_TILE: Vector2i = Vector2i(6, 5)
+const BENCH_TILE: Vector2i = Vector2i(4, 5)
 const BAT: String = "melee_wooden_bat"
 const NAIL_BAT: String = "melee_nail_bat"
 const HATCHET: String = "melee_hatchet"
@@ -72,6 +73,12 @@ func _fire() -> String:
 	return str(placed.event[BuildingService.KEY_STRUCTURE_ID])
 
 
+func _bench() -> String:
+	var placed: ActionResult = _building().place_completed_structure(_world, "workbench", BENCH_TILE, 0)
+	assert_true(placed.ok, placed.reason)
+	return str(placed.event[BuildingService.KEY_STRUCTURE_ID])
+
+
 func _give(definition_id: String, quantity: int = 1) -> void:
 	assert_true(ConstructionTestKit.give(_world, _alice, definition_id, quantity), "setup: %d %s" % [quantity, definition_id])
 
@@ -84,11 +91,13 @@ func _stack(definition_id: String) -> String:
 	return ConstructionTestKit.stacks(_world, _alice, definition_id)[0]
 
 
-## Everything a recipe needs, with a fire when it wants one.
+## Everything a recipe needs, with a fire or a workbench when it wants one.
 func _prepare(recipe_id: String) -> void:
 	var recipe: RecipeDefinition = _recipe(recipe_id)
 	if recipe.needs_fire:
 		_fire()
+	if recipe.needs_bench:
+		_bench()
 	for item_id: String in recipe.ingredients:
 		_give(item_id, recipe.ingredients[item_id])
 	if not recipe.any_tool_of.is_empty():
@@ -250,7 +259,7 @@ func test_two_cooks_share_a_fire_and_newcomers_are_told() -> void:
 	var rows: Array[Dictionary] = _crafting.rows()
 	assert_eq(rows.size(), 2)
 	assert_eq([rows[0]["player_id"], rows[0]["recipe_id"], rows[0]["reason"]], [_alice.player_id, "stew", ""])
-	assert_true(_building().has_structure(str(rows[0]["fire_id"])) and rows[0]["fire_id"] == rows[1]["fire_id"])
+	assert_true(_building().has_structure(str(rows[0]["place_id"])) and rows[0]["place_id"] == rows[1]["place_id"])
 	assert_true(absf(float(rows[0]["done"]) - 0.25) < 0.01 and absf(float(rows[0]["left_sec"]) - 30.0) < 0.2, str(rows[0]))
 	_run(_recipe("stew").work_sec)
 	assert_eq([_carried("stew"), ConstructionTestKit.carried(_world, _bob, "jam")], [2, 2])
@@ -474,6 +483,42 @@ func test_whatever_stops_the_work_leaves_the_materials() -> void:
 		if reason != SurvivalService.REASON_PLAYER_DEAD:
 			assert_eq(_all_units(), before, reason)
 		assert_eq(int(_all_units().get("fried_rice", 0)), 0, reason)
+
+
+## F-12: a gun is made at a workbench that stands within reach.
+func test_a_gun_needs_a_workbench_until_it_is_done() -> void:
+	for item_id: String in _recipe(GUN).ingredients:
+		_give(item_id, _recipe(GUN).ingredients[item_id])
+	assert_eq(_refusal(GUN), CraftingRules.REASON_BENCH_MISSING, "before the tool")
+	_fire()
+	assert_eq(_refusal(GUN), CraftingRules.REASON_BENCH_MISSING, "a fire is none")
+	var bench: String = _bench()
+	assert_eq(_refusal(GUN), CraftingRules.REASON_TOOL_MISSING)
+	_give("melee_wrench")
+	_alice.position = SPAWN + Vector3(3.0, 0.0, 0.0)
+	assert_eq(_refusal(GUN), CraftingRules.REASON_BENCH_MISSING, "too far from it")
+	_alice.position = SPAWN
+	_begin(GUN)
+	assert_eq(_crafting.rows()[0]["place_id"], bench)
+	_run(5.0)
+	assert_eq(_endings(), PackedStringArray(), "setup: it goes on")
+	var before: Dictionary = _all_units()
+	assert_true(_building().remove_structure(_world, bench).ok)
+	_run(TICK)
+	assert_eq(_endings(), PackedStringArray([CraftingRules.REASON_BENCH_MISSING]))
+	_run(_recipe(GUN).work_sec)
+	assert_eq(_all_units(), before, "the materials stay")
+	# Rounds, a repair and taking apart need none.
+	_begin_with("ammo_9mm")
+	assert_eq(_crafting.rows()[0]["place_id"], "")
+	assert_true(_crafting.try_stop(_world, _alice.player_id).ok)
+	_give(GUN)
+	assert_true(_crafting.try_start(_world, _alice.player_id, DISMANTLE, _stack(GUN)).ok)
+
+
+func _begin_with(recipe_id: String) -> void:
+	_prepare(recipe_id)
+	_begin(recipe_id)
 
 
 func _lie_down() -> void:

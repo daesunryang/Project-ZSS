@@ -2304,7 +2304,7 @@ row = {
 
 테스트: `tests/unit/grenade_service_test.gd`, `grenade_view_test.gd`, `tests/integration/grenade_net_test.gd`(서버 1 + 클라이언트 2).
 
-### 14.33 제작, 요리, 무기 수리, 총·탄 제작과 분해(F-8·F-10·F-18, system id `crafting`, 모듈 `CraftingNet`)
+### 14.33 제작, 요리, 무기 수리, 총·탄 제작과 분해, 작업대(F-8·F-10·F-18·F-12, system id `crafting`, 모듈 `CraftingNet`)
 
 사용자 결정(2026-12-31, `notes/f8-crafting.md`): 제작 창은 마우스로 고르고, 스튜·볶음밥·잼에는 냄비가 필요하고, 첫 요리법은 일곱 가지다("추천대로 하자"). 설계(`notes/f8-crafting-design-2026-12-31.md`)는 "그대로". 같은 날 "요리 모델 냄비 말고도 후라이팬등 여러가지"와 "추천대오"(`notes/f8-cookware.md`)로 도구 넷과 요리법 셋이 늘었다: 볶음밥은 프라이팬, 끓인 라면은 양은 냄비, 고기 채소 구이는 석쇠, 끓인 물 셋은 주전자, 스튜와 잼은 냄비를 쓴다. 수치는 전부 PROVISIONAL(docs/15 §56).
 
@@ -2318,7 +2318,7 @@ row = {
 
 **인원.** 만드는 사람은 불의 작업 인원(`max_workers_per_structure`)에 들지 않는다. 한 불에서 여럿이 만들 수 있다.
 
-**프로토콜 변경 있음: `BuildInfo.PROTOCOL_VERSION` 41 → 42.** RPC 4개(채널 0, 신뢰성 순서): `_rpc_request_start(request_id, recipe_id)`, `_rpc_request_stop(request_id)`, `_rpc_result(request_id, ok, reason)`(요청자만), `_rpc_rows(rows)`(접속한 모두). 행은 `{player_id, recipe_id, fire_id, done, left_sec, reason}`이고 `recipe_id`가 `""`이면 끝났다는 뜻이다. 자세처럼 모두에게 간다. 불은 번호만 가므로 그 불을 모르는 클라이언트는 자리를 알 수 없다. 진행은 매 틱 보내지 않는다: 클라이언트가 `left_sec`으로 막대를 그리고, 속도가 0.05 넘게 바뀔 때만 다시 알린다. 접속 조각에는 지금 만드는 사람이 있다. 검사 순서: `not_joined`, `bad_type`, `bad_sequence`, `rate_limited`(초당 5번), 그다음 규칙.
+**프로토콜 변경 있음: `BuildInfo.PROTOCOL_VERSION` 41 → 42.** RPC 4개(채널 0, 신뢰성 순서): `_rpc_request_start(request_id, recipe_id)`, `_rpc_request_stop(request_id)`, `_rpc_result(request_id, ok, reason)`(요청자만), `_rpc_rows(rows)`(접속한 모두). 행은 `{player_id, recipe_id, fire_id, done, left_sec, reason}`(프로토콜 47부터 `fire_id` 대신 `place_id`)이고 `recipe_id`가 `""`이면 끝났다는 뜻이다. 자세처럼 모두에게 간다. 불은 번호만 가므로 그 불을 모르는 클라이언트는 자리를 알 수 없다. 진행은 매 틱 보내지 않는다: 클라이언트가 `left_sec`으로 막대를 그리고, 속도가 0.05 넘게 바뀔 때만 다시 알린다. 접속 조각에는 지금 만드는 사람이 있다. 검사 순서: `not_joined`, `bad_type`, `bad_sequence`, `rate_limited`(초당 5번), 그다음 규칙.
 
 **저장.** 형식은 바뀌지 않았다. 만들던 것은 저장하지 않는다: 서버가 꺼지거나 접속이 끊기면 재료가 남고 처음부터 한다.
 
@@ -2347,7 +2347,14 @@ row = {
 - **프로토콜 45 → 46.** 메시지는 그대로다. 새 아이템과 요리법을 모르는 이전 클라이언트를 막는다.
 - **루팅.** 새 아이템 셋(`gunpowder` 10개씩, `bullet_casings` 50개씩, `firearm_parts` 10개씩 쌓임)을 총포상, 무기고, 경찰서에, 화약과 총 부품은 공장에도 넣었다. "없음"과 하위 표의 가중치를 함께 바꿔 총과 탄이 나오는 양은 전과 같다(계산, docs/15 GC-04).
 
-테스트: `tests/unit/crafting_rules_test.gd`(자료, 모자란 것, 쓰는 묶음, 수리, 총·탄의 재료, 분해), `crafting_service_test.gd`(시작·멈춤·완성, 재료 수 보존, 가득 찬 가방, 닳은 방망이, 경험치, 수리의 거부와 재료 감소, 분해에서 돌아오는 것), `client_crafting_state_test.gd`(거울의 행 검사와 막대), `tests/integration/crafting_net_test.gd`(실제 ENet 서버 + 클라이언트 2, 수리와 분해 포함), 부서진 무기는 `combat_melee_variety_test.gd`·`combat_durability_net_test.gd`·`npc_scavenge_test.gd`·`npc_social_test.gd`, 화면은 `crafting_window_test.gd`·`crafting_view_test.gd`·`campfire_cook_pose_test.gd`, 모델은 `crafting_item_models_test.gd`.
+**작업대(F-12 가운데 작업대만, 2026-12-31).** 사용자 결정(`notes/f12-workbench.md`): 총 만들기만 작업대가 필요하고 작업대와 보관 상자를 깐 바닥에도 놓는다("추천대로").
+
+- **요리법.** `RecipeDefinition.needs_bench`가 총 35정에만 켜져 있다. `needs_fire`와 함께 켤 수 없다. 탄, 분해, 수리에는 없다.
+- **시작과 멈춤.** `BuildingService.nearest_workbench(position)`이 작업 거리(`work_range_m` 2.5m) 안에서 가장 가까운 서 있는 작업대를 준다. 없으면 도구와 재료보다 먼저 `bench_missing`으로 거부한다. 만드는 동안 그 작업대가 철거되면 `bench_missing`으로 멈추고 재료는 남는다. 다른 작업대로 옮겨 가지 않는다. 한 작업대에서 여럿이 만들 수 있다.
+- **곳.** `Work.fire_id`가 `place_id`(불이나 작업대, "" = 아무 데서나)가 되었고 행에서도 이름이 바뀌었다. 클라이언트는 이것으로 어느 작업대 앞에 선 자세인지 그린다. 제작 창은 `BuildPresentation.is_workbench_near()`로 같은 거리를 안내한다(정하는 것은 서버다).
+- **프로토콜 46 → 47.** 행의 칸 이름, 구조물 이름 `workbench`, 한 타일의 바닥과 가구가 이전 클라이언트에 없다. 저장 형식은 그대로다: 자리는 저장하지 않고 정의의 `placement`에서 다시 구한다. 이전에 지은 보관 상자도 그 자리에 그대로 있다.
+
+테스트: `tests/unit/crafting_rules_test.gd`(자료, 모자란 것, 쓰는 묶음, 수리, 총·탄의 재료, 분해), `crafting_service_test.gd`(시작·멈춤·완성, 재료 수 보존, 가득 찬 가방, 닳은 방망이, 경험치, 수리의 거부와 재료 감소, 분해에서 돌아오는 것, 총과 작업대), `client_crafting_state_test.gd`(거울의 행 검사와 막대), `tests/integration/crafting_net_test.gd`(실제 ENet 서버 + 클라이언트 2, 수리와 분해 포함), 부서진 무기는 `combat_melee_variety_test.gd`·`combat_durability_net_test.gd`·`npc_scavenge_test.gd`·`npc_social_test.gd`, 화면은 `crafting_window_test.gd`·`crafting_view_test.gd`·`campfire_cook_pose_test.gd`, 모델은 `crafting_item_models_test.gd`.
 
 ## 15. Phase 3 구현 현황
 
@@ -2715,7 +2722,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 | 구성 요소 | 계약 |
 |---|---|
-| `StructureDefinition` (`resources/definitions/structures/*.tres`) | `definition_id`(snake_case), `display_name`, `placement`(`TILE` 타일을 채움 / `EDGE` 타일의 변에 섬), `blocks_movement`(변 조각만 가능), `is_door`(변 조각만 가능), `max_health`, `build_costs`(`{아이템 정의 ID: 수량}`, P3-4a에서는 기록만). 지금 있는 것: `dev_floor`(타일), `dev_wall`(변, 막음), `dev_door`(변, 막음, 문). 개발용 자리 표시이고 비용은 비어 있다 |
+| `StructureDefinition` (`resources/definitions/structures/*.tres`) | `definition_id`(snake_case), `display_name`, `placement`(`TILE` 타일을 채움 / `EDGE` 타일의 변에 섬 / `FURNITURE` 타일 위에 섬, f12-workbench), `blocks_movement`(변 조각만 가능), `is_door`(변 조각만 가능), `max_health`, `build_costs`(`{아이템 정의 ID: 수량}`, P3-4a에서는 기록만). 지금 있는 것: `dev_floor`(타일), `dev_wall`(변, 막음), `dev_door`(변, 막음, 문). 개발용 자리 표시이고 비용은 비어 있다 |
 | `StructureCatalog` | `ItemCatalog`와 같은 모양: `load_directory()`, `add`, `has`, `get_definition`, `definition_ids()`, `validate_against(item_catalog)`(비용에 적힌 아이템이 있어야 한다). 서버 규칙과 클라이언트 미러가 같이 쓴다 |
 | `BuildingSettings` (`data/tuning/building_settings.tres`) | `grid_module_m`(1.0), `placement_range_m`(4.0), `demolish_range_m`(4.0), `door_interact_range_m`(2.5), `instant_completion`(true: 임시 규칙), `door_starts_open`(false), `blocker_clearance_m`(0.3), `max_structures_per_cell`(4000), `default_material_quality`(1.0), `collision_skin_m`(0.05, 모듈의 절반보다 작아야 한다), `sliding_mover_kinds`(`["player"]`), `max_pending_events`(4096). `validate()` |
 | `StructureNetSettings` (`data/tuning/structure_net_settings.tres`) | 의도별 빈도(배치 4/s·버스트 8, 철거 4/s·8, 문 4/s·4), `rows_per_message`(64), `removals_per_message`(128), `max_mirror_structures`(200000), `persist_on_place_and_demolish`(true), `persist_on_door_change`(false) |
@@ -2724,7 +2731,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 **격자(`StructureGrid`, 순수 수학, 노드 없음)**
 
 - 타일 `(tx, tz)` = `[tx·m, (tx+1)·m)`. `tile_of(position)`, `tile_center(tile)`.
-- 자리(slot)는 `Vector3i(x, z, layer)`다. `TILE`: 타일 `(x, z)` 자체. `EDGE_LOW_X`: 타일 `(x, z)`의 x가 작은 쪽 변(선분 `x = x·m`, `z ∈ [z·m, (z+1)·m]`). `EDGE_LOW_Z`: z가 작은 쪽 변. 두 타일 사이의 변은 좌표가 큰 타일의 "낮은 쪽 변" 하나로만 표현되므로 변 하나에 자리 하나다.
+- 자리(slot)는 `Vector3i(x, z, layer)`다. `TILE`: 타일 `(x, z)` 자체. `EDGE_LOW_X`: 타일 `(x, z)`의 x가 작은 쪽 변(선분 `x = x·m`, `z ∈ [z·m, (z+1)·m]`). `EDGE_LOW_Z`: z가 작은 쪽 변. 두 타일 사이의 변은 좌표가 큰 타일의 "낮은 쪽 변" 하나로만 표현되므로 변 하나에 자리 하나다. `FURNITURE`(f12-workbench): 타일 `(x, z)` 위에 서는 가구(보관 상자, 작업대)의 자리. 같은 타일의 `TILE`과 짝이고(`across_tile`), 둘이 함께 있을 수 있는지는 `StructureDefinition.shares_tile_with`가 정한다: 바닥과 가구는 되고, 타는 조각(모닥불)은 무엇과도 안 된다(`slot_occupied`).
 - `slot_of(placement, tile, rotation)`: 변 조각은 회전 0 = -Z 변, 1 = +X 변, 2 = +Z 변, 3 = -X 변(`SIDE_DIRECTIONS`). `slot_key(slot)`(정수 키), `slot_anchor(slot)`(타일 중심 또는 변의 중점: 거리 판정의 기준점), `slot_home(slot)`(자리 이름이 된 타일의 중심: 어느 월드 셀에 속하는지 정한다), `edge_ends`, `distance_to_edge`, `is_tile_inside(tile, half_extent)`, `MAX_TILE_COORD`(±1,000,000).
 - `resolve_step(from, to, blocking, skin_m, slide) -> Vector3`: 막는 변 집합을 넘지 못하는 걸음의 끝점. 걸음이 지나는 타일만 따라가며(타일을 하나 넘을 때마다 사전 조회 한 번) 처음 만나는 막힌 변 앞 `skin_m` 지점에서 멈춘다. 이미 그보다 가까우면 제자리다(뒤로 밀지 않는다: 밀면 변 가까이에서 멈춘 걸음이 다음 틱에 튄다). `slide`면 남은 걸음 중 변과 나란한 성분으로 한 번 더 나아간다. 격자 꼭짓점을 정확히 지나는 걸음은 꼭짓점을 도는 두 길이 모두 막혔을 때만 막힌다. 선 위의 점은 좌표가 큰 쪽 타일에 있다. 막는 변이 하나도 없으면 `to`를 그대로 돌려준다. 계산은 64비트로 하고, 32비트로 저장될 끝점을 다시 따라가 확인한다(반올림으로 막힌 변을 넘게 되면 움직이지 않는다).
 
@@ -2957,7 +2964,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 `BuildPresentation`은 표시와 입력 연결부다. `StructureNetModule.client_state`, `work_of`, `workers_of`를 읽고 `request_place`, `request_deliver`, `request_work`, `request_cancel`, `request_demolish`, `request_door`만 호출한다. 모든 답은 기존 `structure_result`에서 받아 `StructurePresentationFormatter`의 한국어 문구로 HUD에 표시한다. 로컬 작업 중지는 `work_changed`의 사유도 표시한다. `ClientView`에는 이 객체의 생성과 프레임 호출만 붙였다.
 
-입력은 `ClientPresentationSettings` Resource와 `ClientInputActions`에 있다: L 건축 모드, 1/2/3 바닥·벽·문(P3-3b §15.8에서 4 보관 상자 추가), `.` 회전, 건축 모드의 왼쪽 클릭 배치(공격 억제), M 자재 넣기, `,` 작업 시작/중지, Delete 청사진 취소/완공 조각 철거다. E는 행동 사거리 안에서 카메라가 조준한 완공 문이 있으면 문을 우선 열고 닫으며, 그런 문이 없으면 기존의 가장 가까운 바닥 아이템 줍기다(P3-189). 문이 E를 가져가는 동안에는 건축 HUD에 "문 열기/닫기 [E] (줍기보다 먼저)" 줄이 붙는다(P3-201). 보관함(P3-3, §15.3)은 E를 쓰지 않고 H/J/K/U/I만 쓴다. 그래서 `ClientPresentationSettings`가 배정하는 키는 P3-3의 22개에 건축 9개를 더해 31개이고, 서로 다른지(`validate`)와 이동·줍기 키와 겹치는지(`keys_shared_with`)를 모두 함께 검사한다.
+입력은 `ClientPresentationSettings` Resource와 `ClientInputActions`에 있다: L 건축 모드, 1/2/3 바닥·벽·문(P3-3b §15.8에서 4 보관 상자, campfire에서 5 모닥불, f12-workbench에서 6 작업대 추가). 바닥과 그 위의 가구 가운데 조준되는 것은 가구이고, 바닥만 아직 짓는 중이면 바닥이다(`BuildModePolicy`). 가구는 고른 방향대로 돌려 그리고, 바닥이 있으면 그 높이만큼 올린다, `.` 회전, 건축 모드의 왼쪽 클릭 배치(공격 억제), M 자재 넣기, `,` 작업 시작/중지, Delete 청사진 취소/완공 조각 철거다. E는 행동 사거리 안에서 카메라가 조준한 완공 문이 있으면 문을 우선 열고 닫으며, 그런 문이 없으면 기존의 가장 가까운 바닥 아이템 줍기다(P3-189). 문이 E를 가져가는 동안에는 건축 HUD에 "문 열기/닫기 [E] (줍기보다 먼저)" 줄이 붙는다(P3-201). 보관함(P3-3, §15.3)은 E를 쓰지 않고 H/J/K/U/I만 쓴다. 그래서 `ClientPresentationSettings`가 배정하는 키는 P3-3의 22개에 건축 9개를 더해 31개이고, 서로 다른지(`validate`)와 이동·줍기 키와 겹치는지(`keys_shared_with`)를 모두 함께 검사한다.
 
 P3-3과 합친 뒤의 규칙: 건축 HUD(`%BuildLabel`)는 보관함 HUD(`%ContainerLabel`, 오른쪽 위 y 190~420) 아래 y 428~580에 둔다(P3-202). 구조물 배치 인스턴스는 미러에 있는 동안만 산다. 관심 셀을 벗어난 구조물은 서버가 보내는 `removed` 묶음 뒤의 `changed`에서 배치가 다시 만들어지고, 접속 조각(`apply_join`)이 미러를 통째로 바꿀 때도 같은 한 번의 `changed`로 stale instance가 사라진다(P3-203, PERF-2에서 구현 방식 갱신). 테스트 맵 건물(`MapContentService`, 전용 서버에서만 놓는다)은 서버 규칙으로 놓고 완공한 보통 구조물이라 클라이언트는 따로 다루지 않는다(배치자가 없어 취소·철거는 서버가 `not_owner`로 거부한다, P3-204).
 
@@ -2965,7 +2972,7 @@ P3-3과 합친 뒤의 규칙: 건축 HUD(`%BuildLabel`)는 보관함 HUD(`%Conta
 
 ### 15.8 지을 수 있는 보관 상자(P3-3b)
 
-`StructureDefinition.container_definition_id`가 완공 뒤 만들 보관함 정의를 데이터로 가리킨다. 개발용 `dev_storage_box`는 이동을 막지 않는 타일 조각이며 목재 4·못 2, 작업 6초, 전용 시각 크기를 정의에 둔다. `dev_storage_box_container`는 16칸이고 `loot_table_id = ""`라서 빈 상태로 바로 열린다. ID를 코드에 분기해 넣지 않는다.
+`StructureDefinition.container_definition_id`가 완공 뒤 만들 보관함 정의를 데이터로 가리킨다. 개발용 `dev_storage_box`는 이동을 막지 않는 조각(f12-workbench부터 `FURNITURE`)이며 목재 4·못 2, 작업 6초, 전용 시각 크기를 정의에 둔다. `dev_storage_box_container`는 16칸이고 `loot_table_id = ""`라서 빈 상태로 바로 열린다. ID를 코드에 분기해 넣지 않는다.
 
 링크의 수명 주인은 구조물이다. 청사진의 `StructureInstance.container_id`는 비어 있다. 완공 직전에 `ContainerService.create_container(world, definition_id, tile_center, "", source_key, structure_id)`를 호출하고 성공한 ID를 구조물에 기록하며, `ContainerInstance.structure_id`에는 역참조를 기록한다. 컨테이너 생성에 실패하면 구조물은 진행률 100%의 미완공 상태로 남아 기존 완공 재시도 주기에 다시 시도한다. `source_key = "structure/<structure_id>"`도 중복 생성을 막는다. 두 필드는 셀 문서와 world_state에 함께 저장되어 셀 해제·복구와 서버 재시작 뒤에도 같은 ID와 내용물을 유지한다. 기존 테스트 맵 보관함은 `structure_id = ""`이고 변경되지 않는다.
 

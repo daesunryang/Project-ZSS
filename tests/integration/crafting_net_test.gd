@@ -325,7 +325,7 @@ func test_malformed_and_hurried_requests_change_nothing() -> void:
 	assert_eq(_crafting().rows().size(), 0)
 	assert_eq(_carried(clients[0], "vegetable"), 2)
 	# What does not come from the server changes no mirror.
-	module._rpc_rows([{"player_id": "player_000001", "recipe_id": RECIPE, "fire_id": "", "done": 0.0, "left_sec": 1.0, "reason": ""}])
+	module._rpc_rows([{"player_id": "player_000001", "recipe_id": RECIPE, "place_id": "", "done": 0.0, "left_sec": 1.0, "reason": ""}])
 	module._rpc_result(1, true, "")
 	assert_eq(_mirror(clients[0]).recipe_of("player_000001"), "")
 	assert_eq(results.size(), CraftingNetModule.BURST * 4)

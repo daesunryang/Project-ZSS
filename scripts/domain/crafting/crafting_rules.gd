@@ -5,6 +5,7 @@ extends RefCounted
 ## the same answer.
 
 const REASON_FIRE_OUT: String = BuildingService.REASON_FIRE_OUT
+const REASON_BENCH_MISSING: String = "bench_missing"
 const REASON_TOOL_MISSING: String = "tool_missing"
 const REASON_MATERIALS_MISSING: String = BuildingService.REASON_MATERIALS_MISSING
 ## What a repair is about, or is to be taken apart, is not carried, or does not
@@ -27,11 +28,20 @@ static func carried_of(items: Array[ItemInstance]) -> Dictionary[String, int]:
 	return carried
 
 
-## The first thing missing for `recipe` ("" = nothing): the fire, then a
-## tool, then the materials.
-static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], fire_near: bool) -> String:
-	if recipe.needs_fire and not fire_near:
-		return REASON_FIRE_OUT
+## What `recipe` lacks when `at_place` says whether the fire or the workbench
+## it is made at is within reach ("" = nothing).
+static func missing_place(recipe: RecipeDefinition, at_place: bool) -> String:
+	if at_place or not (recipe.needs_fire or recipe.needs_bench):
+		return ""
+	return REASON_FIRE_OUT if recipe.needs_fire else REASON_BENCH_MISSING
+
+
+## The first thing missing for `recipe` ("" = nothing): the fire or the
+## workbench, then a tool, then the materials.
+static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], at_place: bool) -> String:
+	var place: String = missing_place(recipe, at_place)
+	if not place.is_empty():
+		return place
 	if not recipe.any_tool_of.is_empty() and not Array(recipe.any_tool_of).any(func(tool_id: String) -> bool: return carried.has(tool_id)):
 		return REASON_TOOL_MISSING
 	for item_id: String in recipe.ingredients:
@@ -42,12 +52,12 @@ static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], 
 
 ## The first thing missing to repair the item `item_id` out of `items`, or to take
 ## it apart ("" = nothing). The thing itself is not one of the tools.
-static func missing_for_item(recipe: RecipeDefinition, items: Array[ItemInstance], item_id: String, fire_near: bool) -> String:
+static func missing_for_item(recipe: RecipeDefinition, items: Array[ItemInstance], item_id: String, at_place: bool) -> String:
 	var others: Array[ItemInstance] = items.duplicate()
 	for item: ItemInstance in items:
 		if item.item_instance_id == item_id and (recipe.repairs.has(item.definition_id) or recipe.dismantles.has(item.definition_id)):
 			others.erase(item)
-			return REASON_NOT_WORN if recipe.dismantles.is_empty() and item.condition >= ItemInstance.MAX_UNIT_VALUE else missing(recipe, carried_of(others), fire_near)
+			return REASON_NOT_WORN if recipe.dismantles.is_empty() and item.condition >= ItemInstance.MAX_UNIT_VALUE else missing(recipe, carried_of(others), at_place)
 	return REASON_ITEM_MISSING
 
 

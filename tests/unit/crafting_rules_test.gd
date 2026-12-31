@@ -107,6 +107,7 @@ func test_the_recipes_are_the_approved_ones() -> void:
 		assert_eq(Dictionary(recipe.ingredients), row[2] as Dictionary, recipe.recipe_id)
 		assert_eq(Array(recipe.any_tool_of), row[3] as Array, recipe.recipe_id)
 		assert_eq([recipe.needs_fire, recipe.work_sec, recipe.skill_id, recipe.xp, recipe.wear_from], [row[4], row[5], row[6], row[7], row[8]], recipe.recipe_id)
+		assert_false(recipe.needs_bench, recipe.recipe_id)
 
 
 ## The user, 2026-12-31, asked which guns can be made: "모두".
@@ -119,6 +120,8 @@ func test_all_rounds_and_all_guns_can_be_made_as_approved() -> void:
 		if headings.is_empty() or headings[-1] != recipe.group:
 			headings.append(recipe.group)
 		made[recipe.result_id] = true
+		# The user, 2026-12-31, asked what needs the workbench: guns only.
+		assert_eq(recipe.needs_bench, not APPROVED_ROUNDS.has(recipe.recipe_id), recipe.recipe_id)
 		assert_eq([recipe.recipe_id, recipe.needs_fire, recipe.skill_id, recipe.wear_from], [recipe.result_id, false, SkillCatalog.CRAFTING, ""], recipe.recipe_id)
 		if APPROVED_ROUNDS.has(recipe.recipe_id):
 			var row: Array = APPROVED_ROUNDS[recipe.recipe_id]
@@ -250,6 +253,9 @@ func test_recipe_data_that_cannot_work_is_named() -> void:
 		func(recipe: RecipeDefinition) -> void: recipe.ingredients = {},
 		func(recipe: RecipeDefinition) -> void: recipe.ingredients = {"dev_wood": 0},
 		func(recipe: RecipeDefinition) -> void: recipe.any_tool_of = ["dev_wood"],
+		func(recipe: RecipeDefinition) -> void:
+			recipe.needs_fire = true
+			recipe.needs_bench = true,
 		func(recipe: RecipeDefinition) -> void: recipe.work_sec = 0.0,
 		func(recipe: RecipeDefinition) -> void: recipe.work_sec = INF,
 		func(recipe: RecipeDefinition) -> void: recipe.skill_id = "no_such_skill",
@@ -303,6 +309,9 @@ func test_the_fire_is_missed_first_then_the_tool_then_the_materials() -> void:
 	assert_eq(CraftingRules.missing(stew, carried, true), CraftingRules.REASON_MATERIALS_MISSING, "no water yet")
 	carried["dev_water_bottle"] = 1
 	assert_eq(CraftingRules.missing(stew, carried, true), "")
+	var gun: RecipeDefinition = RecipeCatalog.load_directory().get_recipe("gun_k17_service")
+	assert_eq(CraftingRules.missing(gun, {} as Dictionary[String, int], false), CraftingRules.REASON_BENCH_MISSING, "so it is with the workbench")
+	assert_eq(CraftingRules.missing(gun, {} as Dictionary[String, int], true), CraftingRules.REASON_TOOL_MISSING)
 	var spear: RecipeDefinition = RecipeCatalog.load_directory().get_recipe("melee_spear")
 	for knife: String in KNIVES:
 		assert_eq(CraftingRules.missing(spear, {knife: 1, "dev_wood": 2} as Dictionary[String, int], false), "", knife)

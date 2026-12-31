@@ -23,6 +23,8 @@ extends Resource
 @export var any_tool_of: PackedStringArray = []
 ## Made at a burning fire (BuildingService.nearest_burning_fire) or anywhere.
 @export var needs_fire: bool = false
+## Made at a standing workbench (BuildingService.nearest_workbench, F-12).
+@export var needs_bench: bool = false
 ## Seconds of action time an unhurt, rested player takes.
 @export_range(0.1, 3600.0) var work_sec: float = 10.0
 ## The skill that gets `xp` experience (a trained one of SkillCatalog).
@@ -54,6 +56,8 @@ func validate() -> PackedStringArray:
 			errors.append("%s: %s cannot be both used up and a tool" % [recipe_id, item_id])
 		if repairs.has(item_id):
 			errors.append("%s: %s cannot be both used up and repaired" % [recipe_id, item_id])
+	if needs_fire and needs_bench:
+		errors.append("%s: made at a fire or at a bench, not both" % recipe_id)
 	if not is_finite(work_sec) or work_sec <= 0.0:
 		errors.append("%s: work_sec must be finite and > 0" % recipe_id)
 	if not SkillCatalog.has_skill(skill_id) or SkillCatalog.is_conditioned(skill_id) or xp < 0:

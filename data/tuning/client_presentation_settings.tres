@@ -104,6 +104,7 @@ build_wall_key = 50
 build_door_key = 51
 build_storage_box_key = 52
 build_campfire_key = 53
+build_workbench_key = 54
 build_rotate_key = 46
 build_deliver_key = 77
 build_work_key = 44

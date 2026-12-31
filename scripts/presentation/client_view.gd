@@ -424,27 +424,28 @@ func _process(delta: float) -> void:
 
 ## Whoever cooks kneels at the fire (docs/11 §2.23), and so does whoever
 ## makes something: with the recipe's pot or pan on the fire, or without a fire
-## by hand (§2.32).
+## by hand (§2.32). At a workbench it is done standing.
 func _tend_fires() -> void:
 	if _build_presentation == null:
 		return
 	var works: ClientCraftingState = _crafting_module.client_state if _crafting_module != null else ClientCraftingState.new()
 	var pots: PackedStringArray = []
-	var busy_fires: Array = _player_actors.keys().map(works.fire_of)
+	var busy_fires: Array = _player_actors.keys().map(works.place_of)
 	for player_id: String in _player_actors:
 		if works.recipe_of(player_id).is_empty():
 			_player_actors[player_id].tend(_build_presentation.cooking_place(player_id), _build_presentation.food_over_fire(player_id))
 			continue
-		var fire: Variant = _build_presentation.fire_place(works.fire_of(player_id))
+		var place_id: String = works.place_of(player_id)
+		var fire: Variant = _build_presentation.fire_place(place_id)
 		var recipe: RecipeDefinition = _recipes.get_recipe(works.recipe_of(player_id))
 		if fire != null:
-			pots.append(works.fire_of(player_id))
-			if busy_fires.count(works.fire_of(player_id)) > 1:
+			pots.append(place_id)
+			if busy_fires.count(place_id) > 1:
 				# shortcut: each pan stands on its cook's side; those of two who
 				# kneel shoulder to shoulder still touch.
 				var side: Vector3 = _player_actors[player_id].global_position - (fire as Vector3)
 				fire = (fire as Vector3) + Vector3(side.x, 0.0, side.z).limit_length(SHARED_FIRE_M)
-		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null)
+		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null, _build_presentation.bench_place(place_id))
 	_build_presentation.visuals().show_pots(pots)
 
 
@@ -2635,10 +2636,12 @@ func _refresh_crafting() -> void:
 	var works: ClientCraftingState = _crafting_module.client_state
 	var inventory: Array[Dictionary] = []
 	var fire_near: bool = false
+	var bench_near: bool = false
 	if _crafting_window.is_open():
 		inventory = _state.inventory
 		fire_near = _build_presentation != null and _build_presentation.is_burning_fire_near()
-	_crafting_window.refresh(inventory, fire_near, works.recipe_of(_state.local_player_id), works.share_of(_state.local_player_id), _skill_state.level_of(SkillCatalog.REPAIR) if _skill_state != null else SkillSettings.MIN_LEVEL)
+		bench_near = _build_presentation != null and _build_presentation.is_workbench_near()
+	_crafting_window.refresh(inventory, fire_near, works.recipe_of(_state.local_player_id), works.share_of(_state.local_player_id), _skill_state.level_of(SkillCatalog.REPAIR) if _skill_state != null else SkillSettings.MIN_LEVEL, bench_near)
 
 
 func _on_craft_result(_request_id: int, ok: bool, reason: String) -> void:

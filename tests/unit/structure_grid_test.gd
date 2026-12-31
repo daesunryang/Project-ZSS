@@ -62,6 +62,19 @@ func test_rotation_picks_the_side_and_both_sides_of_an_edge_are_one_slot() -> vo
 	assert_false(StructureGrid.is_valid_rotation(-1) or StructureGrid.is_valid_rotation(4))
 
 
+## F-12: a floor and what stands on it take two slots of one tile.
+func test_a_tile_has_a_slot_for_a_floor_and_one_for_furniture() -> void:
+	var grid: StructureGrid = StructureGrid.new(1.0)
+	for rotation: int in range(StructureGrid.ROTATION_COUNT):
+		var under: Vector3i = StructureGrid.slot_of(StructureDefinition.Placement.TILE, Vector2i(-3, 7), rotation)
+		var on_it: Vector3i = StructureGrid.slot_of(StructureDefinition.Placement.FURNITURE, Vector2i(-3, 7), rotation)
+		assert_eq([under, on_it], [Vector3i(-3, 7, StructureGrid.Layer.TILE), Vector3i(-3, 7, StructureGrid.Layer.FURNITURE)])
+		assert_eq([StructureGrid.across_tile(under), StructureGrid.across_tile(on_it)], [on_it, under])
+		assert_eq([grid.slot_anchor(on_it), grid.slot_home(on_it)], [grid.slot_anchor(under), grid.slot_home(under)])
+		var wall: Vector3i = StructureGrid.slot_of(StructureDefinition.Placement.EDGE, Vector2i(-3, 7), rotation)
+		assert_eq(StructureGrid.across_tile(wall), wall, "an edge has no other side")
+
+
 func test_slot_keys_are_unique() -> void:
 	var seen: Dictionary[int, Vector3i] = {}
 	var clashes: int = 0

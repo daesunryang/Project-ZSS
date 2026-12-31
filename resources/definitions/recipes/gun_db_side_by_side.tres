@@ -15,6 +15,7 @@ ingredients = Dictionary[String, int]({
 "dev_wood": 2
 })
 any_tool_of = PackedStringArray("melee_wrench")
+needs_bench = true
 work_sec = 60.0
 skill_id = "crafting"
 xp = 20

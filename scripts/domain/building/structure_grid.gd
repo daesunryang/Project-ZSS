@@ -14,6 +14,7 @@ extends RefCounted
 ##               the segment x = x * m, z in [z * m, (z + 1) * m]
 ##   EDGE_LOW_Z  the side of tile (x, z) with the smaller z:
 ##               the segment z = z * m, x in [x * m, (x + 1) * m]
+##   FURNITURE   what stands on the tile (x, z), with or without a floor
 ## Every edge between two tiles has exactly one slot (it is the low side of
 ## the tile with the larger coordinate), so two pieces can never stand on
 ## the same edge from its two sides.
@@ -33,7 +34,7 @@ extends RefCounted
 ## A mover that runs into an edge stops `skin_m` in front of it; one that is
 ## already closer stays where it is. It never ends on the far side.
 
-enum Layer { TILE = 0, EDGE_LOW_X = 1, EDGE_LOW_Z = 2 }
+enum Layer { TILE = 0, EDGE_LOW_X = 1, EDGE_LOW_Z = 2, FURNITURE = 3 }
 
 const ROTATION_COUNT: int = 4
 ## Tile direction (x, z) of the side an edge piece stands on, by rotation.
@@ -94,7 +95,7 @@ static func is_valid_tile(tile: Vector2i) -> bool:
 ## takes when it is placed on `tile` with `rotation`.
 static func slot_of(placement: int, tile: Vector2i, rotation: int) -> Vector3i:
 	if placement != StructureDefinition.Placement.EDGE:
-		return Vector3i(tile.x, tile.y, Layer.TILE)
+		return Vector3i(tile.x, tile.y, Layer.FURNITURE if placement == StructureDefinition.Placement.FURNITURE else Layer.TILE)
 	match rotation:
 		0:
 			return Vector3i(tile.x, tile.y, Layer.EDGE_LOW_Z)
@@ -106,12 +107,23 @@ static func slot_of(placement: int, tile: Vector2i, rotation: int) -> Vector3i:
 			return Vector3i(tile.x, tile.y, Layer.EDGE_LOW_X)
 
 
+## The other slot of the same tile: the floor under furniture, or what stands
+## on a floor. An edge slot has none and comes back as it is.
+static func across_tile(slot: Vector3i) -> Vector3i:
+	match slot.z:
+		Layer.TILE:
+			return Vector3i(slot.x, slot.y, Layer.FURNITURE)
+		Layer.FURNITURE:
+			return Vector3i(slot.x, slot.y, Layer.TILE)
+	return slot
+
+
 ## One integer per slot (dictionary key).
 static func slot_key(slot: Vector3i) -> int:
 	return ((slot.x + _KEY_OFFSET) << _KEY_X_SHIFT) | ((slot.y + _KEY_OFFSET) << _KEY_Z_SHIFT) | slot.z
 
 
-## Where a slot is: the centre of a tile slot, the middle of an edge slot.
+## Where a slot is: the centre of the tile, the middle of an edge slot.
 ## Distances to a structure are measured to this point.
 func slot_anchor(slot: Vector3i) -> Vector3:
 	match slot.z:

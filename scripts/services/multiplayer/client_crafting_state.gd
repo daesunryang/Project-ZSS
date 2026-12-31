@@ -11,7 +11,7 @@ signal crafting_changed(player_id: String)
 signal crafting_ended(player_id: String, recipe_id: String, reason: String)
 
 const SCHEMA_VERSION: int = 1
-const TEXT_KEYS: Array[String] = ["player_id", "recipe_id", "fire_id", "reason"]
+const TEXT_KEYS: Array[String] = ["player_id", "recipe_id", "place_id", "reason"]
 const NUMBER_KEYS: Array[String] = ["done", "left_sec"]
 ## Protocol limits.
 const MAX_ROWS: int = 256
@@ -67,9 +67,10 @@ func recipe_of(player_id: String) -> String:
 	return str(_works.get(player_id, {}).get("recipe_id", ""))
 
 
-## The fire it works at (a structure this client may not know), "" = none.
-func fire_of(player_id: String) -> String:
-	return str(_works.get(player_id, {}).get("fire_id", ""))
+## The fire or workbench it works at (a structure this client may not know),
+## "" = none.
+func place_of(player_id: String) -> String:
+	return str(_works.get(player_id, {}).get("place_id", ""))
 
 
 ## How far the work is now, 0..1.

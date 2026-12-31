@@ -504,7 +504,7 @@ func _make_batch(look: RegionLook, key: String, ids: PackedStringArray, shadows:
 	for structure_id: String in ids:
 		var transform: Transform3D = _body_transform(structure_id, definition, false)
 		if imported:
-			transform.origin = GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id)))
+			transform.origin = _stand_at(_mirror.slot_of(structure_id))
 			transform.basis = transform.basis.scaled_local(model_scale)
 		transforms.append(transform)
 		if definition.is_door:
@@ -568,7 +568,21 @@ func _body_transform(structure_id: String, definition: StructureDefinition, door
 	var yaw: float = PI * 0.5 if slot.z == StructureGrid.Layer.EDGE_LOW_X else 0.0
 	if definition.is_door and door_open:
 		yaw += PI * 0.5
-	return Transform3D(Basis(Vector3.UP, yaw), GroundHeight.lifted(_grid.slot_anchor(slot)) + Vector3.UP * (size.y * 0.5))
+	if slot.z == StructureGrid.Layer.FURNITURE:
+		yaw = furniture_yaw(int(_mirror.get_structure(structure_id)[ClientStructureState.KEY_ROTATION]))
+	return Transform3D(Basis(Vector3.UP, yaw), _stand_at(slot) + Vector3.UP * (size.y * 0.5))
+
+
+## Furniture faces +Z; each rotation step turns it a quarter clockwise.
+static func furniture_yaw(rotation: int) -> float:
+	return -PI * 0.5 * rotation
+
+
+## Where a piece stands: on the ground, furniture also on the finished floor of
+## its tile.
+func _stand_at(slot: Vector3i) -> Vector3:
+	var anchor: Vector3 = _grid.slot_anchor(slot)
+	return GroundHeight.lifted(anchor) + Vector3.UP * (floor_height_at(anchor) if slot.z == StructureGrid.Layer.FURNITURE else 0.0)
 
 
 func _mesh_size(definition: StructureDefinition) -> Vector3:

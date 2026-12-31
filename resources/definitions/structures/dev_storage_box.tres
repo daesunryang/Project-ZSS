@@ -6,7 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "dev_storage_box"
 display_name = "보관 상자"
-placement = 0
+placement = 2
 blocks_movement = false
 is_door = false
 visual_size_m = Vector3(0.8, 0.65, 0.55)

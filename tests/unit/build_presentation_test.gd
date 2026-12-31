@@ -27,6 +27,7 @@ func test_development_structure_display_names_are_korean() -> void:
 		"dev_door": "문",
 		"dev_storage_box": "보관 상자",
 		"campfire": "모닥불",
+		"workbench": "작업대",
 	}
 	for definition_id: String in expected:
 		assert_eq(catalog.get_definition(definition_id).display_name, expected[definition_id], definition_id)
@@ -132,12 +133,13 @@ func test_build_keys_ranges_and_actions_come_from_the_presentation_resource() ->
 		ClientInputActions.BUILD_DOOR: shipped.build_door_key,
 		ClientInputActions.BUILD_STORAGE_BOX: shipped.build_storage_box_key,
 		ClientInputActions.BUILD_CAMPFIRE: shipped.build_campfire_key,
+		ClientInputActions.BUILD_WORKBENCH: shipped.build_workbench_key,
 		ClientInputActions.BUILD_ROTATE: shipped.build_rotate_key,
 		ClientInputActions.BUILD_DELIVER: shipped.build_deliver_key,
 		ClientInputActions.BUILD_WORK: shipped.build_work_key,
 		ClientInputActions.BUILD_REMOVE: shipped.build_remove_key,
 	}
-	assert_eq(keys.values(), [KEY_L, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_PERIOD, KEY_M, KEY_COMMA, KEY_DELETE])
+	assert_eq(keys.values(), [KEY_L, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_PERIOD, KEY_M, KEY_COMMA, KEY_DELETE])
 	ClientInputActions.register(CameraSettings.new(), shipped)
 	for action: StringName in keys:
 		var events: Array[InputEvent] = InputMap.action_get_events(action)
@@ -175,7 +177,7 @@ func test_key_four_selects_the_storage_box_as_the_fourth_build_piece() -> void:
 	# this checks that the presentation offers the matching fourth piece.
 	presentation.call("_select", BuildPresentation.STORAGE_BOX_ID)
 	assert_eq(presentation.selected_definition_id(), BuildPresentation.STORAGE_BOX_ID)
-	assert_eq(catalog.get_definition(BuildPresentation.STORAGE_BOX_ID).placement, StructureDefinition.Placement.TILE)
+	assert_eq(catalog.get_definition(BuildPresentation.STORAGE_BOX_ID).placement, StructureDefinition.Placement.FURNITURE)
 	hud.free()
 	module.free()
 	root.free()
@@ -452,6 +454,136 @@ func test_storage_box_visual_uses_its_data_size_and_blueprint_transparency() -> 
 ## The fires StructureVisuals keeps under `root`.
 func _fires(root: Node3D) -> Array[Node]:
 	return root.find_children("Campfire_*", "CampfireView", false, false)
+
+
+func _named(structure_id: String, row: Array) -> Array:
+	row[0] = structure_id
+	return row
+
+
+## F-12: what stands on a tile is turned the way it was placed, and stands on
+## the floor somebody laid there once that is finished.
+func test_furniture_is_turned_and_stands_on_the_floor_of_its_tile() -> void:
+	var root: Node3D = Node3D.new()
+	var catalog: StructureCatalog = _catalog()
+	var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+	var visuals: StructureVisuals = StructureVisuals.new(root, mirror, catalog, ItemCatalog.load_directory(), StructureGrid.new(1.0), ClientPresentationSettings.new())
+	var bench: String = "structure_000002"
+	for state: String in ["blueprint", "completed"]:
+		var ways: Array[Vector3] = []
+		for rotation: int in range(StructureGrid.ROTATION_COUNT):
+			assert_eq(mirror.apply_rows([_named(bench, _row(BuildPresentation.WORKBENCH_ID, Vector2i.ZERO, rotation, state))]), 1)
+			ways.append(visuals.transform_of(bench).basis.z.normalized().round())
+		assert_eq(ways, [Vector3.BACK, Vector3.LEFT, Vector3.FORWARD, Vector3.RIGHT] as Array[Vector3], state + ": a quarter clockwise each")
+	assert_eq(visuals.transform_of(bench).origin, Vector3(0.5, 0.0, 0.5))
+	assert_eq(mirror.apply_rows([_row("dev_floor", Vector2i.ZERO, 0, "constructing")]), 1)
+	assert_eq(visuals.transform_of(bench).origin.y, 0.0, "the floor is not there yet")
+	assert_eq(mirror.apply_rows([_row("dev_floor", Vector2i.ZERO, 0, "completed")]), 1)
+	var top: float = visuals.floor_height_at(Vector3(0.5, 0.0, 0.5))
+	assert_true(top > 0.01)
+	assert_true(is_equal_approx(visuals.transform_of(bench).origin.y, top), "on the floor: %s, %f" % [visuals.transform_of(bench).origin, top])
+	assert_eq(visuals.transform_of(STRUCTURE_ID).origin.y, 0.0, "the floor stays where it was")
+	assert_eq(mirror.apply_removed([STRUCTURE_ID]), 1)
+	assert_eq(visuals.transform_of(bench).origin.y, 0.0, "back on the ground")
+	root.free()
+
+
+## Both have the same place: the one that can be used or built is aimed at.
+func test_of_a_floor_and_a_box_on_it_the_box_is_aimed_at() -> void:
+	var catalog: StructureCatalog = _catalog()
+	var grid: StructureGrid = StructureGrid.new(1.0)
+	var box: String = "structure_000002"
+	# [state of the floor, of the box, which is aimed at]
+	for row: Array in [["completed", "completed", box], ["completed", "blueprint", box], ["constructing", "completed", STRUCTURE_ID], ["blueprint", "blueprint", box], ["completed", "", STRUCTURE_ID], ["", "completed", box]]:
+		for crowd: int in [0, 80]:
+			var mirror: ClientStructureState = ClientStructureState.new(StructureNetSettings.new(), catalog)
+			var rows: Array = []
+			if row[0] != "":
+				rows.append(_row("dev_floor", Vector2i.ZERO, 0, row[0]))
+			if row[1] != "":
+				rows.append(_named(box, _row(BuildPresentation.STORAGE_BOX_ID, Vector2i.ZERO, 0, row[1])))
+			# With a few pieces the pieces are looked at, with many the tiles.
+			for index: int in range(crowd * 4):
+				rows.append(_named("structure_%06d" % (index + 10), _row("dev_floor", Vector2i(50 + index % 20, index / 20), 0, "completed")))
+			for from: int in range(0, rows.size(), 20):
+				mirror.apply_rows(rows.slice(from, from + 20))
+			assert_eq(mirror.structure_count(), rows.size(), "setup")
+			assert_eq(BuildModePolicy.target_structure(Vector3(0.5, 2.0, 3.0), Vector3(0.0, -2.0, -2.5), Vector3(0.5, 0.0, 1.5), mirror, grid, 100.0, 4.0, 0.8), row[2], "%s, %d others" % [row, crowd * 4])
+
+
+## The piece in the hand: it stands on the ground whatever it is, furniture is
+## seen the way it will face, and it is red where the server refuses it.
+func test_the_preview_stands_turns_and_knows_what_fits_on_a_tile() -> void:
+	var root: Node3D = Node3D.new()
+	tree.root.add_child(root)
+	var camera: Camera3D = Camera3D.new()
+	root.add_child(camera)
+	var hud: Label = Label.new()
+	var settings: ClientPresentationSettings = ClientPresentationSettings.load_or_default()
+	ClientInputActions.register(CameraSettings.new(), settings)
+	var catalog: StructureCatalog = _catalog()
+	var module: StructureNetModule = StructureNetModule.new(StructureNetSettings.new(), catalog)
+	var world: ClientWorldState = ClientWorldState.new()
+	world.local_player_id = "player_000001"
+	world.players[world.local_player_id] = {"position": Vector3(0.5, 0.0, 3.5), "yaw": 0.0}
+	var presentation: BuildPresentation = BuildPresentation.new(root, hud, settings, BuildingSettings.load_or_default(), catalog, ItemCatalog.load_directory(), module, world)
+	var map: ClientWorldMap = ClientWorldMap.new()
+	assert_eq(map.apply({"cell_size_m": 10.0, "bounds_min_m": [-50.0, -50.0], "bounds_max_m": [50.0, 50.0]}), "")
+	camera.position = Vector3(0.5, 2.0, 5.5)
+	camera.look_at(Vector3(0.5, 0.0, 0.5))
+	presentation._build_mode = true
+	var ghost: MeshInstance3D = presentation._ghost
+	for definition_id: String in ["dev_floor", "dev_wall", "dev_storage_box", "campfire", "workbench"]:
+		presentation._select(definition_id)
+		for _frame: int in 3:
+			presentation._update_preview(camera, map)
+		var box: AABB = ghost.transform * ghost.mesh.get_aabb()
+		assert_true(absf(box.position.y) < 0.001, "%s stands on the ground in every frame: %s" % [definition_id, box])
+		var size: Vector3 = catalog.get_definition(definition_id).visual_size_m
+		assert_true(size == Vector3.ZERO or box.size.is_equal_approx(size), "%s in its size: %s" % [definition_id, box.size])
+	assert_eq(ghost.mesh, StyleAModels.mesh_for("workbench"), "the bench itself")
+	presentation._rotation_steps = 1
+	presentation._update_preview(camera, map)
+	assert_eq(ghost.basis.z.normalized().round(), Vector3.LEFT, "turned as it will stand")
+	# On a floor it stands on the floor and is allowed, on a fire it is not.
+	var tile: Vector2i = presentation._candidate["tile"]
+	for case: Array in [["dev_floor", true], ["campfire", false], ["dev_storage_box", false]]:
+		assert_eq(module.client_state.apply_rows([_row(case[0], tile, 0, "completed", 4 if case[0] == "campfire" else 0)]), 1)
+		presentation._update_preview(camera, map)
+		assert_eq([presentation._candidate["tile"], presentation._candidate_valid], [tile, case[1]], "a workbench on %s" % case[0])
+		var top: float = presentation.visuals().floor_height_at(presentation._candidate["anchor"])
+		assert_eq(top > 0.0, case[0] == "dev_floor", "setup")
+		assert_true(is_equal_approx(ghost.position.y, top), str(ghost.position))
+		assert_eq(module.client_state.apply_removed([STRUCTURE_ID]), 1)
+	assert_eq(module.client_state.apply_rows([_row("workbench", tile, 0, "completed")]), 1)
+	for case: Array in [["dev_floor", true], ["campfire", false], ["dev_wall", true], ["dev_storage_box", false]]:
+		presentation._select(case[0])
+		presentation._update_preview(camera, map)
+		assert_eq([presentation._candidate["tile"], presentation._candidate_valid], [tile, case[1]], "%s on a workbench" % case[0])
+	hud.free()
+	module.free()
+	root.free()
+
+
+## Whether the window may offer guns: the same answer as BuildingService.nearest_workbench.
+func test_a_finished_workbench_is_near_within_the_work_range() -> void:
+	var root: Node3D = Node3D.new()
+	var hud: Label = Label.new()
+	var building: BuildingSettings = BuildingSettings.load_or_default()
+	var module: StructureNetModule = StructureNetModule.new(StructureNetSettings.new(), _catalog())
+	var world: ClientWorldState = ClientWorldState.new()
+	world.local_player_id = "player_000001"
+	var presentation: BuildPresentation = BuildPresentation.new(root, hud, ClientPresentationSettings.load_or_default(), building, _catalog(), ItemCatalog.load_directory(), module, world)
+	# [state, how far, whether it is near]
+	for row: Array in [["completed", 1.0, true], ["constructing", 1.0, false], ["completed", building.work_range_m - 0.01, true], ["completed", building.work_range_m + 0.01, false]]:
+		assert_eq(module.client_state.apply_rows([_row("workbench", Vector2i.ZERO, 0, row[0])]), 1)
+		world.players[world.local_player_id] = {"position": Vector3(0.5 + row[1], 0.0, 0.5), "yaw": 0.0}
+		assert_eq(presentation.is_workbench_near(), row[2], str(row))
+		assert_eq(presentation.bench_place(STRUCTURE_ID), Vector3(0.5, 0.0, 0.5) if row[0] == "completed" else null)
+	assert_eq([presentation.is_burning_fire_near(), presentation.fire_place(STRUCTURE_ID), presentation.bench_place("")], [false, null, null])
+	hud.free()
+	module.free()
+	root.free()
 
 
 func test_a_campfire_burns_only_while_it_stands_completed() -> void:

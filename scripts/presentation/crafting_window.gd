@@ -95,6 +95,7 @@ var _carried: Dictionary[String, int] = {}
 ## What of it can be repaired and what taken apart, the most worn first.
 var _things: Dictionary[Page, Array] = {Page.REPAIR: [], Page.DISMANTLE: []}
 var _fire_near: bool = false
+var _bench_near: bool = false
 ## The recipe the player is making now, "" = none.
 var _working: String = ""
 var _repair_level: int = SkillSettings.MIN_LEVEL
@@ -164,14 +165,16 @@ func close() -> void:
 
 ## Shows what the player has now: the rows of its inventory
 ## (ItemInstance.to_dict), whether a fire burns within reach, what it is
-## making ("" = nothing), how far it is, and its repair level.
-func refresh(inventory: Array[Dictionary], fire_near: bool, working: String, share: float, repair_level: int = SkillSettings.MIN_LEVEL) -> void:
+## making ("" = nothing), how far it is, its repair level, and whether a
+## workbench stands within reach.
+func refresh(inventory: Array[Dictionary], fire_near: bool, working: String, share: float, repair_level: int = SkillSettings.MIN_LEVEL, bench_near: bool = false) -> void:
 	_bar.value = share
 	_hud_bar.value = share
-	if inventory == _inventory and fire_near == _fire_near and working == _working and repair_level == _repair_level:
+	if inventory == _inventory and fire_near == _fire_near and working == _working and repair_level == _repair_level and bench_near == _bench_near:
 		return
 	_inventory = inventory.duplicate(true)
 	_fire_near = fire_near
+	_bench_near = bench_near
 	_working = working
 	_repair_level = repair_level
 	_bag.clear()
@@ -207,12 +210,17 @@ func show_page(page: Page) -> void:
 ## What the player lacks for a recipe as far as this client knows ("" =
 ## nothing): the reason code the server would answer.
 func missing_for(recipe: RecipeDefinition) -> String:
-	return CraftingRules.missing(recipe, _carried, _fire_near)
+	return CraftingRules.missing(recipe, _carried, _is_at_place(recipe))
 
 
 ## The same for a thing it carries on that page.
 func missing_for_item(page: Page, item: ItemInstance) -> String:
-	return CraftingRules.missing_for_item(_recipe_for(page, item), _bag, item.item_instance_id, _fire_near)
+	var recipe: RecipeDefinition = _recipe_for(page, item)
+	return CraftingRules.missing_for_item(recipe, _bag, item.item_instance_id, _is_at_place(recipe))
+
+
+func _is_at_place(recipe: RecipeDefinition) -> bool:
+	return _bench_near if recipe.needs_bench else _fire_near
 
 
 ## One line at the bottom: what the server said ("" clears it).
@@ -376,6 +384,8 @@ func _show_needs(recipe: RecipeDefinition, carried: Dictionary[String, int]) -> 
 		_add_need("도구", carried_tool if not carried_tool.is_empty() else "%s  없음" % " 또는 ".join(names), not carried_tool.is_empty())
 	if recipe.needs_fire:
 		_add_need("곳", "타는 모닥불 옆" if _fire_near else "타는 모닥불 옆  불 없음", _fire_near)
+	elif recipe.needs_bench:
+		_add_need("곳", "작업대 옆" if _bench_near else "작업대 옆  작업대 없음", _bench_near)
 	else:
 		_add_need("곳", "아무 데서나", true)
 	_add_need("시간", "%d초" % roundi(recipe.work_sec), true)
@@ -391,6 +401,8 @@ func _lacks_text(recipe: RecipeDefinition, reason: String) -> String:
 	match reason:
 		CraftingRules.REASON_FIRE_OUT:
 			return "불 없음"
+		CraftingRules.REASON_BENCH_MISSING:
+			return "작업대 없음"
 		CraftingRules.REASON_TOOL_MISSING:
 			return ("%s 없음" % _name_of(recipe.any_tool_of[0])) if recipe.any_tool_of.size() == 1 else "도구 없음"
 		CraftingRules.REASON_MATERIALS_MISSING:

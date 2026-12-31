@@ -10,6 +10,7 @@ const WAIT_MSEC: int = 8000
 const SETTLE_TICKS: int = 20
 const SPAWN: Vector3 = Vector3(5.5, 0.0, 5.5)
 const FIRE_TILE: Vector2i = Vector2i(6, 5)
+const BENCH_TILE: Vector2i = Vector2i(4, 5)
 const QUICK: String = "salad"
 const QUICK_SEC: float = 1.0
 const SLOW: String = "melee_spear"
@@ -328,8 +329,8 @@ func test_escape_closes_the_window_and_nothing_else() -> void:
 
 
 ## Every recipe with everything, with one unit less of each ingredient, with
-## no tool and with nothing, away from a fire and at one: the window says
-## what the server answers.
+## no tool and with nothing, away from a fire and a workbench and at both: the
+## window says what the server answers.
 func test_the_window_says_what_the_server_answers() -> void:
 	if not await _start():
 		return
@@ -339,14 +340,19 @@ func test_the_window_says_what_the_server_answers() -> void:
 		if at_fire:
 			var placed: ActionResult = (_world.get_system(BuildingService.SYSTEM_ID) as BuildingService).place_completed_structure(_world, "campfire", FIRE_TILE, 0)
 			assert_true(placed.ok, "setup: " + placed.reason)
-			assert_true(await _wait(func() -> bool: return _view._build_presentation.is_burning_fire_near()), "the client sees the fire burn")
+			var bench: ActionResult = (_world.get_system(BuildingService.SYSTEM_ID) as BuildingService).place_completed_structure(_world, "workbench", BENCH_TILE, 0)
+			assert_true(bench.ok, "setup: " + bench.reason)
+			assert_true(await _wait(func() -> bool: return _view._build_presentation.is_burning_fire_near() and _view._build_presentation.is_workbench_near()), "the client sees the fire burn and the bench stand")
 		for recipe: RecipeDefinition in _config.recipes.all():
-			if at_fire and not recipe.group.is_empty():
-				# Guns and rounds are the same with and without a fire: looked at once.
+			if at_fire and not recipe.group.is_empty() and not recipe.needs_bench:
+				# Rounds are the same with and without a fire: looked at once.
 				continue
 			var everything: Dictionary[String, int] = _all_for(recipe)
 			var cases: Array[Dictionary] = [everything, {} as Dictionary[String, int]]
 			for item_id: String in everything:
+				if recipe.needs_bench and not at_fire:
+					# Away from the bench whatever else is missing says nothing.
+					break
 				var less: Dictionary[String, int] = everything.duplicate()
 				less[item_id] -= 1
 				if less[item_id] == 0:
@@ -360,7 +366,7 @@ func test_the_window_says_what_the_server_answers() -> void:
 				if answer.ok:
 					_crafting().try_stop(_world, _player_id)
 				checked += 1
-	assert_eq(checked, 2 * (10 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3) + 7 * 6 + 26 * 5 + 9 * 6, "every case was looked at")
+	assert_eq(checked, 2 * (10 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3) + 7 * 6 + 26 * 5 + 9 * 6 + 35 * 2, "every case was looked at")
 	# The wood burns up: the campfire is still there, but nothing cooks on it.
 	var definition: StructureDefinition = _config.structures.get_definition("campfire")
 	_world.clock.world_time_sec += float(definition.fuel_unit_sec) * float(definition.fuel_capacity)
@@ -397,6 +403,28 @@ func test_what_somebody_else_makes_is_seen_and_not_told() -> void:
 	_crafting().try_stop(_world, other_id)
 	assert_true(await _wait(func() -> bool: return not is_instance_valid(actor._cook) or not actor._cook.by_hand), "and gets up")
 	assert_eq(_notice(), "", "nothing is told")
+
+
+## F-12: whoever makes a gun stands at the workbench; taken down, it is told.
+func test_a_gun_is_made_standing_at_the_workbench() -> void:
+	if not await _start():
+		return
+	var building: BuildingService = _world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	var bench_id: String = str(building.place_completed_structure(_world, "workbench", BENCH_TILE, 0).event[BuildingService.KEY_STRUCTURE_ID])
+	assert_true(await _wait(func() -> bool: return _view._build_presentation.is_workbench_near()), "setup: the bench")
+	await _carry(_all_for(_config.recipes.get_recipe("gun_k17_service")))
+	await _tap(KEY_TAB)
+	_window.choose("gun_k17_service")
+	await _ticks(2)
+	assert_false(_button(CraftingWindow.NODE_MAKE).disabled, "it can be made here")
+	_button(CraftingWindow.NODE_MAKE).pressed.emit()
+	assert_true(await _wait(func() -> bool: return not _crafting().rows().is_empty()), "at work")
+	var actor: StyleAActor = _view._player_actors[_player_id]
+	assert_true(await _wait(func() -> bool: return actor._cook != null and actor._cook.bench != null), "stands at the bench")
+	assert_eq([actor._cook.bench, actor._cook.by_hand, actor._cook.fire], [_view._build_presentation.bench_place(bench_id), true, null])
+	assert_true(building.remove_structure(_world, bench_id).ok)
+	assert_true(await _wait(func() -> bool: return _crafting().rows().is_empty()), "it stops")
+	assert_true(await _wait(func() -> bool: return (_window.find_child(CraftingWindow.NODE_MESSAGE, true, false) as Label).text == "작업대가 없어져 제작이 멈췄습니다"), "and is told")
 
 
 ## Two who cook at one fire: each sees the right things, apart from each other.

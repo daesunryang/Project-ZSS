@@ -18,6 +18,9 @@ const SPAWN_TILE: Vector2i = Vector2i(5, 5)
 const FLOOR: String = "dev_floor"
 const WALL: String = "dev_wall"
 const DOOR: String = "dev_door"
+const BOX: String = "dev_storage_box"
+const BENCH: String = "workbench"
+const FIRE: String = "campfire"
 const LOW_X: int = StructureGrid.Layer.EDGE_LOW_X
 const LOW_Z: int = StructureGrid.Layer.EDGE_LOW_Z
 
@@ -120,7 +123,7 @@ func test_default_definitions_and_settings_load_and_are_composed() -> void:
 	var catalog: StructureCatalog = StructureCatalog.load_directory()
 	# P3-3b added the buildable storage box to the shipped definitions;
 	# busan-phase0 the blocked door and the furniture pile of tall buildings.
-	assert_eq(catalog.definition_ids(), PackedStringArray(["campfire", "dev_blocked_door", DOOR, FLOOR, "dev_furniture_pile", "dev_storage_box", WALL]))
+	assert_eq(catalog.definition_ids(), PackedStringArray(["campfire", "dev_blocked_door", DOOR, FLOOR, "dev_furniture_pile", BOX, WALL, BENCH]))
 	var floor_definition: StructureDefinition = catalog.get_definition(FLOOR)
 	var wall: StructureDefinition = catalog.get_definition(WALL)
 	var door: StructureDefinition = catalog.get_definition(DOOR)
@@ -295,7 +298,7 @@ func test_every_placement_refusal_has_its_own_reason_and_changes_nothing() -> vo
 ## Busan map only.
 func test_a_piece_only_the_map_places_is_not_on_the_build_list_and_no_player_can_place_it() -> void:
 	var catalog: StructureCatalog = StructureCatalog.load_directory()
-	assert_eq(catalog.player_buildable_ids(), PackedStringArray(["campfire", DOOR, FLOOR, "dev_storage_box", WALL]), "the build list")
+	assert_eq(catalog.player_buildable_ids(), PackedStringArray(["campfire", DOOR, FLOOR, BOX, WALL, BENCH]), "the build list")
 	var world: ServerWorld = _world()
 	var service: BuildingService = _building(world)
 	var alice: PlayerState = world.join("alice")
@@ -311,6 +314,52 @@ func test_a_piece_only_the_map_places_is_not_on_the_build_list_and_no_player_can
 	# The map still places them.
 	var placed: ActionResult = service.place_structure(world, "dev_blocked_door", SPAWN_TILE, 0)
 	assert_true(placed.ok, placed.reason)
+
+
+## F-12: a storage box and a workbench stand on a floor or on the ground, one a
+## tile. Nothing shares a tile with a fire.
+func test_furniture_stands_on_a_floor_but_not_on_a_fire() -> void:
+	var world: ServerWorld = _world()
+	var service: BuildingService = _building(world)
+	world.join("alice")
+	var tile: int = 0
+	# [what stands there, what is placed on the same tile, whether it may]
+	for row: Array in [[FLOOR, BOX, true], [FLOOR, BENCH, true], [BOX, FLOOR, true], [BENCH, FLOOR, true], [BOX, BENCH, false], [BENCH, BENCH, false],
+			[FIRE, BENCH, false], [BENCH, FIRE, false], [FIRE, BOX, false], [FLOOR, FIRE, false], [FIRE, FLOOR, false], [BENCH, WALL, true], [WALL, BOX, true], [FIRE, WALL, true]]:
+		tile += 1
+		var first: ActionResult = service.place_structure(world, row[0], Vector2i(tile, 0), 0)
+		assert_true(first.ok, "setup: %s: %s" % [row, first.reason])
+		var second: ActionResult = service.place_structure(world, row[1], Vector2i(tile, 0), 0)
+		assert_eq([second.ok, second.reason], [row[2], "" if row[2] else BuildingService.REASON_SLOT_OCCUPIED], str(row))
+	# Taking the floor away leaves what stood on it.
+	var bench: String = service.structure_id_at(Vector3i(2, 0, StructureGrid.Layer.FURNITURE))
+	assert_true(service.remove_structure(world, service.structure_id_at(Vector3i(2, 0, StructureGrid.Layer.TILE))).ok)
+	assert_true(service.is_workbench(bench))
+	# Not in water or on a tree.
+	service.set_static_blockers("lake", PackedInt64Array(), PackedInt64Array([StructureGrid.slot_key(Vector3i(0, 1, StructureGrid.Layer.TILE))]))
+	assert_eq(service.place_structure(world, BENCH, Vector2i(0, 1), 0).reason, BuildingService.REASON_TERRAIN)
+	assert_true(service.place_structure(world, BENCH, Vector2i(0, 2), 0).ok, "but beside it")
+
+
+func test_the_nearest_workbench_stands_and_is_within_reach() -> void:
+	_building_settings.instant_completion = false
+	var world: ServerWorld = _world()
+	var service: BuildingService = _building(world)
+	world.join("alice")
+	var here: Vector3 = Vector3(5.5, 0.0, 5.5)
+	var drawn: String = _id(service.place_structure(world, BENCH, Vector2i(5, 6), 0))
+	assert_eq([service.nearest_workbench(here), service.is_workbench(drawn)], ["", false], "a blueprint is no bench")
+	var far: String = _id(service.place_completed_structure(world, BENCH, Vector2i(3, 5), 0))
+	assert_eq(service.nearest_workbench(here), far)
+	assert_true(service.complete_structure(world, drawn).ok)
+	assert_eq(service.nearest_workbench(here), drawn, "the nearer one")
+	assert_true(service.remove_structure(world, drawn).ok)
+	assert_eq(service.nearest_workbench(here), far)
+	assert_eq(service.nearest_workbench(Vector3(3.5 + _building_settings.work_range_m, 0.0, 5.5)), far, "just within reach")
+	assert_eq(service.nearest_workbench(Vector3(3.51 + _building_settings.work_range_m, 0.0, 5.5)), "", "just out of it")
+	assert_true(service.place_completed_structure(world, BOX, Vector2i(5, 5), 0).ok)
+	assert_eq(service.nearest_workbench(Vector3(8.5, 0.0, 5.5)), "", "a box is no bench")
+	assert_false(service.is_workbench("") or service.is_workbench("structure_999999"))
 
 
 func test_cell_limit_and_unloaded_cell_refuse_a_placement() -> void:

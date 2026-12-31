@@ -6,7 +6,7 @@ extends ServerSystem
 ## this tick did to whoever is at work.
 ##
 ## A request names a recipe, and the item when it is to be repaired or taken apart: which
-## fire and which stacks are used is decided here. A repair takes fewer
+## fire or workbench and which stacks are used is decided here. A repair takes fewer
 ## materials at a higher repair level (SkillService.reduced_costs, the level
 ## at the start), gives CraftingRules.REPAIR_SHARE of the durability back and
 ## can be done again and again. What is taken apart leaves; the parts come, and what was
@@ -22,8 +22,8 @@ extends ServerSystem
 ## _other_work), then what CraftingRules.missing or missing_for_item names.
 ##
 ## Rows (rows(), drain_events(), ActionResult.event; JSON-safe):
-##   {player_id, recipe_id, fire_id ("" = no fire), done (0..1), left_sec
-##   (at the speed of now), reason}
+##   {player_id, recipe_id, place_id (the fire or workbench, "" = anywhere),
+##   done (0..1), left_sec (at the speed of now), reason}
 ## An event with recipe_id "" says that the player's work ended, and why.
 ## While it goes on an event follows only when the speed changed.
 ##
@@ -55,7 +55,8 @@ class Work extends RefCounted:
 	var recipe: RecipeDefinition = null
 	## The item that is repaired or taken apart, "" = something is made.
 	var item_id: String = ""
-	var fire_id: String = ""
+	## The fire or the workbench it is done at, "" = anywhere.
+	var place_id: String = ""
 	var from: Vector3 = Vector3.ZERO
 	var done_sec: float = 0.0
 	## Seconds of work a second, as last told.
@@ -100,13 +101,15 @@ func try_start(world: ServerWorld, player_id: String, recipe_id: String, item_id
 		work.recipe.ingredients = _skills(world).reduced_costs(player_id, recipe.skill_id, recipe.ingredients)
 	work.from = world.get_player(player_id).position
 	if recipe.needs_fire:
-		work.fire_id = _building(world).nearest_burning_fire(work.from)
+		work.place_id = _building(world).nearest_burning_fire(work.from)
+	elif recipe.needs_bench:
+		work.place_id = _building(world).nearest_workbench(work.from)
 	reason = _missing(world, player_id, work)
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
 	work.speed = _speed_of(world, player_id)
 	_works[player_id] = work
-	GameLogger.info("crafting", "started", {"player_id": player_id, "recipe_id": recipe_id, "entity_id": work.fire_id, "item_id": item_id})
+	GameLogger.info("crafting", "started", {"player_id": player_id, "recipe_id": recipe_id, "entity_id": work.place_id, "item_id": item_id})
 	return ActionResult.success(_push_event(_row(player_id, work)))
 
 
@@ -207,13 +210,18 @@ func _stop_reason(world: ServerWorld, player_id: String, work: Work, changed: Di
 		return STOP_SWITCHED
 	if changed.has(world.get_player(player_id).inventory_id):
 		return _missing(world, player_id, work)
-	return "" if work.fire_id.is_empty() or _building(world).is_burning(work.fire_id) else CraftingRules.REASON_FIRE_OUT
+	return CraftingRules.missing_place(work.recipe, _is_at_place(world, work))
+
+
+## Whether the fire it is done at still burns, or the workbench still stands.
+func _is_at_place(world: ServerWorld, work: Work) -> bool:
+	return _building(world).is_burning(work.place_id) or _building(world).is_workbench(work.place_id)
 
 
 func _missing(world: ServerWorld, player_id: String, work: Work) -> String:
 	var items: Array[ItemInstance] = world.inventory.items_in_inventory(world.get_player(player_id).inventory_id)
-	var at_fire: bool = not work.fire_id.is_empty() and _building(world).is_burning(work.fire_id)
-	return CraftingRules.missing(work.recipe, CraftingRules.carried_of(items), at_fire) if work.item_id.is_empty() else CraftingRules.missing_for_item(work.recipe, items, work.item_id, at_fire)
+	var at_place: bool = _is_at_place(world, work)
+	return CraftingRules.missing(work.recipe, CraftingRules.carried_of(items), at_place) if work.item_id.is_empty() else CraftingRules.missing_for_item(work.recipe, items, work.item_id, at_place)
 
 
 ## True while the player does something else with its hands. Asked instead of
@@ -308,7 +316,7 @@ func _row(player_id: String, work: Work) -> Dictionary:
 	return {
 		"player_id": player_id,
 		"recipe_id": work.recipe.recipe_id,
-		"fire_id": work.fire_id,
+		"place_id": work.place_id,
 		"done": work.done_sec / work.recipe.work_sec,
 		"left_sec": (work.recipe.work_sec - work.done_sec) / work.speed,
 		"reason": "",
@@ -322,7 +330,7 @@ func _end(player_id: String, reason: String) -> Dictionary:
 	var recipe_id: String = _works[player_id].recipe.recipe_id
 	_works.erase(player_id)
 	GameLogger.info("crafting", "ended", {"player_id": player_id, "recipe_id": recipe_id, "reason": reason})
-	return _push_event({"player_id": player_id, "recipe_id": "", "fire_id": "", "done": 0.0, "left_sec": 0.0, "reason": reason})
+	return _push_event({"player_id": player_id, "recipe_id": "", "place_id": "", "done": 0.0, "left_sec": 0.0, "reason": reason})
 
 
 func _push_event(row: Dictionary) -> Dictionary:

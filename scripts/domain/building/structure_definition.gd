@@ -10,14 +10,17 @@ extends Resource
 ##   EDGE  it stands on one side of a tile (a wall, a door). The side is
 ##         chosen by the rotation of the placed piece; one edge piece per
 ##         edge, whichever of the two tiles it was placed from.
+##   FURNITURE  it stands on a tile, also on a floor somebody laid there (a
+##         storage box, a workbench). One per tile, not where a fire burns
+##         (shares_tile_with).
 ## A door is an edge piece: it takes the same slot a wall would take
 ## (docs/04 §2 "문/창문: 벽 슬롯"), not a slot inside a wall. PROVISIONAL
 ## (docs/15 P3-092, P3-093).
 
-enum Placement { TILE, EDGE }
+enum Placement { TILE, EDGE, FURNITURE }
 
 ## Save / log names, indexed by Placement.
-const PLACEMENT_NAMES: PackedStringArray = ["tile", "edge"]
+const PLACEMENT_NAMES: PackedStringArray = ["tile", "edge", "furniture"]
 ## Bounds of `build_costs`: kinds of items one piece may need, and units of
 ## one kind. They bound a structure row on the wire (ClientStructureState).
 const MAX_COST_KINDS: int = 8
@@ -26,7 +29,7 @@ const FULL_PERCENT: int = 100
 
 @export var definition_id: String = ""
 @export var display_name: String = ""
-@export_enum("tile", "edge") var placement: int = Placement.TILE
+@export_enum("tile", "edge", "furniture") var placement: int = Placement.TILE
 ## False for a piece only the map places (busan-phase0: the blocked door
 ## and the furniture pile of the Busan map): it is not among the pieces a
 ## player builds, and the server refuses a player's request to place it
@@ -73,6 +76,9 @@ const FULL_PERCENT: int = 100
 @export var fuel_item_id: String = ""
 @export_range(0, 1000) var fuel_capacity: int = 0
 @export_range(1, 10000000) var fuel_unit_sec: int = 3600
+## Recipes that need a bench are made at this piece once it stands
+## (RecipeDefinition.needs_bench, F-12).
+@export var is_workbench: bool = false
 
 
 func is_edge() -> bool:
@@ -83,11 +89,17 @@ func burns() -> bool:
 	return not fuel_item_id.is_empty()
 
 
+## Whether both can stand on one tile: furniture on a floor, but not a fire
+## under or on anything.
+func shares_tile_with(other: StructureDefinition) -> bool:
+	return is_edge() or other.is_edge() or (placement != other.placement and not burns() and not other.burns())
+
+
 func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if not ItemInstance.is_valid_definition_id(definition_id):
 		errors.append("definition_id '%s' must be snake_case" % definition_id)
-	if placement != Placement.TILE and placement != Placement.EDGE:
+	if placement < 0 or placement >= PLACEMENT_NAMES.size():
 		errors.append("%s: unknown placement" % definition_id)
 	if blocks_movement and placement != Placement.EDGE:
 		errors.append("%s: only edge pieces can block movement" % definition_id)

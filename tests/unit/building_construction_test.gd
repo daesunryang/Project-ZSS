@@ -201,6 +201,9 @@ func test_the_shipped_definitions_cost_materials_the_new_world_has() -> void:
 	# enough to build one of each piece.
 	assert_true(needed.has("dev_wood") and needed.has("dev_nails"), str(needed))
 	for item_id: String in needed:
+		if item_id == "scrap_metal":
+			# For the workbench (F-12): it is searched for (crafting_rules_test.gd, LOOT).
+			continue
 		assert_true(int(seeded.get(item_id, 0)) >= needed[item_id], "the new world has %d %s, one of each piece needs %d" % [int(seeded.get(item_id, 0)), item_id, needed[item_id]])
 	# The blueprint flow is what ships; the dev rule is a switch.
 	var shipped: BuildingSettings = BuildingSettings.load_or_default()
