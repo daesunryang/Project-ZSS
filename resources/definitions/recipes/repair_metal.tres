@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "repair_metal"
+order = 12
+repairs = PackedStringArray("cooking_pot", "dev_melee_pipe", "frying_pan", "melee_baton", "melee_crowbar", "melee_fire_axe", "melee_hammer", "melee_hatchet", "melee_hunting_knife", "melee_katana", "melee_kitchen_knife", "melee_machete", "melee_metal_bat", "melee_pickaxe", "melee_shovel", "melee_sickle", "melee_sledgehammer", "melee_wrench")
+ingredients = Dictionary[String, int]({
+"scrap_metal": 4
+})
+any_tool_of = PackedStringArray("melee_hammer", "melee_wrench")
+work_sec = 20.0
+skill_id = "repair"
+xp = 10

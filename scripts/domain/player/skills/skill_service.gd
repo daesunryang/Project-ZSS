@@ -16,12 +16,11 @@ extends ServerSystem
 ##   record_structure_built(player_id)   construction experience (and
 ##                                       strength) for one finished structure
 ##                                       (BuildingService)
-##   record_repair_done(player_id)       repair experience for one finished
-##                                       repair (hook for F-10)
 ##   record_melee_swing(player_id, hit)  melee experience for a swing that
 ##                                       hit, strength for any swing
 ##                                       (CombatService)
-##   record_crafted(player_id, skill, n) experience for something it made
+##   record_crafted(player_id, skill, n) experience for something it made or
+##                                       repaired (CraftingService)
 ##   record_treatment(player_id)         medical experience for a treatment
 ##                                       that worked (ItemConsumption)
 ##   record_sprint(player_id, sec)       running experience and fitness for
@@ -32,7 +31,7 @@ extends ServerSystem
 ##   level_of(player_id, skill_id), xp_of(player_id, skill_id)
 ##   reduced_costs(player_id, skill_id, costs)  the material costs a player
 ##       pays with its level of `skill_id` (SkillRules.reduced_costs);
-##       BuildingService uses "construction", F-10 uses "repair"
+##       BuildingService uses "construction", CraftingService "repair"
 ##   rows_of(player_id)                  one row per skill that has
 ##                                       experience, for the owner HUD
 ##   drain_changed_players()             players whose skills changed since
@@ -184,7 +183,7 @@ func record_treatment(player_id: String) -> void:
 	_train(player_id, SkillCatalog.MEDICAL, _settings.medical_xp_per_treatment)
 
 
-## Something this player made (F-8): `amount` experience of the recipe's
+## Something this player made or repaired: `amount` experience of the recipe's
 ## skill, or cooking experience for food grilled at a fire.
 func record_crafted(player_id: String, skill_id: String, amount: int) -> void:
 	_train(player_id, skill_id, amount)
@@ -201,15 +200,6 @@ func record_sprint(player_id: String, action_sec: float) -> void:
 ## `action_sec` of moving while lying prone: stealth experience.
 func record_crawl(player_id: String, action_sec: float) -> void:
 	_train(player_id, SkillCatalog.STEALTH, _whole_points(_crawl_sec, player_id, action_sec, _settings.crawl_sec_per_stealth_xp))
-
-
-## Repair experience for one finished repair. Hook for F-10 (weapon repair);
-## nothing calls it yet.
-func record_repair_done(player_id: String) -> ActionResult:
-	var amount: int = _modified_xp(player_id, SKILL_REPAIR, _settings.repair_xp_per_repair)
-	if amount <= 0:
-		return ActionResult.success()
-	return add_xp(player_id, SKILL_REPAIR, amount)
 
 
 func xp_of(player_id: String, skill_id: String) -> int:

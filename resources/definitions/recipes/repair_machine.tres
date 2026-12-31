@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "repair_machine"
+order = 13
+repairs = PackedStringArray("melee_chainsaw", "melee_stun_baton")
+ingredients = Dictionary[String, int]({
+"scrap_metal": 4,
+"wire": 2
+})
+any_tool_of = PackedStringArray("melee_wrench")
+work_sec = 30.0
+skill_id = "repair"
+xp = 10

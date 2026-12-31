@@ -25,19 +25,27 @@ func get_recipe(recipe_id: String) -> RecipeDefinition:
 	return _recipes.get(recipe_id, null)
 
 
-## Every recipe in the order of the crafting window.
+## Every recipe that makes something, in the order of the crafting window.
 func all() -> Array[RecipeDefinition]:
-	var recipes: Array[RecipeDefinition] = _recipes.values()
+	var recipes: Array[RecipeDefinition] = _recipes.values().filter(func(recipe: RecipeDefinition) -> bool: return recipe.repairs.is_empty())
 	recipes.sort_custom(func(a: RecipeDefinition, b: RecipeDefinition) -> bool: return a.order < b.order)
 	return recipes
+
+
+## How an item is repaired (F-10), null when it cannot be.
+func repair_of(item_id: String) -> RecipeDefinition:
+	for recipe: RecipeDefinition in _recipes.values():
+		if recipe.repairs.has(item_id):
+			return recipe
+	return null
 
 
 ## Names of items no recipe may use because they do not exist, and results
 ## that do not fit one stack.
 func validate_against(items: ItemCatalog) -> PackedStringArray:
 	var errors: PackedStringArray = []
-	for recipe: RecipeDefinition in all():
-		for item_id: String in recipe.ingredients.keys() + Array(recipe.any_tool_of) + [recipe.result_id]:
+	for recipe: RecipeDefinition in _recipes.values():
+		for item_id: String in recipe.ingredients.keys() + Array(recipe.any_tool_of) + (Array(recipe.repairs) if recipe.result_id.is_empty() else [recipe.result_id]):
 			if items.get_definition(item_id) == null:
 				errors.append("recipe %s: unknown item '%s'" % [recipe.recipe_id, item_id])
 		var result: ItemDefinition = items.get_definition(recipe.result_id)

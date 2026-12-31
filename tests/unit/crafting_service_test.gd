@@ -8,6 +8,7 @@ const SPAWN: Vector3 = Vector3(5.5, 0.0, 5.5)
 const FIRE_TILE: Vector2i = Vector2i(6, 5)
 const BAT: String = "melee_wooden_bat"
 const NAIL_BAT: String = "melee_nail_bat"
+const HATCHET: String = "melee_hatchet"
 const GUN: String = "gun_k17_service"
 const ATTACHMENT: String = "att_ext_mag_pistol"
 const JUNK: String = "dev_melee_pipe"
@@ -267,6 +268,91 @@ func test_what_is_broken_is_neither_a_tool_nor_a_material() -> void:
 	_run(_recipe(NAIL_BAT).work_sec + TICK)
 	assert_eq(ConstructionTestKit.stacks(_world, _alice, BAT), PackedStringArray([broken]))
 	assert_eq(_world.inventory.get_item(_stack(NAIL_BAT)).condition, 1.0)
+
+
+# ------------------------------------------------------------ repairing (F-10)
+
+## Alice carries a hatchet in this condition, a hammer and scrap metal.
+func _worn_hatchet(condition: float, scrap: int = 4) -> String:
+	_give(HATCHET)
+	_give("melee_hammer")
+	_give("scrap_metal", scrap)
+	assert_true(_world.inventory.set_item_condition(_alice.inventory_id, _stack(HATCHET), condition).ok)
+	return _stack(HATCHET)
+
+
+func _repair(item_id: String, recipe_id: String = "repair_metal") -> String:
+	return _crafting.try_start(_world, _alice.player_id, recipe_id, item_id).reason
+
+
+func _condition(item_id: String) -> float:
+	return snappedf(_world.inventory.get_item(item_id).condition, 0.0001)
+
+
+func test_a_repair_gives_half_of_the_durability_back() -> void:
+	var combat: CombatService = _world.get_system(CombatService.SYSTEM_ID) as CombatService
+	var hatchet: String = _worn_hatchet(0.0, 9)
+	assert_eq(combat.weapon_for(_world, _alice.player_id).weapon_id, "melee_hammer", "setup: a broken hatchet hits nobody")
+	assert_eq(_repair(hatchet), "")
+	assert_eq(_crafting.rows()[0]["recipe_id"], "repair_metal")
+	_run(_recipe("repair_metal").work_sec - 0.5)
+	assert_eq([_condition(hatchet), _carried("scrap_metal")], [0.0, 9], "nothing changes before it is done")
+	_run(1.0)
+	assert_eq([_condition(hatchet), _carried("scrap_metal"), _carried("melee_hammer")], [0.5, 5, 1])
+	assert_eq(_endings(), PackedStringArray([CraftingService.STOP_FINISHED]))
+	assert_eq(_skills().xp_of(_alice.player_id, SkillCatalog.REPAIR), 10)
+	assert_eq(combat.weapon_for(_world, _alice.player_id).weapon_id, HATCHET, "it is the best weapon again")
+	assert_true(_world.inventory.set_item_condition(_alice.inventory_id, hatchet, 0.7).ok)
+	assert_eq(_repair(hatchet), "")
+	_run(_recipe("repair_metal").work_sec + TICK)
+	assert_eq([_condition(hatchet), _carried("scrap_metal")], [1.0, 1], "never better than new")
+	assert_eq(_repair(hatchet), CraftingRules.REASON_NOT_WORN)
+
+
+func test_a_skilled_player_needs_less() -> void:
+	var hatchet: String = _worn_hatchet(0.1, 2)
+	assert_eq(_repair(hatchet), CraftingRules.REASON_MATERIALS_MISSING)
+	assert_true(_skills().add_xp(_alice.player_id, SkillCatalog.REPAIR, _config.skills.max_xp()).ok)
+	assert_eq(_repair(hatchet), "")
+	_run(_recipe("repair_metal").work_sec + TICK)
+	assert_eq([_condition(hatchet), _carried("scrap_metal")], [0.6, 0])
+	assert_eq(_recipe("repair_metal").ingredients["scrap_metal"], 4, "the shipped recipe is as it was")
+
+
+func test_what_a_repair_is_refused_for() -> void:
+	var hatchet: String = _worn_hatchet(0.5)
+	_give(GUN)
+	assert_true(_world.inventory.set_item_condition(_alice.inventory_id, _stack(GUN), 0.5).ok)
+	assert_true(ConstructionTestKit.give(_world, _bob, HATCHET, 1))
+	for item_id: String in ["item_999999", _stack("scrap_metal"), _stack(GUN), ConstructionTestKit.stacks(_world, _bob, HATCHET)[0]]:
+		assert_eq(_repair(item_id), CraftingRules.REASON_ITEM_MISSING, item_id)
+	assert_eq(_repair(hatchet, "repair_wood"), CraftingRules.REASON_ITEM_MISSING, "not with nails")
+	assert_eq(_repair(""), CraftingService.REASON_UNKNOWN_RECIPE, "a repair of nothing")
+	assert_eq(_repair(hatchet, "melee_spear"), CraftingService.REASON_UNKNOWN_RECIPE, "nothing is made out of it")
+	_lie_down()
+	assert_eq(_repair(hatchet), PostureService.REASON_PLAYER_PRONE)
+
+
+func test_whatever_stops_a_repair_leaves_everything_as_it_was() -> void:
+	var causes: Dictionary[String, Callable] = {
+		CraftingRules.REASON_ITEM_MISSING: _put_down.bind(HATCHET),
+		CraftingRules.REASON_TOOL_MISSING: _put_down.bind("melee_hammer"),
+		CraftingRules.REASON_MATERIALS_MISSING: _put_down.bind("scrap_metal"),
+		CraftingService.STOP_SWITCHED: _do.bind("swing"),
+		CraftingService.STOP_STOPPED: func() -> void: assert_true(_crafting.try_stop(_world, _alice.player_id).ok),
+	}
+	for reason: String in causes:
+		for seconds: float in [5.0, _recipe("repair_metal").work_sec - TICK]:
+			_start()
+			var hatchet: String = _worn_hatchet(0.3)
+			assert_eq(_repair(hatchet), "")
+			_run(seconds)
+			assert_eq(_endings(), PackedStringArray(), "setup: it goes on")
+			var before: Dictionary = _all_units()
+			causes[reason].call()
+			_run(1.0)
+			assert_eq(_endings(), PackedStringArray([reason]), "after %s s" % seconds)
+			assert_eq([_all_units(), _condition(hatchet)], [before, 0.3], reason)
 
 
 # ------------------------------------------------------------ stopping

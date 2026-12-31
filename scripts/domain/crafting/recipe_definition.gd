@@ -1,7 +1,8 @@
 class_name RecipeDefinition
 extends Resource
 ## One thing a player can make (F-8, docs/09 §14.33): what goes in, what
-## comes out, where and how long. Static data; every number is PROVISIONAL
+## comes out, where and how long. Or, with `repairs` instead of a result, how
+## worn things are repaired (F-10). Static data; every number is PROVISIONAL
 ## (docs/15 §56).
 
 @export var recipe_id: String = ""
@@ -9,6 +10,8 @@ extends Resource
 @export var order: int = 0
 @export var result_id: String = ""
 @export_range(1, 1000) var result_quantity: int = 1
+## The items this repairs, one at a time (CraftingRules.repaired).
+@export var repairs: PackedStringArray = []
 ## Item definition id -> units used up.
 @export var ingredients: Dictionary[String, int] = {}
 ## One of these must be carried; it is not used up. Empty = no tool.
@@ -28,6 +31,8 @@ func validate() -> PackedStringArray:
 	var errors: PackedStringArray = []
 	if not ItemInstance.is_valid_definition_id(recipe_id):
 		errors.append("recipe_id '%s' must be snake_case" % recipe_id)
+	if result_id.is_empty() == repairs.is_empty():
+		errors.append("%s: either makes something or repairs something" % recipe_id)
 	if result_quantity < 1:
 		errors.append("%s: result_quantity must be >= 1" % recipe_id)
 	if ingredients.is_empty():
@@ -37,6 +42,8 @@ func validate() -> PackedStringArray:
 			errors.append("%s: needs at least 1 %s" % [recipe_id, item_id])
 		if any_tool_of.has(item_id):
 			errors.append("%s: %s cannot be both used up and a tool" % [recipe_id, item_id])
+		if repairs.has(item_id):
+			errors.append("%s: %s cannot be both used up and repaired" % [recipe_id, item_id])
 	if not is_finite(work_sec) or work_sec <= 0.0:
 		errors.append("%s: work_sec must be finite and > 0" % recipe_id)
 	if not SkillCatalog.has_skill(skill_id) or SkillCatalog.is_conditioned(skill_id) or xp < 0:

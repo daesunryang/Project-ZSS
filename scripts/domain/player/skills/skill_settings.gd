@@ -38,9 +38,6 @@ const MIN_LEVEL: int = 1
 ## Experience of the construction skill for each worker who finishes the
 ## work on a structure. PROVISIONAL (docs/15 F9-003).
 @export_range(0, 100000) var building_xp_per_structure: int = 10
-## Experience of the repair skill for one finished repair (F-10 calls
-## SkillService.record_repair_done). PROVISIONAL (docs/15 F9-004).
-@export_range(0, 100000) var repair_xp_per_repair: int = 10
 
 @export_group("Experience per action (docs/15 SK-003, PROVISIONAL)")
 ## Melee experience for a swing that hits something.
@@ -100,7 +97,7 @@ func validate() -> PackedStringArray:
 		previous = value
 	if max_cost_reduction_percent < 0 or max_cost_reduction_percent > 99:
 		errors.append("skill max_cost_reduction_percent must be 0..99")
-	for amount: int in [building_xp_per_structure, repair_xp_per_repair, melee_xp_per_hit, medical_xp_per_treatment, cooking_xp_per_grilled_item, strength_xp_per_structure, strength_xp_per_swing, condition_loss_xp_per_check]:
+	for amount: int in [building_xp_per_structure, melee_xp_per_hit, medical_xp_per_treatment, cooking_xp_per_grilled_item, strength_xp_per_structure, strength_xp_per_swing, condition_loss_xp_per_check]:
 		if amount < 0:
 			errors.append("skill experience per action must be >= 0")
 			break

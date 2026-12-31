@@ -81,7 +81,7 @@ func test_each_owner_mirrors_its_own_skills_and_nobody_else_sees_them() -> void:
 	var b_changes: Array[int] = [0]
 	_mirror(b).changed.connect(func() -> void: b_changes[0] += 1)
 	assert_true(_skills().add_xp(alice_id, BUILDING, 260).ok)
-	assert_true(_skills().record_repair_done(alice_id).ok)
+	_skills().record_crafted(alice_id, SkillCatalog.REPAIR, 10)
 	assert_true(await _wait(func() -> bool: return _mirror(a).level_of(BUILDING) == 3), "alice's mirror follows the server")
 	assert_eq(_mirror(a).rows, _skills().rows_of(alice_id), "the same rows as the server")
 	# The ids of the one skill list travel too, fitness (which can fall) included.

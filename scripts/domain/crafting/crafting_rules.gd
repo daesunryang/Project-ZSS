@@ -7,6 +7,12 @@ extends RefCounted
 const REASON_FIRE_OUT: String = BuildingService.REASON_FIRE_OUT
 const REASON_TOOL_MISSING: String = "tool_missing"
 const REASON_MATERIALS_MISSING: String = BuildingService.REASON_MATERIALS_MISSING
+## What a repair is about is not carried, or is not repaired this way.
+const REASON_ITEM_MISSING: String = "item_missing"
+const REASON_NOT_WORN: String = "not_worn"
+
+## How much of its durability one repair gives back. PROVISIONAL (docs/15 §56).
+const REPAIR_SHARE: float = 0.5
 
 
 ## Item definition id -> units, of a set of carried stacks. What is broken
@@ -31,6 +37,22 @@ static func missing(recipe: RecipeDefinition, carried: Dictionary[String, int], 
 		if int(carried.get(item_id, 0)) < recipe.ingredients[item_id]:
 			return REASON_MATERIALS_MISSING
 	return ""
+
+
+## The first thing missing to repair the item `item_id` out of `items` ("" =
+## nothing). The thing itself is not one of the tools.
+static func missing_to_repair(recipe: RecipeDefinition, items: Array[ItemInstance], item_id: String, fire_near: bool) -> String:
+	var others: Array[ItemInstance] = items.duplicate()
+	for item: ItemInstance in items:
+		if item.item_instance_id == item_id and recipe.repairs.has(item.definition_id):
+			others.erase(item)
+			return REASON_NOT_WORN if item.condition >= ItemInstance.MAX_UNIT_VALUE else missing(recipe, carried_of(others), fire_near)
+	return REASON_ITEM_MISSING
+
+
+## The condition of a thing after one repair.
+static func repaired(condition: float) -> float:
+	return minf(condition + REPAIR_SHARE, ItemInstance.MAX_UNIT_VALUE)
 
 
 ## The stacks `recipe` is made of, as an offer of

@@ -20,6 +20,14 @@ const APPROVED: Array[Array] = [
 	["melee_nail_bat", 1, {BATS: 1, "dev_nails": 10}, ["melee_hammer"], false, 25.0, "crafting", 10, BATS],
 	["melee_barbed_wire_bat", 1, {BATS: 1, "wire": 2}, ["melee_hammer"], false, 30.0, "crafting", 10, BATS],
 ]
+## What repairs what (notes/f10-repair-design-2026-12-31.md §4): [recipe, the
+## things it repairs, ingredients, tools (one of them), seconds]. A weapon
+## that is in no other row is of metal.
+const APPROVED_REPAIRS: Array[Array] = [
+	["repair_wood", [BATS, "melee_nail_bat", "melee_barbed_wire_bat", "melee_spear"], {"dev_wood": 2, "dev_nails": 6}, ["melee_hammer"], 20.0],
+	["repair_machine", ["melee_chainsaw", "melee_stun_baton"], {"scrap_metal": 4, "wire": 2}, ["melee_wrench"], 30.0],
+	["repair_metal", [], {"scrap_metal": 4}, ["melee_hammer", "melee_wrench"], 20.0],
+]
 ## New item -> [stack, hunger, thirst, health].
 const ITEMS: Dictionary = {
 	"stew": [5, 45.0, 25.0, 6.0],
@@ -65,6 +73,47 @@ func test_the_recipes_are_the_approved_ones() -> void:
 		assert_eq([recipe.needs_fire, recipe.work_sec, recipe.skill_id, recipe.xp, recipe.wear_from], [row[4], row[5], row[6], row[7], row[8]], recipe.recipe_id)
 
 
+func test_every_melee_weapon_can_be_repaired_as_approved() -> void:
+	var recipes: RecipeCatalog = RecipeCatalog.load_directory()
+	var weapons: MeleeWeaponCatalog = MeleeWeaponCatalog.load_directory()
+	var metal: PackedStringArray = []
+	for weapon_id: String in weapons.weapon_ids():
+		if weapons.get_definition(weapon_id).wears():
+			metal.append(weapons.get_definition(weapon_id).item_definition_id)
+	for row: Array in APPROVED_REPAIRS:
+		var recipe: RecipeDefinition = recipes.get_recipe(row[0])
+		assert_not_null(recipe, row[0])
+		if recipe == null:
+			continue
+		var things: Array = row[1] if not (row[1] as Array).is_empty() else Array(metal)
+		for item_id: String in things:
+			assert_eq(recipes.repair_of(item_id), recipe, item_id)
+			metal.remove_at(metal.find(item_id))
+		assert_eq(recipe.repairs.size(), things.size(), row[0])
+		assert_eq(Dictionary(recipe.ingredients), row[2] as Dictionary, row[0])
+		assert_eq(Array(recipe.any_tool_of), row[3] as Array, row[0])
+		assert_eq([recipe.work_sec, recipe.skill_id, recipe.xp, recipe.needs_fire, recipe.result_id], [row[4], SkillCatalog.REPAIR, 10, false, ""], row[0])
+		assert_false(recipes.all().has(recipe), "it makes nothing")
+	for other: String in ["dev_wood", "gun_k17_service", ""]:
+		assert_null(recipes.repair_of(other), other)
+
+
+func test_a_repair_gives_half_back_and_the_thing_itself_is_no_tool() -> void:
+	assert_eq([CraftingRules.repaired(0.0), CraftingRules.repaired(0.25), CraftingRules.repaired(0.75)], [0.5, 0.75, 1.0])
+	var metal: RecipeDefinition = RecipeCatalog.load_directory().get_recipe("repair_metal")
+	var hammer: ItemInstance = _item("a", "melee_hammer", 1, 0, 0.5)
+	var scrap: ItemInstance = _item("b", "scrap_metal", 4, 1)
+	var items: Array[ItemInstance] = [hammer, scrap]
+	assert_eq(CraftingRules.missing_to_repair(metal, items, "a", false), CraftingRules.REASON_TOOL_MISSING, "a hammer does not hit itself")
+	items.append(_item("c", "melee_hammer", 1, 2))
+	assert_eq(CraftingRules.missing_to_repair(metal, items, "a", false), "")
+	assert_eq(CraftingRules.missing_to_repair(metal, items, "c", false), CraftingRules.REASON_NOT_WORN)
+	assert_eq(CraftingRules.missing_to_repair(metal, items, "b", false), CraftingRules.REASON_ITEM_MISSING, "scrap is not repaired")
+	assert_eq(CraftingRules.missing_to_repair(metal, items, "x", false), CraftingRules.REASON_ITEM_MISSING)
+	scrap.quantity = 3
+	assert_eq(CraftingRules.missing_to_repair(metal, items, "a", false), CraftingRules.REASON_MATERIALS_MISSING)
+
+
 func test_the_new_items_do_what_was_approved() -> void:
 	var items: ItemCatalog = ItemCatalog.load_directory()
 	for item_id: String in ITEMS:
@@ -106,6 +155,9 @@ func test_recipe_data_that_cannot_work_is_named() -> void:
 		func(recipe: RecipeDefinition) -> void: recipe.skill_id = "no_such_skill",
 		func(recipe: RecipeDefinition) -> void: recipe.xp = -1,
 		func(recipe: RecipeDefinition) -> void: recipe.wear_from = "wire",
+		func(recipe: RecipeDefinition) -> void: recipe.result_id = "",
+		func(recipe: RecipeDefinition) -> void: recipe.repairs = ["melee_hatchet"],
+		func(recipe: RecipeDefinition) -> void: _make_it_repair(recipe, recipe.ingredients.keys()[0]),
 	]
 	for index: int in broken.size():
 		var recipe: RecipeDefinition = _recipe()
@@ -113,6 +165,7 @@ func test_recipe_data_that_cannot_work_is_named() -> void:
 		assert_false(recipe.validate().is_empty(), "fault %d" % index)
 		assert_ne(RecipeCatalog.new().add(recipe), OK, "fault %d" % index)
 	var unknown: Array[Callable] = [
+		func(recipe: RecipeDefinition) -> void: _make_it_repair(recipe, "no_such_item"),
 		func(recipe: RecipeDefinition) -> void: recipe.result_id = "no_such_item",
 		func(recipe: RecipeDefinition) -> void: recipe.ingredients = {BATS: 1, "no_such_item": 1},
 		func(recipe: RecipeDefinition) -> void: recipe.any_tool_of = ["melee_hammer", "no_such_item"],
@@ -174,6 +227,13 @@ func _recipe() -> RecipeDefinition:
 	recipe.skill_id = SkillCatalog.CRAFTING
 	recipe.wear_from = BATS
 	return recipe
+
+
+## `recipe` repairs `item_id` instead of making something.
+func _make_it_repair(recipe: RecipeDefinition, item_id: String) -> void:
+	recipe.result_id = ""
+	recipe.wear_from = ""
+	recipe.repairs = [item_id]
 
 
 func _item(item_id: String, definition_id: String, quantity: int, slot: int, condition: float = 1.0) -> ItemInstance:
