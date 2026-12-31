@@ -1,5 +1,5 @@
 """Build the items of the crafting and cooking frame (docs/09 14.33) with Blender 5.3:
-stew, fried_rice, salad, jam, wire and cooking_pot; the other things to cook with
+stew, fried_rice, salad, jam, wire, scrap_metal and cooking_pot; the other things to cook with
 (frying_pan, ramen_pot, kettle, grill_grate), what they look like at work
 (*_full, only shown on a fire) and what is made in them (cooked_ramen, mixed_grill).
 
@@ -672,6 +672,107 @@ def wire():
     return low, []
 
 
+# ------------------------------------------------------------ scrap metal
+
+def patch(rows):
+    """A surface through rows of points: (points, faces, where they lie in metres)."""
+    wide = len(rows[0])
+    down, along = [0.0], [0.0]
+    for a, b in zip(rows, rows[1:]):
+        down.append(down[-1] + (Vector(b[0]) - Vector(a[0])).length)
+    for a, b in zip(rows[0], rows[0][1:]):
+        along.append(along[-1] + (Vector(b) - Vector(a)).length)
+    faces = [(r * wide + k, r * wide + k + 1, (r + 1) * wide + k + 1, (r + 1) * wide + k) for r in range(len(rows) - 1) for k in range(wide - 1)]
+    return [Vector(p) for row in rows for p in row], faces, [(x, y) for y in down for x in along]
+
+
+def ring(outer, inner, height, sharp):
+    """A slice between two outlines with as many points, standing on the ground.
+    `sharp` = the outside has edges: one surface for each side."""
+    outer, inner = [[*line, line[0]] for line in (outer, inner)]
+    foot, top = [[(x, y, z) for x, y in outer] for z in (0, height)]
+    in_foot, in_top = [[(x, y, z) for x, y in inner] for z in (0, height)]
+    walls = [patch([foot[k:k + 2], top[k:k + 2]]) for k in range(len(outer) - 1)] if sharp else [patch([foot, top])]
+    return [*walls, patch([in_top, in_foot]), patch([top, in_top]), patch([in_foot, foot])]
+
+
+def sheet(line, width, thick):
+    """A strip of sheet metal along (x, z) points, `width` to both sides in y."""
+    normals = []
+    for i in range(len(line)):
+        (ax, az), (bx, bz) = line[max(i - 1, 0)], line[min(i + 1, len(line) - 1)]
+        normals.append(Vector((az - bz, 0, bx - ax)).normalized() * thick)
+    low = [Vector((x, 0, z)) for x, z in line]
+    high = [p + n for p, n in zip(low, normals)]
+    side = Vector((0, width, 0))
+    rows = lambda pts, s: [p + side * s for p in pts]
+    return [patch([rows(high, -1), rows(high, 1)]), patch([rows(low, 1), rows(low, -1)]),
+            patch([rows(low, -1), rows(high, -1)]), patch([rows(high, 1), rows(low, 1)]),
+            patch([[low[-1] - side, low[-1] + side], [high[-1] - side, high[-1] + side]]),
+            patch([[low[0] + side, low[0] - side], [high[0] + side, high[0] - side]])]
+
+
+def round_line(radius, count, first=0.0):
+    return [(radius * math.cos(first + math.tau * k / count), radius * math.sin(first + math.tau * k / count)) for k in range(count)]
+
+
+def scrap_metal():
+    """What is left of machines and buildings: bent sheet, an angle iron, pipe, a gear, a nut and a bolt."""
+    rust = material("rust", ["3b2218", "6a3a22", "8a5130", "4a3a33"], 70, (0.72, 0.95), 0.0004, 300, metal=0.35)
+    steel = material("steel", ["4a4a4a", "72716e", "8d8b86", "6b4a35"], 45, (0.34, 0.60), 0.0002, 260, metal=0.9)
+    dark = material("dark", ["26211e", "3b332e", "4d423a", "6a4028"], 60, (0.55, 0.80), 0.0003, 280, metal=0.7)
+    paint_left = material("paint", ["2f4a52", "3b5a62", "456770", "6a3a22", "57301d"], 38, (0.45, 0.80), 0.0003, 240, metal=0.25)
+    teeth = 14
+    gear = [(r * math.cos(math.tau * (k + at) / teeth), r * math.sin(math.tau * (k + at) / teeth))
+            for k in range(teeth) for at, r in ((0.0, 0.0245), (0.18, 0.0245), (0.30, 0.0300), (0.62, 0.0300), (0.74, 0.0245))]
+    hexagon = [Vector(round_line(0.0105, 6)[k // 3]).lerp(Vector(round_line(0.0105, 6)[(k // 3 + 1) % 6]), (k % 3) / 3) for k in range(18)]
+    head = [Vector(p) * 0.86 for p in hexagon]
+    arch = [(-0.082, 0.0), (-0.060, 0.011), (-0.038, 0.0195), (-0.018, 0.0235), (0.004, 0.0225), (0.024, 0.0165), (0.042, 0.0080), (0.055, 0.0010), (0.078, 0.0030)]
+    pieces = [  # what, its material, how it is turned (x, y, z in degrees), where its origin lies
+        (sheet(arch, 0.036, 0.0016), rust, (0, 0, 12), (-0.004, 0.012, 0.0)),
+        (sheet([(-0.066, 0.0), (-0.010, 0.0022), (0.020, 0.0005), (0.052, 0.0100), (0.060, 0.0200)], 0.024, 0.0014), paint_left, (0, 0, -64), (0.052, -0.030, 0.0)),
+        (sheet([(-0.066, 0), (0.066, 0)], 0.0150, 0.0030), dark, (3, 6, 38), (-0.010, 0.004, 0.0275)),
+        (sheet([(-0.066, 0), (0.066, 0)], 0.0150, 0.0030), dark, (93, 6, 38), None),
+        (ring(round_line(0.0105, 24), round_line(0.0080, 24), 0.100, False), steel, (0, 70, 70), (-0.020, -0.096, 0.0125)),
+        (ring(gear, [Vector(round_line(0.0085, 70)[k]) for k in range(70)], 0.0085, True), dark, (-24, 0, 10), (0.034, 0.060, 0.0125)),
+        (ring(hexagon, round_line(0.0058, 18), 0.0085, True), steel, (0, 0, 20), (-0.056, -0.074, 0.0)),
+        (ring(head, round_line(0.0002, 18), 0.0062, True), rust, (0, 90, -20), (-0.066, -0.042, 0.0088)),
+        (ring(round_line(0.0046, 12), round_line(0.0002, 12), 0.040, False), rust, (0, 90, -20), (-0.066, -0.042, 0.0088)),
+    ]
+    low, highs, islands = Low(), [], []
+    for index, (parts, mat, turned_by, at) in enumerate(pieces):
+        turn = (Matrix.Rotation(math.radians(turned_by[2]), 3, "Z") @ Matrix.Rotation(math.radians(turned_by[1]), 3, "Y") @ Matrix.Rotation(math.radians(turned_by[0]), 3, "X"))
+        if at is None:  # the second leg of the angle iron stands on an edge of the first
+            leg = pieces[index - 1]
+            first = Matrix.Rotation(math.radians(leg[2][2]), 3, "Z") @ Matrix.Rotation(math.radians(leg[2][1]), 3, "Y") @ Matrix.Rotation(math.radians(leg[2][0]), 3, "X")
+            shift, turn = Vector(leg[3]) + first @ Vector((0, 0.0150, 0.0150)), first @ Matrix.Rotation(math.radians(90), 3, "X")
+        else:
+            shift = Vector(at)
+        for points, faces, flat in parts:
+            points = [turn @ p + shift for p in points]
+            highs.append(add("piece", points, faces, mat))
+            islands.append((points, faces, flat))
+    # The surfaces side by side in rows, the highest first, as large as they fit.
+    islands.sort(key=lambda island: -min(max(x for x, _ in island[2]), max(y for _, y in island[2])))
+    gap = 0.012
+    for scale in np.arange(9.0, 1.0, -0.05):
+        x, y, row, places = gap, gap, 0.0, []
+        for _, _, flat in islands:
+            wide, high = max(p[0] for p in flat) * scale, max(p[1] for p in flat) * scale
+            lying = wide >= high
+            w, h = (wide, high) if lying else (high, wide)
+            if x + w + gap > 1.0:
+                x, y, row = gap, y + row + gap, 0.0
+            places.append((x, y, lying))
+            x, row = x + w + gap, max(row, h)
+        if y + row + gap <= 1.0:
+            break
+    for (points, faces, flat), (x, y, lying) in zip(islands, places):
+        spots = [(x + (u if lying else v) * scale, y + (v if lying else u) * scale) for u, v in flat]
+        low.add(points, faces, [[spots[i] for i in face] for face in faces])
+    return low, highs
+
+
 # ------------------------------------------------------------ things to cook with
 
 IRON = ["2b2826", "413c38", "585149", "5f4030"]
@@ -972,7 +1073,7 @@ def cooking_pot(folder):
 
 # ------------------------------------------------------------
 
-MADE = {"stew": (stew, 1024), "fried_rice": (fried_rice, 1024), "salad": (salad, 1024), "jam": (jam, 512), "wire": (wire, 512),
+MADE = {"stew": (stew, 1024), "fried_rice": (fried_rice, 1024), "salad": (salad, 1024), "jam": (jam, 512), "wire": (wire, 512), "scrap_metal": (scrap_metal, 1024),
         "cooked_ramen": (cooked_ramen, 1024), "mixed_grill": (mixed_grill, 1024),
         "frying_pan": (frying_pan, 1024), "ramen_pot": (ramen_pot, 1024), "kettle": (kettle, 1024), "grill_grate": (grill_grate, 1024),
         "frying_pan_full": (lambda: frying_pan(True), 1024), "ramen_pot_full": (lambda: ramen_pot(True), 1024), "grill_grate_full": (lambda: grill_grate(True), 1024)}

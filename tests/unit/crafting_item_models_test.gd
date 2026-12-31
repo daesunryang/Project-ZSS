@@ -18,6 +18,7 @@ const SIZES_M: Dictionary[String, Array] = {
 	"kettle": [0.23, 0.29, 0.19, 0.25],
 	"grill_grate": [0.42, 0.50, 0.01, 0.03],
 	"wire": [0.13, 0.20, 0.03, 0.08],
+	"scrap_metal": [0.15, 0.22, 0.04, 0.08],
 }
 
 

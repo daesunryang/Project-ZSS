@@ -34,6 +34,7 @@ const ITEMS: Dictionary = {
 	"kettle": [1, 0.0, 0.0, 0.0],
 	"grill_grate": [1, 0.0, 0.0, 0.0],
 	"wire": [10, 0.0, 0.0, 0.0],
+	"scrap_metal": [10, 0.0, 0.0, 0.0],
 }
 ## Loot table -> {item: [weight, fewest, most]}.
 const LOOT: Dictionary = {
@@ -41,9 +42,9 @@ const LOOT: Dictionary = {
 			"frying_pan": [1.0, 1, 1], "ramen_pot": [0.75, 1, 1], "kettle": [0.75, 1, 1], "grill_grate": [0.5, 1, 1], "dirty_water": [1.0, 1, 2]},
 	"dev_store": {"cooking_pot": [0.5, 1, 1], "frying_pan": [0.5, 1, 1], "ramen_pot": [0.5, 1, 1], "kettle": [0.5, 1, 1], "grill_grate": [0.5, 1, 1]},
 	"gen_supermarket": {"cooking_pot": [0.75, 1, 1], "frying_pan": [0.75, 1, 1], "ramen_pot": [0.75, 1, 1], "kettle": [0.75, 1, 1], "grill_grate": [0.75, 1, 1], "raw_meat": [1.0, 1, 2], "raw_egg": [1.0, 1, 6]},
-	"gen_materials": {"wire": [4.0, 2, 6]},
-	"gen_factory": {"wire": [3.0, 1, 4]},
-	"dev_warehouse": {"wire": [1.0, 1, 3]},
+	"gen_materials": {"wire": [4.0, 2, 6], "scrap_metal": [5.0, 1, 4]},
+	"gen_factory": {"wire": [3.0, 1, 4], "scrap_metal": [4.0, 1, 4]},
+	"dev_warehouse": {"wire": [1.0, 1, 3], "scrap_metal": [2.0, 1, 3]},
 }
 
 
