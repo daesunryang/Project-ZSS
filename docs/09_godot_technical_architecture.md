@@ -797,7 +797,7 @@ P2-T6부터 `ItemConsumption`은 아이템 정의의 사용 효과 전부를 적
 - **아이템 28종**(`resources/definitions/items/`): 통조림(콩·참치·과일), 라면, 과자, 초콜릿, 빵, 쌀, 밀가루, 생고기, 생선, 달걀, 감자, 채소, 과일, 조리된 결과(구운 고기·구운 생선·삶은 달걀·구운 감자·끓인 물, 조리 과정 없이 아이템만), 더러운 물, 주스, 탄산음료, 커피, 차, 우유, 에너지 음료, 술. 생수는 기존 `dev_water_bottle`("생수")을 그대로 쓴다.
 - **서버 규칙**: `SurvivalService.consume_food(player_id, hunger, thirst, fatigue, health, sickness_chance, source_id)`와 사전 검사 `check_consume_food(...)`. 허기·갈증·피로를 낮추고(0 아래로 안 감) 체력을 더한 뒤(최대 체력 위로 안 감), 탈 확률이 0보다 크면 그 플레이어의 저장되는 생존 RNG(`PlayerVitals.rng`, 감염 판정과 같은 것)로 `randf()`를 한 번 굴린다. 확률 0이면 굴리지 않아 RNG 상태가 그대로다(기존 감염 판정 순서가 바뀌지 않음). 탈이 나면 그 자리에서 체력 `SurvivalSettings.food_sickness_health_loss`(기본 8)를 잃고(단 `food_sickness_min_health` 기본 1 아래로는 안 내려감: 음식으로는 죽지 않는다) 갈증이 `food_sickness_thirst_gain`(기본 15) 오른다. **지속되는 질병 상태는 아직 없다**(질병 시스템이 생기면 이 자리를 바꾼다). 이벤트 `player_needs_reduced`에 `fatigue_reduced`, `health_restored`, `fatigue_after`, `health_after`, `sickness_chance`, `sick`, `sickness_health_lost`, `sickness_thirst_added`가 더해졌다. `reduce_needs`/`check_reduce_needs`는 그대로 있고 `consume_food`를 피로·체력·탈 0으로 부른다.
 - **`ItemConsumption`**: 먹기 효과에 `consume_food`를 쓴다. 성공 이벤트(`item_consumed`, `item_used_on_player`)에 `fatigue_reduced`, `health_restored`, `sick`, `sickness_health_lost`, `sickness_thirst_added`가 더해졌다. 다른 플레이어에게 먹이면 탈 판정은 먹은 쪽(대상)의 RNG로 한다. 검사 순서·거부 사유는 그대로다.
-- **루팅 표**: `dev_house`(부엌 음식·음료 고루, 생고기·생선은 드묾), `dev_store`(통조림·과자·음료 많음, 에너지 음료·술 드묾, 날것 없음), `dev_warehouse`(통조림·쌀·밀가루·더러운 물, 에너지 음료·술 드묾), `dev_clinic`(주스·차·초콜릿 조금)에 넣었다. 굴림 횟수와 "없음" 가중치는 그대로다. 조리 결과와 끓인 물은 루팅에 없다(모닥불에서 굽거나 만들어 얻는다, §14.33). 생고기·달걀은 F-8에서 더 흔해졌다.
+- **루팅 표**: `dev_house`(부엌 음식·음료 고루, 생고기·생선은 드묾), `dev_store`(통조림·과자·음료 많음, 에너지 음료·술 드묾, 날것 없음), `dev_warehouse`(통조림·쌀·밀가루·더러운 물, 에너지 음료·술 드묾), `dev_clinic`(주스·차·초콜릿 조금)에 넣었다. 굴림 횟수와 "없음" 가중치는 그대로다. 조리 결과와 끓인 물은 루팅에 없다(모닥불에서 굽거나 만들어 얻는다, §14.33). 생고기·달걀은 F-8에서 더 흔해졌고, 더러운 물은 주전자와 함께 집에도 들어갔다.
 - **네트워크·저장**: 바뀌지 않았다. 체력·욕구 변화는 기존 소유자 스냅샷으로 간다. 탈이 났다는 사실은 따로 복제되지 않는다(클라이언트는 체력·갈증 변화만 본다). RNG 상태는 이미 생존 fragment에 저장된다.
 - **클라이언트**: 종류별 사용 키(`ConsumeIntentPolicy`)는 그대로다. 허기를 낮추면 음식 키(F), 갈증을 낮추면 물 키(G)가 고르므로 커피·술 등은 물 키로, 날고기는 음식 키로 쓰인다. 무엇을 먼저 고를지 고르는 화면은 없다(미러 순서의 첫 항목).
 - **테스트**: `tests/unit/food_drink_consumption_test.gd`.
@@ -2306,7 +2306,7 @@ row = {
 
 ### 14.33 제작과 요리(F-8, system id `crafting`, 모듈 `CraftingNet`)
 
-사용자 결정(2026-12-31, `notes/f8-crafting.md`): 제작 창은 마우스로 고르고, 스튜·볶음밥·잼에는 냄비가 필요하고, 첫 요리법은 일곱 가지다("추천대로 하자"). 설계(`notes/f8-crafting-design-2026-12-31.md`)는 "그대로". 수치는 전부 PROVISIONAL(docs/15 §56).
+사용자 결정(2026-12-31, `notes/f8-crafting.md`): 제작 창은 마우스로 고르고, 스튜·볶음밥·잼에는 냄비가 필요하고, 첫 요리법은 일곱 가지다("추천대로 하자"). 설계(`notes/f8-crafting-design-2026-12-31.md`)는 "그대로". 같은 날 "요리 모델 냄비 말고도 후라이팬등 여러가지"와 "추천대오"(`notes/f8-cookware.md`)로 도구 넷과 요리법 셋이 늘었다: 볶음밥은 프라이팬, 끓인 라면은 양은 냄비, 고기 채소 구이는 석쇠, 끓인 물 셋은 주전자, 스튜와 잼은 냄비를 쓴다. 수치는 전부 PROVISIONAL(docs/15 §56).
 
 **파일.** `scripts/domain/crafting/`: `RecipeDefinition`(`resources/definitions/recipes/*.tres`: 결과와 개수, 재료와 개수, 도구 후보, 불이 필요한지, 시간, 기술과 경험치, 닳은 정도를 물려주는 재료), `RecipeCatalog`(아이템 정의에 없는 이름이 있으면 서버가 시작하지 않는다. 기술 이름이나 수가 잘못된 요리법은 오류로 적고 빼고 시작한다), `CraftingRules`(무엇이 모자란지, 어느 묶음을 쓰는지. 순수 함수라 서버와 제작 창이 같은 답을 낸다), `CraftingService`(ServerSystem). 네트워크는 `crafting_net_module.gd`와 거울 `client_crafting_state.gd`, 화면은 docs/11 §2.32.
 
@@ -2322,7 +2322,9 @@ row = {
 
 **저장.** 형식은 바뀌지 않았다. 만들던 것은 저장하지 않는다: 서버가 꺼지거나 접속이 끊기면 재료가 남고 처음부터 한다.
 
-**아이템과 루팅.** 새 아이템 6개(스튜, 볶음밥, 잼, 샐러드, 냄비, 철사). 냄비는 집·가게·대형마트, 철사는 자재 창고·공장·창고에 넣었다. 생고기와 달걀은 집에서 더 자주 나오고 대형마트에도 나온다(docs/15 CR-05).
+**프로토콜 42 → 43**(f8-cookware): 메시지는 그대로다. 새 아이템과 요리법을 모르고 볶음밥에 냄비를 보여 줄 이전 클라이언트를 막는다.
+
+**아이템과 루팅.** 새 아이템 12개(스튜, 볶음밥, 잼, 샐러드, 끓인 라면, 고기 채소 구이, 철사, 도구 다섯: 냄비, 프라이팬, 양은 냄비, 주전자, 석쇠). 도구는 집·가게·대형마트, 더러운 물은 창고와 집, 철사는 자재 창고·공장·창고에 넣었다. 생고기와 달걀은 집에서 더 자주 나오고 대형마트에도 나온다(docs/15 CR-05).
 
 테스트: `tests/unit/crafting_rules_test.gd`(자료, 모자란 것, 쓰는 묶음), `crafting_service_test.gd`(시작·멈춤·완성, 재료 수 보존, 가득 찬 가방, 닳은 방망이, 경험치), `client_crafting_state_test.gd`(거울의 행 검사와 막대), `tests/integration/crafting_net_test.gd`(실제 ENet 서버 + 클라이언트 2), 화면은 `crafting_window_test.gd`·`crafting_view_test.gd`·`campfire_cook_pose_test.gd`, 모델은 `crafting_item_models_test.gd`.
 

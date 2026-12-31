@@ -154,7 +154,7 @@ func test_loot_fits_the_kind_of_building() -> void:
 	var table_of: Dictionary[String, String] = {}
 	for archetype: ProceduralBuildingArchetype in settings.archetypes:
 		table_of[archetype.building_type] = archetype.loot_table_id
-	assert_true(_loot_share(tables, table_of["supermarket"], FOOD_AND_DRINK) >= 0.95, "a supermarket is food and drink")
+	assert_true(_loot_share(tables, table_of["supermarket"], FOOD_AND_DRINK) >= 0.9, "a supermarket is food and drink, and a few things to cook with")
 	assert_true(tables.get_table(table_of["supermarket"]).rolls_min >= 3, "and a lot of it")
 	assert_true(_loot_share(tables, table_of["police_station"], [], "melee_") >= 0.15, "a police station has weapons")
 	assert_true(_loot_share(tables, table_of["police_station"], ["dev_bandage"]) >= 0.15, "and bandages")

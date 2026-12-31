@@ -232,8 +232,7 @@ func _hold(grip: Vector3, food: Vector3) -> void:
 	var from: Vector3 = _rig.global_transform * grip
 	var to: Vector3 = _rig.global_transform * food
 	var along: Vector3 = (to - from).normalized()
-	if _ware.is_empty():
-		to = from + along * maxf(from.distance_to(to), STICK_MIN_M)
+	to = from + along * maxf(from.distance_to(to), STICK_MIN_M)
 	# A turn now and then, half a round at a time.
 	var turns: float = floorf(_clock_sec / TURN_EVERY_SEC) + smoothstep(0.0, TURN_SEC, fmod(_clock_sec, TURN_EVERY_SEC))
 	var basis_along: Basis = Basis(Quaternion(Vector3.UP, along)) * Basis(Vector3.UP, turns * PI)

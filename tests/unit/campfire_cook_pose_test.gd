@@ -124,7 +124,7 @@ func _assert_stands_on_the_fire(cook: CookPose, ware: String) -> void:
 ## What is open is stirred with the stick, from near and from far.
 func test_an_open_pan_is_stirred_with_the_stick() -> void:
 	for ware: String in ["frying_pan", "ramen_pot", "grill_grate"]:
-		for away_m: float in [0.8, 1.3, 2.4]:
+		for away_m: float in [0.4, 1.3, 2.4]:
 			var what: String = "%s at %.1f m" % [ware, away_m]
 			var fire: Vector3 = Vector3(away_m, 0.0, 0.0)
 			var actor: StyleAActor = _standing("female").actor
