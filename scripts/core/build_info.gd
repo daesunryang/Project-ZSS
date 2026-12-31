@@ -220,7 +220,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    requester and who is making what (_rpc_rows, join fragment).
 ## 43: cookware. Six more items and three more recipes, and fried rice needs a
 ##    pan: a protocol 42 client would show other needs than the server has.
-const PROTOCOL_VERSION: int = 43
+## 44: repair. _rpc_request_start of CraftingNet has a third value, the item
+##    that is to be repaired; the condition of a broken melee weapon is 0 and
+##    it stays in the inventory.
+const PROTOCOL_VERSION: int = 44
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

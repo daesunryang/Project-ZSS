@@ -1,16 +1,17 @@
 class_name CraftingNetModule
 extends NetModule
-## The intents to make something and to stop, and who is making what (F-8,
-## docs/09 §14.33). Network only: every rule is in CraftingService.
+## The intents to make or repair something and to stop, and who is making
+## what (F-8, F-10, docs/09 §14.33). Network only: every rule is in CraftingService.
 ##
 ## RPC table (channel 0 = reliable ordered):
-##   client -> server  _rpc_request_start(request_id:int, recipe_id:String)
+##   client -> server  _rpc_request_start(request_id:int, recipe_id:String,
+##                     item_id:String, "" = nothing is repaired)
 ##   client -> server  _rpc_request_stop(request_id:int)
 ##   server -> owner   _rpc_result(request_id:int, ok:bool, reason:String)
 ##   server -> clients _rpc_rows(rows:Array of CraftingService rows)
 ##
-## A request names a recipe and nothing else; the server finds the fire and
-## the materials. Server checks, in order: joined (`not_joined`), argument
+## A request names a recipe and the item it repairs; the server finds the
+## fire and the materials. Server checks, in order: joined (`not_joined`), argument
 ## types (`bad_type`), request id >= 0 (`bad_sequence`), request rate
 ## (`rate_limited`), then CraftingService. Every refusal is counted and
 ## changes nothing; `reason` is "" exactly when ok.
@@ -75,9 +76,9 @@ func server_physics(_delta: float) -> void:
 # ------------------------------------------------------------ server side
 
 @rpc("any_peer", "call_remote", "reliable", 0)
-func _rpc_request_start(request_id: Variant, recipe_id: Variant) -> void:
-	if _is_accepted(INTENT_START, request_id, typeof(recipe_id) == TYPE_STRING):
-		_answer(int(request_id), _crafting.try_start(_world, network.sender_player_id(), str(recipe_id)))
+func _rpc_request_start(request_id: Variant, recipe_id: Variant, item_id: Variant) -> void:
+	if _is_accepted(INTENT_START, request_id, typeof(recipe_id) == TYPE_STRING and typeof(item_id) == TYPE_STRING):
+		_answer(int(request_id), _crafting.try_start(_world, network.sender_player_id(), str(recipe_id), str(item_id)))
 
 
 @rpc("any_peer", "call_remote", "reliable", 0)
@@ -137,13 +138,13 @@ func _send_rows(rows: Array[Dictionary]) -> void:
 
 # ------------------------------------------------------------ client side
 
-## Asks the server to make something. Returns the request id `craft_result`
+## Asks the server to make something, or to repair `item_id`. Returns the request id `craft_result`
 ## will carry, or NO_REQUEST when nothing was sent (not a joined client).
-func request_start(recipe_id: String) -> int:
+func request_start(recipe_id: String, item_id: String = "") -> int:
 	if not _can_ask():
 		return NO_REQUEST
 	_last_request_id += 1
-	send_raw_start(_last_request_id, recipe_id)
+	send_raw_start(_last_request_id, recipe_id, item_id)
 	return _last_request_id
 
 
@@ -158,9 +159,9 @@ func request_stop() -> int:
 
 ## Sends any arguments without a client-side check (tests: malformed input
 ## through the real RPC path).
-func send_raw_start(request_id: Variant, recipe_id: Variant) -> void:
+func send_raw_start(request_id: Variant, recipe_id: Variant, item_id: Variant = "") -> void:
 	if network != null and network.is_client():
-		_rpc_request_start.rpc_id(NetworkService.SERVER_PEER_ID, request_id, recipe_id)
+		_rpc_request_start.rpc_id(NetworkService.SERVER_PEER_ID, request_id, recipe_id, item_id)
 
 
 func _can_ask() -> bool:

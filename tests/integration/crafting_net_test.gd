@@ -238,6 +238,35 @@ func test_a_player_can_stop() -> void:
 	assert_eq(_carried(clients[0], "vegetable"), 2)
 
 
+## F-10: the client names the thing, everybody sees the work, and the owner's
+## mirror gets the better condition.
+func test_a_worn_weapon_is_repaired() -> void:
+	var repair: RecipeDefinition = RecipeCatalog.load_directory().get_recipe("repair_metal").duplicate() as RecipeDefinition
+	repair.work_sec = WORK_SEC
+	_config.recipes.add(repair)
+	var clients: Array[NetworkService] = await _start(["alice", "bob"])
+	if clients.is_empty():
+		return
+	var alice: NetworkService = clients[0]
+	var alice_id: String = alice.client_state.local_player_id
+	_give(alice, {"melee_hatchet": 1, "melee_wrench": 1, "scrap_metal": 5})
+	var hatchet: String = ConstructionTestKit.stacks(_world, _world.get_player(alice_id), "melee_hatchet")[0]
+	assert_true(_world.inventory.set_item_condition(_bag(alice), hatchet, 0.0).ok)
+	var results: Array[Array] = _results_of(alice)
+	var bob_endings: Array[Array] = _endings_of(clients[1])
+	var bobs: int = _module(clients[1]).request_start("repair_metal", hatchet)
+	var refused: Array[Array] = _results_of(clients[1])
+	assert_true(await _wait(func() -> bool: return not refused.is_empty()))
+	assert_eq(refused, [[bobs, false, CraftingRules.REASON_ITEM_MISSING]] as Array[Array], "nobody repairs what somebody else carries")
+	var request_id: int = _module(alice).request_start("repair_metal", hatchet)
+	assert_true(await _wait(func() -> bool: return _mirror(clients[1]).recipe_of(alice_id) == "repair_metal"), "bob sees alice at work")
+	assert_true(await _wait(func() -> bool: return not bob_endings.is_empty()), "it ends")
+	assert_eq(results, [[request_id, true, ""]] as Array[Array])
+	assert_eq(bob_endings, [[alice_id, "repair_metal", CraftingService.STOP_FINISHED]] as Array[Array])
+	assert_eq([_world.inventory.get_item(hatchet).condition, _carried(alice, "scrap_metal")], [0.5, 1])
+	await _assert_items_match(clients, "repaired")
+
+
 func test_malformed_and_hurried_requests_change_nothing() -> void:
 	var clients: Array[NetworkService] = await _start(["alice"])
 	if clients.is_empty():
@@ -251,13 +280,15 @@ func test_malformed_and_hurried_requests_change_nothing() -> void:
 	module.send_raw_start(2, null)
 	module.send_raw_start(3, "no_such_recipe")
 	module.send_raw_start(4, "s".repeat(5000))
-	assert_true(await _wait(func() -> bool: return _cluster.server.rejected_intent_count() == 6), "every one was refused (%d)" % _cluster.server.rejected_intent_count())
+	module.send_raw_start(5, RECIPE, 7)
+	assert_true(await _wait(func() -> bool: return _cluster.server.rejected_intent_count() == 7), "every one was refused (%d)" % _cluster.server.rejected_intent_count())
 	await _settle()
 	assert_eq(results, [
 		[1, false, IntentValidator.REASON_BAD_TYPE],
 		[2, false, IntentValidator.REASON_BAD_TYPE],
 		[3, false, CraftingService.REASON_UNKNOWN_RECIPE],
 		[4, false, CraftingService.REASON_UNKNOWN_RECIPE],
+		[5, false, IntentValidator.REASON_BAD_TYPE],
 	] as Array[Array], "answers go to usable request ids only, in order")
 	results.clear()
 	for request_id: int in range(10, 10 + CraftingNetModule.BURST * 4):
