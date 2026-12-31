@@ -27,10 +27,18 @@ const FLOAT_M: float = 0.003
 const SLICE_M: float = 0.005
 ## The middle of the pan in its model: the handle points to +Z.
 const PAN_MIDDLE: Vector3 = Vector3(0.0, 0.02, -0.10)
+## The pot in its model: the middle of the rod of its right ear (it runs along z),
+## the half thickness and the straight half length of it, the body round y.
+const EAR: Vector2 = Vector2(0.1245, 0.1005)
+const EAR_THICK_M: float = 0.006
+const EAR_LONG_M: float = 0.027
+const POT_RADIUS_M: float = 0.0895
+const POT_HIGH_M: float = 0.15
 ## Slices from the end of the handle to above the hand on a shovel.
 const HAND_SLICES: int = 80
-## No weapon in the hand, and one that is held by its body instead of a handle.
-const NOT_GRIPPED: PackedStringArray = ["unarmed", "melee_chainsaw"]
+## No weapon in the hand, one that is held by its body instead of a handle, and
+## one that is held by an ear (test_the_pot_is_held_by_its_ear).
+const NOT_GRIPPED: PackedStringArray = ["unarmed", "melee_chainsaw", "cooking_pot"]
 ## The sliders that reach the hand, one by one, together, and the plain body
 ## again. All together move the hand by 0.098.
 const BODIES: Array[Dictionary] = [{}, {"arms": 1.0}, {"arms": -1.0}, {"shoulders": 1.0}, {"frame": -1.0}, {"muscle": 1.0},
@@ -92,6 +100,43 @@ func test_the_frying_pan_hits_with_its_bottom() -> void:
 	var bottom := -pans[1].basis.y.normalized()
 	assert_true(way.dot(bottom) > 0.7, "the pan moves along its bottom by %.2f" % way.dot(bottom))
 	actor.free()
+
+
+## The palm is at the rod of the ear, no finger is in the rod or in the body
+## behind it, and the lid is on top when the pot hits.
+func test_the_pot_is_held_by_its_ear() -> void:
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT)
+	for sex: String in VIEW.SEXES:
+		var parts := _spawn(sex)
+		var actor := parts.actor
+		var rig := actor._skeleton
+		for gloves: Array in [["none", "hands"], ["work", "gloves_work"], ["half", "gloves_half"]]:
+			parts.set_look({"outer": "none", "top": "tee", "gloves": gloves[0]})
+			_swing_contact(parts, "cooking_pot")
+			var pot := rig.get_bone_global_pose(rig.find_bone(StyleAActor.RIGHT_HAND_BONE)) * actor._weapon_pivot.transform * actor._weapon.transform * (actor._weapon.get_child(0) as Node3D).transform
+			var part := _part(parts, gloves[1])
+			var owners := _owners(part, rig)
+			var skin := _skinned(part, rig)
+			var body := -INF
+			var rod := INF
+			var palm := INF
+			for vertex: int in skin.size():
+				if not owners[vertex].begins_with("mixamorig_RightHand"):
+					continue
+				var at := pot.affine_inverse() * skin[vertex]
+				if at.y > 0.0 and at.y < POT_HIGH_M:
+					body = maxf(body, POT_RADIUS_M - Vector2(at.x, at.z).length())
+				if absf(at.z) < EAR_LONG_M:
+					var far := Vector2(at.x, at.y).distance_to(EAR) - EAR_THICK_M
+					rod = minf(rod, far)
+					if owners[vertex] == "mixamorig_RightHand":
+						palm = minf(palm, far)
+			var what := "%s gloves %s" % [sex, gloves[0]]
+			assert_true(body < SINK_M, "%s: %.1f mm in the body of the pot" % [what, body * 1000.0])
+			assert_true(rod > -SINK_M and palm < FLOAT_M, "%s: %.1f mm from the ear, palm %.1f mm" % [what, rod * 1000.0, palm * 1000.0])
+			var up := (rig.global_transform.basis * pot.basis.y).normalized().y
+			assert_true(up > 0.8, "%s: the lid points up by %.2f" % [what, up])
+		actor.free()
 
 
 ## The opened fingers belong to the weapon: they do not open more with every

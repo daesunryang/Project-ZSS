@@ -19,15 +19,15 @@ const CLUB_DAMAGE: float = 30.0
 const STICK: String = "test_stick"
 const STICK_DAMAGE: float = 12.0
 
-## A cooking tool that also hits (user, 2026-12-31: "프라이팬을 무기로 써도 돼").
-const PAN: String = "frying_pan"
-## The F-3 list (feature plan "목록": 근접 무기) and the pan, shipped ids.
+## Cooking tools that also hit (user, 2026-12-31: "프라이팬을 무기로 써도 돼", "냄비도"), the stronger one first.
+const COOKWARE: PackedStringArray = ["frying_pan", "cooking_pot"]
+## The F-3 list (feature plan "목록": 근접 무기) and the cookware, shipped ids.
 const FOUND_WEAPONS: PackedStringArray = [
 	"dev_melee_pipe", "melee_wooden_bat", "melee_metal_bat", "melee_kitchen_knife",
 	"melee_hunting_knife", "melee_machete", "melee_katana", "melee_hatchet", "melee_fire_axe",
 	"melee_crowbar", "melee_hammer", "melee_sledgehammer", "melee_wrench", "melee_shovel",
 	"melee_pickaxe", "melee_sickle", "melee_chainsaw", "melee_baton", "melee_stun_baton",
-	PAN,
+	"frying_pan", "cooking_pot",
 ]
 const CRAFTED_WEAPONS: PackedStringArray = ["melee_spear", "melee_nail_bat", "melee_barbed_wire_bat"]
 const WEAPON_POOLS: PackedStringArray = ["melee_household", "melee_store", "melee_tools"]
@@ -177,20 +177,22 @@ func test_the_shipped_weapons_cover_the_f3_list_and_are_valid() -> void:
 	assert_true(chainsaw.noise_loudness <= config.noise.max_loudness)
 
 
-## Nobody chooses a weapon by hand, so a cook with any other weapon must not wear the pan.
-func test_the_frying_pan_beats_fists_and_gives_way_to_every_other_weapon() -> void:
+## Nobody chooses a weapon by hand, so a cook with any other weapon must not wear the cookware.
+func test_cookware_beats_fists_and_gives_way_to_every_other_weapon() -> void:
 	var weapons: MeleeWeaponCatalog = MeleeWeaponCatalog.load_directory()
-	var pan: MeleeWeaponDefinition = weapons.for_item(PAN)
-	assert_not_null(pan, "the pan is a weapon")
-	if pan == null:
-		return
 	var fists: MeleeWeaponDefinition = weapons.get_definition(UNARMED)
-	assert_true(pan.base_damage > fists.base_damage and pan.range_m >= fists.range_m and pan.arc_angle_deg >= fists.arc_angle_deg, "taking a pan is never worse than fists")
-	assert_eq(pan.max_durability, MeleeWeaponDefinition.MAX_DURABILITY_USES, "it lasts as long as a weapon may")
-	for weapon_id: String in weapons.weapon_ids():
-		if weapon_id != UNARMED and weapon_id != PAN:
-			assert_eq(weapons.pick_for_items([PAN, weapon_id], CombatSettings.WeaponRule.HIGHEST_DAMAGE).weapon_id, weapon_id, "before the pan")
-	assert_eq(weapons.pick_for_items(["cooking_pot", PAN], CombatSettings.WeaponRule.HIGHEST_DAMAGE).weapon_id, PAN, "the pan alone")
+	for tool_id: String in COOKWARE:
+		var tool: MeleeWeaponDefinition = weapons.for_item(tool_id)
+		assert_not_null(tool, tool_id + " is a weapon")
+		if tool == null:
+			continue
+		assert_true(tool.base_damage / tool.cooldown_sec > fists.base_damage / fists.cooldown_sec and tool.range_m >= fists.range_m and tool.arc_angle_deg >= fists.arc_angle_deg, tool_id + " is never worse than fists")
+		assert_eq(tool.max_durability, MeleeWeaponDefinition.MAX_DURABILITY_USES, tool_id + " lasts as long as a weapon may")
+		for weapon_id: String in weapons.weapon_ids():
+			if weapon_id != UNARMED and not COOKWARE.has(weapon_id):
+				assert_eq(weapons.pick_for_items([tool_id, weapon_id], CombatSettings.WeaponRule.HIGHEST_DAMAGE).weapon_id, weapon_id, "before " + tool_id)
+		assert_eq(weapons.pick_for_items(["kettle", tool_id], CombatSettings.WeaponRule.HIGHEST_DAMAGE).weapon_id, tool_id, "alone")
+	assert_eq(weapons.pick_for_items(["cooking_pot", "frying_pan"], CombatSettings.WeaponRule.HIGHEST_DAMAGE).weapon_id, "frying_pan", "the pan before the pot")
 
 
 func test_definition_rules_for_durability_and_rarity() -> void:

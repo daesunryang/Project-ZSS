@@ -71,11 +71,13 @@ const REPRESENTATIVES: Dictionary[String, String] = {
 	"melee_wooden_bat": "item_bat", "melee_metal_bat": "item_bat",
 	"melee_nail_bat": "item_bat", "melee_barbed_wire_bat": "item_bat",
 }
-## A cooking tool is made to stand on the ground. In the hand the end of its
-## handle is at the origin, the handle runs up +Y and the bottom faces -X, the
-## side that leads in the swing.
+## A cooking tool is made to stand on the ground. In the hand the end of the
+## pan's handle is at the origin, the handle runs up +Y and the bottom faces -X,
+## the side that leads in the swing. The pot is held by its right ear, where a
+## hand closes round a handle, with the lid on the side of the palm.
 const HELD_POSES: Dictionary[String, Transform3D] = {
 	"frying_pan": Transform3D(Basis(Vector3.BACK, -0.083) * Basis(Vector3.FORWARD, Vector3.RIGHT, Vector3.DOWN), Vector3(-0.0509, 0.2372, 0.0)),
+	"cooking_pot": Transform3D(Basis(Vector3.RIGHT, Vector3.BACK, Vector3.DOWN), Vector3(-0.1245, 0.087, -0.1005)),
 }
 # Legacy floor models point along +X and have an elevated handle.
 const FLOOR_GRIP_HEIGHT_M: Dictionary[String, float] = {
