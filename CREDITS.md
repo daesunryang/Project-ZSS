@@ -32,7 +32,19 @@
 ## Gun sounds (The Free Firearm Sound Library)
 
 - "The Free Firearm Sound Library" by Ben Jaszczak, Brian Nelson, Kevin Heras and Matthew Nanney, https://opengameart.org/content/the-free-firearm-sound-library, CC0 1.0 (public domain). No credit is required; this line is the record (downloaded 2026-12-28).
-- `assets/audio/firearm/` is cut out of its near recordings by `tools/audio/gun_sounds.mjs`: single shots, one channel, evened out; the long guns (.45 SMG, rifles, shotguns) are mixed from several of its recordings by `tools/audio/long_gun_mix.mjs`; `*_suppressed_*` is the same shot made dull and short. `back`, `forward`, `slam`, `seat` and `round` are its Winchester Model 12 worked by hand, `click` is its Ruger Single Six cocked. The recordings themselves are not in this repository.
+- `assets/audio/firearm/` is cut out of its near recordings by `tools/audio/gun_sounds.mjs`: single shots, one channel, evened out; the long guns (.45 SMG, rifles, shotguns) are mixed from several of its recordings by `tools/audio/long_gun_mix.mjs`; `*_suppressed_*` is the same shot made dull and short. `slam`, `seat` and `round` are its Winchester Model 12 worked by hand, `click` is its Ruger Single Six cocked. The recordings themselves are not in this repository.
+
+## Reload sounds (freesound.org)
+
+- `rifle_*`, `smg_*`, `bolt_*`, `lever_*`, `pump_*` and `double_*` in `assets/audio/firearm/` that end in `out`, `click`, `round`, `seat`, `back`, `forward`, `slam` or `shut` (and a number) are cut by `tools/audio/reload_sounds.mjs` out of the recordings below. Every page said CC0 1.0 (public domain) on 2026-12-31. No credit is required; this list is the record. The recordings themselves are not in this repository (the public preview files were used).
+- "AR15 Various Sounds" by wadaltmon, https://freesound.org/people/wadaltmon/sounds/263513/ (`rifle_*`)
+- "UZI Reloading" by KeshaFilm, https://freesound.org/people/KeshaFilm/sounds/628693/ (`smg_*`)
+- "Mosin Nagant Bolt Action Cycle" by Zott820, https://freesound.org/people/Zott820/sounds/370345/ (`bolt_click`, `bolt_back`, `bolt_forward`, `bolt_shut`)
+- "Bolt Action Rifle Reload" (Mauser K98) by AugustSandberg, https://freesound.org/people/AugustSandberg/sounds/508747/ (`bolt_round`)
+- "winchester 30-30 lever action EJECT.aif" by ceremonialchapstick, https://freesound.org/people/ceremonialchapstick/sounds/142895/ (`lever_*`)
+- "Remington 870 12 gauge shotgun pump racking cha chock" by TotallyPhilip, https://freesound.org/people/TotallyPhilip/sounds/755495/ (`pump_back`, `pump_forward`)
+- "Loading Shotgun.wav" by Dentrabert, https://freesound.org/people/Dentrabert/sounds/673317/ (`pump_round`, `double_round`)
+- "Single Barreled Shotgun Loading.wav" by sentryx86, https://freesound.org/people/sentryx86/sounds/52202/ (`double_click`, `double_seat`)
 
 ## Muzzle flames (Kenney Particle Pack)
 

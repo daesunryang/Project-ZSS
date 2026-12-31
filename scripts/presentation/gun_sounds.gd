@@ -1,15 +1,18 @@
 class_name GunSounds
 extends Node3D
 ## What is heard of the guns (docs/11 §2.31): shots, and the hands that work a gun.
-## Recordings of real guns (CREDITS.md), cut by tools/audio/gun_sounds.mjs. How loud a
-## shot is follows how far the zombies hear it. Times are seconds of the caller's clock.
+## Recordings of guns (CREDITS.md), cut by tools/audio/gun_sounds.mjs and reload_sounds.mjs.
+## How loud a shot is follows how far the zombies hear it. Times are seconds of the
+## caller's clock.
 
 const FOLDER: String = "res://assets/audio/firearm/"
 const BUS: StringName = &"SFX"
-## How many recordings there are of a sound; the handling sounds have one.
+## How many recordings there are of a sound, where there is more than one.
 const TAKES: Dictionary[String, int] = {
 	"pistol_9mm": 3, "smg_9mm": 3, "pistol_45": 2, "smg_45": 3, "revolver_357": 2, "rifle_556": 2, "rifle_762x39": 3,
 	"rifle_308": 2, "rifle_sniper": 2, "rifle_lever": 2, "shotgun_pump": 2, "shotgun_double": 2,
+	"rifle_out": 2, "rifle_seat": 2, "rifle_slam": 2, "bolt_click": 3, "bolt_back": 3, "bolt_forward": 3, "bolt_shut": 3,
+	"bolt_round": 3, "lever_back": 2, "lever_forward": 2, "pump_round": 3, "pump_back": 2, "pump_forward": 2,
 }
 const BY_AMMO: Dictionary[String, String] = {
 	"ammo_9mm": "pistol_9mm", "ammo_45": "pistol_45", "ammo_357": "revolver_357", "ammo_556": "rifle_556",
@@ -26,6 +29,22 @@ const PITCH_OF: Dictionary[String, float] = {
 }
 const SUPPRESSED: String = "_suppressed"
 const CLICK: String = "click"
+## A magazine lets go.
+const OUT: String = "out"
+## On what kind of gun the hands are heard. Pistols and revolvers are not here: the user
+## wanted theirs left as they were.
+const HANDLED: Dictionary[GunParts.Action, String] = {
+	GunParts.Action.CATCH: "rifle", GunParts.Action.OP_ROD: "rifle", GunParts.Action.HANDLE: "rifle",
+	GunParts.Action.FINGER: "smg", GunParts.Action.KNOB: "smg", GunParts.Action.BOLT: "bolt",
+	GunParts.Action.LEVER: "lever", GunParts.Action.PUMP: "pump", GunParts.Action.BREAK: "double",
+}
+## An SMG that has the slide of a pistol.
+const MACHINE_PISTOL: String = "gun_q9_machine_pistol"
+## What there is no recording of on that gun.
+const BORROWED: Dictionary[String, String] = {"bolt_out": "rifle_out", "bolt_seat": "rifle_seat", "lever_round": "bolt_round"}
+## How far into a recording of the hands its loudest moment is, by the end of its name;
+## the others are loudest at once.
+const LEAD_SEC: Dictionary[String, float] = {"seat": 0.08, "back": 0.10, "forward": 0.15, "slam": 0.03, "shut": 0.08, "_round": 0.10}
 const PITCH: float = 1.03
 ## The oldest gives way to a new one.
 const VOICES: int = 16
@@ -36,6 +55,9 @@ const LOUDEST: Vector2 = Vector2(80.0, -2.0)
 const UNIT_SHARE: float = 0.2
 const HANDLING_DB: float = -6.0
 const HANDLING_UNIT_M: float = 2.0
+## What the engine takes from the high notes of a quiet sound (its own default). The metal
+## of the recorded hands is heard whole.
+const DULLED_DB: float = -24.0
 ## Sound needs time; what is this near is heard at once.
 const SPEED_M_PER_SEC: float = 343.0
 const NEAR_M: float = 20.0
@@ -43,7 +65,7 @@ const NEAR_M: float = 20.0
 static var _streams: Dictionary[String, AudioStream] = {}
 
 var _next: int = 0
-## Shots still on their way: [at_sec, name, position, dB, unit_m, pitch].
+## Shots still on their way: [at_sec, name, position, dB, unit_m, pitch, dulled by dB].
 var _coming: Array[Array] = []
 
 
@@ -75,6 +97,22 @@ static func pitch_of(firearm_id: String) -> float:
 	return PITCH_OF.get(firearm_id, 1.0)
 
 
+## Which sound it is when `done` (ReloadMotion) is done to that gun.
+static func handling_name(firearm_id: String, done: String) -> String:
+	var kind: String = "smg" if firearm_id == MACHINE_PISTOL else HANDLED.get(GunParts.action_of(firearm_id), "")
+	if kind.is_empty():
+		return CLICK if done == OUT else done
+	var sound: String = "%s_%s" % [kind, done]
+	return BORROWED.get(sound, sound)
+
+
+static func lead_sec(sound: String) -> float:
+	for ending: String in LEAD_SEC:
+		if sound.ends_with(ending):
+			return LEAD_SEC[ending]
+	return 0.0
+
+
 ## The sound of that name, another take and a little higher or lower every time.
 static func stream(sound: String) -> AudioStream:
 	if not _streams.has(sound):
@@ -97,7 +135,7 @@ static func level_db(noise_loudness: float) -> float:
 ## `firearm`: with what is on it (FirearmCatalog.fitted).
 func shot(firearm: FirearmDefinition, suppressed: bool, at: Vector3, now_sec: float) -> void:
 	var distance: float = _ear(at).distance_to(at)
-	var row: Array = [now_sec + (distance / SPEED_M_PER_SEC if distance > NEAR_M else 0.0), shot_name(firearm, suppressed), at, level_db(firearm.noise_loudness), firearm.noise_loudness * UNIT_SHARE, pitch_of(firearm.firearm_id)]
+	var row: Array = [now_sec + (distance / SPEED_M_PER_SEC if distance > NEAR_M else 0.0), shot_name(firearm, suppressed), at, level_db(firearm.noise_loudness), firearm.noise_loudness * UNIT_SHARE, pitch_of(firearm.firearm_id), DULLED_DB]
 	if row[0] > now_sec:
 		_coming.append(row)
 	else:
@@ -106,7 +144,8 @@ func shot(firearm: FirearmDefinition, suppressed: bool, at: Vector3, now_sec: fl
 
 ## A sound of the hands (ReloadMotion.sounds), `at` the gun.
 func handling(sound: String, at: Vector3) -> void:
-	_play([0.0, sound, at, HANDLING_DB, HANDLING_UNIT_M, 1.0])
+	# The plain ones, which pistols and revolvers keep, have one word.
+	_play([0.0, sound, at, HANDLING_DB, HANDLING_UNIT_M, 1.0, 0.0 if sound.contains("_") else DULLED_DB])
 
 
 func update(now_sec: float) -> void:
@@ -131,6 +170,7 @@ func _play(row: Array) -> void:
 	voice.volume_db = row[3]
 	voice.unit_size = row[4]
 	voice.pitch_scale = row[5]
+	voice.attenuation_filter_db = row[6]
 	voice.play()
 
 

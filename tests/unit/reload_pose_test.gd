@@ -405,7 +405,7 @@ func test_a_stopped_reload_makes_the_gun_ready_for_the_shot() -> void:
 				assert_eq(opened > top * 0.9, emptied or bolt, "%s: opened as far as %f" % [name, opened])
 				assert_eq(cases[0], 1 if emptied else 0, "%s: the case of the last shot" % name)
 				if emptied and tenth < 7:
-					assert_true(heard.has("forward"), "%s: it is heard to close, %s" % [name, heard])
+					assert_true(heard.any(func(sound: String) -> bool: return sound.ends_with("_forward")), "%s: it is heard to close, %s" % [name, heard])
 				assert_true(_aim(actor)._plan == null and GunParts.mesh_of(actor._firearm).mesh == whole, "%s: closed before the next shot" % name)
 				assert_true(last[0].distance_to(hands[0]) < 0.03 and last[1].distance_to(hands[1]) < 0.03, "%s: aiming again" % name)
 				assert_true(actor._firearm_pivot.transform.is_equal_approx(grip), name)

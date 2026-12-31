@@ -1,6 +1,7 @@
 // Cuts the sounds of the guns (docs/11 §2.31) out of "The Free Firearm Sound Library" (CC0,
 // CREDITS.md): one shot each, one channel, evened out, and what a suppressor leaves of it.
-// The handling sounds are the quiet ones between two shots of the same recordings.
+// The handling sounds are the quiet ones between two shots of the same recordings; those of the
+// guns that are no pistol or revolver: reload_sounds.mjs.
 //   node tools/audio/gun_sounds.mjs <Prepared SFX Library> [out_dir]     (needs ffmpeg with libvorbis)
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -21,10 +22,8 @@ const SHOTS = {
   revolver_357: ['Smith & Wesson 642/V_27P', 28, true, [0.805, 6.215]],
 };
 // name: [recording, from, seconds, gain dB]: a pump shotgun worked by hand (slam: only its
-// end, for a bolt that a spring throws forward), a hammer cocked.
+// end, for a slide that a spring throws forward), a hammer cocked.
 const HANDLING = {
-  back: ['Model 12/K_22P', 3.265, 0.17, 30],
-  forward: ['Model 12/K_22P', 4.70, 0.2, 30],
   seat: ['Model 12/K_22P', 4.2, 0.17, 30],
   round: ['Model 12/K_22P', 3.84, 0.09, 42],
   click: ['Ruger Single Six/S_14P', 2.94, 0.07, 38],

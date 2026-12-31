@@ -8,6 +8,9 @@ const LOCAL: String = "player_000001"
 const OTHER: String = "player_000002"
 const PISTOL: String = "gun_k17_service"
 const PUMP_GUN: String = "gun_sg6_pump"
+## The user, 2026-12-31: the reload sounds more real, but not those of pistols and revolvers.
+const AS_THEY_WERE: Array[FirearmDefinition.Kind] = [FirearmDefinition.Kind.PISTOL, FirearmDefinition.Kind.REVOLVER]
+const PLAIN: PackedStringArray = ["click", "seat", "slam", "round"]
 
 static var _firearms: FirearmCatalog = null
 
@@ -106,20 +109,88 @@ func test_a_long_burst_needs_no_more_players() -> void:
 func test_the_hands_are_heard_doing_what_they_do() -> void:
 	assert_eq(_names(PISTOL, false, 12), PackedStringArray(["click", "seat"]), "a round is left: nobody touches the slide")
 	assert_eq(_names(PISTOL, true, 17), PackedStringArray(["click", "seat", "slam"]))
-	assert_eq(_names("gun_ars_short", true, 30), PackedStringArray(["click", "seat", "slam"]), "the catch")
-	assert_eq(_names("gun_kr62_rifle", true, 30), PackedStringArray(["click", "seat", "back", "slam"]), "the handle")
-	assert_eq(_names(PUMP_GUN, true, 2), PackedStringArray(["round", "round", "back", "forward"]))
-	assert_eq(_names(PUMP_GUN, false, 0), PackedStringArray(["back", "forward"]), "between two shots")
-	assert_eq(_names("gun_h7_bolt", false, 0), PackedStringArray(["click", "back", "forward", "click"]), "turned, drawn, pushed, turned")
+	assert_eq(_names("gun_ars_short", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "rifle_slam"]), "the catch")
+	assert_eq(_names("gun_kr62_rifle", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "rifle_back", "rifle_slam"]), "the handle")
+	assert_eq(_names("gun_v9_compact", true, 25), PackedStringArray(["smg_out", "smg_seat", "smg_back"]), "stays open")
+	assert_eq(_names("gun_t9_tactical", true, 36), PackedStringArray(["smg_out", "smg_seat", "smg_back", "smg_forward"]), "pushed home by the hand")
+	assert_eq(_names("gun_q9_machine_pistol", true, 33), PackedStringArray(["smg_out", "smg_seat", "smg_slam"]), "a slide, but no pistol")
+	assert_eq(_names(PUMP_GUN, true, 2), PackedStringArray(["pump_round", "pump_round", "pump_back", "pump_forward"]))
+	assert_eq(_names(PUMP_GUN, false, 0), PackedStringArray(["pump_back", "pump_forward"]), "between two shots")
+	assert_eq(_names("gun_l9_lever", true, 1), PackedStringArray(["bolt_round", "lever_back", "lever_forward"]))
+	assert_eq(_names("gun_h7_bolt", false, 0), PackedStringArray(["bolt_click", "bolt_back", "bolt_forward", "bolt_shut"]), "turned, drawn, pushed, turned")
+	assert_eq(_names("gun_s308_precision", true, 5), PackedStringArray(["rifle_out", "rifle_seat", "bolt_click", "bolt_back", "bolt_forward", "bolt_shut"]), "a bolt and a magazine")
 	assert_eq(_names("gun_r6_service", true, 6), PackedStringArray(["click", "round", "seat"]), "out, all six at once, in")
-	assert_eq(_names("gun_db_coach", true, 2), PackedStringArray(["click", "round", "seat"]))
+	assert_eq(_names("gun_db_coach", true, 2), PackedStringArray(["double_click", "double_round", "double_seat"]))
+
+
+func test_every_sound_of_the_hands_is_there_and_loudest_when_it_should_be() -> void:
+	var known: Dictionary[String, bool] = {}
 	for id: String in _firearms.firearm_ids():
-		for emptied: bool in [false, true]:
-			var before: float = 0.0
-			for row: Array in ReloadMotion.new(id, true, emptied, 1).sounds:
-				assert_true(float(row[0]) >= before and float(row[0]) < 1.0, "%s: one after the other" % id)
-				assert_not_null(GunSounds.stream(row[1]))
-				before = row[0]
+		var as_it_was: bool = AS_THEY_WERE.has(_firearms.get_definition(id).kind)
+		for rounds: int in [1, 0] if GunParts.BY_HAND.has(GunParts.action_of(id)) else [1]:
+			for emptied: bool in [false, true]:
+				var before: float = 0.0
+				for row: Array in ReloadMotion.new(id, true, emptied, rounds).sounds:
+					assert_true(float(row[0]) >= before and float(row[0]) < 1.0, "%s: one after the other" % id)
+					assert_eq(PLAIN.has(row[1]), as_it_was, "%s: %s" % [id, row[1]])
+					before = row[0]
+					known[row[1]] = true
+	for sound: String in known:
+		var heard: AudioStreamRandomizer = GunSounds.stream(sound) as AudioStreamRandomizer
+		for take: int in heard.streams_count:
+			var row: Vector2 = _loudest(heard.get_stream(take))
+			assert_true(heard.get_stream(take).get_length() < 0.45 and row.y > 0.05, "%s %d: short, and to be heard (%.2f)" % [sound, take, row.y])
+			# A magazine lets go with one click and comes out with another.
+			assert_true(absf(row.x - GunSounds.lead_sec(sound)) < (0.08 if sound.ends_with(GunSounds.OUT) else 0.03), "%s %d: loudest after %.3f s" % [sound, take, row.x])
+
+
+## [seconds into it, how loud] of the loudest 10 ms.
+func _loudest(stream: AudioStream) -> Vector2:
+	var playback: AudioStreamPlayback = stream.instantiate_playback()
+	playback.start()
+	var rate: float = AudioServer.get_mix_rate()
+	var frames: PackedVector2Array = playback.mix_audio(1.0, int(rate * 0.45))
+	var step: int = int(rate * 0.01)
+	var most: Vector2 = Vector2.ZERO
+	for from: int in range(0, frames.size() - step, step / 2):
+		var sum: float = 0.0
+		for index: int in range(from, from + step):
+			sum += frames[index].x * frames[index].x
+		if sqrt(sum / step) > most.y:
+			most = Vector2((from + step * 0.5) / rate, sqrt(sum / step))
+	return most
+
+
+func test_it_is_heard_the_moment_the_hand_does_it() -> void:
+	for id: String in [PISTOL, "gun_s24_marksman", "gun_kr62_rifle", "gun_h7_bolt", PUMP_GUN]:
+		var gun: FirearmDefinition = _firearms.get_definition(id)
+		var plan: ReloadMotion = ReloadMotion.new(id, id != PISTOL, true, gun.magazine_size)
+		if plan.out_to < INF:
+			assert_true(plan.sounds.any(func(row: Array) -> bool: return is_equal_approx(row[0], plan.out_to) and (row[1] as String).ends_with("seat")), "%s: the magazine is in" % id)
+		var parts: SurvivorParts = SurvivorParts.create("male")
+		_in_tree(parts.actor)
+		parts.follow_clips()
+		var clock: Array[float] = [0.0]
+		var heard: Array[Array] = []
+		parts.actor.gun_handled.connect(func(sound: String, _at: Vector3) -> void: heard.append([clock[0] + GunSounds.lead_sec(sound), sound]))
+		parts.actor.show_firearm(id)
+		parts.actor.start_reload(gun.reload_sec, true, gun.magazine_size)
+		while clock[0] < gun.reload_sec:
+			parts.actor.get_node("AimPose")._process(STEP_SEC)
+			clock[0] += STEP_SEC
+		assert_eq(heard.size(), plan.sounds.size(), id)
+		for index: int in mini(heard.size(), plan.sounds.size()):
+			var at_sec: float = float(plan.sounds[index][0]) * gun.reload_sec
+			assert_true(absf(float(heard[index][0]) - at_sec) < STEP_SEC * 1.5, "%s: %s at %.2f s, heard at %.2f s" % [id, plan.sounds[index][1], at_sec, heard[index][0]])
+
+
+func test_the_metal_is_heard_whole_and_a_pistol_as_it_was() -> void:
+	_sounds.handling("rifle_seat", Vector3.ZERO)
+	_sounds.handling("seat", Vector3.ZERO)
+	_sounds.shot(_firearms.get_definition("gun_ars_short"), false, Vector3.ZERO, NOW)
+	var dulled: Array = _sounds.get_children().slice(0, 3).map(func(voice: AudioStreamPlayer3D) -> float: return voice.attenuation_filter_db)
+	var engine: AudioStreamPlayer3D = _in_tree(AudioStreamPlayer3D.new()) as AudioStreamPlayer3D
+	assert_eq(dulled, [0.0, engine.attenuation_filter_db, engine.attenuation_filter_db])
 
 
 func test_a_survivor_who_reloads_is_heard_at_the_gun() -> void:

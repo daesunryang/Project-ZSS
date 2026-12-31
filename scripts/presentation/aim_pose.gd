@@ -463,7 +463,7 @@ func _go_on_reloading(held: bool, delta: float) -> void:
 			# Under the hand, where nobody sees it appear.
 			_actor.show_firearm(_gun_id, _attachments_after)
 		for row: Array in _plan.sounds:
-			var at_sec: float = float(row[0]) * _reload_sec
+			var at_sec: float = maxf(float(row[0]) * _reload_sec - GunSounds.lead_sec(row[1]), 0.0)
 			if _reload_clock_sec <= at_sec and _reload_clock_sec + delta > at_sec and _rig.is_inside_tree():
 				_actor.gun_handled.emit(row[1], _gun_in_world().origin)
 		_reload_clock_sec += delta
