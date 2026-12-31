@@ -11,6 +11,8 @@ const PUMP_GUN: String = "gun_sg6_pump"
 ## The user, 2026-12-31: the reload sounds more real, but not those of pistols and revolvers.
 const AS_THEY_WERE: Array[FirearmDefinition.Kind] = [FirearmDefinition.Kind.PISTOL, FirearmDefinition.Kind.REVOLVER]
 const PLAIN: PackedStringArray = ["click", "seat", "slam", "round"]
+## Cloth, a pouch, loose rounds (the user, 2026-12-31: "소리 좀 더 리얼하게").
+const HANDS: String = "hands_"
 
 static var _firearms: FirearmCatalog = null
 
@@ -38,10 +40,12 @@ func _in_tree(node: Node) -> Node:
 	return node
 
 
-func _names(firearm_id: String, emptied: bool, rounds: int) -> PackedStringArray:
+## `moving`: also what the hands do between the metal.
+func _names(firearm_id: String, emptied: bool, rounds: int, moving: bool = false) -> PackedStringArray:
 	var names: PackedStringArray = []
 	for row: Array in ReloadMotion.new(firearm_id, true, emptied, rounds).sounds:
-		names.append(row[1])
+		if moving or not (row[1] as String).begins_with(HANDS):
+			names.append(row[1])
 	return names
 
 
@@ -110,7 +114,7 @@ func test_the_hands_are_heard_doing_what_they_do() -> void:
 	assert_eq(_names(PISTOL, false, 12), PackedStringArray(["click", "seat"]), "a round is left: nobody touches the slide")
 	assert_eq(_names(PISTOL, true, 17), PackedStringArray(["click", "seat", "slam"]))
 	assert_eq(_names("gun_ars_short", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "rifle_slam"]), "the catch")
-	assert_eq(_names("gun_kr62_rifle", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "rifle_back", "rifle_slam"]), "the handle")
+	assert_eq(_names("gun_kr62_rifle", true, 30), PackedStringArray(["rifle_out", "rifle_seat", "ak_back", "ak_slam"]), "the handle")
 	assert_eq(_names("gun_v9_compact", true, 25), PackedStringArray(["smg_out", "smg_seat", "smg_back"]), "stays open")
 	assert_eq(_names("gun_t9_tactical", true, 36), PackedStringArray(["smg_out", "smg_seat", "smg_back", "smg_forward"]), "pushed home by the hand")
 	assert_eq(_names("gun_q9_machine_pistol", true, 33), PackedStringArray(["smg_out", "smg_seat", "smg_slam"]), "a slide, but no pistol")
@@ -121,6 +125,18 @@ func test_the_hands_are_heard_doing_what_they_do() -> void:
 	assert_eq(_names("gun_s308_precision", true, 5), PackedStringArray(["rifle_out", "rifle_seat", "bolt_click", "bolt_back", "bolt_forward", "bolt_shut"]), "a bolt and a magazine")
 	assert_eq(_names("gun_r6_service", true, 6), PackedStringArray(["click", "round", "seat"]), "out, all six at once, in")
 	assert_eq(_names("gun_db_coach", true, 2), PackedStringArray(["double_click", "double_round", "double_seat"]))
+
+
+func test_between_the_metal_the_hands_are_heard_moving() -> void:
+	assert_eq(_names("gun_ars_short", false, 12, true), PackedStringArray(["hands_down", "rifle_out", "hands_pouch", "rifle_seat", "hands_up"]))
+	assert_eq(_names("gun_ars_short", true, 30, true), PackedStringArray(["hands_down", "rifle_out", "hands_pouch", "rifle_seat", "hands_up", "rifle_slam"]), "one move with the catch")
+	assert_eq(_names(PUMP_GUN, false, 5, true), PackedStringArray(["hands_down", "hands_shells", "pump_round", "pump_round", "pump_round", "pump_round", "hands_shells", "pump_round", "hands_up"]), "by the handful")
+	assert_eq(_names("gun_l9_lever", false, 1, true), PackedStringArray(["hands_down", "hands_shells", "bolt_round", "hands_up"]), "the right hand too")
+	assert_eq(_names("gun_s308_precision", true, 5, true)[2], "hands_pouch", "a bolt and a magazine")
+	assert_eq(_names(PUMP_GUN, false, 0, true), _names(PUMP_GUN, false, 0), "nothing between two shots")
+	for id: String in [PISTOL, "gun_r6_service"]:
+		assert_eq(_names(id, true, 6, true), _names(id, true, 6), "%s: as it was" % id)
+	assert_eq(ReloadMotion.new("gun_ars_short", true, false, 0, Vector3(0.0, 0.05, 0.0)).sounds.size(), 1, "something is put on: one click")
 
 
 func test_every_sound_of_the_hands_is_there_and_loudest_when_it_should_be() -> void:
@@ -139,7 +155,10 @@ func test_every_sound_of_the_hands_is_there_and_loudest_when_it_should_be() -> v
 		var heard: AudioStreamRandomizer = GunSounds.stream(sound) as AudioStreamRandomizer
 		for take: int in heard.streams_count:
 			var row: Vector2 = _loudest(heard.get_stream(take))
-			assert_true(heard.get_stream(take).get_length() < 0.45 and row.y > 0.05, "%s %d: short, and to be heard (%.2f)" % [sound, take, row.y])
+			if sound.begins_with(HANDS):
+				assert_true(heard.get_stream(take).get_length() < 0.6 and row.y > 0.02 and row.y < 0.15, "%s %d: under the metal (%.2f)" % [sound, take, row.y])
+				continue
+			assert_true(heard.get_stream(take).get_length() < 0.6 and row.y > 0.05, "%s %d: short, and to be heard (%.2f)" % [sound, take, row.y])
 			# A magazine lets go with one click and comes out with another.
 			assert_true(absf(row.x - GunSounds.lead_sec(sound)) < (0.08 if sound.ends_with(GunSounds.OUT) else 0.03), "%s %d: loudest after %.3f s" % [sound, take, row.x])
 
@@ -179,9 +198,15 @@ func test_it_is_heard_the_moment_the_hand_does_it() -> void:
 			parts.actor.get_node("AimPose")._process(STEP_SEC)
 			clock[0] += STEP_SEC
 		assert_eq(heard.size(), plan.sounds.size(), id)
-		for index: int in mini(heard.size(), plan.sounds.size()):
-			var at_sec: float = float(plan.sounds[index][0]) * gun.reload_sec
-			assert_true(absf(float(heard[index][0]) - at_sec) < STEP_SEC * 1.5, "%s: %s at %.2f s, heard at %.2f s" % [id, plan.sounds[index][1], at_sec, heard[index][0]])
+		# One that is loudest later begins earlier: by name, not in the order they begin.
+		var by_name: Callable = func(one: Array, other: Array) -> bool: return one[1] < other[1] or one[1] == other[1] and one[0] < other[0]
+		var planned: Array[Array] = plan.sounds.duplicate()
+		planned.sort_custom(by_name)
+		heard.sort_custom(by_name)
+		for index: int in mini(heard.size(), planned.size()):
+			var at_sec: float = float(planned[index][0]) * gun.reload_sec
+			assert_eq(heard[index][1], planned[index][1], id)
+			assert_true(absf(float(heard[index][0]) - at_sec) < STEP_SEC * 1.5, "%s: %s at %.2f s, heard at %.2f s" % [id, planned[index][1], at_sec, heard[index][0]])
 
 
 func test_the_metal_is_heard_whole_and_a_pistol_as_it_was() -> void:

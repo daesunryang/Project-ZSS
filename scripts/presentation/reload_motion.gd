@@ -181,9 +181,22 @@ func _note_sounds() -> void:
 			sounds.append([row[1], "round"])
 	for index: int in range(1, part.size()):
 		_note_step(part[index - 1][0], part[index][0], part[index - 1][1], part[index][1])
+	if not _between_shots:
+		_note_moves()
 	for row: Array in sounds:
 		row[1] = GunSounds.handling_name(_id, row[1])
+	sounds = sounds.filter(func(row: Array) -> bool: return row[1] != "")
 	sounds.sort_custom(func(one: Array, other: Array) -> bool: return one[0] < other[0])
+
+
+## The gun comes down, a hand is at the belt, the gun goes up again.
+func _note_moves() -> void:
+	sounds.append([0.0, "down"])
+	for keys: Array[Array] in [left, right]:
+		for index: int in range(1, keys.size()):
+			if keys[index][1] == From.BELT and keys[index - 1][1] != From.BELT:
+				sounds.append([keys[index][0], "pouch" if out_to < INF else "shells"])
+	sounds.append([gun[-2][0], "up"])
 
 
 func _note_step(from_sec: float, to_sec: float, open_before: float, open: float) -> void:

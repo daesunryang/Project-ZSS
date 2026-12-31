@@ -13,6 +13,7 @@ const TAKES: Dictionary[String, int] = {
 	"rifle_308": 2, "rifle_sniper": 2, "rifle_lever": 2, "shotgun_pump": 2, "shotgun_double": 2,
 	"rifle_out": 2, "rifle_seat": 2, "rifle_slam": 2, "bolt_click": 3, "bolt_back": 3, "bolt_forward": 3, "bolt_shut": 3,
 	"bolt_round": 3, "lever_back": 2, "lever_forward": 2, "pump_round": 3, "pump_back": 2, "pump_forward": 2,
+	"ak_slam": 2, "hands_down": 3, "hands_pouch": 3, "hands_shells": 3, "hands_up": 3,
 }
 const BY_AMMO: Dictionary[String, String] = {
 	"ammo_9mm": "pistol_9mm", "ammo_45": "pistol_45", "ammo_357": "revolver_357", "ammo_556": "rifle_556",
@@ -34,17 +35,20 @@ const OUT: String = "out"
 ## On what kind of gun the hands are heard. Pistols and revolvers are not here: the user
 ## wanted theirs left as they were.
 const HANDLED: Dictionary[GunParts.Action, String] = {
-	GunParts.Action.CATCH: "rifle", GunParts.Action.OP_ROD: "rifle", GunParts.Action.HANDLE: "rifle",
+	GunParts.Action.CATCH: "rifle", GunParts.Action.OP_ROD: "rifle", GunParts.Action.HANDLE: "ak",
 	GunParts.Action.FINGER: "smg", GunParts.Action.KNOB: "smg", GunParts.Action.BOLT: "bolt",
 	GunParts.Action.LEVER: "lever", GunParts.Action.PUMP: "pump", GunParts.Action.BREAK: "double",
 }
+## What the hands do between that (ReloadMotion): the gun comes down, they reach for a
+## magazine or for loose rounds, the gun goes up. Heard on every gun of HANDLED.
+const MOVING: PackedStringArray = ["down", "pouch", "shells", "up"]
 ## An SMG that has the slide of a pistol.
 const MACHINE_PISTOL: String = "gun_q9_machine_pistol"
 ## What there is no recording of on that gun.
-const BORROWED: Dictionary[String, String] = {"bolt_out": "rifle_out", "bolt_seat": "rifle_seat", "lever_round": "bolt_round"}
+const BORROWED: Dictionary[String, String] = {"bolt_out": "rifle_out", "bolt_seat": "rifle_seat", "ak_out": "rifle_out", "ak_seat": "rifle_seat", "lever_round": "bolt_round"}
 ## How far into a recording of the hands its loudest moment is, by the end of its name;
 ## the others are loudest at once.
-const LEAD_SEC: Dictionary[String, float] = {"seat": 0.08, "back": 0.10, "forward": 0.15, "slam": 0.03, "shut": 0.08, "_round": 0.10}
+const LEAD_SEC: Dictionary[String, float] = {"seat": 0.08, "ak_back": 0.14, "back": 0.10, "forward": 0.15, "slam": 0.03, "shut": 0.08, "_round": 0.10}
 const PITCH: float = 1.03
 ## The oldest gives way to a new one.
 const VOICES: int = 16
@@ -97,9 +101,11 @@ static func pitch_of(firearm_id: String) -> float:
 	return PITCH_OF.get(firearm_id, 1.0)
 
 
-## Which sound it is when `done` (ReloadMotion) is done to that gun.
+## Which sound it is when `done` (ReloadMotion) is done to that gun, "" for none.
 static func handling_name(firearm_id: String, done: String) -> String:
 	var kind: String = "smg" if firearm_id == MACHINE_PISTOL else HANDLED.get(GunParts.action_of(firearm_id), "")
+	if MOVING.has(done):
+		return "" if kind.is_empty() else "hands_" + done
 	if kind.is_empty():
 		return CLICK if done == OUT else done
 	var sound: String = "%s_%s" % [kind, done]
