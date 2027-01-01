@@ -134,12 +134,16 @@ func test_build_keys_ranges_and_actions_come_from_the_presentation_resource() ->
 		ClientInputActions.BUILD_STORAGE_BOX: shipped.build_storage_box_key,
 		ClientInputActions.BUILD_CAMPFIRE: shipped.build_campfire_key,
 		ClientInputActions.BUILD_WORKBENCH: shipped.build_workbench_key,
+		ClientInputActions.BUILD_WINDOW: shipped.build_window_key,
+		ClientInputActions.BUILD_FENCE: shipped.build_fence_key,
+		ClientInputActions.BUILD_GATE: shipped.build_gate_key,
+		ClientInputActions.BUILD_BED: shipped.build_bed_key,
 		ClientInputActions.BUILD_ROTATE: shipped.build_rotate_key,
 		ClientInputActions.BUILD_DELIVER: shipped.build_deliver_key,
 		ClientInputActions.BUILD_WORK: shipped.build_work_key,
 		ClientInputActions.BUILD_REMOVE: shipped.build_remove_key,
 	}
-	assert_eq(keys.values(), [KEY_L, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_PERIOD, KEY_M, KEY_COMMA, KEY_DELETE])
+	assert_eq(keys.values(), [KEY_L, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0, KEY_PERIOD, KEY_M, KEY_COMMA, KEY_DELETE])
 	ClientInputActions.register(CameraSettings.new(), shipped)
 	for action: StringName in keys:
 		var events: Array[InputEvent] = InputMap.action_get_events(action)

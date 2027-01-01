@@ -369,11 +369,8 @@ def wall_panel(mesh, window=False, doorway=False):
             mesh.box((sign * half_open, 0, (lower + upper) / 2), (0.065, depth + 0.012, upper - lower), "trim")
         mesh.box((0, 0, upper), (half_open * 2, depth + 0.012, 0.075), "trim")
         if window:
-            mesh.box((0, 0, (lower + upper) / 2), (0.615, 0.045, upper - lower), "glass")
-            mesh.box((0, 0, (lower + upper) / 2), (0.041, 0.075, upper - lower), "trim")
-            mesh.box((0, 0, 1.43), (0.615, 0.075, 0.045), "trim")
+            # Open, without sash and glass: people see, shoot and hit through it (F-12).
             mesh.box((0, 0, lower), (0.73, depth + 0.014, 0.11), "stone")
-            mesh.box((-0.16, -0.024, 1.68), (0.16, 0.004, 0.027), "glass_light")
     else:
         mesh.box((0, 0, height / 2), (width, depth, height), "wall")
         for sign in (-1, 1):

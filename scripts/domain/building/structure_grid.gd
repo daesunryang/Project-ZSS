@@ -15,6 +15,7 @@ extends RefCounted
 ##   EDGE_LOW_Z  the side of tile (x, z) with the smaller z:
 ##               the segment z = z * m, x in [x * m, (x + 1) * m]
 ##   FURNITURE   what stands on the tile (x, z), with or without a floor
+## (a bed takes two of these: slots_of)
 ## Every edge between two tiles has exactly one slot (it is the low side of
 ## the tile with the larger coordinate), so two pieces can never stand on
 ## the same edge from its two sides.
@@ -47,6 +48,9 @@ const BOUNDS_EPSILON_M: float = 0.0001
 ## Two crossing times closer than this (as a fraction of the step) are the
 ## same crossing: the step goes through a grid corner.
 const TIE_TOLERANCE: float = 1.0e-9
+
+## The default of `passing` (is_step_blocked): every blocking edge stops.
+const NOTHING_PASSES: Dictionary[int, bool] = {}
 
 const _KEY_OFFSET: int = 1 << 20
 const _KEY_X_SHIFT: int = 23
@@ -107,6 +111,39 @@ static func slot_of(placement: int, tile: Vector2i, rotation: int) -> Vector3i:
 			return Vector3i(tile.x, tile.y, Layer.EDGE_LOW_X)
 
 
+## Every slot a piece takes, its own first. Furniture faces +Z at rotation 0
+## and turns clockwise; a piece of two tiles also fills the one in front of it.
+static func slots_of(definition: StructureDefinition, tile: Vector2i, rotation: int) -> Array[Vector3i]:
+	var slots: Array[Vector3i] = [slot_of(definition.placement, tile, rotation)]
+	if definition.two_tiles:
+		slots.append(slot_of(definition.placement, tile - SIDE_DIRECTIONS[rotation], rotation))
+	return slots
+
+
+## The middle of a piece. Distances to a structure are measured to this point.
+func anchor_of(definition: StructureDefinition, tile: Vector2i, rotation: int) -> Vector3:
+	var slots: Array[Vector3i] = slots_of(definition, tile, rotation)
+	return (slot_anchor(slots[0]) + slot_anchor(slots[-1])) * 0.5
+
+
+## True when a wall would run through the middle of a bed: an edge piece is
+## between the two tiles of this piece, or this is an edge piece between the
+## two tiles of one. `id_at`: slot -> structure id, "" = nothing there.
+static func cuts_furniture(definition: StructureDefinition, tile: Vector2i, rotation: int, id_at: Callable) -> bool:
+	if definition.two_tiles:
+		return not str(id_at.call(edge_inside(tile, rotation))).is_empty()
+	if not definition.is_edge():
+		return false
+	var beyond: Vector2i = tile + SIDE_DIRECTIONS[rotation]
+	var here: String = id_at.call(Vector3i(tile.x, tile.y, Layer.FURNITURE))
+	return not here.is_empty() and here == id_at.call(Vector3i(beyond.x, beyond.y, Layer.FURNITURE))
+
+
+## The edge between the two tiles of a piece that takes two (slots_of).
+static func edge_inside(tile: Vector2i, rotation: int) -> Vector3i:
+	return slot_of(StructureDefinition.Placement.EDGE, tile, (rotation + 2) % ROTATION_COUNT)
+
+
 ## The other slot of the same tile: the floor under furniture, or what stands
 ## on a floor. An edge slot has none and comes back as it is.
 static func across_tile(slot: Vector3i) -> Vector3i:
@@ -124,7 +161,6 @@ static func slot_key(slot: Vector3i) -> int:
 
 
 ## Where a slot is: the centre of the tile, the middle of an edge slot.
-## Distances to a structure are measured to this point.
 func slot_anchor(slot: Vector3i) -> Vector3:
 	match slot.z:
 		Layer.EDGE_LOW_X:
@@ -216,16 +252,17 @@ func resolve_step(from: Vector3, to: Vector3, blocking: Dictionary[int, bool], s
 	return Vector3(end_x, to.y, end_z)
 
 
-## True when a straight step from `from` to `to` crosses a blocking edge.
-func is_step_blocked(from: Vector3, to: Vector3, blocking: Dictionary[int, bool]) -> bool:
+## True when a straight step from `from` to `to` crosses a blocking edge that
+## is not one of `passing`.
+func is_step_blocked(from: Vector3, to: Vector3, blocking: Dictionary[int, bool], passing: Dictionary[int, bool] = NOTHING_PASSES) -> bool:
 	if blocking.is_empty() or not from.is_finite() or not to.is_finite():
 		return false
-	return _trace(from.x, from.z, to.x, to.z, blocking) != _HIT_NONE
+	return _trace(from.x, from.z, to.x, to.z, blocking, passing) != _HIT_NONE
 
 
 ## Walks the tiles from (fx, fz) to (tx, tz) and returns what stopped the
 ## walk (_HIT_*). On a hit the crossing is left in the _hit_* fields.
-func _trace(fx: float, fz: float, tx: float, tz: float, blocking: Dictionary[int, bool]) -> int:
+func _trace(fx: float, fz: float, tx: float, tz: float, blocking: Dictionary[int, bool], passing: Dictionary[int, bool] = NOTHING_PASSES) -> int:
 	var cx: int = floori(fx / module_m)
 	var cz: int = floori(fz / module_m)
 	var ex: int = floori(tx / module_m)
@@ -246,21 +283,27 @@ func _trace(fx: float, fz: float, tx: float, tz: float, blocking: Dictionary[int
 		if cx != ex and cz != ez and absf(time_x - time_z) <= TIE_TOLERANCE:
 			# Through the corner (line_x, line_z): blocked only when neither way
 			# around it is open (x first, or z first).
-			var x_first: bool = blocking.has(_edge_key(line_x, cz, Layer.EDGE_LOW_X)) or blocking.has(_edge_key(cx + step_x, line_z, Layer.EDGE_LOW_Z))
-			var z_first: bool = blocking.has(_edge_key(cx, line_z, Layer.EDGE_LOW_Z)) or blocking.has(_edge_key(line_x, cz + step_z, Layer.EDGE_LOW_X))
+			var x_first: bool = _stops(_edge_key(line_x, cz, Layer.EDGE_LOW_X), blocking, passing) or _stops(_edge_key(cx + step_x, line_z, Layer.EDGE_LOW_Z), blocking, passing)
+			var z_first: bool = _stops(_edge_key(cx, line_z, Layer.EDGE_LOW_Z), blocking, passing) or _stops(_edge_key(line_x, cz + step_z, Layer.EDGE_LOW_X), blocking, passing)
 			if x_first and z_first:
 				return _record_hit(_HIT_CORNER, minf(time_x, time_z), line_x, line_z, step_x, step_z)
 			cx += step_x
 			cz += step_z
 		elif time_x < time_z:
-			if blocking.has(_edge_key(line_x, cz, Layer.EDGE_LOW_X)):
+			var key_x: int = _edge_key(line_x, cz, Layer.EDGE_LOW_X)
+			if blocking.has(key_x) and not passing.has(key_x):
 				return _record_hit(_HIT_X, time_x, line_x, line_z, step_x, step_z)
 			cx += step_x
 		else:
-			if blocking.has(_edge_key(cx, line_z, Layer.EDGE_LOW_Z)):
+			var key_z: int = _edge_key(cx, line_z, Layer.EDGE_LOW_Z)
+			if blocking.has(key_z) and not passing.has(key_z):
 				return _record_hit(_HIT_Z, time_z, line_x, line_z, step_x, step_z)
 			cz += step_z
 	return _HIT_NONE
+
+
+static func _stops(key: int, blocking: Dictionary[int, bool], passing: Dictionary[int, bool]) -> bool:
+	return blocking.has(key) and not passing.has(key)
 
 
 func _record_hit(hit: int, time: float, line_x: int, line_z: int, step_x: int, step_z: int) -> int:

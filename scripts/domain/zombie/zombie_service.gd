@@ -1579,16 +1579,16 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 		if not needs_replan and _clock.action_time_sec >= nav_state.expires_at:
 			# Keep a still-valid detour instead of oscillating between equal wall
 			# ends. If structure removal opened the direct route, drop it now.
-			needs_replan = not world.is_line_blocked(zombie.position, goal)
+			needs_replan = not _is_way_blocked(world, zombie.position, goal)
 			if not needs_replan:
 				nav_state.expires_at = _clock.action_time_sec + navigation.settings.replan_timeout_sec
-		needs_replan = needs_replan or world.is_line_blocked(zombie.position, nav_state.waypoints[nav_state.waypoint_index])
+		needs_replan = needs_replan or _is_way_blocked(world, zombie.position, nav_state.waypoints[nav_state.waypoint_index])
 		if needs_replan:
 			nav_state.clear_path()
 	var known_blocked: bool = nav_state != null and (nav_state.waiting_for_plan or _clock.action_time_sec < nav_state.next_plan_at)
 	var direct_blocked: bool = false
 	if navigation != null and (nav_state == null or not nav_state.has_path()):
-		direct_blocked = known_blocked or world.is_line_blocked(zombie.position, goal)
+		direct_blocked = known_blocked or _is_way_blocked(world, zombie.position, goal)
 	if navigation != null and ((nav_state == null or not nav_state.has_path()) and direct_blocked or needs_replan):
 		_try_plan(navigation, zombie, goal)
 		nav_state = _navigation_states.get(zombie.zombie_id, null)
@@ -1623,6 +1623,12 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 	var cell: Vector2i = world.cell_coords_at(zombie.position)
 	if cell != _zombie_cells.get(zombie.zombie_id, cell):
 		_cross_border(world, zombie, previous, cell)
+
+
+## Whether something stops a zombie that walks straight there. Not the same as
+## a blocked line: it sees through a window it cannot climb (F-12).
+func _is_way_blocked(world: ServerWorld, from: Vector3, to: Vector3) -> bool:
+	return world.resolve_movement(ENTITY_KIND_ZOMBIE, from, to) != to
 
 
 func _try_plan(navigation: NavigationService, zombie: ZombieState, goal: Vector3) -> void:

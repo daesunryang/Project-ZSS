@@ -109,8 +109,10 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 	# and zombies. P3-5 (docs/09 §15.5): its step() advances the work on
 	# structures under construction; after survival, whose deaths, rests and
 	# handling multipliers of this tick it reads.
-	if world.register_system(BuildingService.new(config.building, config.structures, world.ids, world.registry, world.clock)) != OK:
+	var building: BuildingService = BuildingService.new(config.building, config.structures, world.ids, world.registry, world.clock)
+	if world.register_system(building) != OK:
 		return null
+	survival.rest_changed.connect(building.on_rest_changed)
 	# P3-6: live structure edge queries for bounded zombie paths and opaque
 	# line checks. It must follow building, whose public grid state it reads.
 	if world.register_system(NavigationService.new(config.navigation)) != OK:

@@ -78,6 +78,10 @@ const ENTRIES: Array[Array] = [
 	["build_storage_box_key", Source.PRESENTATION, ClientInputActions.BUILD_STORAGE_BOX, GROUP_BUILD, "보관 상자 고르기"],
 	["build_campfire_key", Source.PRESENTATION, ClientInputActions.BUILD_CAMPFIRE, GROUP_BUILD, "모닥불 고르기"],
 	["build_workbench_key", Source.PRESENTATION, ClientInputActions.BUILD_WORKBENCH, GROUP_BUILD, "작업대 고르기"],
+	["build_window_key", Source.PRESENTATION, ClientInputActions.BUILD_WINDOW, GROUP_BUILD, "창문 벽 고르기"],
+	["build_fence_key", Source.PRESENTATION, ClientInputActions.BUILD_FENCE, GROUP_BUILD, "울타리 고르기"],
+	["build_gate_key", Source.PRESENTATION, ClientInputActions.BUILD_GATE, GROUP_BUILD, "울타리 문 고르기"],
+	["build_bed_key", Source.PRESENTATION, ClientInputActions.BUILD_BED, GROUP_BUILD, "침대 고르기"],
 	["build_rotate_key", Source.PRESENTATION, ClientInputActions.BUILD_ROTATE, GROUP_BUILD, "돌리기"],
 	["build_deliver_key", Source.PRESENTATION, ClientInputActions.BUILD_DELIVER, GROUP_BUILD, "자재 넣기"],
 	["build_work_key", Source.PRESENTATION, ClientInputActions.BUILD_WORK, GROUP_BUILD, "작업 시작·멈추기"],
@@ -90,7 +94,7 @@ const ENTRIES: Array[Array] = [
 
 ## Keys that may use the number keys 1-9: they act only in the build mode,
 ## where the number keys do not choose answers.
-const DIGIT_KEY_SETTINGS: PackedStringArray = ["build_floor_key", "build_wall_key", "build_door_key", "build_storage_box_key", "build_campfire_key", "build_workbench_key", "build_rotate_key"]
+const DIGIT_KEY_SETTINGS: PackedStringArray = ["build_floor_key", "build_wall_key", "build_door_key", "build_storage_box_key", "build_campfire_key", "build_workbench_key", "build_window_key", "build_fence_key", "build_gate_key", "build_bed_key", "build_rotate_key"]
 ## The only key that may be the settings key (its shipped default; the
 ## conversation is ended first while it is open).
 const MENU_KEY_SETTINGS: PackedStringArray = ["npc_talk_end_key"]

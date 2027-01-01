@@ -195,11 +195,11 @@ func request_melee_attack(world: ServerWorld, player_id: String, aim_yaw: float)
 	if weapon_item != null:
 		event["weapon_item_id"] = weapon_item.item_instance_id
 		event["durability_left"] = weapon.uses_left(weapon_item.condition)
-	var target_id: String = _pick_zombie(zombies, player.position, yaw, weapon)
+	var target_id: String = _pick_zombie(world, zombies, player.position, yaw, weapon)
 	if not target_id.is_empty():
 		_hit(zombies, survival, player_id, weapon, target_id, event)
 	else:
-		_hit_other(survival, player, yaw, weapon, event)
+		_hit_other(world, survival, player, yaw, weapon, event)
 	if bool(event["hit"]) and weapon_item != null:
 		_wear(world, player, weapon, weapon_item, event)
 	_make_noise(world, player, weapon)
@@ -326,13 +326,19 @@ func _wear(world: ServerWorld, player: PlayerState, weapon: MeleeWeaponDefinitio
 	GameLogger.info("combat", "weapon broke", {"player_id": player.player_id, "entity_id": item.item_instance_id, "weapon_id": weapon.weapon_id, "operation": "melee_break"})
 
 
+## Whether a swing gets as far as `at`: within the weapon's range and not
+## behind a wall or a closed door (it passes a window and a fence; F-12).
+func _reaches(world: ServerWorld, origin: Vector3, at: Vector3, weapon: MeleeWeaponDefinition) -> bool:
+	return ZombiePerception.flat_distance(origin, at) <= weapon.range_m and not world.is_line_blocked(origin, at)
+
+
 ## Nearest living zombie inside the weapon's range and arc ("" = none).
-func _pick_zombie(zombies: ZombieService, origin: Vector3, aim_yaw: float, weapon: MeleeWeaponDefinition) -> String:
+func _pick_zombie(world: ServerWorld, zombies: ZombieService, origin: Vector3, aim_yaw: float, weapon: MeleeWeaponDefinition) -> String:
 	var candidate_ids: PackedStringArray = []
 	var candidate_positions: PackedVector3Array = []
 	for zombie_id: String in zombies.zombie_ids():
 		var zombie: ZombieState = zombies.get_zombie(zombie_id)
-		if zombie == null or not zombie.is_alive():
+		if zombie == null or not zombie.is_alive() or not _reaches(world, origin, zombie.position, weapon):
 			continue
 		candidate_ids.append(zombie_id)
 		candidate_positions.append(zombie.position)
@@ -359,7 +365,7 @@ func _hit(zombies: ZombieService, survival: SurvivalService, player_id: String, 
 
 ## No zombie is in the arc: the nearest target of the registered sources
 ## (F-25: an NPC), if any, takes the same damage roll.
-func _hit_other(survival: SurvivalService, player: PlayerState, aim_yaw: float, weapon: MeleeWeaponDefinition, event: Dictionary) -> void:
+func _hit_other(world: ServerWorld, survival: SurvivalService, player: PlayerState, aim_yaw: float, weapon: MeleeWeaponDefinition, event: Dictionary) -> void:
 	if _target_sources.is_empty():
 		return
 	var candidate_ids: PackedStringArray = []
@@ -367,7 +373,7 @@ func _hit_other(survival: SurvivalService, player: PlayerState, aim_yaw: float, 
 	var source_of: Dictionary[String, MeleeTargetSource] = {}
 	for source: MeleeTargetSource in _target_sources:
 		for target_id: String in source.melee_target_ids():
-			if source_of.has(target_id):
+			if source_of.has(target_id) or not _reaches(world, player.position, source.melee_target_position(target_id), weapon):
 				continue
 			source_of[target_id] = source
 			candidate_ids.append(target_id)

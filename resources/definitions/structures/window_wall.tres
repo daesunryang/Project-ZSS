@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="StructureDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/building/structure_definition.gd" id="1_structure"]
+
+[resource]
+script = ExtResource("1_structure")
+definition_id = "window_wall"
+display_name = "창문 벽"
+placement = 1
+blocks_movement = true
+see_through = true
+max_health = 150.0
+build_costs = Dictionary[String, int]({
+"dev_nails": 3,
+"dev_wood": 5
+})
+build_work_sec = 10.0
+cancel_refund_percent = 100
+demolish_refund_percent = 50

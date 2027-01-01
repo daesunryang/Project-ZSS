@@ -1223,8 +1223,13 @@ func _sync_player_visuals() -> void:
 		visual.visible = _player_shown(player_id)
 		visual.position = GroundHeight.lifted(entry.get("position", Vector3.ZERO) as Vector3)
 		var yaw: float = _yaw if is_local and _firearm_view.is_aiming() else float(entry.get("yaw", 0.0))
+		var bed: Variant = _build_presentation.bed_under(_state.position_of(player_id)) if alive and resting and _build_presentation != null else null
+		if bed != null:
+			# The head on the pillow: the model faces away from its yaw (docs/11 §2.33).
+			visual.position = (bed as Transform3D) * StyleAActor.SLEEP_SOLES_M
+			yaw = (bed as Transform3D).basis.get_euler().y + PI
 		if actor != null:
-			var clip: StringName = StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &"")
+			var clip: StringName = StyleAActor.SLEEP if bed != null else (StyleAActor.LIE if lying else (StyleAActor.PRONE if prone else &""))
 			actor.sync_pose(visual.position, yaw, _state.last_snapshot_tick, _player_snapshot_hz, _player_run_threshold_mps, clip)
 		var tilt: float = ClientPresentationFormatter.player_pose_tilt_rad(alive, resting, prone, _presentation)
 		var center_height: float = radius if lying else ClientPresentationFormatter.player_body_center_height(radius, height, tilt)
@@ -1578,6 +1583,7 @@ func _refresh_survival_hud() -> void:
 		"character_generation": _survival_state.character_generation(),
 		"character_name": _character_state.character_name(_survival_state.local_player_id) if _character_state != null else "",
 		"resting": _survival_state.is_resting(_survival_state.local_player_id),
+		"in_bed": _build_presentation != null and _state != null and _build_presentation.bed_under(_state.position_of(_survival_state.local_player_id)) != null,
 		"posture": PlayerPosture.name_of(_local_posture()),
 	}
 	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(_settings, _presentation.crafting_key)

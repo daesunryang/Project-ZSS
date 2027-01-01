@@ -12,7 +12,7 @@ extends Resource
 ##         edge, whichever of the two tiles it was placed from.
 ##   FURNITURE  it stands on a tile, also on a floor somebody laid there (a
 ##         storage box, a workbench). One per tile, not where a fire burns
-##         (shares_tile_with).
+##         (shares_tile_with). A bed takes the next tile as well (two_tiles).
 ## A door is an edge piece: it takes the same slot a wall would take
 ## (docs/04 §2 "문/창문: 벽 슬롯"), not a slot inside a wall. PROVISIONAL
 ## (docs/15 P3-092, P3-093).
@@ -39,8 +39,17 @@ const FULL_PERCENT: int = 100
 ## and zombies (a door: only while it is closed). Edge pieces only: the
 ## collision looks at tile edges, not at tiles.
 @export var blocks_movement: bool = false
+## True when a piece that blocks movement stops bodies only: sight, shots,
+## blasts and blows pass through or over it (a window, a fence; F-12).
+@export var see_through: bool = false
 ## True when players can open and close the piece (edge pieces only).
 @export var is_door: bool = false
+## Furniture that fills the tile in front of its own as well (a bed;
+## StructureGrid.slots_of).
+@export var two_tiles: bool = false
+## A bed: how many times faster fatigue falls for who sleeps in it. 0 = nobody
+## lies down on this piece. PROVISIONAL (docs/15 §60).
+@export_range(0.0, 10.0) var rest_recovery: float = 0.0
 ## Optional placeholder mesh size in metres. Vector3.ZERO uses the standard
 ## tile / edge dimensions from ClientPresentationSettings. This keeps
 ## furniture-like tile pieces data-driven without changing network rows.
@@ -85,6 +94,10 @@ func is_edge() -> bool:
 	return placement == Placement.EDGE
 
 
+func is_bed() -> bool:
+	return rest_recovery > 0.0
+
+
 func burns() -> bool:
 	return not fuel_item_id.is_empty()
 
@@ -103,6 +116,12 @@ func validate() -> PackedStringArray:
 		errors.append("%s: unknown placement" % definition_id)
 	if blocks_movement and placement != Placement.EDGE:
 		errors.append("%s: only edge pieces can block movement" % definition_id)
+	if see_through and not blocks_movement:
+		errors.append("%s: only a piece that blocks movement can be see_through" % definition_id)
+	if (two_tiles or rest_recovery != 0.0) and placement != Placement.FURNITURE:
+		errors.append("%s: only furniture can take two tiles or be slept in" % definition_id)
+	if not is_finite(rest_recovery) or rest_recovery < 0.0:
+		errors.append("%s: rest_recovery must be >= 0" % definition_id)
 	if is_door and placement != Placement.EDGE:
 		errors.append("%s: a door must be an edge piece" % definition_id)
 	if not visual_size_m.is_finite() or visual_size_m.x < 0.0 or visual_size_m.y < 0.0 or visual_size_m.z < 0.0 or (visual_size_m != Vector3.ZERO and (visual_size_m.x <= 0.0 or visual_size_m.y <= 0.0 or visual_size_m.z <= 0.0)):

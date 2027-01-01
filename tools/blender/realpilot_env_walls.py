@@ -563,7 +563,8 @@ def build_dev_wall():
 
 
 def build_window_wall():
-    """Wall with a window opening (x +-0.31, z 0.91 .. 1.88), the same on both faces."""
+    """Wall with an open window (x +-0.31, z 0.91 .. 1.88), the same on both faces. No sash and
+    no glass: people see, shoot and hit through it (F-12, StructureDefinition.see_through)."""
     b = Build()
     profile = wall_profile()
     hw, zb, zt = 0.31, 0.91, 1.88
@@ -583,26 +584,12 @@ def build_window_wall():
         b.box(-hw, hw, WALL_FACE - 0.005, 0.112, zt, zt + 0.05, "trim", 0.97, skip="blr")
 
     both_faces(b, face)
-    # lining of the opening (reveal), sash and panes; the pane is two-sided
+    # lining of the opening (reveal)
     lining = 0.028
     b.box(-hw, -hw + lining, -WALL_FACE, WALL_FACE, zb, zt, "trim", 0.9, skip="ldu")
     b.box(hw - lining, hw, -WALL_FACE, WALL_FACE, zb, zt, "trim", 0.9, skip="rdu")
     b.box(-hw, hw, -WALL_FACE, WALL_FACE, zt - lining, zt, "trim", 0.8, skip="lru")
     b.box(-hw, hw, -WALL_FACE, WALL_FACE, zb, zb + 0.004, "trim", 1.0, skip="lrd")
-    x0, x1, z0, z1 = -hw + lining, hw - lining, zb + 0.004, zt - lining
-    sf, depth = 0.04, 0.026
-    b.box(x0, x0 + sf, -depth, depth, z0, z1, "trim", 0.95, skip="l")
-    b.box(x1 - sf, x1, -depth, depth, z0, z1, "trim", 0.95, skip="r")
-    b.box(x0 + sf, x1 - sf, -depth, depth, z1 - sf, z1, "trim", 0.95, skip="lru")
-    b.box(x0 + sf, x1 - sf, -depth, depth, z0, z0 + sf, "trim", 0.95, skip="lrd")
-    b.box(-0.016, 0.016, -depth + 0.006, depth - 0.006, z0 + sf, z1 - sf, "trim", 0.95, skip="ud")
-    mid = 1.43
-    b.box(x0 + sf, x1 - sf, -depth + 0.004, depth - 0.004, mid - 0.015, mid + 0.015, "trim", 0.95, skip="lr")
-    for za, zc in ((z0 + sf, mid - 0.015), (mid + 0.015, z1 - sf)):
-        for xa, xc in ((x0 + sf, -0.016), (0.016, x1 - sf)):
-            for side in (1, -1):
-                b.quad([(xa, side * 0.004, za), (xc, side * 0.004, za), (xc, side * 0.004, zc), (xa, side * 0.004, zc)],
-                       (0, side, 0), "glass", 1.0)
     return make_object("window_wall", b.parts, wall_ager())
 
 

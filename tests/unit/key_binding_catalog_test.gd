@@ -83,6 +83,10 @@ func test_esc_digits_and_the_windows_key_follow_their_rules() -> void:
 	var digit: Dictionary = KeyBindingCatalog.check_binding(keys, "consume_key", KEY_5)
 	assert_false(bool(digit["ok"]), "digits choose answers")
 	assert_contains(str(digit["message"]), "숫자 1~9")
+	# The ten pieces use the ten digits (F-12): one is freed first.
+	assert_contains(str(KeyBindingCatalog.check_binding(keys, "build_wall_key", KEY_9)["message"]), "울타리 문 고르기")
+	keys["build_gate_key"] = KEY_KP_9
+	keys["build_bed_key"] = KEY_KP_0
 	assert_true(bool(KeyBindingCatalog.check_binding(keys, "build_wall_key", KEY_9)["ok"]), "build select keys may use a free digit")
 	assert_true(bool(KeyBindingCatalog.check_binding(keys, "consume_key", KEY_0)["ok"]), "0 chooses no answer")
 	assert_false(bool(KeyBindingCatalog.check_binding(keys, "drop_key", KEY_META)["ok"]), "the Windows key")
@@ -111,6 +115,7 @@ func test_any_set_the_rules_allow_satisfies_both_resources_checks() -> void:
 	# Swap a camera key with a presentation key in two allowed steps.
 	keys["move_forward_key"] = KEY_UP
 	keys["drop_key"] = KEY_W
+	keys["build_gate_key"] = KEY_KP_9
 	keys["build_rotate_key"] = KEY_9
 	keys["npc_talk_end_key"] = KEY_BACKSPACE
 	assert_eq(KeyBindingCatalog.validate_keys(keys), PackedStringArray())

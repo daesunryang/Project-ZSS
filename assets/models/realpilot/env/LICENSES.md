@@ -12,7 +12,7 @@
 
 ## 모델 (GLB)
 
-이 폴더의 GLB 77개(`*.glb`, `buildings/`, `yards/`)는 Blender 5.3에서 스크립트가 처음부터 만든 도형이다. 외부 모델을 가져오지 않았고 GLB 안에 텍스처가 없다(재질 이름 `rp_opaque`·`rp_cutout`과 정점 색 알파의 층 번호만 있고, 게임이 `layers.json` 순서대로 `textures/`의 텍스처를 입힌다). 저작권이 걸린 외부 소재는 아래 텍스처뿐이며 모두 CC0다.
+아래 표의 GLB(`*.glb`, `buildings/`, `yards/`)는 Blender 5.3에서 스크립트가 처음부터 만든 도형이다. 외부 모델을 가져오지 않았고 GLB 안에 텍스처가 없다(재질 이름 `rp_opaque`·`rp_cutout`과 정점 색 알파의 층 번호만 있고, 게임이 `layers.json` 순서대로 `textures/`의 텍스처를 입힌다). 저작권이 걸린 외부 소재는 아래 텍스처뿐이며 모두 CC0다.
 
 | 파일 | 만든 스크립트 |
 | --- | --- |
@@ -22,6 +22,7 @@
 | `buildings/bed`, `table`, `chair`, `shelf`, `sofa`, `kitchen`, `counter`, `dev_cabinet`, `dev_crate`, `dev_storage_box`, `dev_storage_box_container` | `tools/blender/realpilot_env_furniture.py` |
 | `yards/` 17개, `buildings/trailer_step`, `trailer_running_gear`, `repair_roller_door`, `bricks`, `bridge_rail` | `tools/blender/realpilot_env_yards.py` |
 | `workbench`(2026-12-31, 플레이어가 짓는 작업대) | `tools/blender/workbench.py` |
+| `fence`, `fence_gate`, `fence_gate_leaf`(2027-01-01, 플레이어가 짓는 울타리와 문) | `tools/blender/fence.py` |
 | `items/` 54개(`gun_*` 35 + 내장 `socket_*` 빈 오브젝트, `att_*` 13, `ammo_*` 6 — 외부 모델·새 텍스처 없음, 기존 `layers.json` 층만 사용) | `tools/blender/realpilot_guns_rp.py` |
 
 ## 텍스처 (`textures/`)

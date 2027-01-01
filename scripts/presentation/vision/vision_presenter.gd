@@ -281,7 +281,7 @@ func _on_structure(structure_id: String) -> void:
 	var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
 	_slots[structure_id] = slot
 	_field.set_edge(slot, definition != null and VisionGrid.structure_stops_sight(definition.blocks_movement, definition.is_door,
-		str(entry.get(ClientStructureState.KEY_STATE, "")), entry.get(ClientStructureState.KEY_DOOR_OPEN, false) == true, false))
+		str(entry.get(ClientStructureState.KEY_STATE, "")), entry.get(ClientStructureState.KEY_DOOR_OPEN, false) == true, definition.see_through))
 
 
 func _on_structure_removed(structure_id: String) -> void:

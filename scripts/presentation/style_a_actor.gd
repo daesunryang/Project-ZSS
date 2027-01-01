@@ -22,6 +22,10 @@ const IDLE: StringName = &"idle"
 const WALK: StringName = &"walk"
 const RUN: StringName = &"run"
 const LIE: StringName = &"lie"
+## In a bed: the breathing idle on its back. The soles are this far from the
+## middle of the mattress (the bed's head end is its -Z side).
+const SLEEP: StringName = &"sleep"
+const SLEEP_SOLES_M: Vector3 = Vector3(0.0, 0.13, 0.86)
 const PRONE: StringName = &"prone"
 const SWING: StringName = &"swing"
 const ATTACK: StringName = &"attack"
@@ -453,6 +457,7 @@ func sync_pose(at: Vector3, yaw: float, tick: int, tick_rate: float, run_mps: fl
 	if _combat_falling:
 		return
 	_posture = posture
+	rotation.x = -PI * 0.5 if posture == SLEEP else 0.0
 	if _combat_stopped:
 		return
 	if posture != &"":
@@ -583,7 +588,7 @@ func _react_to_hit() -> void:
 func _posture_clip(posture: StringName) -> StringName:
 	if posture == PRONE and _movement_left > 0.0 and _animation.has_animation(_clip(CRAWL)):
 		return CRAWL
-	return posture
+	return IDLE if posture == SLEEP else posture
 
 
 func _pace_for(clip: StringName) -> float:

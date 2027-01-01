@@ -107,7 +107,7 @@ static func build_rest_lines(vitals: Dictionary, settings: ClientPresentationSet
 	var key: String = key_label(settings.rest_key)
 	var lines: PackedStringArray = []
 	if vitals.get("resting", false) == true:
-		lines.append("휴식 중 (피로 회복) | 일어나기 [%s]" % key)
+		lines.append(("침대에서 휴식 중 (피로가 더 빨리 회복) | 일어나기 [%s]" if vitals.get("in_bed", false) == true else "휴식 중 (피로 회복) | 일어나기 [%s]") % key)
 	else:
 		lines.append("눕기 [%s]" % key)
 	# P2-T10: fatigue lowers work ability (melee damage and later work).

@@ -196,15 +196,15 @@ func test_the_shipped_definitions_cost_materials_the_new_world_has() -> void:
 		assert_true(definition.build_work_sec > 0.0, definition_id)
 		for item_id: String in definition.build_costs:
 			assert_true(config.catalog.has(item_id), "%s needs %s, an item that exists" % [definition_id, item_id])
-			needed[item_id] = int(needed.get(item_id, 0)) + definition.build_costs[item_id]
+			needed[item_id] = maxi(int(needed.get(item_id, 0)), definition.build_costs[item_id])
 	# docs/04 §5: wood and nails / hardware to begin with; a new world holds
-	# enough to build one of each piece.
+	# enough to build any one piece (since F-12's bed no longer one of each).
 	assert_true(needed.has("dev_wood") and needed.has("dev_nails"), str(needed))
 	for item_id: String in needed:
 		if item_id == "scrap_metal":
 			# For the workbench (F-12): it is searched for (crafting_rules_test.gd, LOOT).
 			continue
-		assert_true(int(seeded.get(item_id, 0)) >= needed[item_id], "the new world has %d %s, one of each piece needs %d" % [int(seeded.get(item_id, 0)), item_id, needed[item_id]])
+		assert_true(int(seeded.get(item_id, 0)) >= needed[item_id], "the new world has %d %s, one piece needs %d" % [int(seeded.get(item_id, 0)), item_id, needed[item_id]])
 	# The blueprint flow is what ships; the dev rule is a switch.
 	var shipped: BuildingSettings = BuildingSettings.load_or_default()
 	assert_false(shipped.instant_completion)

@@ -85,7 +85,7 @@ static func _candidate_fits_aim(candidate: Dictionary, definition: StructureDefi
 		return false
 	var player_tile: Vector2i = grid.tile_of(player_position)
 	if not definition.is_edge():
-		return candidate["tile"] != player_tile
+		return not (candidate["slots"] as Array[Vector3i]).any(func(taken: Vector3i) -> bool: return Vector2i(taken.x, taken.y) == player_tile)
 	var slot: Vector3i = candidate["slot"]
 	for rotation: int in range(StructureGrid.ROTATION_COUNT):
 		if slot == StructureGrid.slot_of(StructureDefinition.Placement.EDGE, player_tile, rotation):
@@ -109,20 +109,26 @@ static func placement_at(hit: Vector3, definition: StructureDefinition, grid: St
 			if distances[side] < distances[nearest]:
 				nearest = side
 		rotation = posmod(nearest + rotation_steps, StructureGrid.ROTATION_COUNT)
-	var slot: Vector3i = StructureGrid.slot_of(definition.placement, tile, rotation)
-	return {"hit": true, "tile": tile, "rotation": rotation, "slot": slot, "anchor": grid.slot_anchor(slot)}
+	var slots: Array[Vector3i] = StructureGrid.slots_of(definition, tile, rotation)
+	return {"hit": true, "definition": definition, "tile": tile, "rotation": rotation, "slot": slots[0], "slots": slots, "anchor": grid.anchor_of(definition, tile, rotation)}
 
 
 static func preview_is_valid(candidate: Dictionary, mirror: ClientStructureState, player_position: Vector3, bounds_min: Vector2, bounds_max: Vector2, placement_range_m: float, module_m: float) -> bool:
 	if candidate.is_empty() or not bool(candidate.get("hit", false)) or mirror == null:
 		return false
-	var tile: Vector2i = candidate["tile"]
-	var low: Vector2 = Vector2(float(tile.x) * module_m, float(tile.y) * module_m)
-	var high: Vector2 = low + Vector2.ONE * module_m
-	if low.x < bounds_min.x or low.y < bounds_min.y or high.x > bounds_max.x or high.y > bounds_max.y:
+	var tiles: Array[Vector2i] = [candidate["tile"]]
+	for slot: Vector3i in candidate["slots"]:
+		if not mirror.structure_id_at(slot).is_empty():
+			return false
+		if slot.z == StructureGrid.Layer.FURNITURE:
+			tiles.append(Vector2i(slot.x, slot.y))
+	if StructureGrid.cuts_furniture(candidate["definition"], candidate["tile"], candidate["rotation"], mirror.structure_id_at):
 		return false
-	if not mirror.structure_id_at(candidate["slot"]).is_empty():
-		return false
+	for tile: Vector2i in tiles:
+		var low: Vector2 = Vector2(float(tile.x) * module_m, float(tile.y) * module_m)
+		var high: Vector2 = low + Vector2.ONE * module_m
+		if low.x < bounds_min.x or low.y < bounds_min.y or high.x > bounds_max.x or high.y > bounds_max.y:
+			return false
 	return StructureGrid.flat_distance(player_position, candidate["anchor"]) <= placement_range_m
 
 
@@ -162,7 +168,7 @@ static func target_structure(ray_origin: Vector3, ray_direction: Vector3, player
 		var along: float = relative.dot(direction)
 		if along < 0.0 or along > ray_length_m or along > best_along or (along == best_along and structure_id >= best_id):
 			continue
-		if StructureGrid.flat_distance(player_position, anchor) > reach_m:
+		if StructureGrid.flat_distance(player_position, mirror.anchor_of(structure_id, grid)) > reach_m:
 			continue
 		if (relative - direction * along).length() <= target_radius_m:
 			best_id = structure_id
@@ -218,13 +224,14 @@ static func wall_between(from: Vector3, to: Vector3, module_m: float, mirror: Cl
 	return false
 
 
-## True for an edge with a standing wall or a closed door on it.
+## True for an edge with a standing wall or a closed door on it, none one sees
+## through.
 static func _stops_sight(slot: Vector3i, mirror: ClientStructureState, catalog: StructureCatalog) -> bool:
 	var structure_id: String = mirror.structure_id_at(slot)
 	if structure_id.is_empty():
 		return false
 	var entry: Dictionary = mirror.get_structure(structure_id)
 	var definition: StructureDefinition = catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
-	if definition == null or not definition.blocks_movement or not _stands(entry):
+	if definition == null or not definition.blocks_movement or definition.see_through or not _stands(entry):
 		return false
 	return not (definition.is_door and entry.get(ClientStructureState.KEY_DOOR_OPEN, false) == true)

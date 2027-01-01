@@ -2722,7 +2722,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 | 구성 요소 | 계약 |
 |---|---|
-| `StructureDefinition` (`resources/definitions/structures/*.tres`) | `definition_id`(snake_case), `display_name`, `placement`(`TILE` 타일을 채움 / `EDGE` 타일의 변에 섬 / `FURNITURE` 타일 위에 섬, f12-workbench), `blocks_movement`(변 조각만 가능), `is_door`(변 조각만 가능), `max_health`, `build_costs`(`{아이템 정의 ID: 수량}`, P3-4a에서는 기록만). 지금 있는 것: `dev_floor`(타일), `dev_wall`(변, 막음), `dev_door`(변, 막음, 문). 개발용 자리 표시이고 비용은 비어 있다 |
+| `StructureDefinition` (`resources/definitions/structures/*.tres`) | `definition_id`(snake_case), `display_name`, `placement`(`TILE` 타일을 채움 / `EDGE` 타일의 변에 섬 / `FURNITURE` 타일 위에 섬, f12-workbench), `blocks_movement`(변 조각만 가능), `see_through`(막는 조각이 몸만 막는다, f12-window-fence-bed), `two_tiles`·`rest_recovery`(침대, §15.4.1), `is_door`(변 조각만 가능), `max_health`, `build_costs`(`{아이템 정의 ID: 수량}`, P3-4a에서는 기록만). 지금 있는 것: `dev_floor`(타일), `dev_wall`(변, 막음), `dev_door`(변, 막음, 문). 개발용 자리 표시이고 비용은 비어 있다 |
 | `StructureCatalog` | `ItemCatalog`와 같은 모양: `load_directory()`, `add`, `has`, `get_definition`, `definition_ids()`, `validate_against(item_catalog)`(비용에 적힌 아이템이 있어야 한다). 서버 규칙과 클라이언트 미러가 같이 쓴다 |
 | `BuildingSettings` (`data/tuning/building_settings.tres`) | `grid_module_m`(1.0), `placement_range_m`(4.0), `demolish_range_m`(4.0), `door_interact_range_m`(2.5), `instant_completion`(true: 임시 규칙), `door_starts_open`(false), `blocker_clearance_m`(0.3), `max_structures_per_cell`(4000), `default_material_quality`(1.0), `collision_skin_m`(0.05, 모듈의 절반보다 작아야 한다), `sliding_mover_kinds`(`["player"]`), `max_pending_events`(4096). `validate()` |
 | `StructureNetSettings` (`data/tuning/structure_net_settings.tres`) | 의도별 빈도(배치 4/s·버스트 8, 철거 4/s·8, 문 4/s·4), `rows_per_message`(64), `removals_per_message`(128), `max_mirror_structures`(200000), `persist_on_place_and_demolish`(true), `persist_on_door_change`(false) |
@@ -2732,7 +2732,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 - 타일 `(tx, tz)` = `[tx·m, (tx+1)·m)`. `tile_of(position)`, `tile_center(tile)`.
 - 자리(slot)는 `Vector3i(x, z, layer)`다. `TILE`: 타일 `(x, z)` 자체. `EDGE_LOW_X`: 타일 `(x, z)`의 x가 작은 쪽 변(선분 `x = x·m`, `z ∈ [z·m, (z+1)·m]`). `EDGE_LOW_Z`: z가 작은 쪽 변. 두 타일 사이의 변은 좌표가 큰 타일의 "낮은 쪽 변" 하나로만 표현되므로 변 하나에 자리 하나다. `FURNITURE`(f12-workbench): 타일 `(x, z)` 위에 서는 가구(보관 상자, 작업대)의 자리. 같은 타일의 `TILE`과 짝이고(`across_tile`), 둘이 함께 있을 수 있는지는 `StructureDefinition.shares_tile_with`가 정한다: 바닥과 가구는 되고, 타는 조각(모닥불)은 무엇과도 안 된다(`slot_occupied`).
-- `slot_of(placement, tile, rotation)`: 변 조각은 회전 0 = -Z 변, 1 = +X 변, 2 = +Z 변, 3 = -X 변(`SIDE_DIRECTIONS`). `slot_key(slot)`(정수 키), `slot_anchor(slot)`(타일 중심 또는 변의 중점: 거리 판정의 기준점), `slot_home(slot)`(자리 이름이 된 타일의 중심: 어느 월드 셀에 속하는지 정한다), `edge_ends`, `distance_to_edge`, `is_tile_inside(tile, half_extent)`, `MAX_TILE_COORD`(±1,000,000).
+- `slot_of(placement, tile, rotation)`: 변 조각은 회전 0 = -Z 변, 1 = +X 변, 2 = +Z 변, 3 = -X 변(`SIDE_DIRECTIONS`). `slots_of(definition, tile, rotation)`(조각이 쓰는 자리 전부: 침대는 둘), `anchor_of(definition, tile, rotation)`(조각의 가운데: 구조물까지의 거리는 모두 이 점으로 잰다), `slot_key(slot)`(정수 키), `slot_anchor(slot)`(타일 중심 또는 변의 중점), `slot_home(slot)`(자리 이름이 된 타일의 중심: 어느 월드 셀에 속하는지 정한다), `edge_ends`, `distance_to_edge`, `is_tile_inside(tile, half_extent)`, `MAX_TILE_COORD`(±1,000,000).
 - `resolve_step(from, to, blocking, skin_m, slide) -> Vector3`: 막는 변 집합을 넘지 못하는 걸음의 끝점. 걸음이 지나는 타일만 따라가며(타일을 하나 넘을 때마다 사전 조회 한 번) 처음 만나는 막힌 변 앞 `skin_m` 지점에서 멈춘다. 이미 그보다 가까우면 제자리다(뒤로 밀지 않는다: 밀면 변 가까이에서 멈춘 걸음이 다음 틱에 튄다). `slide`면 남은 걸음 중 변과 나란한 성분으로 한 번 더 나아간다. 격자 꼭짓점을 정확히 지나는 걸음은 꼭짓점을 도는 두 길이 모두 막혔을 때만 막힌다. 선 위의 점은 좌표가 큰 쪽 타일에 있다. 막는 변이 하나도 없으면 `to`를 그대로 돌려준다. 계산은 64비트로 하고, 32비트로 저장될 끝점을 다시 따라가 확인한다(반올림으로 막힌 변을 넘게 되면 움직이지 않는다).
 
 **런타임 모델(`StructureInstance`)**: docs/04 §4의 필수 필드 그대로다. `structure_id`(`structure_<번호>`, 월드의 `EntityIdGenerator`·`EntityRegistry`, 종류 `structure`), `definition_id`, `owner_shelter_id`(지금은 항상 `""`), `cell_id`, 변환 = `tile`(Vector2i) + `rotation`(0~3), `construction_state`(`blueprint`, `constructing`, `completed`, `damaged`, `destroyed`), `health`, `material_quality`, `inventory_costs`, `connections`(지금은 항상 빈 배열), `last_modified_at`(달력 월드 시간), 그리고 `placed_by`(배치한 플레이어 ID, 서버 규칙이 놓았으면 `""`), `door_open`. `is_standing()` = completed 또는 damaged. `to_dict()`/`from_dict()`(모양만 검사한다. 정의 존재·체력 상한·자리는 서비스가 검사한다).
@@ -2787,6 +2787,21 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 **P3-4b(클라이언트 표시·건축 모드 입력)가 알아야 할 것**: (1) 읽을 곳은 `StructureNetModule.client_state`와 그 시그널 넷, 보낼 곳은 `request_place`/`request_demolish`/`request_door`, 답은 `structure_result`다. (2) 월드 위치는 `StructureGrid`로 구한다: 타일 조각은 `tile_center(tile)`, 변 조각은 `slot_anchor(slot_of(id))`와 회전(0 = -Z 변 … 3 = -X 변). 클라이언트에는 `BuildingSettings`가 없으므로 모듈 크기를 `CompositionConfig.building.grid_module_m`에서 받아 `StructureGrid`를 만들어야 한다(서버와 같은 리소스 파일). (3) 미리보기의 유효·무효 표시는 클라이언트가 추정하고 확정은 서버 결과로 한다(사유 코드는 위 목록). (4) 미러에는 누가 지었는지가 없다: 철거 가능 여부는 요청해서 `not_owner`를 받아야 안다. 필요하면 행에 필드를 더한다(프로토콜 변경). (5) 서버 충돌은 점 대 선분이고 캐릭터 반지름이 없다: 캡슐이 벽에 반쯤 묻혀 보일 수 있다. (6) 클라이언트 이동 예측을 넣는다면 `StructureGrid.resolve_step`과 미러의 자리 표(`structure_id_at`)로 같은 계산을 할 수 있다. (7) 구조물 정의에는 아직 모델·재질 정보가 없다.
 
 **P3-5(청사진·자재·완공)가 알아야 할 것**: (1) `BuildingSettings.instant_completion`을 끄면 배치가 `blueprint`(체력 0)를 만든다: 자리를 차지하고 아무것도 막지 않으며 문으로 쓸 수 없다(테스트 있음). 완공으로 바꾸는 함수는 아직 없다: 상태를 바꾼 뒤 `_refresh_blocking`을 불러 막는 변 집합을 갱신하고 `structure_changed` 이벤트를 남기면 복제는 이미 된다(행에 `state`가 있다). (2) 완공 순간에는 배치 때 건너뛴 "사람·좀비가 변 가까이에 있는가" 검사를 다시 해야 한다. (3) `inventory_costs`는 배치 때 정의의 `build_costs`를 복사해 둔 것이다. 투입한 자재·진행률 필드는 없다: 더하면 `StructureInstance.to_dict`/`from_dict`와 셀 문서 스키마 버전(`CELL_SCHEMA_VERSION`, `SCHEMA_VERSION`)을 올리고 구버전 문서를 읽는 경로를 넣는다. (4) 배치·철거와 인벤토리 차감을 한 트랜잭션으로 묶어야 한다: 저장 한 번이 월드 전체라서 둘은 항상 같은 세대에 들어간다. (5) 철거 환급 규칙은 정의에 넣기로 돼 있다(docs/04 §5). (6) 메모리에 없는 셀에는 서버 규칙도 지을 수 없다: 시드로 건물을 놓으려면 그 셀을 먼저 로딩해야 한다.
+
+#### 15.4.1 창문 벽, 울타리, 울타리 문, 침대(F-12, f12-window-fence-bed, 2027-01-01)
+
+사용자 결정(`notes/f12-window-fence-bed.md`): 네 조각의 설계와, 플레이어의 근접 공격을 벽이 막는 것("추천대로 하자"). 수치는 임시다(docs/15 §60).
+
+- **몸만 막는 변.** `StructureDefinition.see_through`가 켜진 조각(`window_wall`, `fence`, `fence_gate`)도 막는 변 집합에 들어간다. `BuildingService.is_line_blocked(from, to)`는 같은 집합에서 이 변들만 빼고 선을 따라간다(`StructureGrid.is_step_blocked(…, passing)`). `NavigationService.is_line_blocked`가 이것을 부르므로 좀비와 NPC의 시야, 총, 수류탄, 대화, 좀비의 공격이 모두 창문과 울타리를 통과한다.
+- **갈 수 있나와 보이나를 나눴다.** 좀비가 곧장 걸을 수 있는지는 이제 `ServerWorld.resolve_movement`로 묻는다(`ZombieService._is_way_blocked`). 전에는 `is_line_blocked` 하나로 물어서, 그대로 두면 창문 앞에서 벽을 밀고 서 있는다.
+- **근접 공격.** 플레이어와 NPC의 근접 공격도 `is_line_blocked`에 막힌다(`CombatService._reaches`, `NpcFighting.nearest_zombie`). 벽, 닫힌 문, 강기슭과 나무의 변 너머는 맞지 않고 창문과 울타리 너머는 맞는다. 막힌 공격은 빗나간 것과 같다(스태미나와 소리는 든다).
+- **두 칸짜리 가구.** 침대(`two_tiles`)는 자기 타일과 앞 타일(`tile - SIDE_DIRECTIONS[rotation]`)의 `FURNITURE` 자리를 쓴다. 두 타일 모두 배치 검사(영역, 셀, 점유, 모닥불, 지형)를 받는다. 두 타일 사이의 변에 벽이 있으면 침대를, 침대가 있으면 벽을 놓지 못한다(`cuts_furniture`, `slot_occupied`). 저장 형식은 그대로다: 두 번째 자리는 정의에서 다시 구하고, 구조물은 첫 타일의 셀에 한 번만 저장된다.
+- **침대에서 자기.** `SurvivalService.rest_changed`를 `BuildingService.on_rest_changed`가 듣는다. 누운 사람에게서 2.5m(`work_range_m`) 안에 비어 있고 완공됐고 곧장 걸어갈 수 있는 침대가 있으면 그 가운데로 옮긴다. 한 침대에 한 사람이다. 잠이 끝나면(일어나기, 피격, 사망, 접속 종료) 눕기 전 자리로 돌아간다. 그 사이에 벽이 생겨 길이 막혔으면 침대 자리에 선다. 자는 동안 침대가 철거되면 그 자리에서 땅잠으로 이어진다.
+- **빨라지는 피로 회복.** `BuildingService`가 `PlayerModifier.FATIGUE_RECOVERY`에 정의의 `rest_recovery`(1.5)를 곱한다. 특성의 배율과 함께 곱해진다.
+- **저장하지 않는 것.** 누가 어느 침대에 있는지는 휴식처럼 저장하지 않는다. 클라이언트에도 따로 보내지 않는다: 자는 사람이 침대 가운데에서 0.1m 안에 있으면 침대에 누운 모습으로 그린다(docs/11 §2.33).
+- **프로토콜 47 → 48.** 새 구조물 이름 넷과 두 칸짜리 자리를 이전 클라이언트가 모른다. RPC와 행의 모양은 그대로다.
+
+테스트: `tests/unit/window_fence_bed_test.gd`(정의, 자리, 선, 걷기·시야·근접 공격 여덟 경우, 좀비가 돌아오기, 배치 거부, 셀 해제와 복구, 침대에서 자기와 깨기), `window_fence_bed_view_test.gd`(미러, 미리보기, 모델, 문짝, 시야, 누운 자세, 안내 문구).
 
 ### 15.5 건축 흐름: 청사진·자재·작업·완공(P3-5, docs/00 ADR-025, system id `building`, 모듈 `StructureNet`)
 
@@ -2950,9 +2965,9 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 **시야·공격 선 차단 seam**
 
 - `ServerSystem.is_line_blocked(from, to) -> bool`의 기본값은 false다. `ServerWorld.is_line_blocked`가 등록 순서대로 시스템을 물어 하나라도 막으면 true를 돌려준다.
-- `NavigationService`는 건축 서비스의 현재 막는 변으로 선분을 추적한다. 완공/손상된 벽과 닫힌 문만 막고, 열린 문·바닥·blueprint/constructing/destroyed는 막지 않는다.
+- `NavigationService`는 건축 서비스의 현재 막는 변으로 선분을 추적한다. 완공/손상된 벽과 닫힌 문만 막고, 열린 문·바닥·blueprint/constructing/destroyed는 막지 않는다. 창문 벽과 울타리도 막지 않는다(f12-window-fence-bed, §15.4.1).
 - `ZombieService._visible_target`은 기존 거리·시야각·가시성 배율을 통과한 뒤 이 선을 확인한다. `_attack`도 피해 적용 직전에 다시 확인하므로 같은 판단 사이에 문이 닫혀도 벽 너머 피해를 주지 않는다.
-- 청각(`NoiseService.query_audible`)은 선 차단을 묻지 않는다. 이 티켓에서 소음은 벽을 통과한다. 플레이어의 근접 공격과 줍기·아이템 사용·거래 같은 다른 거리 판정도 범위 밖이다.
+- 청각(`NoiseService.query_audible`)은 선 차단을 묻지 않는다. 이 티켓에서 소음은 벽을 통과한다. 줍기·아이템 사용·거래 같은 다른 거리 판정도 범위 밖이다. 플레이어와 NPC의 근접 공격은 f12-window-fence-bed부터 이 선에 막힌다(§15.4.1).
 
 **테스트**: `grid_path_finder_test.gd`(기존 경로 규칙·상한, 한 번에 끝낸 검색과 3노드씩 재개한 검색의 경로/확장 수 동일), `zombie_navigation_test.gd`(목표 이동·문 변경 때 부분 검색 폐기, 1노드 slice 12개 라운드로빈 완료, 느린 변 조회에서도 재개 결과 결정성, 기본값 40m 벽 20초 수용, 먼 쪽 문만 열린 건물/닫힌 건물, 청사진·보관 상자는 막지 않음), `map_navigation_test.gd`(테스트 맵을 시드한 월드의 house_a: 바깥 변 전부 막힘, 닫힌 문이면 못 들어가고 문 너머로 보지도 치지도 못함, 연 문으로는 먼 쪽 벽 뒤에서 돌아 들어감), 기존 좀비·건축·셀 테스트, `navigation_measure_test.gd`(검색과 기본 48노드 틱 측정)를 포함한다. scheduling 의존 4ms wall-clock 측정은 `ZSS_RUN_WALL_CLOCK_NAV_MEASURE=1`일 때만 실행한다.
 
@@ -2964,7 +2979,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 `BuildPresentation`은 표시와 입력 연결부다. `StructureNetModule.client_state`, `work_of`, `workers_of`를 읽고 `request_place`, `request_deliver`, `request_work`, `request_cancel`, `request_demolish`, `request_door`만 호출한다. 모든 답은 기존 `structure_result`에서 받아 `StructurePresentationFormatter`의 한국어 문구로 HUD에 표시한다. 로컬 작업 중지는 `work_changed`의 사유도 표시한다. `ClientView`에는 이 객체의 생성과 프레임 호출만 붙였다.
 
-입력은 `ClientPresentationSettings` Resource와 `ClientInputActions`에 있다: L 건축 모드, 1/2/3 바닥·벽·문(P3-3b §15.8에서 4 보관 상자, campfire에서 5 모닥불, f12-workbench에서 6 작업대 추가). 바닥과 그 위의 가구 가운데 조준되는 것은 가구이고, 바닥만 아직 짓는 중이면 바닥이다(`BuildModePolicy`). 가구는 고른 방향대로 돌려 그리고, 바닥이 있으면 그 높이만큼 올린다, `.` 회전, 건축 모드의 왼쪽 클릭 배치(공격 억제), M 자재 넣기, `,` 작업 시작/중지, Delete 청사진 취소/완공 조각 철거다. E는 행동 사거리 안에서 카메라가 조준한 완공 문이 있으면 문을 우선 열고 닫으며, 그런 문이 없으면 기존의 가장 가까운 바닥 아이템 줍기다(P3-189). 문이 E를 가져가는 동안에는 건축 HUD에 "문 열기/닫기 [E] (줍기보다 먼저)" 줄이 붙는다(P3-201). 보관함(P3-3, §15.3)은 E를 쓰지 않고 H/J/K/U/I만 쓴다. 그래서 `ClientPresentationSettings`가 배정하는 키는 P3-3의 22개에 건축 9개를 더해 31개이고, 서로 다른지(`validate`)와 이동·줍기 키와 겹치는지(`keys_shared_with`)를 모두 함께 검사한다.
+입력은 `ClientPresentationSettings` Resource와 `ClientInputActions`에 있다: L 건축 모드, 1/2/3 바닥·벽·문(P3-3b §15.8에서 4 보관 상자, campfire에서 5 모닥불, f12-workbench에서 6 작업대, f12-window-fence-bed에서 7 창문 벽·8 울타리·9 울타리 문·0 침대 추가. 숫자 키를 모두 써서 다음 조각부터는 목록 메뉴가 필요하다). 바닥과 그 위의 가구 가운데 조준되는 것은 가구이고, 바닥만 아직 짓는 중이면 바닥이다(`BuildModePolicy`). 가구는 고른 방향대로 돌려 그리고, 바닥이 있으면 그 높이만큼 올린다, `.` 회전, 건축 모드의 왼쪽 클릭 배치(공격 억제), M 자재 넣기, `,` 작업 시작/중지, Delete 청사진 취소/완공 조각 철거다. E는 행동 사거리 안에서 카메라가 조준한 완공 문이 있으면 문을 우선 열고 닫으며, 그런 문이 없으면 기존의 가장 가까운 바닥 아이템 줍기다(P3-189). 문이 E를 가져가는 동안에는 건축 HUD에 "문 열기/닫기 [E] (줍기보다 먼저)" 줄이 붙는다(P3-201). 보관함(P3-3, §15.3)은 E를 쓰지 않고 H/J/K/U/I만 쓴다. 그래서 `ClientPresentationSettings`가 배정하는 키는 P3-3의 22개에 건축 9개를 더해 31개이고, 서로 다른지(`validate`)와 이동·줍기 키와 겹치는지(`keys_shared_with`)를 모두 함께 검사한다.
 
 P3-3과 합친 뒤의 규칙: 건축 HUD(`%BuildLabel`)는 보관함 HUD(`%ContainerLabel`, 오른쪽 위 y 190~420) 아래 y 428~580에 둔다(P3-202). 구조물 배치 인스턴스는 미러에 있는 동안만 산다. 관심 셀을 벗어난 구조물은 서버가 보내는 `removed` 묶음 뒤의 `changed`에서 배치가 다시 만들어지고, 접속 조각(`apply_join`)이 미러를 통째로 바꿀 때도 같은 한 번의 `changed`로 stale instance가 사라진다(P3-203, PERF-2에서 구현 방식 갱신). 테스트 맵 건물(`MapContentService`, 전용 서버에서만 놓는다)은 서버 규칙으로 놓고 완공한 보통 구조물이라 클라이언트는 따로 다루지 않는다(배치자가 없어 취소·철거는 서버가 `not_owner`로 거부한다, P3-204).
 

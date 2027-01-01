@@ -66,7 +66,7 @@ func reach_of(world: ServerWorld, inventory_id: String, min_reach_m: float) -> f
 
 
 ## The nearest living zombie within `reach_m` of the NPC (XZ; ties: the
-## smaller id), "" when there is none.
+## smaller id) with no wall in between, "" when there is none.
 static func nearest_zombie(world: ServerWorld, npc: NpcState, reach_m: float) -> String:
 	var zombies: ZombieService = world.get_system(ZombieService.SYSTEM_ID) as ZombieService if world != null else null
 	if zombies == null:
@@ -78,7 +78,7 @@ static func nearest_zombie(world: ServerWorld, npc: NpcState, reach_m: float) ->
 		if zombie == null or not zombie.is_alive():
 			continue
 		var distance: float = ZombiePerception.flat_distance(npc.position, zombie.position)
-		if distance <= reach_m and (distance < best_distance or (distance == best_distance and zombie_id < best_id)):
+		if distance <= reach_m and (distance < best_distance or (distance == best_distance and zombie_id < best_id)) and not world.is_line_blocked(npc.position, zombie.position):
 			best_distance = distance
 			best_id = zombie_id
 	return best_id

@@ -8,6 +8,15 @@ const WALL_ID: String = "dev_wall"
 const DOOR_ID: String = "dev_door"
 const STORAGE_BOX_ID: String = "dev_storage_box"
 const WORKBENCH_ID: String = "workbench"
+const WINDOW_ID: String = "window_wall"
+const FENCE_ID: String = "fence"
+const GATE_ID: String = "fence_gate"
+const BED_ID: String = "bed"
+## The top of the mattress, where a sleeper lies.
+const MATTRESS_M: float = 0.55
+## A sleeper this close to the middle of a bed lies in it: the server puts it
+## exactly there (BuildingService.on_rest_changed).
+const IN_BED_M: float = 0.1
 
 var _root: Node3D
 var _hud: Label
@@ -96,6 +105,14 @@ func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 			_select(CampfireView.DEFINITION_ID)
 		if Input.is_action_just_pressed(ClientInputActions.BUILD_WORKBENCH):
 			_select(WORKBENCH_ID)
+		if Input.is_action_just_pressed(ClientInputActions.BUILD_WINDOW):
+			_select(WINDOW_ID)
+		if Input.is_action_just_pressed(ClientInputActions.BUILD_FENCE):
+			_select(FENCE_ID)
+		if Input.is_action_just_pressed(ClientInputActions.BUILD_GATE):
+			_select(GATE_ID)
+		if Input.is_action_just_pressed(ClientInputActions.BUILD_BED):
+			_select(BED_ID)
 		if Input.is_action_just_pressed(ClientInputActions.BUILD_ROTATE):
 			_rotation_steps = posmod(_rotation_steps + 1, StructureGrid.ROTATION_COUNT)
 	_update_target(camera)
@@ -218,18 +235,18 @@ func _update_preview(camera: Camera3D, map: ClientWorldMap) -> void:
 	if not bool(_candidate.get("hit", false)):
 		_ghost.visible = false
 		return
-	_candidate_valid = _candidate_valid and _leaves_room(definition, _candidate["slot"])
+	_candidate_valid = _candidate_valid and (_candidate["slots"] as Array[Vector3i]).all(_leaves_room.bind(definition))
 	_build_ghost(definition, _candidate["slot"], _candidate_valid)
 	# It stands on the ground, or on the floor somebody laid there.
 	_ghost.position = GroundHeight.lifted(_candidate["anchor"]) + Vector3.UP * (-_ghost.mesh.get_aabb().position.y * _ghost.scale.y)
 	if definition.placement == StructureDefinition.Placement.FURNITURE:
 		_ghost.rotation.y = StructureVisuals.furniture_yaw(int(_candidate["rotation"]))
-		_ghost.position.y += _visuals.floor_height_at(_candidate["anchor"])
+		_ghost.position.y += _visuals.floor_height_under(_candidate["slots"])
 
 
 ## What stands on the same tile leaves the piece room, as the server sees it
 ## (BuildingService: slot_occupied).
-func _leaves_room(definition: StructureDefinition, slot: Vector3i) -> bool:
+func _leaves_room(slot: Vector3i, definition: StructureDefinition) -> bool:
 	var beside: Dictionary = _mirror.get_structure(_mirror.structure_id_at(StructureGrid.across_tile(slot)))
 	return beside.is_empty() or definition.shares_tile_with(_catalog.get_definition(str(beside[ClientStructureState.KEY_DEFINITION_ID])))
 
@@ -247,11 +264,11 @@ func _build_ghost(definition: StructureDefinition, slot: Vector3i, valid: bool) 
 		mesh.size = Vector3(_grid.module_m * _settings.structure_floor_scale, _settings.structure_floor_height_m, _grid.module_m * _settings.structure_floor_scale)
 	else:
 		mesh.size = Vector3(_grid.module_m * _settings.structure_edge_scale, _settings.structure_wall_height_m, _settings.structure_wall_thickness_m)
-		if slot.z == StructureGrid.Layer.EDGE_LOW_X:
-			_ghost.rotation.y = PI * 0.5
+	if slot.z == StructureGrid.Layer.EDGE_LOW_X:
+		_ghost.rotation.y = PI * 0.5
 	_ghost.mesh = mesh
 	# Furniture is shown as it is: its box does not say which way it faces.
-	var model: Mesh = StyleAModels.mesh_for(definition.definition_id) if definition.placement == StructureDefinition.Placement.FURNITURE else null
+	var model: Mesh = StructureVisuals.model_of(definition.definition_id) if definition.placement == StructureDefinition.Placement.FURNITURE else null
 	if model != null:
 		_ghost.mesh = model
 		_ghost.scale = definition.visual_size_m / model.get_aabb().size
@@ -271,8 +288,7 @@ func _target_is_usable_door() -> bool:
 	var state: String = str(entry.get(ClientStructureState.KEY_STATE, ""))
 	if state != "completed" and state != "damaged":
 		return false
-	var anchor: Vector3 = _grid.slot_anchor(_mirror.slot_of(_target_id))
-	return StructureGrid.flat_distance(_local_position(), anchor) <= _settings.structure_door_target_range_m
+	return StructureGrid.flat_distance(_local_position(), _mirror.anchor_of(_target_id, _grid)) <= _settings.structure_door_target_range_m
 
 
 ## The definition of a piece when it is finished, else null.
@@ -305,6 +321,17 @@ func bench_place(structure_id: String) -> Variant:
 	return GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id))) if definition != null and definition.is_workbench else null
 
 
+## The bed somebody lies in who sleeps at `position`: its middle on top of the
+## mattress, turned like the bed; null = it sleeps on the ground.
+func bed_under(position: Vector3) -> Variant:
+	var tile: Vector2i = _grid.tile_of(position)
+	var bed_id: String = _mirror.structure_id_at(Vector3i(tile.x, tile.y, StructureGrid.Layer.FURNITURE))
+	var definition: StructureDefinition = _finished_definition(bed_id)
+	if definition == null or not definition.is_bed() or StructureGrid.flat_distance(position, _mirror.anchor_of(bed_id, _grid)) > IN_BED_M:
+		return null
+	return Transform3D(Basis(Vector3.UP, StructureVisuals.furniture_yaw(int(_mirror.get_structure(bed_id)[ClientStructureState.KEY_ROTATION]))), GroundHeight.lifted(_mirror.anchor_of(bed_id, _grid)) + Vector3.UP * (MATTRESS_M + _visuals.floor_height_under(_mirror.slots_of(bed_id))))
+
+
 ## What this player has over that fire (item definition id), as the server says.
 func food_over_fire(player_id: String) -> String:
 	return _mirror.food_of(player_id)
@@ -313,8 +340,7 @@ func food_over_fire(player_id: String) -> String:
 func _target_in_range(reach_m: float) -> bool:
 	if _target_id.is_empty():
 		return false
-	var anchor: Vector3 = _grid.slot_anchor(_mirror.slot_of(_target_id))
-	return StructureGrid.flat_distance(_local_position(), anchor) <= reach_m
+	return StructureGrid.flat_distance(_local_position(), _mirror.anchor_of(_target_id, _grid)) <= reach_m
 
 
 func _refresh_hud() -> void:
@@ -330,7 +356,7 @@ func _refresh_hud() -> void:
 	var height_up: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_UP, _camera_key_defaults.camera_height_up_key))
 	var height_down: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_DOWN, _camera_key_defaults.camera_height_down_key))
 	var pickup: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.PICKUP, _camera_key_defaults.pickup_key))
-	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key), _key(_settings.build_campfire_key), _key(_settings.build_workbench_key)]))
+	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key), _key(_settings.build_campfire_key), _key(_settings.build_workbench_key), _key(_settings.build_window_key), _key(_settings.build_fence_key), _key(_settings.build_gate_key), _key(_settings.build_bed_key)]))
 	var fire: StructureDefinition = _fire_definition(_target_id)
 	var lines: PackedStringArray = PackedStringArray([
 		"카메라: 휠 줌 | 높이 [%s/%s]" % [height_up, height_down],
@@ -350,6 +376,9 @@ func _refresh_hud() -> void:
 	# wins (P3-189), so say so while it does (P3-201).
 	if _target_is_usable_door():
 		lines.append("%s [%s] (줍기보다 먼저)" % ["문 닫기" if bool(entry.get(ClientStructureState.KEY_DOOR_OPEN, false)) else "문 열기", pickup])
+	var finished: StructureDefinition = _finished_definition(_target_id)
+	if finished != null and finished.is_bed():
+		lines.append("침대 옆에서 눕기 [%s]: 피로가 %s배 빨리 풀립니다" % [_key(_settings.rest_key), String.num(finished.rest_recovery, 1)])
 	if not _result_text.is_empty():
 		lines.append(_result_text)
 	_hud.text = "\n".join(lines)

@@ -16,8 +16,9 @@ extends RefCounted
 ##     done), delivered: {item definition id: units put into it},
 ##     required: {item definition id: units it needs}, fuel: units of fuel
 ##     that still burn (a campfire; 0 = out)}, in the order they arrived
-##   slot_of(id), structure_id_at(slot): the building-grid slot a structure
-##     takes and what stands in a slot (StructureGrid.slot_of)
+##   slot_of(id), slots_of(id), structure_id_at(slot): the building-grid slot
+##     a structure takes (a bed: two), and what stands in a slot
+##   anchor_of(id, grid): the middle of a structure (StructureGrid.anchor_of)
 ##   workers / work_of(player_id) / workers_of(structure_id): who is working
 ##     on which structure right now (player_id -> structure_id)
 ##   food_of(player_id): the raw food it has over a fire right now
@@ -157,6 +158,18 @@ func slot_of(structure_id: String) -> Vector3i:
 	return _slot_of_entry(entry) if not entry.is_empty() else Vector3i.ZERO
 
 
+## Every slot it takes, its own first ([] if unknown).
+func slots_of(structure_id: String) -> Array[Vector3i]:
+	var entry: Dictionary = structures.get(structure_id, {})
+	return _slots_of_entry(entry) if not entry.is_empty() else ([] as Array[Vector3i])
+
+
+## The middle of a mirrored structure, on the ground (Vector3.ZERO if unknown).
+func anchor_of(structure_id: String, grid: StructureGrid) -> Vector3:
+	var slots: Array[Vector3i] = slots_of(structure_id)
+	return (grid.slot_anchor(slots[0]) + grid.slot_anchor(slots[-1])) * 0.5 if not slots.is_empty() else Vector3.ZERO
+
+
 ## Id of the mirrored structure in a slot, "" when the mirror has none there.
 func structure_id_at(slot: Vector3i) -> String:
 	return _slots.get(StructureGrid.slot_key(slot), "")
@@ -225,7 +238,7 @@ func apply_join(fragment: Dictionary) -> bool:
 	workers = working
 	_foods = foods
 	for structure_id: String in structures:
-		_slots[StructureGrid.slot_key(_slot_of_entry(structures[structure_id]))] = structure_id
+		_take_slots(structure_id)
 	changed.emit()
 	for structure_id: String in structures:
 		structure_added.emit(structure_id)
@@ -250,9 +263,9 @@ func apply_rows(rows: Variant) -> int:
 			_reject("mirror_full")
 			continue
 		if known:
-			_slots.erase(StructureGrid.slot_key(_slot_of_entry(structures[structure_id])))
+			_free_slots(structure_id)
 		structures[structure_id] = _entry_of(row)
-		_slots[StructureGrid.slot_key(_slot_of_entry(structures[structure_id]))] = structure_id
+		_take_slots(structure_id)
 		applied += 1
 		if known:
 			structure_changed.emit(structure_id)
@@ -277,9 +290,7 @@ func apply_removed(ids: Variant) -> int:
 		if not structures.has(structure_id):
 			unknown_removal_count += 1
 			continue
-		var key: int = StructureGrid.slot_key(_slot_of_entry(structures[structure_id]))
-		if _slots.get(key, "") == structure_id:
-			_slots.erase(key)
+		_free_slots(structure_id)
 		structures.erase(structure_id)
 		removed += 1
 		# Nobody works on what is not there (the server sends its own
@@ -442,6 +453,22 @@ func _slot_of_entry(entry: Dictionary) -> Vector3i:
 	var definition: StructureDefinition = _catalog.get_definition(str(entry[KEY_DEFINITION_ID]))
 	var placement: int = definition.placement if definition != null else StructureDefinition.Placement.TILE
 	return StructureGrid.slot_of(placement, entry[KEY_TILE] as Vector2i, int(entry[KEY_ROTATION]))
+
+
+func _slots_of_entry(entry: Dictionary) -> Array[Vector3i]:
+	var definition: StructureDefinition = _catalog.get_definition(str(entry[KEY_DEFINITION_ID]))
+	return StructureGrid.slots_of(definition, entry[KEY_TILE] as Vector2i, int(entry[KEY_ROTATION])) if definition != null else ([_slot_of_entry(entry)] as Array[Vector3i])
+
+
+func _take_slots(structure_id: String) -> void:
+	for slot: Vector3i in slots_of(structure_id):
+		_slots[StructureGrid.slot_key(slot)] = structure_id
+
+
+func _free_slots(structure_id: String) -> void:
+	for slot: Vector3i in slots_of(structure_id):
+		if structure_id_at(slot) == structure_id:
+			_slots.erase(StructureGrid.slot_key(slot))
 
 
 func _reject(kind: String) -> bool:

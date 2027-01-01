@@ -14,7 +14,7 @@ var _revision: int = 0
 
 
 ## Whether a structure on an edge stops sight: a standing wall or a closed
-## door does; an open door, a wall with a window in it (`glazed`) and anything
+## door does; an open door, a wall one sees through (`glazed`) and anything
 ## still being built do not.
 static func structure_stops_sight(blocks_movement: bool, is_door: bool, state: String, door_open: bool, glazed: bool) -> bool:
 	if not blocks_movement or glazed:

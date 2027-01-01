@@ -54,7 +54,9 @@ func _changed() -> UserSettings:
 	settings.invert_y = true
 	settings.keys["move_forward_key"] = KEY_UP
 	settings.keys["drop_key"] = KEY_W
+	# The number keys all have a piece: these two change places.
 	settings.keys["build_rotate_key"] = KEY_9
+	settings.keys["build_gate_key"] = KEY_PERIOD
 	settings.fov_deg = 82.0
 	settings.camera_distance_m = 8.5
 	settings.camera_shake = false

@@ -133,7 +133,15 @@ extends ServerSystem
 ## Movement (ServerSystem.resolve_movement_step): completed walls and
 ## closed doors stop players and zombies; floors and open doors do not. See
 ## StructureGrid.resolve_step. With no blocking edge in memory a step is
-## returned untouched.
+## returned untouched. A window or a fence (StructureDefinition.see_through)
+## stops bodies like a wall, but no line of sight, shot or blow
+## (is_line_blocked).
+##
+## Beds (F-12, docs/09 §15.4.1): who lies down to sleep (on_rest_changed) with
+## a free bed in reach and nothing in between is put on it, one sleeper a bed,
+## and back beside it when the sleep ends. In it fatigue falls faster
+## (StructureDefinition.rest_recovery, PlayerModifier.FATIGUE_RECOVERY). Not
+## saved, like the rest itself.
 ##
 ## World cells (docs/09 §15.1): every structure in memory is in
 ## ServerWorld.cell_index (kind "structure") under the cell of its slot
@@ -263,6 +271,8 @@ const AS_MUCH_AS_NEEDED: int = 0
 ## Float slack when a progress is compared with the material share: a save
 ## is text, and a progress read back from it may differ in its last bits.
 const PROGRESS_TOLERANCE: float = 0.000001
+## No slot key (they are never negative).
+const NO_SLOT: int = -1
 
 ## Public row keys (events, StructureNetModule).
 const KEY_STRUCTURE_ID: String = "structure_id"
@@ -302,6 +312,9 @@ var _slots: Dictionary[int, String] = {}
 ## structures and the static blockers (below) together: one set, so a mover
 ## is stopped and slides the same way whatever is in its way.
 var _blocking: Dictionary[int, bool] = {}
+## The edges with a see-through piece (in any state): what of _blocking stops
+## bodies only.
+var _see_through: Dictionary[int, bool] = {}
 ## Static blockers (F-34: the land itself, docs/09 §15.3.2): edges nobody
 ## crosses and tiles nothing is built on, that are no structure. By owner
 ## (a world cell): owner -> [edge keys, tile keys]; and how many owners
@@ -333,6 +346,9 @@ var _burning: Dictionary[String, int] = {}
 var _cooking_kind: Dictionary[String, String] = {}
 var _cooking_sec: Dictionary[String, float] = {}
 var _retry_elapsed: float = 0.0
+## Who sleeps in which bed, and where it stood before (not saved).
+var _bed_of: Dictionary[String, String] = {}
+var _beside_bed: Dictionary[String, Vector3] = {}
 
 
 func _init(settings: BuildingSettings, catalog: StructureCatalog, ids: EntityIdGenerator, registry: EntityRegistry, clock: WorldClock) -> void:
@@ -365,10 +381,9 @@ func try_place(world: ServerWorld, player_id: String, definition_id: String, til
 	var definition: StructureDefinition = _catalog.get_definition(definition_id)
 	if not definition.player_buildable:
 		return ActionResult.failure(REASON_NOT_PLAYER_BUILDABLE)
-	var slot: Vector3i = StructureGrid.slot_of(definition.placement, tile, rotation)
-	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(slot)) > _settings.placement_range_m:
+	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.anchor_of(definition, tile, rotation)) > _settings.placement_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
-	return _place(world, definition, tile, rotation, slot, player_id)
+	return _place(world, definition, tile, rotation, player_id)
 
 
 ## A player delivers materials to an unfinished structure (docs/04 §3 step
@@ -390,7 +405,7 @@ func try_deliver(world: ServerWorld, player_id: String, structure_id: String, it
 	if not feeds_fire and not structure.is_under_construction():
 		return ActionResult.failure(REASON_NOT_UNDER_CONSTRUCTION)
 	var player: PlayerState = world.get_player(player_id)
-	if StructureGrid.flat_distance(player.position, grid.slot_anchor(_slot_of(structure))) > _settings.deliver_range_m:
+	if StructureGrid.flat_distance(player.position, _anchor_of(structure)) > _settings.deliver_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
 	var missing: Dictionary[String, int] = _missing_fuel(structure, quantity) if feeds_fire else structure.missing_materials()
 	if missing.is_empty():
@@ -462,7 +477,7 @@ func try_set_work(world: ServerWorld, player_id: String, structure_id: String, w
 	var cooks: bool = _is_fire(structure)
 	if not cooks and not structure.is_under_construction():
 		return ActionResult.failure(REASON_NOT_UNDER_CONSTRUCTION)
-	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(_slot_of(structure))) > _settings.work_range_m:
+	if StructureGrid.flat_distance(world.get_player(player_id).position, _anchor_of(structure)) > _settings.work_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
 	if _work_of.get(player_id, "") == structure_id:
 		return ActionResult.failure(REASON_ALREADY_WORKING)
@@ -511,7 +526,7 @@ func try_cancel(world: ServerWorld, player_id: String, structure_id: String) -> 
 		return ActionResult.failure(REASON_NOT_UNDER_CONSTRUCTION)
 	if structure.placed_by != player_id:
 		return ActionResult.failure(REASON_NOT_OWNER)
-	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(_slot_of(structure))) > _settings.demolish_range_m:
+	if StructureGrid.flat_distance(world.get_player(player_id).position, _anchor_of(structure)) > _settings.demolish_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
 	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
 	return _remove(world, structure, player_id, definition.cancel_refund_percent if definition != null else 0, CAUSE_CANCELLED)
@@ -536,7 +551,7 @@ func try_demolish(world: ServerWorld, player_id: String, structure_id: String) -
 		return ActionResult.failure(REASON_UNDER_CONSTRUCTION)
 	if structure.placed_by != player_id:
 		return ActionResult.failure(REASON_NOT_OWNER)
-	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(_slot_of(structure))) > _settings.demolish_range_m:
+	if StructureGrid.flat_distance(world.get_player(player_id).position, _anchor_of(structure)) > _settings.demolish_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
 	var container_reason: String = _linked_container_removal_reason(world, structure)
 	if not container_reason.is_empty():
@@ -562,7 +577,7 @@ func try_set_door(world: ServerWorld, player_id: String, structure_id: String, o
 	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
 	if definition == null or not definition.is_door:
 		return ActionResult.failure(REASON_NOT_A_DOOR)
-	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(_slot_of(structure))) > _settings.door_interact_range_m:
+	if StructureGrid.flat_distance(world.get_player(player_id).position, _anchor_of(structure)) > _settings.door_interact_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
 	return _set_door(world, structure, definition, open, player_id)
 
@@ -578,8 +593,7 @@ func place_structure(world: ServerWorld, definition_id: String, tile: Vector2i, 
 	var reason: String = _request_reason(world, definition_id, tile, rotation)
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
-	var definition: StructureDefinition = _catalog.get_definition(definition_id)
-	return _place(world, definition, tile, rotation, StructureGrid.slot_of(definition.placement, tile, rotation), placed_by)
+	return _place(world, _catalog.get_definition(definition_id), tile, rotation, placed_by)
 
 
 ## Places a structure that stands completed at once, as a server rule: no
@@ -594,8 +608,7 @@ func place_completed_structure(world: ServerWorld, definition_id: String, tile: 
 	var reason: String = _request_reason(world, definition_id, tile, rotation)
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
-	var definition: StructureDefinition = _catalog.get_definition(definition_id)
-	return _place(world, definition, tile, rotation, StructureGrid.slot_of(definition.placement, tile, rotation), "", true)
+	return _place(world, _catalog.get_definition(definition_id), tile, rotation, "", true)
 
 
 ## Completes an unfinished structure as a server rule, whatever materials
@@ -679,6 +692,12 @@ func structure_id_at(slot: Vector3i) -> String:
 ## True when movement cannot cross this edge slot now.
 func is_edge_blocked(slot: Vector3i) -> bool:
 	return _blocking.has(StructureGrid.slot_key(slot))
+
+
+## True when an edge that stops sight, shots and blows is between two
+## positions: what blocks movement, except the see-through pieces.
+func is_line_blocked(from: Vector3, to: Vector3) -> bool:
+	return grid.is_step_blocked(from, to, _blocking, _see_through)
 
 
 ## Number of edges that block movement now.
@@ -860,6 +879,12 @@ func is_workbench(structure_id: String) -> bool:
 
 ## The standing workbench closest to `position` within the work range, "" = none.
 func nearest_workbench(position: Vector3) -> String:
+	return _nearest_furniture(position, is_workbench)
+
+
+## The furniture closest to `position` within the work range that
+## `is_wanted` (structure id) -> bool accepts, "" = none.
+func _nearest_furniture(position: Vector3, is_wanted: Callable) -> String:
 	var nearest: String = ""
 	var nearest_m: float = _settings.work_range_m
 	var reach: Vector3 = Vector3(nearest_m, 0.0, nearest_m)
@@ -867,12 +892,62 @@ func nearest_workbench(position: Vector3) -> String:
 	var high: Vector2i = grid.tile_of(position + reach)
 	for z: int in range(low.y, high.y + 1):
 		for x: int in range(low.x, high.x + 1):
-			var slot: Vector3i = Vector3i(x, z, StructureGrid.Layer.FURNITURE)
-			var distance_m: float = StructureGrid.flat_distance(position, grid.slot_anchor(slot))
-			if distance_m <= nearest_m and is_workbench(structure_id_at(slot)):
-				nearest = structure_id_at(slot)
+			var structure_id: String = structure_id_at(Vector3i(x, z, StructureGrid.Layer.FURNITURE))
+			if structure_id.is_empty():
+				continue
+			var distance_m: float = StructureGrid.flat_distance(position, _anchor_of(_structures[structure_id]))
+			if distance_m <= nearest_m and is_wanted.call(structure_id):
+				nearest = structure_id
 				nearest_m = distance_m
 	return nearest
+
+
+## True while this structure is a bed that stands.
+func is_bed(structure_id: String) -> bool:
+	var structure: StructureInstance = get_structure(structure_id)
+	return structure != null and structure.is_standing() and _catalog.get_definition(structure.definition_id).is_bed()
+
+
+## The bed a player sleeps in, "" when it does not.
+func bed_of(player_id: String) -> String:
+	return _bed_of.get(player_id, "")
+
+
+## Hook for SurvivalService.rest_changed (ServerComposition connects it): who
+## lies down beside a free bed lies in it, who gets up stands beside it again.
+func on_rest_changed(player_id: String, resting: bool) -> void:
+	var world: ServerWorld = _world()
+	var player: PlayerState = world.get_player(player_id) if world != null else null
+	if player == null:
+		return
+	if not resting:
+		_leave_bed(world, player_id)
+		return
+	var bed_id: String = _nearest_furniture(player.position, func(structure_id: String) -> bool: return is_bed(structure_id) and not _bed_of.values().has(structure_id) and _is_way_open(world, player.position, _anchor_of(_structures[structure_id])))
+	if bed_id.is_empty():
+		return
+	_bed_of[player_id] = bed_id
+	_beside_bed[player_id] = player.position
+	var middle: Vector3 = _anchor_of(_structures[bed_id])
+	player.position = Vector3(middle.x, player.position.y, middle.z)
+	GameLogger.info("building", "player lies in a bed", {"player_id": player_id, "entity_id": bed_id})
+
+
+## The sleep ended (also by death: the body and its belongings lie beside the
+## bed, not inside it).
+func _leave_bed(world: ServerWorld, player_id: String) -> void:
+	if not _bed_of.erase(player_id):
+		return
+	var beside: Vector3 = _beside_bed[player_id]
+	_beside_bed.erase(player_id)
+	var player: PlayerState = world.get_player(player_id)
+	if player != null and _is_way_open(world, player.position, beside):
+		player.position = beside
+
+
+## True when a player can walk straight from one place to the other.
+func _is_way_open(world: ServerWorld, from: Vector3, to: Vector3) -> bool:
+	return world.resolve_movement(ServerWorld.ENTITY_KIND_PLAYER, from, to) == to
 
 
 ## What everybody may know about a structure (replication row):
@@ -961,9 +1036,20 @@ func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 		_retry_completions(world)
 
 
-## A player that left the world works on nothing.
-func on_player_offline(_world: ServerWorld, player_id: String) -> void:
+## A player that left the world works on nothing and sleeps nowhere.
+func on_player_offline(world: ServerWorld, player_id: String) -> void:
 	_stop_work(player_id, ServerWorld.REASON_NOT_ONLINE)
+	_leave_bed(world, player_id)
+
+
+func provides_player_modifiers() -> bool:
+	return true
+
+
+func player_modifier(player_id: String, key: String) -> float:
+	if key != PlayerModifier.FATIGUE_RECOVERY or not is_bed(bed_of(player_id)):
+		return 1.0
+	return _catalog.get_definition(_structures[bed_of(player_id)].definition_id).rest_recovery
 
 
 ## A new character does not inherit the work of the one that died.
@@ -1089,7 +1175,10 @@ func _request_reason(world: ServerWorld, definition_id: String, tile: Vector2i, 
 		return REASON_UNKNOWN_DEFINITION
 	if not StructureGrid.is_valid_rotation(rotation):
 		return REASON_BAD_ROTATION
-	if not grid.is_tile_inside(tile, world.gameplay.world_half_extent_m):
+	var half_extent_m: float = world.gameplay.world_half_extent_m
+	if not grid.is_tile_inside(tile, half_extent_m):
+		return REASON_OUT_OF_BOUNDS
+	if _catalog.get_definition(definition_id).two_tiles and not grid.is_tile_inside(tile - StructureGrid.SIDE_DIRECTIONS[rotation], half_extent_m):
 		return REASON_OUT_OF_BOUNDS
 	return ""
 
@@ -1100,19 +1189,37 @@ func _slot_of(structure: StructureInstance) -> Vector3i:
 	return StructureGrid.slot_of(placement, structure.tile, structure.rotation)
 
 
+## Where a structure is (StructureGrid.anchor_of).
+func _anchor_of(structure: StructureInstance) -> Vector3:
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	return grid.anchor_of(definition, structure.tile, structure.rotation) if definition != null else grid.tile_center(structure.tile)
+
+
+## Key of the second slot of a piece that takes two, NO_SLOT for any other.
+static func _second_key(definition: StructureDefinition, structure: StructureInstance) -> int:
+	if definition == null or not definition.two_tiles:
+		return NO_SLOT
+	return StructureGrid.slot_key(StructureGrid.slots_of(definition, structure.tile, structure.rotation)[1])
+
+
 ## The world-state checks of a placement and the placement itself.
-func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i, rotation: int, slot: Vector3i, placed_by: String, completed: bool = false) -> ActionResult:
+func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i, rotation: int, placed_by: String, completed: bool = false) -> ActionResult:
 	var instant: bool = _settings.instant_completion or completed
+	var slots: Array[Vector3i] = StructureGrid.slots_of(definition, tile, rotation)
+	var slot: Vector3i = slots[0]
 	var cell_id: String = world.cell_id_at(grid.slot_home(slot))
-	if not world.is_cell_loaded(cell_id):
-		return ActionResult.failure(REASON_CELL_NOT_LOADED)
-	if _slots.has(StructureGrid.slot_key(slot)):
+	for taken: Vector3i in slots:
+		if not world.is_cell_loaded(world.cell_id_at(grid.slot_home(taken))):
+			return ActionResult.failure(REASON_CELL_NOT_LOADED)
+		if _slots.has(StructureGrid.slot_key(taken)):
+			return ActionResult.failure(REASON_SLOT_OCCUPIED)
+		var beside: StructureInstance = get_structure(structure_id_at(StructureGrid.across_tile(taken)))
+		if beside != null and not definition.shares_tile_with(_catalog.get_definition(beside.definition_id)):
+			return ActionResult.failure(REASON_SLOT_OCCUPIED)
+		if not _static_owners.is_empty() and _is_on_static(taken):
+			return ActionResult.failure(REASON_TERRAIN)
+	if StructureGrid.cuts_furniture(definition, tile, rotation, structure_id_at) or (definition.two_tiles and is_static_edge(StructureGrid.edge_inside(tile, rotation))):
 		return ActionResult.failure(REASON_SLOT_OCCUPIED)
-	var beside: StructureInstance = get_structure(structure_id_at(StructureGrid.across_tile(slot)))
-	if beside != null and not definition.shares_tile_with(_catalog.get_definition(beside.definition_id)):
-		return ActionResult.failure(REASON_SLOT_OCCUPIED)
-	if not _static_owners.is_empty() and _is_on_static(slot):
-		return ActionResult.failure(REASON_TERRAIN)
 	var door_open: bool = definition.is_door and _settings.door_starts_open
 	var will_block: bool = instant and definition.blocks_movement and not door_open
 	if will_block and _is_entity_in_the_way(world, slot):
@@ -1218,7 +1325,12 @@ func _index(world: ServerWorld, structure: StructureInstance, definition: Struct
 	# (`known_cell_id`: the caller worked the cell of this slot out already.)
 	structure.cell_id = known_cell_id if not known_cell_id.is_empty() else world.cell_id_at(grid.slot_home(slot))
 	world.cell_index.put(structure.structure_id, ENTITY_KIND_STRUCTURE, structure.cell_id)
-	_slots[StructureGrid.slot_key(slot)] = structure.structure_id
+	var key: int = StructureGrid.slot_key(slot)
+	_slots[key] = structure.structure_id
+	if definition.two_tiles:
+		_slots[_second_key(definition, structure)] = structure.structure_id
+	if definition.see_through:
+		_see_through[key] = true
 	_refresh_blocking(structure, definition)
 
 
@@ -1228,8 +1340,12 @@ func _forget(structure: StructureInstance) -> void:
 	var key: int = StructureGrid.slot_key(_slot_of(structure))
 	if _slots.get(key, "") == structure.structure_id:
 		_slots.erase(key)
+		_see_through.erase(key)
 		if not _static_edges.has(key):
 			_blocking.erase(key)
+	var second: int = _second_key(_catalog.get_definition(structure.definition_id), structure)
+	if _slots.get(second, "") == structure.structure_id:
+		_slots.erase(second)
 	_structures.erase(structure.structure_id)
 	_announced.erase(structure.structure_id)
 	_awaiting.erase(structure.structure_id)
@@ -1270,6 +1386,10 @@ func _adopt_decoded(world: ServerWorld, decoded: Dictionary, accepted: PackedInt
 		structure.cell_id = last_cell_id
 		in_last_cell.append(structure_id)
 		_slots[key] = structure_id
+		if definition.two_tiles:
+			_slots[_second_key(definition, structure)] = structure_id
+		if definition.see_through:
+			_see_through[key] = true
 		if definition.blocks_movement and structure.is_standing() and not (definition.is_door and structure.door_open):
 			_blocking[key] = true
 		elif not _static_edges.has(key):
@@ -1398,11 +1518,14 @@ static func decode_structures(document: Dictionary, catalog: StructureCatalog, e
 			continue
 		var slot: Vector3i = StructureGrid.slot_of(definition.placement, structure.tile, structure.rotation)
 		var key: int = StructureGrid.slot_key(slot)
-		if seen_ids.has(structure.structure_id) or seen_slots.has(key):
+		var second: int = _second_key(definition, structure)
+		if seen_ids.has(structure.structure_id) or seen_slots.has(key) or seen_slots.has(second):
 			errors.append("%s: duplicate id or slot %s" % [context, structure.structure_id])
 			continue
 		seen_ids[structure.structure_id] = true
 		seen_slots[key] = true
+		if second != NO_SLOT:
+			seen_slots[second] = true
 		structures.append(structure)
 		keys.append(key)
 		slots.append(slot)
@@ -1421,12 +1544,13 @@ func _take_decoded(decoded: Dictionary, context: String, strict: bool, errors: P
 	errors.append_array(decoded[DECODED_ERRORS] as PackedStringArray)
 	var structures: Array[StructureInstance] = decoded[DECODED_STRUCTURES]
 	var keys: PackedInt64Array = decoded[DECODED_KEYS]
+	var definitions: Array[StructureDefinition] = decoded[DECODED_DEFINITIONS]
 	var skipped: PackedStringArray = []
 	for index: int in range(structures.size()):
 		var structure: StructureInstance = structures[index]
 		var key: int = keys[index]
 		var known: bool = _structures.has(structure.structure_id) or _registry.has(structure.structure_id) or _registry.is_tombstoned(structure.structure_id)
-		if known or _slots.has(key):
+		if known or _slots.has(key) or _slots.has(_second_key(definitions[index], structure)):
 			if strict:
 				errors.append("%s: duplicate or removed id, or taken slot: %s" % [context, structure.structure_id])
 			else:
@@ -1494,7 +1618,7 @@ func _work_block_reason(world: ServerWorld, player_id: String, structure: Struct
 	var blocked: String = _actor_block_reason(world, player_id)
 	if not blocked.is_empty():
 		return blocked
-	if StructureGrid.flat_distance(world.get_player(player_id).position, grid.slot_anchor(_slot_of(structure))) > _settings.work_range_m:
+	if StructureGrid.flat_distance(world.get_player(player_id).position, _anchor_of(structure)) > _settings.work_range_m:
 		return REASON_TOO_FAR
 	return ""
 

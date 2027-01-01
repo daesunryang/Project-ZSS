@@ -51,11 +51,12 @@ func blocking_edge_count() -> int:
 
 
 ## ServerSystem line query hook. Floors, blueprints and open doors are not
-## in BuildingService's live blocker set and therefore do not block.
+## in BuildingService's live blocker set and therefore do not block; windows
+## and fences stop bodies only.
 func is_line_blocked(from: Vector3, to: Vector3) -> bool:
 	if _building == null or _building.blocking_edge_count() == 0:
 		return false
-	return _building.resolve_movement_step(ZombieService.ENTITY_KIND_ZOMBIE, from, to) != to
+	return _building.is_line_blocked(from, to)
 
 
 func blocks_lines() -> bool:

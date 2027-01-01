@@ -123,7 +123,7 @@ func test_default_definitions_and_settings_load_and_are_composed() -> void:
 	var catalog: StructureCatalog = StructureCatalog.load_directory()
 	# P3-3b added the buildable storage box to the shipped definitions;
 	# busan-phase0 the blocked door and the furniture pile of tall buildings.
-	assert_eq(catalog.definition_ids(), PackedStringArray(["campfire", "dev_blocked_door", DOOR, FLOOR, "dev_furniture_pile", BOX, WALL, BENCH]))
+	assert_eq(catalog.definition_ids(), PackedStringArray(["bed", "campfire", "dev_blocked_door", DOOR, FLOOR, "dev_furniture_pile", BOX, WALL, "fence", "fence_gate", "window_wall", BENCH]))
 	var floor_definition: StructureDefinition = catalog.get_definition(FLOOR)
 	var wall: StructureDefinition = catalog.get_definition(WALL)
 	var door: StructureDefinition = catalog.get_definition(DOOR)
@@ -298,7 +298,7 @@ func test_every_placement_refusal_has_its_own_reason_and_changes_nothing() -> vo
 ## Busan map only.
 func test_a_piece_only_the_map_places_is_not_on_the_build_list_and_no_player_can_place_it() -> void:
 	var catalog: StructureCatalog = StructureCatalog.load_directory()
-	assert_eq(catalog.player_buildable_ids(), PackedStringArray(["campfire", DOOR, FLOOR, BOX, WALL, BENCH]), "the build list")
+	assert_eq(catalog.player_buildable_ids(), PackedStringArray(["bed", "campfire", DOOR, FLOOR, BOX, WALL, "fence", "fence_gate", "window_wall", BENCH]), "the build list")
 	var world: ServerWorld = _world()
 	var service: BuildingService = _building(world)
 	var alice: PlayerState = world.join("alice")

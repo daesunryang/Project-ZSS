@@ -72,6 +72,10 @@ const BUILD_DOOR: StringName = &"build_door"
 const BUILD_STORAGE_BOX: StringName = &"build_storage_box"
 const BUILD_CAMPFIRE: StringName = &"build_campfire"
 const BUILD_WORKBENCH: StringName = &"build_workbench"
+const BUILD_WINDOW: StringName = &"build_window"
+const BUILD_FENCE: StringName = &"build_fence"
+const BUILD_GATE: StringName = &"build_gate"
+const BUILD_BED: StringName = &"build_bed"
 const BUILD_ROTATE: StringName = &"build_rotate"
 const BUILD_DELIVER: StringName = &"build_deliver"
 const BUILD_WORK: StringName = &"build_work"
@@ -140,6 +144,10 @@ static func register(settings: CameraSettings, presentation: ClientPresentationS
 		_add_key_action(BUILD_STORAGE_BOX, presentation.build_storage_box_key, settings.input_deadzone)
 		_add_key_action(BUILD_CAMPFIRE, presentation.build_campfire_key, settings.input_deadzone)
 		_add_key_action(BUILD_WORKBENCH, presentation.build_workbench_key, settings.input_deadzone)
+		_add_key_action(BUILD_WINDOW, presentation.build_window_key, settings.input_deadzone)
+		_add_key_action(BUILD_FENCE, presentation.build_fence_key, settings.input_deadzone)
+		_add_key_action(BUILD_GATE, presentation.build_gate_key, settings.input_deadzone)
+		_add_key_action(BUILD_BED, presentation.build_bed_key, settings.input_deadzone)
 		_add_key_action(BUILD_ROTATE, presentation.build_rotate_key, settings.input_deadzone)
 		_add_key_action(BUILD_DELIVER, presentation.build_deliver_key, settings.input_deadzone)
 		_add_key_action(BUILD_WORK, presentation.build_work_key, settings.input_deadzone)

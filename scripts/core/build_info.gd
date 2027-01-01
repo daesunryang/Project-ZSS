@@ -230,7 +230,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 47: workbench. A structure row may name the piece "workbench", a tile may
 ##    hold a floor and furniture on it, guns are made at a workbench only, and
 ##    a row of CraftingNet has "place_id" instead of "fire_id".
-const PROTOCOL_VERSION: int = 47
+## 48: window, fence, gate and bed. A structure row may name "window_wall",
+##    "fence", "fence_gate" and "bed"; a bed takes two tiles, and who sleeps in
+##    one is moved onto it.
+const PROTOCOL_VERSION: int = 48
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

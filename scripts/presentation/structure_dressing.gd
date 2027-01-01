@@ -29,7 +29,7 @@ const ASSET_CHAIR: String = "buildings/chair"
 const ASSET_BOXES: String = "buildings/stacked_boxes"
 const BLOCKED_DOOR: String = "dev_blocked_door"
 const FURNITURE_PILE: String = "dev_furniture_pile"
-## The closed leaf hangs here in the frame (StructureVisuals.DOOR_HINGE_M).
+## The closed leaf hangs here in the frame (StructureVisuals.LEAVES).
 const LEAF_HINGE_M: float = -0.37
 ## A plank: length along the edge, height, thickness (metres).
 const PLANK_SIZE: Vector3 = Vector3(1.04, 0.15, 0.035)

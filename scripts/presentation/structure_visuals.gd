@@ -22,7 +22,10 @@ const BATCH_PREFIX: String = "StructureBatch_"
 const DOOR_PREFIX: String = "StructureDoor_"
 const LABEL_PREFIX: String = "StructureLabel_"
 const BODY_NAME: String = "Body"
-const DOOR_HINGE_M: float = -0.37
+## The leaf model of each door piece and where it hangs in the frame, metres.
+const LEAVES: Dictionary[String, Array] = {"dev_door": ["door_leaf", -0.37], "fence_gate": ["fence_gate_leaf", -0.4]}
+## Pieces drawn with a model of another name: the bed of the houses.
+const MODELS: Dictionary[String, String] = {"bed": "buildings/bed"}
 ## Batch bounds allow frustum and shadow culling in dense towns.
 const BATCH_TILES: int = 32
 const LABEL_NAME: String = "ProgressLabel"
@@ -292,6 +295,20 @@ func floor_height_at(at: Vector3) -> float:
 	return mesh.get_aabb().end.y if mesh != null else _settings.structure_floor_height_m
 
 
+## The finished floor under a piece: the higher one of a piece of two tiles.
+func floor_height_under(slots: Array[Vector3i]) -> float:
+	return maxf(floor_height_at(_grid.slot_anchor(slots[0])), floor_height_at(_grid.slot_anchor(slots[-1])))
+
+
+## The model of a piece, null when it has none.
+static func model_of(definition_id: String) -> Mesh:
+	return StyleAModels.mesh_for(MODELS.get(definition_id, definition_id))
+
+
+static func _leaf_of(definition_id: String) -> Mesh:
+	return StyleAModels.mesh_for(LEAVES[definition_id][0]) if LEAVES.has(definition_id) else null
+
+
 func label_count() -> int:
 	flush()
 	return _labels.size()
@@ -423,7 +440,7 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 		look.drawn.append(structure_id)
 		if definition.is_door:
 			look.door_total += 1
-			if not complete or StyleAModels.mesh_for(definition.definition_id) == null or StyleAModels.mesh_for("door_leaf") == null:
+			if not complete or model_of(definition.definition_id) == null or _leaf_of(definition.definition_id) == null:
 				_make_door(structure_id, entry, definition)
 				continue
 		if complete and StructureDressing.is_available(definition.definition_id):
@@ -477,7 +494,7 @@ func _make_batch(look: RegionLook, key: String, ids: PackedStringArray, shadows:
 	var first: Dictionary = _mirror.get_structure(ids[0])
 	var definition: StructureDefinition = _catalog.get_definition(str(first[ClientStructureState.KEY_DEFINITION_ID]))
 	var complete: bool = _is_complete(first)
-	var mesh: Mesh = StyleAModels.mesh_for(definition.definition_id) if complete else null
+	var mesh: Mesh = model_of(definition.definition_id) if complete else null
 	var imported: bool = mesh != null
 	if not imported:
 		var box: BoxMesh = BoxMesh.new()
@@ -504,12 +521,12 @@ func _make_batch(look: RegionLook, key: String, ids: PackedStringArray, shadows:
 	for structure_id: String in ids:
 		var transform: Transform3D = _body_transform(structure_id, definition, false)
 		if imported:
-			transform.origin = _stand_at(_mirror.slot_of(structure_id))
+			transform.origin = _stand_at(structure_id)
 			transform.basis = transform.basis.scaled_local(model_scale)
 		transforms.append(transform)
 		if definition.is_door:
 			var open: bool = bool(_mirror.get_structure(structure_id)[ClientStructureState.KEY_DOOR_OPEN])
-			var hinge: Transform3D = Transform3D(Basis(Vector3.UP, -PI * 0.5 if open else 0.0), Vector3(DOOR_HINGE_M, 0.0, 0.0))
+			var hinge: Transform3D = Transform3D(Basis(Vector3.UP, -PI * 0.5 if open else 0.0), Vector3(LEAVES[definition.definition_id][1], 0.0, 0.0))
 			_transforms[structure_id] = transform * hinge
 			leaves.append(_transforms[structure_id])
 		else:
@@ -527,7 +544,7 @@ func _make_batch(look: RegionLook, key: String, ids: PackedStringArray, shadows:
 		look.batches[key].cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		shadows.append_array(transforms)
 	if not leaves.is_empty():
-		var leaf: Mesh = StyleAModels.mesh_for("door_leaf")
+		var leaf: Mesh = _leaf_of(definition.definition_id)
 		_add_batch(look, key + "|leaf", leaf, leaves, null, PackedColorArray(), RealPilotEnv.override_for(leaf, RealPilotEnv.cut_material()) if vision else null)
 
 
@@ -570,7 +587,7 @@ func _body_transform(structure_id: String, definition: StructureDefinition, door
 		yaw += PI * 0.5
 	if slot.z == StructureGrid.Layer.FURNITURE:
 		yaw = furniture_yaw(int(_mirror.get_structure(structure_id)[ClientStructureState.KEY_ROTATION]))
-	return Transform3D(Basis(Vector3.UP, yaw), _stand_at(slot) + Vector3.UP * (size.y * 0.5))
+	return Transform3D(Basis(Vector3.UP, yaw), _stand_at(structure_id) + Vector3.UP * (size.y * 0.5))
 
 
 ## Furniture faces +Z; each rotation step turns it a quarter clockwise.
@@ -580,9 +597,9 @@ static func furniture_yaw(rotation: int) -> float:
 
 ## Where a piece stands: on the ground, furniture also on the finished floor of
 ## its tile.
-func _stand_at(slot: Vector3i) -> Vector3:
-	var anchor: Vector3 = _grid.slot_anchor(slot)
-	return GroundHeight.lifted(anchor) + Vector3.UP * (floor_height_at(anchor) if slot.z == StructureGrid.Layer.FURNITURE else 0.0)
+func _stand_at(structure_id: String) -> Vector3:
+	var slots: Array[Vector3i] = _mirror.slots_of(structure_id)
+	return GroundHeight.lifted(_mirror.anchor_of(structure_id, _grid)) + Vector3.UP * (floor_height_under(slots) if slots[0].z == StructureGrid.Layer.FURNITURE else 0.0)
 
 
 func _mesh_size(definition: StructureDefinition) -> Vector3:
@@ -609,7 +626,7 @@ func _update_labels() -> void:
 	var max_distance_sq: float = _settings.structure_label_distance_m * _settings.structure_label_distance_m
 	for structure_id: String in _labels.keys():
 		var entry: Dictionary = _mirror.get_structure(structure_id)
-		var position: Vector3 = _grid.slot_anchor(_mirror.slot_of(structure_id)) if not entry.is_empty() else Vector3.INF
+		var position: Vector3 = _mirror.anchor_of(structure_id, _grid) if not entry.is_empty() else Vector3.INF
 		if entry.is_empty() or _is_complete(entry) or position.distance_squared_to(_focus) > max_distance_sq:
 			_labels[structure_id].free()
 			_labels.erase(structure_id)
@@ -623,7 +640,7 @@ func _update_labels() -> void:
 		var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
 		if definition == null:
 			continue
-		var position: Vector3 = _grid.slot_anchor(_mirror.slot_of(structure_id))
+		var position: Vector3 = _mirror.anchor_of(structure_id, _grid)
 		if position.distance_squared_to(_focus) > max_distance_sq:
 			continue
 		var anchor: Node3D = _labels.get(structure_id, null)

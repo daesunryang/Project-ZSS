@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="StructureDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/building/structure_definition.gd" id="1_structure"]
+
+[resource]
+script = ExtResource("1_structure")
+definition_id = "bed"
+display_name = "침대"
+placement = 2
+two_tiles = true
+rest_recovery = 1.5
+visual_size_m = Vector3(0.96, 0.91, 1.96)
+max_health = 100.0
+build_costs = Dictionary[String, int]({
+"dev_nails": 8,
+"dev_wood": 10
+})
+build_work_sec = 15.0
+cancel_refund_percent = 100
+demolish_refund_percent = 50
