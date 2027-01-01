@@ -11,6 +11,7 @@ const DOOR: String = "dev_door"
 const WINDOW: String = "window_wall"
 const FENCE: String = "fence"
 const GATE: String = "fence_gate"
+const BARRICADE: String = "barricade"
 const NORTH: int = 0
 const EAST: int = 1
 const SOUTH: int = 2
@@ -210,7 +211,7 @@ func test_a_place_larger_than_the_limit_counts_as_open() -> void:
 
 ## The times the user agreed to: blows of 5, one every 1.5 s.
 func test_one_zombie_breaks_each_piece_in_the_time_agreed() -> void:
-	for row: Array in [[FENCE, 18.0], [GATE, 18.0], [DOOR, 30.0], [WINDOW, 45.0], [WALL, 60.0]]:
+	for row: Array in [[FENCE, 18.0], [GATE, 18.0], [DOOR, 30.0], [WINDOW, 45.0], [WALL, 60.0], [BARRICADE, 90.0]]:
 		_events = []
 		var world: ServerWorld = _world()
 		_room(world, row[0], row[0])
@@ -218,7 +219,7 @@ func test_one_zombie_breaks_each_piece_in_the_time_agreed() -> void:
 		var zombie: ZombieState = _chaser(world, OUTSIDE)
 		_run(world, 75.0, func() -> bool: return not _blows().is_empty())
 		var stood: float = _building(world).grid.distance_to_edge(zombie.position, _building(world).slot_of_structure(_blows()[0]["structure_id"])) if not _blows().is_empty() else 0.0
-		_run(world, 75.0, func() -> bool: return not _blows().is_empty() and _blows()[-1]["destroyed"])
+		_run(world, 100.0, func() -> bool: return not _blows().is_empty() and _blows()[-1]["destroyed"])
 		var blows: Array[Dictionary] = _blows()
 		assert_true(not blows.is_empty() and blows[-1]["destroyed"], str(row))
 		if blows.is_empty():
@@ -260,6 +261,23 @@ func test_of_a_house_of_the_map_it_breaks_the_door() -> void:
 	assert_eq([_blows().size(), _blows(door_id).size()], [20, 20], "it went around to the door")
 	assert_true(_is_inside(zombie.position))
 	assert_eq(_building(world).structure_count(), SIDE * 4 - 1, "the walls stand")
+
+
+## What a barricade is for: the door of a house is gone, its hole is shut again.
+func test_a_barricade_shuts_the_hole_of_a_broken_door_of_the_map() -> void:
+	var world: ServerWorld = _world()
+	var building: BuildingService = _building(world)
+	var door_id: String = _room(world, WALL, DOOR, true)
+	assert_true(building.damage_structure(world, door_id, 1.0e6, "zombie_000001").ok)
+	var navigation: NavigationService = world.get_system(NavigationService.SYSTEM_ID) as NavigationService
+	assert_false(navigation.is_shut_off(OUTSIDE, INSIDE), "setup: the hole")
+	var barricade_id: String = _stand(world, BARRICADE, LOW + Vector2i(SIDE - 1, 2), EAST)
+	assert_true(navigation.is_shut_off(OUTSIDE, INSIDE))
+	assert_false(world.is_line_blocked(INSIDE, Vector3(11.5, 0.0, 7.5)), "one sees and shoots over it")
+	var zombie: ZombieState = _chaser(world, Vector3(12.5, 0.0, 7.5))
+	_run(world, 30.0)
+	assert_false(_is_inside(zombie.position))
+	assert_true(_blows(barricade_id).size() >= 15 and _blows().size() == _blows(barricade_id).size(), "it strikes the barricade: %d" % _blows().size())
 
 
 func test_who_leans_on_the_door_is_not_safe_either() -> void:

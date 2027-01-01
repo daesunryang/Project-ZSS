@@ -1,21 +1,15 @@
 class_name CraftingWindow
-extends Control
+extends ListWindow
 ## The crafting window and the small bar that is left of it while it is
 ## closed (F-8, docs/11 §2.32): what can be made, what it takes, what of that
 ## the player has; and in lists of their own guns and rounds (F-18), what is
-## worn and can be repaired (F-10), and the guns that can be taken apart. It looks like the settings screen (SettingsMenuTheme).
+## worn and can be repaired (F-10), and the guns that can be taken apart.
 ##
 ## What it says about "can be made" is CraftingRules' answer to what the
 ## client knows; the server decides. It sends nothing itself: the owner
-## (ClientView) connects start_requested and stop_requested, calls refresh()
-## while it is open or something is made, and sends no game input while
-## blocks_game_input(). The world keeps running behind it.
-##
-## Client only. Built in code; tests and tools find the widgets by the node
-## names below.
+## (ClientView) connects start_requested and stop_requested, and calls refresh()
+## while it is open or something is made.
 
-signal opened
-signal closed
 ## `item_id`: what is to be repaired or taken apart, "" = something is made.
 signal start_requested(recipe_id: String, item_id: String)
 signal stop_requested
@@ -32,11 +26,8 @@ const NODE_REPAIR_TAB: String = "RepairTab"
 const NODE_DISMANTLE_TAB: String = "DismantleTab"
 const NODE_NOTHING_WORN: String = "NothingWorn"
 const NODE_NO_GUNS: String = "NoGuns"
-const NODE_REASON: String = "Reason"
-const NODE_NEEDS: String = "Needs"
 const NODE_MAKE: String = "MakeButton"
 const NODE_STOP: String = "StopButton"
-const NODE_CLOSE: String = "CloseButton"
 const NODE_WORK: String = "Work"
 const NODE_MESSAGE: String = "Message"
 const NODE_HUD: String = "CraftingHud"
@@ -57,30 +48,14 @@ const THING_PAGES: Dictionary[Page, Array] = {
 	Page.DISMANTLE: [DISMANTLE_ROW_PREFIX, "가진 총", NODE_NO_GUNS, "분해할 총이 없습니다"],
 }
 
-const PANEL_SIZE: Vector2 = Vector2(860.0, 560.0)
-const LIST_WIDTH_PX: float = 330.0
 const PREVIEW_HEIGHT_PX: float = 190.0
 const HUD_WIDTH_PX: float = 260.0
 ## Above the lines that tell the results of what the player did.
 const HUD_BOTTOM_PX: float = 118.0
-const TURN_RAD_PER_SEC: float = 0.7
-const CAMERA_FOV_DEG: float = 32.0
-const CAMERA_PITCH_RAD: float = 0.35
-## What is much taller than wide (a weapon standing on its handle) lies
-## slanted and turns about its length, so that it always shows its side.
-const SLANT_RAD: float = 1.2
-const SLANT_FROM: float = 2.0
 
 var _catalog: RecipeCatalog = null
 var _recipes: Array[RecipeDefinition] = []
-var _items: ItemCatalog = null
-var _look: SettingsMenuSettings = null
 var _skills: SkillSettings = null
-## () -> bool: whether the player may open the window now.
-var _may_open: Callable = Callable()
-var _open: bool = false
-## The key that closed the window; game input stays off until it is released.
-var _held_key: Key = KEY_NONE
 ## Which list is shown, and what is chosen in each.
 var _page: Page = Page.MAKING
 var _chosen: Dictionary[Page, RecipeDefinition] = {}
@@ -100,16 +75,12 @@ var _bench_near: bool = false
 var _working: String = ""
 var _repair_level: int = SkillSettings.MIN_LEVEL
 
-var _screen: Control = null
 var _rows: Dictionary[String, Button] = {}
 var _tabs: Dictionary[Page, Button] = {}
 var _lists: Dictionary[Page, Control] = {}
 var _thing_rows: Dictionary[Page, BoxContainer] = {}
 var _nothing: Dictionary[Page, Label] = {}
 var _details: Control = null
-var _title: Label = null
-var _effect: Label = null
-var _needs: GridContainer = null
 var _make: Button = null
 var _work: Control = null
 var _work_name: Label = null
@@ -118,49 +89,16 @@ var _message: Label = null
 var _hud: Control = null
 var _hud_name: Label = null
 var _hud_bar: ProgressBar = null
-var _viewport: SubViewport = null
-var _camera: Camera3D = null
-var _slant: Node3D = null
-var _turntable: Node3D = null
-var _model: MeshInstance3D = null
 
 
 func setup(recipes: RecipeCatalog, items: ItemCatalog, look: SettingsMenuSettings, may_open: Callable) -> void:
 	_catalog = recipes
 	_recipes = recipes.all()
-	_items = items
-	_look = look
 	_skills = SkillSettings.load_or_default()
-	_may_open = may_open
-	theme = SettingsMenuTheme.build(look)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_build_screen()
+	_build_frame("제작", items, look, may_open)
+	_build_lists()
 	_build_hud()
-	resized.connect(_fit)
-	_fit()
-	set_process(false)
 	choose(_recipes[0].recipe_id)
-
-
-func is_open() -> bool:
-	return _open
-
-
-## True while game input must stay off: the window is open, or the key that
-## closed it is still held (Esc also ends a conversation).
-func blocks_game_input() -> bool:
-	if not _open and (_held_key == KEY_NONE or not Input.is_physical_key_pressed(_held_key)):
-		_held_key = KEY_NONE
-	return _open or _held_key != KEY_NONE
-
-
-func open() -> void:
-	_set_open(true)
-
-
-func close() -> void:
-	_set_open(false)
 
 
 ## Shows what the player has now: the rows of its inventory
@@ -249,39 +187,9 @@ static func _page_of(recipe: RecipeDefinition) -> Page:
 	return Page.DISMANTLE if recipe.repairs.is_empty() else Page.REPAIR
 
 
-func _set_open(on: bool) -> void:
-	if on == _open:
-		return
-	_open = on
-	_held_key = KEY_NONE
-	_screen.visible = on
-	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
-	set_process(on)
+func _on_open_changed() -> void:
 	show_message("")
 	_show_all()
-	(opened if on else closed).emit()
-
-
-## Closes before the interface gets the key (Tab would move its focus) ...
-func _input(event: InputEvent) -> void:
-	var key: InputEventKey = event as InputEventKey
-	if not _open or key == null or not key.pressed or key.echo:
-		return
-	if key.is_action(ClientInputActions.CRAFT) or key.physical_keycode == _look.menu_key:
-		close()
-		_held_key = key.physical_keycode
-		get_viewport().set_input_as_handled()
-
-
-## ... and opens only when nobody else wanted it.
-func _unhandled_input(event: InputEvent) -> void:
-	if not _open and event is InputEventKey and event.is_action_pressed(ClientInputActions.CRAFT) and bool(_may_open.call()):
-		open()
-		get_viewport().set_input_as_handled()
-
-
-func _process(delta: float) -> void:
-	_turntable.rotate_y(delta * TURN_RAD_PER_SEC)
 
 
 # ------------------------------------------------------------ what it shows
@@ -365,15 +273,8 @@ func _recipe_for(page: Page, item: ItemInstance) -> RecipeDefinition:
 
 
 func _show_needs(recipe: RecipeDefinition, carried: Dictionary[String, int]) -> void:
-	for old: Node in _needs.get_children():
-		_needs.remove_child(old)
-		old.queue_free()
-	var title: String = "재료"
-	for item_id: String in recipe.ingredients:
-		var has: int = int(carried.get(item_id, 0))
-		var wanted: int = recipe.ingredients[item_id]
-		_add_need(title, "%s %d/%d" % [_name_of(item_id), has, wanted] + ("" if has >= wanted else "  모자람"), has >= wanted)
-		title = ""
+	_clear_needs()
+	_add_materials(recipe.ingredients, carried)
 	if not recipe.any_tool_of.is_empty():
 		var carried_tool: String = ""
 		var names: PackedStringArray = []
@@ -389,11 +290,6 @@ func _show_needs(recipe: RecipeDefinition, carried: Dictionary[String, int]) -> 
 	else:
 		_add_need("곳", "아무 데서나", true)
 	_add_need("시간", "%d초" % roundi(recipe.work_sec), true)
-
-
-func _add_need(title: String, text: String, fulfilled: bool) -> void:
-	_needs.add_child(_label(title, SettingsMenuTheme.NOTE))
-	_needs.add_child(_label(text, &"" if fulfilled else SettingsMenuTheme.WARNING))
 
 
 ## The first thing missing, in a few words for the list ("" = nothing).
@@ -438,78 +334,28 @@ static func _effect_text(item: ItemDefinition) -> String:
 	return "" if parts.is_empty() else "하나 먹으면 " + "  ".join(parts)
 
 
-func _name_of(item_id: String) -> String:
-	return ClientPresentationFormatter.item_display_name(item_id, _items)
-
-
-## Puts the model of a thing on the turntable, as large as fits.
 func _show_model(item_id: String) -> void:
-	var mesh: Mesh = StyleAModels.mesh_for(StyleAModels.item_asset_for(item_id))
-	_model.mesh = mesh
-	if mesh == null:
-		return
-	var bounds: AABB = mesh.get_aabb()
-	_model.position = -bounds.get_center()
-	# It turns inside a cylinder; the camera shows all of that.
-	var around: float = Vector2(bounds.size.x, bounds.size.z).length() * 0.5
-	var half: float = bounds.size.y * 0.5
-	var slant: float = SLANT_RAD if bounds.size.y > SLANT_FROM * maxf(bounds.size.x, bounds.size.z) else 0.0
-	_slant.rotation.z = -slant
-	var half_height: float = half * cos(slant) + around * maxf(sin(slant), sin(CAMERA_PITCH_RAD))
-	var half_width: float = half * sin(slant) + around * cos(slant)
-	var aspect: float = (PANEL_SIZE.x - LIST_WIDTH_PX) / PREVIEW_HEIGHT_PX * 0.8
-	var away: float = maxf(half_height, half_width / aspect) / tan(deg_to_rad(CAMERA_FOV_DEG) * 0.5) + around
-	_camera.position = Vector3(0.0, sin(CAMERA_PITCH_RAD), cos(CAMERA_PITCH_RAD)) * away
-	_camera.rotation = Vector3(-CAMERA_PITCH_RAD, 0.0, 0.0)
-	_camera.near = away * 0.05
-	_camera.far = away * 4.0
+	_show_mesh(StyleAModels.mesh_for(StyleAModels.item_asset_for(item_id)))
 
 
 # ------------------------------------------------------------ building
 
-func _build_screen() -> void:
-	_screen = CenterContainer.new()
-	_screen.name = "Screen"
-	_screen.visible = false
-	_screen.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(_screen)
-	var panel: PanelContainer = PanelContainer.new()
-	panel.name = "Panel"
-	panel.custom_minimum_size = PANEL_SIZE
-	_screen.add_child(panel)
-	var layout: BoxContainer = _box(true, 12)
-	panel.add_child(layout)
-	var header: BoxContainer = _box(false, 12)
-	layout.add_child(header)
-	header.add_child(_label("제작", SettingsMenuTheme.TITLE))
+func _build_lists() -> void:
 	for page: Page in PAGES:
 		_tabs[page] = _button(PAGES[page][0], PAGES[page][1], show_page.bind(page))
 		_tabs[page].toggle_mode = true
-		header.add_child(_tabs[page])
-	var close_button: Button = _button(NODE_CLOSE, "닫기", close)
-	close_button.size_flags_horizontal = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
-	header.add_child(close_button)
-	var columns: BoxContainer = _box(false, 24)
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	layout.add_child(columns)
+		_header.add_child(_tabs[page])
+	_header.move_child(_header.get_node(NODE_CLOSE), -1)
 	for page: Page in PAGES:
 		_lists[page] = _build_thing_list(page) if THING_PAGES.has(page) else _build_list(page)
 		# All of them beside each other would be wider than the game window.
 		_lists[page].visible = page == _page
-		columns.add_child(_lists[page])
+		_columns.add_child(_lists[page])
 	_details = _build_details()
-	columns.add_child(_details)
+	_columns.add_child(_details)
 	_message = _label("", SettingsMenuTheme.WARNING)
 	_message.name = NODE_MESSAGE
-	layout.add_child(_message)
-
-
-## Covers the game window; in one the panel does not fit in, all of it is
-## drawn smaller.
-func _fit() -> void:
-	var share: float = clampf(minf(size.x / PANEL_SIZE.x, size.y / PANEL_SIZE.y), 0.1, 1.0)
-	_screen.scale = Vector2.ONE * share
-	_screen.size = size / share
+	_layout.add_child(_message)
 
 
 func _build_list(page: Page) -> Control:
@@ -543,47 +389,8 @@ func _build_thing_list(page: Page) -> Control:
 	return scroll
 
 
-## A list can be longer than the window is high.
-func _scroll_list() -> ScrollContainer:
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.custom_minimum_size.x = LIST_WIDTH_PX
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var list: BoxContainer = _box(true, 6)
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(list)
-	return scroll
-
-
-## A button of a list with what is missing for it at its right end.
-func _list_row(node_name: String, text: String, pressed: Callable) -> Button:
-	var row: Button = _button(node_name, text, pressed)
-	row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	row.toggle_mode = true
-	var reason: Label = _label("", SettingsMenuTheme.WARNING)
-	reason.name = NODE_REASON
-	reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	reason.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(reason)
-	reason.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	reason.offset_right = -SettingsMenuTheme.BUTTON_PADDING.x
-	return row
-
-
 func _build_details() -> Control:
-	var details: BoxContainer = _box(true, 8)
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	details.add_child(_build_preview())
-	_title = _label("", SettingsMenuTheme.HEADING)
-	details.add_child(_title)
-	_effect = _label("", SettingsMenuTheme.NOTE)
-	details.add_child(_effect)
-	_needs = GridContainer.new()
-	_needs.name = NODE_NEEDS
-	_needs.columns = 2
-	_needs.add_theme_constant_override(&"h_separation", 20)
-	_needs.add_theme_constant_override(&"v_separation", 2)
-	_needs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	details.add_child(_needs)
+	var details: BoxContainer = _build_about(PREVIEW_HEIGHT_PX)
 	_make = _button(NODE_MAKE, "", _ask)
 	details.add_child(_make)
 	_work = _box(false, 12)
@@ -608,40 +415,6 @@ func _ask() -> void:
 			_asked = _name_of(item.definition_id)
 			start_requested.emit(_recipe_for(_page, item).recipe_id, item.item_instance_id)
 			return
-
-
-func _build_preview() -> Control:
-	var frame: SubViewportContainer = SubViewportContainer.new()
-	frame.name = "Preview"
-	frame.stretch = true
-	frame.custom_minimum_size.y = PREVIEW_HEIGHT_PX
-	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_viewport = SubViewport.new()
-	_viewport.own_world_3d = true
-	_viewport.transparent_bg = true
-	_viewport.msaa_3d = Viewport.MSAA_4X
-	_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	frame.add_child(_viewport)
-	_camera = Camera3D.new()
-	_camera.fov = CAMERA_FOV_DEG
-	_viewport.add_child(_camera)
-	var light: DirectionalLight3D = DirectionalLight3D.new()
-	light.rotation_degrees = Vector3(-45.0, 35.0, 0.0)
-	light.light_energy = 1.4
-	_viewport.add_child(light)
-	var world: WorldEnvironment = WorldEnvironment.new()
-	world.environment = Environment.new()
-	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	world.environment.ambient_light_color = Color.WHITE
-	world.environment.ambient_light_energy = 0.6
-	_viewport.add_child(world)
-	_slant = Node3D.new()
-	_viewport.add_child(_slant)
-	_turntable = Node3D.new()
-	_slant.add_child(_turntable)
-	_model = MeshInstance3D.new()
-	_turntable.add_child(_model)
-	return frame
 
 
 func _build_hud() -> void:
@@ -675,23 +448,3 @@ func _progress_bar() -> ProgressBar:
 	return bar
 
 
-func _button(node_name: String, text: String, pressed: Callable) -> Button:
-	var button: Button = Button.new()
-	button.name = node_name
-	button.text = text
-	button.pressed.connect(pressed)
-	return button
-
-
-func _label(text: String, variation: StringName) -> Label:
-	var label: Label = Label.new()
-	label.text = text
-	label.theme_type_variation = variation
-	return label
-
-
-func _box(vertical: bool, separation: int) -> BoxContainer:
-	var box: BoxContainer = BoxContainer.new()
-	box.vertical = vertical
-	box.add_theme_constant_override(&"separation", separation)
-	return box

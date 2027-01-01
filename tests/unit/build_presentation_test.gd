@@ -179,7 +179,7 @@ func test_key_four_selects_the_storage_box_as_the_fourth_build_piece() -> void:
 	assert_true(hud.text.contains("카메라: 휠 줌 | 높이 [PageUp/PageDown]"))
 	# The preceding test proves BUILD_STORAGE_BOX is registered on KEY_4;
 	# this checks that the presentation offers the matching fourth piece.
-	presentation.call("_select", BuildPresentation.STORAGE_BOX_ID)
+	presentation.select(BuildPresentation.STORAGE_BOX_ID)
 	assert_eq(presentation.selected_definition_id(), BuildPresentation.STORAGE_BOX_ID)
 	assert_eq(catalog.get_definition(BuildPresentation.STORAGE_BOX_ID).placement, StructureDefinition.Placement.FURNITURE)
 	hud.free()
@@ -538,7 +538,7 @@ func test_the_preview_stands_turns_and_knows_what_fits_on_a_tile() -> void:
 	presentation._build_mode = true
 	var ghost: MeshInstance3D = presentation._ghost
 	for definition_id: String in ["dev_floor", "dev_wall", "dev_storage_box", "campfire", "workbench"]:
-		presentation._select(definition_id)
+		presentation.select(definition_id)
 		for _frame: int in 3:
 			presentation._update_preview(camera, map)
 		var box: AABB = ghost.transform * ghost.mesh.get_aabb()
@@ -561,7 +561,7 @@ func test_the_preview_stands_turns_and_knows_what_fits_on_a_tile() -> void:
 		assert_eq(module.client_state.apply_removed([STRUCTURE_ID]), 1)
 	assert_eq(module.client_state.apply_rows([_row("workbench", tile, 0, "completed")]), 1)
 	for case: Array in [["dev_floor", true], ["campfire", false], ["dev_wall", true], ["dev_storage_box", false]]:
-		presentation._select(case[0])
+		presentation.select(case[0])
 		presentation._update_preview(camera, map)
 		assert_eq([presentation._candidate["tile"], presentation._candidate_valid], [tile, case[1]], "%s on a workbench" % case[0])
 	hud.free()

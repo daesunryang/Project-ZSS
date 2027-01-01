@@ -240,6 +240,8 @@ var _settings_menu: SettingsMenu = null
 ## F-8: what the local player can make and who makes what.
 var _crafting_module: CraftingNetModule = null
 var _crafting_window: CraftingWindow = null
+## The build menu, null until there is a world to build in.
+var _build_window: BuildWindow = null
 var _recipes: RecipeCatalog = null
 
 
@@ -464,12 +466,12 @@ func _physics_process(delta: float) -> void:
 	_update_map_hud()
 	_refresh_crafting()
 	# No game input while the character creation screen (P2-T9), the settings
-	# screen (docs/11 §22) or the crafting window is open; the last two stop a
-	# moving character.
+	# screen (docs/11 §22), the crafting window or the build menu is open; all but
+	# the first stop a moving character.
 	if not is_game_input_enabled():
 		_grenade_view.clear_aim()
 		_update_firearm_aim(false)
-		if _settings_menu_blocks_input() or _crafting_window.blocks_game_input():
+		if _settings_menu_blocks_input() or _list_window_blocks_input():
 			_send_stop_intent()
 		return
 	if Input.is_action_just_pressed(ClientInputActions.CAMERA_HEIGHT_UP):
@@ -504,6 +506,7 @@ func _physics_process(delta: float) -> void:
 		# name tag gain/lose the build-mode opacity immediately.
 		_sync_player_visuals()
 		_refresh_dialogue_hud()
+		_refresh_survival_hud()
 	# P3-2: the cell overlay, a testing aid (local only).
 	if Input.is_action_just_pressed(ClientInputActions.CELL_OVERLAY):
 		set_cell_overlay_visible(not is_cell_overlay_visible())
@@ -694,6 +697,7 @@ func _bind_network() -> void:
 		var building: BuildingSettings = BuildingSettings.load_or_default()
 		var structure_catalog: StructureCatalog = StructureCatalog.load_directory()
 		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, structure_catalog, _item_catalog, structure_module, _state)
+		_setup_build_window()
 		_vision.bind(structure_module.client_state, structure_catalog, _ground_terrain, building.grid_module_m, MapContentDefinition.load_or_null())
 		if _vision.field() != null:
 			# A wall with a window in its cladding is drawn with one; none behind
@@ -1111,7 +1115,7 @@ func _on_survival_event(event: Dictionary) -> void:
 	_combat_feel.on_survival_event(event, _state.local_player_id if _state != null else "")
 	# Nobody should have to look for the close button while something bites.
 	if str(event.get("event_type", "")) == SurvivalService.EVENT_PLAYER_WOUNDED and _state != null and str(event["player_id"]) == _state.local_player_id:
-		_crafting_window.close()
+		_close_list_windows()
 	var notice: String = ClientPresentationFormatter.format_survival_notice(event)
 	if not notice.is_empty():
 		_show_consume_text(notice)
@@ -1590,7 +1594,7 @@ func _refresh_survival_hud() -> void:
 		"in_bed": _build_presentation != null and _state != null and _build_presentation.bed_under(_state.position_of(_survival_state.local_player_id)) != null,
 		"posture": PlayerPosture.name_of(_local_posture()),
 	}
-	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(_settings, _presentation.crafting_key)
+	var lines: PackedStringArray = ClientPresentationFormatter.build_movement_lines(_settings, _presentation.crafting_key, _build_presentation != null and _build_presentation.is_build_mode())
 	lines.append_array(ClientPresentationFormatter.build_survival_lines(vitals, _presentation))
 	var carried: Array[Dictionary] = _state.inventory if _state != null else ([] as Array[Dictionary])
 	lines.append_array(ClientPresentationFormatter.build_treatment_lines(vitals, carried, _item_catalog, _presentation))
@@ -2549,11 +2553,11 @@ func _local_posture() -> PlayerPosture.Kind:
 
 # ------------------------------------------------------------ character creation (P2-T9)
 
-## False while the character creation screen, the settings screen or the
-## crafting window is open: no move, attack, use, rest or pickup input is
+## False while the character creation screen, the settings screen, the crafting
+## window or the build menu is open: no move, attack, use, rest or pickup input is
 ## sent then.
 func is_game_input_enabled() -> bool:
-	return (_creation_screen == null or not _creation_screen.is_open()) and not _settings_menu_blocks_input() and not (_crafting_window != null and _crafting_window.blocks_game_input())
+	return (_creation_screen == null or not _creation_screen.is_open()) and not _settings_menu_blocks_input() and not _list_window_blocks_input()
 
 
 func _on_character_state_changed() -> void:
@@ -2597,13 +2601,13 @@ func _on_create_result(_request_id: int, ok: bool, reason: String) -> void:
 		_creation_screen.show_server_reason(reason)
 
 
-## The mouse is free while the creation screen, the settings screen or the
-## crafting window is open and captured for the camera otherwise (never
+## The mouse is free while the creation screen, the settings screen, the crafting
+## window or the build menu is open and captured for the camera otherwise (never
 ## touched on a headless display).
 func _apply_mouse_mode() -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var screen_open: bool = (_creation_screen != null and _creation_screen.is_open()) or (_settings_menu != null and _settings_menu.is_open()) or (_crafting_window != null and _crafting_window.is_open())
+	var screen_open: bool = (_creation_screen != null and _creation_screen.is_open()) or (_settings_menu != null and _settings_menu.is_open()) or _list_windows().any(func(window: ListWindow) -> bool: return window.is_open())
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if screen_open else Input.MOUSE_MODE_CAPTURED
 
 
@@ -2613,6 +2617,47 @@ func _now_sec() -> float:
 
 # ------------------------------------------------------------ crafting (F-8, docs/11 §2.32)
 
+## The crafting window and the build menu, as far as they are there.
+func _list_windows() -> Array[ListWindow]:
+	var windows: Array[ListWindow] = []
+	for window: ListWindow in [_crafting_window, _build_window]:
+		if window != null:
+			windows.append(window)
+	return windows
+
+
+func _list_window_blocks_input() -> bool:
+	return _list_windows().any(func(window: ListWindow) -> bool: return window.blocks_game_input())
+
+
+func _close_list_windows() -> void:
+	for window: ListWindow in _list_windows():
+		window.close()
+
+
+## Puts a window on the layer of both.
+func _add_list_window(window: ListWindow, window_name: String) -> void:
+	window.name = window_name
+	var layer: CanvasLayer = CanvasLayer.new()
+	layer.name = window_name.replace("Window", "Layer")
+	layer.layer = CRAFTING_LAYER
+	add_child(layer)
+	layer.add_child(window)
+	window.opened.connect(_apply_mouse_mode)
+	window.closed.connect(_apply_mouse_mode)
+
+
+## The build menu (tools and tests).
+func build_window() -> BuildWindow:
+	return _build_window
+
+
+func _setup_build_window() -> void:
+	_build_window = BuildWindow.new()
+	_add_list_window(_build_window, "BuildWindow")
+	_build_window.setup(_build_presentation, _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft() and _build_presentation.is_build_mode())
+
+
 ## The crafting window (tools and tests).
 func crafting_window() -> CraftingWindow:
 	return _crafting_window
@@ -2620,16 +2665,9 @@ func crafting_window() -> CraftingWindow:
 
 func _setup_crafting_window() -> void:
 	_crafting_window = CraftingWindow.new()
-	_crafting_window.name = "CraftingWindow"
-	var layer: CanvasLayer = CanvasLayer.new()
-	layer.name = "CraftingLayer"
-	layer.layer = CRAFTING_LAYER
-	add_child(layer)
-	layer.add_child(_crafting_window)
+	_add_list_window(_crafting_window, "CraftingWindow")
 	_recipes = RecipeCatalog.load_directory()
-	_crafting_window.setup(_recipes, _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft())
-	_crafting_window.opened.connect(_apply_mouse_mode)
-	_crafting_window.closed.connect(_apply_mouse_mode)
+	_crafting_window.setup(_recipes, _item_catalog, _user_settings.menu, func() -> bool: return is_game_input_enabled() and _can_craft() and not (_build_presentation != null and _build_presentation.is_build_mode()))
 	_crafting_window.start_requested.connect(func(recipe_id: String, item_id: String) -> void: _crafting_module.request_start(recipe_id, item_id))
 	_crafting_window.stop_requested.connect(func() -> void: _crafting_module.request_stop())
 
@@ -2642,9 +2680,11 @@ func _can_craft() -> bool:
 ## Every tick: the window and its bar show what the player has and does.
 func _refresh_crafting() -> void:
 	if not _can_craft():
-		_crafting_window.close()
+		_close_list_windows()
 		_crafting_window.refresh([], false, "", 0.0)
 		return
+	if _build_window != null:
+		_build_window.refresh(_state.inventory)
 	var works: ClientCraftingState = _crafting_module.client_state
 	var inventory: Array[Dictionary] = []
 	var fire_near: bool = false

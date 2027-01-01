@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "dev_door"
 display_name = "문"
+description = "닫으면 벽처럼 막고, 열면 지나다닙니다."
 placement = 1
 blocks_movement = true
 is_door = true

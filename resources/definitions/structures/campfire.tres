@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "campfire"
 display_name = "모닥불"
+description = "목재를 태웁니다. 이 옆에서 굽고 요리합니다."
 placement = 0
 blocks_movement = false
 is_door = false

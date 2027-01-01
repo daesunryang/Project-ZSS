@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "window_wall"
 display_name = "창문 벽"
+description = "몸만 막습니다. 창문으로 보고 쏠 수 있습니다."
 placement = 1
 blocks_movement = true
 see_through = true

@@ -235,7 +235,8 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    one is moved onto it.
 ## 49: zombies break pieces down. New zombie event "zombie_hit_structure"; a
 ##    "damaged" piece can be worked on (repair), and a door of the map can go.
-const PROTOCOL_VERSION: int = 49
+## 50: barricade. A structure row may name "barricade".
+const PROTOCOL_VERSION: int = 50
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "workbench"
 display_name = "작업대"
+description = "총은 이 옆에서만 만듭니다."
 placement = 2
 blocks_movement = false
 is_door = false

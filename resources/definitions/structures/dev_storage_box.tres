@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "dev_storage_box"
 display_name = "보관 상자"
+description = "물건을 넣어 두는 상자입니다."
 placement = 2
 blocks_movement = false
 is_door = false

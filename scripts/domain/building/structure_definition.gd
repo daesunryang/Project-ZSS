@@ -32,6 +32,8 @@ const REPAIR_COST_SHARE: float = 0.5
 
 @export var definition_id: String = ""
 @export var display_name: String = ""
+## What a piece players build is for, one line of the build menu (BuildWindow).
+@export var description: String = ""
 @export_enum("tile", "edge", "furniture") var placement: int = Placement.TILE
 ## False for a piece only the map places (busan-phase0: the blocked door
 ## and the furniture pile of the Busan map): it is not among the pieces a

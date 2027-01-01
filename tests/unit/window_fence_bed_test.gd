@@ -213,7 +213,7 @@ func test_a_line_passes_the_edges_it_is_told_to() -> void:
 
 ## [piece, door open, a body passes, a line passes]
 const PIECES: Array[Array] = [["", false, true, true], [WALL, false, false, false], [DOOR, false, false, false], [DOOR, true, true, true],
-	[WINDOW, false, false, true], [FENCE, false, false, true], [GATE, false, false, true], [GATE, true, true, true]]
+	[WINDOW, false, false, true], [FENCE, false, false, true], [GATE, false, false, true], [GATE, true, true, true], ["barricade", false, false, true]]
 
 
 ## A world with one piece between tile (5, 5) and tile (6, 5).

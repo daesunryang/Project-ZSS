@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "fence"
 display_name = "울타리"
+description = "몸만 막습니다. 너머로 보고 쏠 수 있지만 금방 부서집니다."
 placement = 1
 blocks_movement = true
 see_through = true

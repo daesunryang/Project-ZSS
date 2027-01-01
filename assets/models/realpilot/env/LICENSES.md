@@ -23,6 +23,7 @@
 | `yards/` 17개, `buildings/trailer_step`, `trailer_running_gear`, `repair_roller_door`, `bricks`, `bridge_rail` | `tools/blender/realpilot_env_yards.py` |
 | `workbench`(2026-12-31, 플레이어가 짓는 작업대) | `tools/blender/workbench.py` |
 | `fence`, `fence_gate`, `fence_gate_leaf`(2027-01-01, 플레이어가 짓는 울타리와 문) | `tools/blender/fence.py` |
+| `barricade`(2027-01-01, 플레이어가 짓는 바리케이드) | `tools/blender/fence.py` |
 | `items/` 54개(`gun_*` 35 + 내장 `socket_*` 빈 오브젝트, `att_*` 13, `ammo_*` 6 — 외부 모델·새 텍스처 없음, 기존 `layers.json` 층만 사용) | `tools/blender/realpilot_guns_rp.py` |
 
 ## 텍스처 (`textures/`)

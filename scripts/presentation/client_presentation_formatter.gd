@@ -49,9 +49,10 @@ static func build_survival_lines(vitals: Dictionary, settings: ClientPresentatio
 	return lines
 
 
-## Always-visible hint of the keys to move, run and open the crafting window.
-static func build_movement_lines(settings: CameraSettings, crafting_key: Key) -> PackedStringArray:
-	return PackedStringArray(["이동 [%s/%s/%s/%s] | 달리기 [%s] | 제작 [%s]" % [
+## Always-visible hint of the keys to move, run and open the crafting window (while
+## `building`: the build menu).
+static func build_movement_lines(settings: CameraSettings, crafting_key: Key, building: bool = false) -> PackedStringArray:
+	return PackedStringArray([("이동 [%s/%s/%s/%s] | 달리기 [%s] | " + ("건축 메뉴 [%s]" if building else "제작 [%s]")) % [
 		key_label(settings.move_forward_key), key_label(settings.move_left_key),
 		key_label(settings.move_backward_key), key_label(settings.move_right_key),
 		key_label(settings.sprint_key), key_label(crafting_key),

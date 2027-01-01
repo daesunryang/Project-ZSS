@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="StructureDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/building/structure_definition.gd" id="1_structure"]
+
+[resource]
+script = ExtResource("1_structure")
+definition_id = "barricade"
+display_name = "바리케이드"
+description = "몸만 막고 지나다닐 수는 없습니다. 벽보다 튼튼하고 너머로 보고 쏠 수 있습니다."
+placement = 1
+blocks_movement = true
+see_through = true
+visual_size_m = Vector3(1, 1.12, 0.55)
+max_health = 300.0
+build_costs = Dictionary[String, int]({
+"dev_nails": 6,
+"dev_wood": 6,
+"scrap_metal": 2
+})
+build_work_sec = 12.0
+cancel_refund_percent = 100
+demolish_refund_percent = 50

@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "dev_wall"
 display_name = "벽"
+description = "몸과 시선, 총알을 모두 막습니다."
 placement = 1
 blocks_movement = true
 is_door = false

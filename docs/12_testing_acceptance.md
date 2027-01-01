@@ -184,7 +184,7 @@ Phase 2 시나리오 파일은 `tests/scenarios/phase2_acceptance_test.gd`이다
 
 | §2 항목 | 테스트 | 비고 |
 |---|---|---|
-| 2.2 문/창/바리케이드 대응 | P3 문과 좀비 | 문만. 창·바리케이드는 없다. 좀비가 문을 부수는 것은 `break_and_repair_test`(f12-break-repair) |
+| 2.2 문/창/바리케이드 대응 | P3 문과 좀비 | 문만. 창문 벽은 `window_fence_bed_test`(f12-window-fence-bed), 바리케이드는 `break_and_repair_test`와 `window_fence_bed_test`(f12-build-menu). 좀비가 문을 부수는 것은 `break_and_repair_test`(f12-break-repair) |
 | 2.3 자재 충분/부족, 유효/무효 위치, 동시 배치 요청 | P3 구조물, P3 위조 | 무효 위치는 사거리 밖과 차지된 자리. 맵 밖·셀 미로딩은 통합 테스트(`structure_net_test`) |
 | 2.3 파괴/수리 | 없음 | 철거 거부(`not_owner`)만. 철거와 환급은 통합 테스트(`construction_net_test`), 손상·수리는 `break_and_repair_test`(f12-break-repair) |
 | 2.3 방 인식 및 내비게이션 갱신 | P3 문과 좀비 | 내비게이션만 |

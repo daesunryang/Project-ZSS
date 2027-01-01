@@ -1,9 +1,12 @@
 """The fence players build (branch f12-window-fence-bed): one metre of the picket fence of the
 yards (realpilot_env_yards.py, assets_style_a_yards.py), its gate and the leaf of the gate.
-Half a post stands at each end, so two pieces side by side share a whole one.
+Half a post stands at each end, so two pieces side by side share a whole one. And the
+barricade (branch f12-build-menu): boards nailed across two braced posts, the same from
+both sides.
 
 Run from the repository root with Blender 5.3:
   blender -b --factory-startup --python-exit-code 1 --python tools/blender/fence.py
+  (optional: -- barricade   makes just that piece)
 
 Writes <name>.glb of both environment sets, the same size in each:
   assets/models/style_a/          vertex colours
@@ -17,6 +20,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mathutils import Euler, Vector  # noqa: E402
 import assets_style_a as style  # noqa: E402
 import assets_style_a_buildings as buildings  # noqa: E402
 import realpilot_env_common as common  # noqa: E402
@@ -55,6 +59,21 @@ def fence_gate_leaf(_post, rail, picket, iron):
     iron((0.755, -0.042, 0.50), (0.05, 0.014, 0.07))
 
 
+def barricade(post, rail, _picket, iron):
+    for x in (-0.36, 0.38):
+        post((x, 0, 0.55), (0.10, 0.09, 1.10))
+        for side in (-1, 1):
+            # Short props: from the ground 0.25 m away to the post.
+            post((x, side * 0.15, 0.24), (0.07, 0.05, 0.54), (side * math.atan2(0.20, 0.50), 0, 0))
+    # side: boards (x, z, length, height, tilt), then the one nailed across them.
+    for side, boards, across in ((-1, ((0.0, 0.17, 0.98, 0.19, 0.02), (-0.03, 0.45, 0.91, 0.15, -0.06), (0.02, 0.76, 0.94, 0.18, 0.05), (0.0, 1.00, 0.98, 0.15, -0.03)), -0.72),
+                                 (1, ((0.0, 0.22, 0.98, 0.17, -0.03), (0.03, 0.56, 0.92, 0.18, 0.05), (-0.02, 0.90, 0.95, 0.19, -0.04)), 0.68)):
+        for x, z, length, height, tilt in boards:
+            rail((x, side * 0.063, z), (length, 0.035, height), (0, tilt, 0))
+        post((0, side * 0.094, 0.56), (1.08, 0.028, 0.12), (0, across, 0))
+        iron((side * 0.20, side * 0.088, 0.36), (0.40, 0.012, 0.44), (0, side * 0.09, 0))
+
+
 def outline(x, width, z0, z1):
     half = width / 2
     return [(x - half, z0), (x + half, z0), (x + half, z1), (x, z1 + TIP), (x - half, z1)]
@@ -77,9 +96,9 @@ def style_a(name, layout):
             if rot is None:
                 p.box(center, size, key)
                 return
-            c, s = math.cos(rot[1]), math.sin(rot[1])
+            turn = Euler(rot).to_matrix()
             x, y, z = (v / 2 for v in size)
-            p.add([(center[0] + c * a + s * b, center[1] + d, center[2] - s * a + c * b)
+            p.add([tuple(Vector(center) + turn @ Vector((a, d, b)))
                    for b in (-z, z) for a, d in ((-x, -y), (x, -y), (x, y), (-x, y))],
                   [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)], key)
         return place
@@ -111,7 +130,10 @@ def realistic(name, layout):
 
 
 if __name__ == "__main__":
-    for make in (fence, fence_gate, fence_gate_leaf):
+    wanted = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    for make in (fence, fence_gate, fence_gate_leaf, barricade):
+        if wanted and make.__name__ not in wanted:
+            continue
         common.reset_scene()
         style_a(make.__name__, make)
         common.reset_scene()

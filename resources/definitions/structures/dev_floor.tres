@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "dev_floor"
 display_name = "바닥"
+description = "집 바닥입니다. 침대, 작업대, 보관 상자를 위에 놓을 수 있습니다."
 placement = 0
 blocks_movement = false
 is_door = false

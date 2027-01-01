@@ -2723,7 +2723,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 | 구성 요소 | 계약 |
 |---|---|
-| `StructureDefinition` (`resources/definitions/structures/*.tres`) | `definition_id`(snake_case), `display_name`, `placement`(`TILE` 타일을 채움 / `EDGE` 타일의 변에 섬 / `FURNITURE` 타일 위에 섬, f12-workbench), `blocks_movement`(변 조각만 가능), `see_through`(막는 조각이 몸만 막는다, f12-window-fence-bed), `two_tiles`·`rest_recovery`(침대, §15.4.1), `is_door`(변 조각만 가능), `max_health`, `build_costs`(`{아이템 정의 ID: 수량}`, P3-4a에서는 기록만). 지금 있는 것: `dev_floor`(타일), `dev_wall`(변, 막음), `dev_door`(변, 막음, 문). 개발용 자리 표시이고 비용은 비어 있다 |
+| `StructureDefinition` (`resources/definitions/structures/*.tres`) | `definition_id`(snake_case), `display_name`, `placement`(`TILE` 타일을 채움 / `EDGE` 타일의 변에 섬 / `FURNITURE` 타일 위에 섬, f12-workbench), `blocks_movement`(변 조각만 가능), `see_through`(막는 조각이 몸만 막는다, f12-window-fence-bed), `two_tiles`·`rest_recovery`(침대, §15.4.1), `is_door`(변 조각만 가능), `max_health`, `description`(건축 메뉴에 나오는 한두 문장, f12-build-menu), `build_costs`(`{아이템 정의 ID: 수량}`, P3-4a에서는 기록만). 처음에 있던 것: `dev_floor`(타일), `dev_wall`(변, 막음), `dev_door`(변, 막음, 문). 개발용 자리 표시이고 비용은 비어 있다 |
 | `StructureCatalog` | `ItemCatalog`와 같은 모양: `load_directory()`, `add`, `has`, `get_definition`, `definition_ids()`, `validate_against(item_catalog)`(비용에 적힌 아이템이 있어야 한다). 서버 규칙과 클라이언트 미러가 같이 쓴다 |
 | `BuildingSettings` (`data/tuning/building_settings.tres`) | `grid_module_m`(1.0), `placement_range_m`(4.0), `demolish_range_m`(4.0), `door_interact_range_m`(2.5), `instant_completion`(true: 임시 규칙), `door_starts_open`(false), `blocker_clearance_m`(0.3), `max_structures_per_cell`(4000), `default_material_quality`(1.0), `collision_skin_m`(0.05, 모듈의 절반보다 작아야 한다), `sliding_mover_kinds`(`["player"]`), `max_pending_events`(4096). `validate()` |
 | `StructureNetSettings` (`data/tuning/structure_net_settings.tres`) | 의도별 빈도(배치 4/s·버스트 8, 철거 4/s·8, 문 4/s·4), `rows_per_message`(64), `removals_per_message`(128), `max_mirror_structures`(200000), `persist_on_place_and_demolish`(true), `persist_on_door_change`(false) |
@@ -2823,6 +2823,19 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 알려진 한계: 900타일보다 넓은 울타리 안은 열린 땅으로 본다. 그 안의 플레이어를 쫓는 좀비는 울타리 앞에 서 있기만 한다(BR-04).
 
 테스트: `tests/unit/break_and_repair_test.gd`(타격, 부술 수 있는 것, 막힌 방, 약속한 시간, 다섯 마리, 돌아가기, 집의 문, 문에 기댄 사람, 갇힌 좀비, 멈추는 때, 소리, 수리의 시간·재료·사람 수·레벨, 저장), `break_and_repair_view_test.gd`(메시지, 소리, 안내, 손상 표시, 가까운 문), `ground_transfer_view_test.gd`의 끝(실제 접속 화면에서 E로 문 열기와 타격).
+
+#### 15.4.3 건축 메뉴와 바리케이드(F-12, f12-build-menu, 2027-01-01)
+
+사용자 결정(`notes/f12-build-menu.md`): 숫자 키는 그대로 두고 새 조각만 메뉴에 넣는다. 바리케이드를 같은 티켓에 넣는다. 수치는 임시다(docs/15 §62).
+
+- **바리케이드(`barricade`).** 새 규칙은 없다. 울타리처럼 몸만 막는 변(`blocks_movement`, `see_through`)이고 체력이 300이다. 좀비가 부수기와 수리는 §15.4.2 그대로다. 맵에 있는 집의 문이 부서지면 그 변이 비므로 거기에도 놓을 수 있다.
+- **프로토콜 49 → 50.** 이전 클라이언트는 이 구조물의 이름을 모른다. RPC와 행의 모양, 저장 형식은 그대로다.
+- **`BuildPresentation`.** 숫자 키가 있는 조각은 `PIECE_ACTIONS` 표 하나에 있다. `pieces()`는 플레이어가 지을 수 있는 것 전부(키가 있는 것 먼저), `key_of(id)`는 지금 지정된 키, `select(id)`는 손에 들기다. 새 조각은 `.tres`에 `player_buildable`(기본값)과 `description`을 쓰면 메뉴에 나온다.
+- **`ListWindow`.** 제작 창에서 두 창이 함께 쓰는 부분(틀, 목록 줄, 도는 모델, 재료 줄, Tab·Esc, 입력 막기)을 떼어 냈다. `CraftingWindow`와 `BuildWindow`가 이것을 잇는다. 둘 다 Tab으로 열리고, `may_open`이 건축 모드인지 보고 하나만 열리게 한다.
+- **`BuildWindow`.** 서버로 아무것도 보내지 않는다. 고르면 `select()`를 부르고 닫힌다. 재료는 청사진을 놓은 뒤에 넣으므로 모자라도 고를 수 있다. 버티는 시간은 `max_health`와 `ZombieSettings`에서 계산한다.
+- **창이 닫히는 때.** `ClientView._close_list_windows()`: 다쳤을 때와 죽었을 때 둘 다 닫는다.
+
+테스트: `tests/unit/build_window_test.gd`(목록, 키, 설명, 재료, 고르기, 두 번 누르기), `tests/integration/build_menu_view_test.gd`(실제 접속 화면에서 Tab, 마우스로 고르고 놓기, 다치면 닫히기), `break_and_repair_test.gd`(바리케이드 90초, 부서진 문 자리 막기), `window_fence_bed_test.gd`(몸만 막기).
 
 ### 15.5 건축 흐름: 청사진·자재·작업·완공(P3-5, docs/00 ADR-025, system id `building`, 모듈 `StructureNet`)
 
@@ -3000,7 +3013,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 `BuildPresentation`은 표시와 입력 연결부다. `StructureNetModule.client_state`, `work_of`, `workers_of`를 읽고 `request_place`, `request_deliver`, `request_work`, `request_cancel`, `request_demolish`, `request_door`만 호출한다. 모든 답은 기존 `structure_result`에서 받아 `StructurePresentationFormatter`의 한국어 문구로 HUD에 표시한다. 로컬 작업 중지는 `work_changed`의 사유도 표시한다. `ClientView`에는 이 객체의 생성과 프레임 호출만 붙였다.
 
-입력은 `ClientPresentationSettings` Resource와 `ClientInputActions`에 있다: L 건축 모드, 1/2/3 바닥·벽·문(P3-3b §15.8에서 4 보관 상자, campfire에서 5 모닥불, f12-workbench에서 6 작업대, f12-window-fence-bed에서 7 창문 벽·8 울타리·9 울타리 문·0 침대 추가. 숫자 키를 모두 써서 다음 조각부터는 목록 메뉴가 필요하다). 바닥과 그 위의 가구 가운데 조준되는 것은 가구이고, 바닥만 아직 짓는 중이면 바닥이다(`BuildModePolicy`). 가구는 고른 방향대로 돌려 그리고, 바닥이 있으면 그 높이만큼 올린다, `.` 회전, 건축 모드의 왼쪽 클릭 배치(공격 억제), M 자재 넣기, `,` 작업 시작/중지, Delete 청사진 취소/완공 조각 철거다. E는 행동 사거리 안에서 카메라가 조준한 완공 문이 있으면 문을 우선 열고 닫으며, 그런 문이 없으면 기존의 가장 가까운 바닥 아이템 줍기다(P3-189). 문이 E를 가져가는 동안에는 건축 HUD에 "문 열기/닫기 [E] (줍기보다 먼저)" 줄이 붙는다(P3-201). 보관함(P3-3, §15.3)은 E를 쓰지 않고 H/J/K/U/I만 쓴다. 그래서 `ClientPresentationSettings`가 배정하는 키는 P3-3의 22개에 건축 9개를 더해 31개이고, 서로 다른지(`validate`)와 이동·줍기 키와 겹치는지(`keys_shared_with`)를 모두 함께 검사한다.
+입력은 `ClientPresentationSettings` Resource와 `ClientInputActions`에 있다: L 건축 모드, 1/2/3 바닥·벽·문(P3-3b §15.8에서 4 보관 상자, campfire에서 5 모닥불, f12-workbench에서 6 작업대, f12-window-fence-bed에서 7 창문 벽·8 울타리·9 울타리 문·0 침대 추가. 숫자 키를 모두 써서 다음 조각인 바리케이드부터는 건축 모드에서 Tab으로 여는 건축 메뉴로만 고른다, §15.4.3). 바닥과 그 위의 가구 가운데 조준되는 것은 가구이고, 바닥만 아직 짓는 중이면 바닥이다(`BuildModePolicy`). 가구는 고른 방향대로 돌려 그리고, 바닥이 있으면 그 높이만큼 올린다, `.` 회전, 건축 모드의 왼쪽 클릭 배치(공격 억제), M 자재 넣기, `,` 작업 시작/중지, Delete 청사진 취소/완공 조각 철거다. E는 행동 사거리 안에서 카메라가 조준한 완공 문이 있으면 문을 우선 열고 닫으며, 그런 문이 없으면 기존의 가장 가까운 바닥 아이템 줍기다(P3-189). 문이 E를 가져가는 동안에는 건축 HUD에 "문 열기/닫기 [E] (줍기보다 먼저)" 줄이 붙는다(P3-201). 보관함(P3-3, §15.3)은 E를 쓰지 않고 H/J/K/U/I만 쓴다. 그래서 `ClientPresentationSettings`가 배정하는 키는 P3-3의 22개에 건축 9개를 더해 31개이고, 서로 다른지(`validate`)와 이동·줍기 키와 겹치는지(`keys_shared_with`)를 모두 함께 검사한다.
 
 P3-3과 합친 뒤의 규칙: 건축 HUD(`%BuildLabel`)는 보관함 HUD(`%ContainerLabel`, 오른쪽 위 y 190~420) 아래 y 428~580에 둔다(P3-202). 구조물 배치 인스턴스는 미러에 있는 동안만 산다. 관심 셀을 벗어난 구조물은 서버가 보내는 `removed` 묶음 뒤의 `changed`에서 배치가 다시 만들어지고, 접속 조각(`apply_join`)이 미러를 통째로 바꿀 때도 같은 한 번의 `changed`로 stale instance가 사라진다(P3-203, PERF-2에서 구현 방식 갱신). 테스트 맵 건물(`MapContentService`, 전용 서버에서만 놓는다)은 서버 규칙으로 놓고 완공한 보통 구조물이라 클라이언트는 따로 다루지 않는다(배치자가 없어 취소·철거는 서버가 `not_owner`로 거부한다, P3-204).
 

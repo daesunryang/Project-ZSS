@@ -12,6 +12,20 @@ const WINDOW_ID: String = "window_wall"
 const FENCE_ID: String = "fence"
 const GATE_ID: String = "fence_gate"
 const BED_ID: String = "bed"
+## The pieces with a key of their own, in the order of the keys; every other one is
+## picked in the build menu (BuildWindow) only.
+const PIECE_ACTIONS: Dictionary[String, StringName] = {
+	FLOOR_ID: ClientInputActions.BUILD_FLOOR,
+	WALL_ID: ClientInputActions.BUILD_WALL,
+	DOOR_ID: ClientInputActions.BUILD_DOOR,
+	STORAGE_BOX_ID: ClientInputActions.BUILD_STORAGE_BOX,
+	CampfireView.DEFINITION_ID: ClientInputActions.BUILD_CAMPFIRE,
+	WORKBENCH_ID: ClientInputActions.BUILD_WORKBENCH,
+	WINDOW_ID: ClientInputActions.BUILD_WINDOW,
+	FENCE_ID: ClientInputActions.BUILD_FENCE,
+	GATE_ID: ClientInputActions.BUILD_GATE,
+	BED_ID: ClientInputActions.BUILD_BED,
+}
 ## The top of the mattress, where a sleeper lies.
 const MATTRESS_M: float = 0.55
 ## A sleeper this close to the middle of a bed lies in it: the server puts it
@@ -102,26 +116,9 @@ func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 	if Input.is_action_just_pressed(ClientInputActions.BUILD_MODE):
 		_build_mode = not _build_mode
 	if _build_mode:
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_FLOOR):
-			_select(FLOOR_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_WALL):
-			_select(WALL_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_DOOR):
-			_select(DOOR_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_STORAGE_BOX):
-			_select(STORAGE_BOX_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_CAMPFIRE):
-			_select(CampfireView.DEFINITION_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_WORKBENCH):
-			_select(WORKBENCH_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_WINDOW):
-			_select(WINDOW_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_FENCE):
-			_select(FENCE_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_GATE):
-			_select(GATE_ID)
-		if Input.is_action_just_pressed(ClientInputActions.BUILD_BED):
-			_select(BED_ID)
+		for definition_id: String in PIECE_ACTIONS:
+			if Input.is_action_just_pressed(PIECE_ACTIONS[definition_id]):
+				select(definition_id)
 		if Input.is_action_just_pressed(ClientInputActions.BUILD_ROTATE):
 			_rotation_steps = posmod(_rotation_steps + 1, StructureGrid.ROTATION_COUNT)
 	_update_target(camera)
@@ -188,7 +185,23 @@ func selected_definition_id() -> String:
 	return _selected_definition_id
 
 
-func _select(definition_id: String) -> void:
+## Every piece a player can build: those with a key first, in the order of the keys.
+func pieces() -> Array[StructureDefinition]:
+	var found: Array[StructureDefinition] = []
+	for definition_id: String in PackedStringArray(PIECE_ACTIONS.keys()) + _catalog.player_buildable_ids():
+		var definition: StructureDefinition = _catalog.get_definition(definition_id)
+		if definition != null and definition.player_buildable and not found.has(definition):
+			found.append(definition)
+	return found
+
+
+## The key that picks a piece, as it is bound now, "" = it has none.
+func key_of(definition_id: String) -> String:
+	return _key(ClientInputActions.bound_key(PIECE_ACTIONS[definition_id])) if PIECE_ACTIONS.has(definition_id) else ""
+
+
+## Takes a piece in the hand.
+func select(definition_id: String) -> void:
 	# Only a piece of the build list (not one only the map places).
 	if _catalog.has(definition_id) and _catalog.get_definition(definition_id).player_buildable:
 		_selected_definition_id = definition_id
@@ -385,11 +398,11 @@ func _refresh_hud() -> void:
 	var height_up: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_UP, _camera_key_defaults.camera_height_up_key))
 	var height_down: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.CAMERA_HEIGHT_DOWN, _camera_key_defaults.camera_height_down_key))
 	var pickup: String = KeyBindingCatalog.key_label(ClientInputActions.bound_key(ClientInputActions.PICKUP, _camera_key_defaults.pickup_key))
-	var pieces: String = "/".join(PackedStringArray([_key(_settings.build_floor_key), _key(_settings.build_wall_key), _key(_settings.build_door_key), _key(_settings.build_storage_box_key), _key(_settings.build_campfire_key), _key(_settings.build_workbench_key), _key(_settings.build_window_key), _key(_settings.build_fence_key), _key(_settings.build_gate_key), _key(_settings.build_bed_key)]))
+	var menu: String = " | 고르기 [%s]" % _key(_settings.crafting_key) if _build_mode else ""
 	var fire: StructureDefinition = _fire_definition(_target_id)
 	var lines: PackedStringArray = PackedStringArray([
 		"카메라: 휠 줌 | 높이 [%s/%s]" % [height_up, height_down],
-		"건축 모드 [%s]: %s | %s [%s] | 회전 %d [%s]" % [_key(_settings.build_mode_key), mode, piece, pieces, shown_rotation, _key(_settings.build_rotate_key)],
+		"건축 모드 [%s]: %s | %s%s | 회전 %d [%s]" % [_key(_settings.build_mode_key), mode, piece, menu, shown_rotation, _key(_settings.build_rotate_key)],
 		"비용: %s" % cost,
 		StructurePresentationFormatter.structure_summary(entry, _mirror.workers_of(_target_id).size(), _items) if fire == null else StructurePresentationFormatter.fire_summary(int(entry[ClientStructureState.KEY_FUEL]), fire.fuel_capacity, _mirror.workers_of(_target_id).size()),
 	])

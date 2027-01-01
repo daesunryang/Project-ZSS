@@ -6,6 +6,7 @@
 script = ExtResource("1_structure")
 definition_id = "bed"
 display_name = "침대"
+description = "옆에서 누우면 땅에서 잘 때보다 피로가 빨리 풀립니다."
 placement = 2
 two_tiles = true
 rest_recovery = 1.5

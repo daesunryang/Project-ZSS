@@ -60,7 +60,7 @@ const ENTRIES: Array[Array] = [
 	["wear_restore_key", Source.PRESENTATION, ClientInputActions.WEAR_RESTORE, GROUP_ITEMS, "기본 복장으로 되돌리기"],
 	["trim_key", Source.PRESENTATION, ClientInputActions.TRIM, GROUP_ITEMS, "원래 길이로 다듬기"],
 	["wash_key", Source.PRESENTATION, ClientInputActions.WASH, GROUP_ITEMS, "씻기"],
-	["crafting_key", Source.PRESENTATION, ClientInputActions.CRAFT, GROUP_ITEMS, "제작 창 열기·닫기"],
+	["crafting_key", Source.PRESENTATION, ClientInputActions.CRAFT, GROUP_ITEMS, "제작 창·건축 메뉴 열기·닫기"],
 	["trade_request_key", Source.PRESENTATION, ClientInputActions.TRADE_REQUEST, GROUP_TRADE, "거래 요청"],
 	["trade_accept_key", Source.PRESENTATION, ClientInputActions.TRADE_ACCEPT, GROUP_TRADE, "수락·확정"],
 	["trade_decline_key", Source.PRESENTATION, ClientInputActions.TRADE_DECLINE, GROUP_TRADE, "거절·취소"],

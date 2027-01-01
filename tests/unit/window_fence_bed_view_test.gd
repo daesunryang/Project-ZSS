@@ -93,8 +93,8 @@ func test_the_ghost_of_each_piece_has_its_size_and_stands() -> void:
 	camera.position = Vector3(0.5, 2.0, 5.5)
 	camera.look_at(Vector3(0.5, 0.0, 0.5))
 	_view._build_mode = true
-	for definition_id: String in ["window_wall", "fence", "fence_gate", "bed"]:
-		_view._select(definition_id)
+	for definition_id: String in ["window_wall", "fence", "fence_gate", "barricade", "bed"]:
+		_view.select(definition_id)
 		_view._update_preview(camera, map)
 		var box: AABB = _view._ghost.transform * _view._ghost.mesh.get_aabb()
 		assert_true(_view._candidate_valid, definition_id)
@@ -107,7 +107,7 @@ func test_the_ghost_of_each_piece_has_its_size_and_stands() -> void:
 func test_finished_pieces_are_drawn_from_their_models_in_both_sets() -> void:
 	for set_name: String in [STYLE_A, PILOT]:
 		StyleAModels.use_environment_model_set(set_name)
-		for definition_id: String in ["window_wall", "fence", "fence_gate", "bed"]:
+		for definition_id: String in ["window_wall", "fence", "fence_gate", "barricade", "bed"]:
 			assert_not_null(StructureVisuals.model_of(definition_id), "%s %s" % [set_name, definition_id])
 		# One sees through the window: nothing is in the middle of its opening.
 		var faces: PackedVector3Array = StructureVisuals.model_of("window_wall").get_faces()
@@ -140,7 +140,7 @@ func test_the_leaf_of_a_gate_swings_at_its_post() -> void:
 
 func test_sight_passes_windows_and_fences_on_the_client_too() -> void:
 	var catalog: StructureCatalog = StructureCatalog.load_directory()
-	for row: Array in [["dev_wall", true], ["dev_door", true], ["window_wall", false], ["fence", false], ["fence_gate", false]]:
+	for row: Array in [["dev_wall", true], ["dev_door", true], ["window_wall", false], ["fence", false], ["fence_gate", false], ["barricade", false]]:
 		_put(PIECE, row[0], Vector2i.ZERO)
 		assert_eq(BuildModePolicy.wall_between(Vector3(0.5, 0.0, -0.5), Vector3(0.5, 0.0, 0.5), 1.0, _mirror, catalog), row[1], row[0])
 		var piece: StructureDefinition = catalog.get_definition(row[0])
