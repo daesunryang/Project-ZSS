@@ -64,6 +64,14 @@ extends ServerSystem
 ## When sight and sound happen in the same decision, sight wins and the
 ## noise is discarded (it will not be investigated later).
 ##
+## Breaking in (F-12, docs/09 §15.4.2): a zombie that chases somebody and has no
+## way to it goes straight through what it can break down
+## (BuildingService.breakable_at). It has none when walls and closed doors
+## shut off the target (NavigationService.is_shut_off) or the zombie itself (a
+## search looked everywhere it can go). It walks up to the piece in front of it and strikes it instead
+## of its target, with the same wind-up and cooldown. Every blow is heard by
+## other zombies; one that is already after somebody does not turn for it.
+##
 ## Targets that are not players (F-25, docs/09 §17.12): what a registered
 ## ZombieTargetSource lists (the living, awake NPCs) is seen, chased and
 ## attacked by the same rules, with the same rolls and numbers. Its id is
@@ -79,6 +87,7 @@ extends ServerSystem
 ##   zombie_state_changed  {from, to, cause, target_id}
 ##   zombie_attacked       {target_id, wound_type, body_part, damage,
 ##                          target_health_after, target_died, infection}
+##   zombie_hit_structure  {structure_id, destroyed}
 ##   zombie_damaged        {source_id, damage, health_after, died}
 ##   zombie_died           {source_id}
 ##   zombie_removed        {}
@@ -181,6 +190,7 @@ const EVENT_SPAWNED: String = "zombie_spawned"
 const EVENT_DETECTED: String = "zombie_detected"
 const EVENT_STATE_CHANGED: String = "zombie_state_changed"
 const EVENT_ATTACKED: String = "zombie_attacked"
+const EVENT_HIT_STRUCTURE: String = "zombie_hit_structure"
 const EVENT_DAMAGED: String = "zombie_damaged"
 const EVENT_DIED: String = "zombie_died"
 const EVENT_REMOVED: String = "zombie_removed"
@@ -214,6 +224,9 @@ const REASON_BAD_SOURCE: String = "bad_damage_source"
 ## tick it is meant for; an attack whose deadline is this close counts as
 ## ready (otherwise it waits one whole AI period longer).
 const TIME_EPSILON_SEC: float = 0.000001
+## A zombie that breaks a piece down stands this far from it: it bends forward
+## when it strikes, and closer its head and arms would reach through.
+const BREAK_STAND_OFF_M: float = 0.5
 
 ## Diagnostics (tests / profiling).
 var last_ai_update_count: int = 0
@@ -312,6 +325,12 @@ class _NavigationState extends RefCounted:
 	var search: GridPathSearch
 	var search_goal: Vector3 = Vector3.ZERO
 	var search_blocking_edge_count: int = 0
+	## The search and its path go through what the zombie can break down.
+	var through: bool = false
+	## The last search looked everywhere and found no way: the next goes through.
+	var no_way: bool = false
+	## The structure it strikes (or is about to), "" = none.
+	var breaking: String = ""
 
 	func has_path() -> bool:
 		return waypoint_index < waypoints.size()
@@ -1228,6 +1247,7 @@ func _think(context: _Context, zombie: ZombieState) -> void:
 	var seen_id: String = _visible_target(context, zombie, ignored_sight_id)
 	if not seen_id.is_empty():
 		_on_target_seen(context, zombie, seen_id)
+		_strike_obstacle(context, zombie)
 		return
 	zombie.target_visible = false
 	if not alert_id.is_empty():
@@ -1241,6 +1261,7 @@ func _think(context: _Context, zombie: ZombieState) -> void:
 		return
 	if had_target:
 		if _continue_pursuit(context, zombie):
+			_strike_obstacle(context, zombie)
 			return
 		_begin_search(context, zombie, CAUSE_TARGET_LOST)
 		return
@@ -1346,6 +1367,27 @@ func _attack_other(context: _Context, zombie: ZombieState, target_id: String, so
 		"target_died": bool(hit.event.get("died", false)),
 		"infection": str(hit.event.get("infection", "")),
 	})
+
+
+## One blow against the piece in the way of a zombie that has no other way.
+func _strike_obstacle(context: _Context, zombie: ZombieState) -> void:
+	var nav_state: _NavigationState = _navigation_states.get(zombie.zombie_id, null)
+	if zombie.state != ZombieState.State.CHASE or nav_state == null or nav_state.breaking.is_empty() or context.now + TIME_EPSILON_SEC < zombie.attack_ready_at:
+		return
+	var building: BuildingService = context.world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	var structure_id: String = nav_state.breaking
+	var slot: Vector3i = building.slot_of_structure(structure_id)
+	if building.breakable_at(slot) != structure_id or building.grid.distance_to_edge(zombie.position, slot) > _settings.attack_range_m:
+		nav_state.breaking = ""
+		return
+	zombie.attack_ready_at = context.now + _settings.attack_cooldown_sec
+	var hit: ActionResult = building.damage_structure(context.world, structure_id, _settings.structure_damage, zombie.zombie_id)
+	if not hit.ok:
+		GameLogger.warning("zombie", "blow rejected by the structure", {"entity_id": zombie.zombie_id, "structure_id": structure_id, "reason": hit.reason, "operation": "strike_obstacle"})
+		return
+	if context.noise != null and _settings.structure_hit_loudness > 0.0:
+		context.noise.emit(zombie.zombie_id, zombie.position, _settings.structure_hit_loudness, _settings.structure_hit_frequency_profile)
+	_push_event(EVENT_HIT_STRUCTURE, zombie.zombie_id, {"structure_id": structure_id, "destroyed": not building.has_structure(structure_id)})
 
 
 ## Keeps an existing pursuit without using sight. Returns false when the
@@ -1459,14 +1501,16 @@ func _target_position(context: _Context, target_id: String) -> Vector3:
 
 
 ## Strongest noise newer than the last one this zombie reacted to (null =
-## none). Its own noises are ignored. Marks everything heard as handled.
+## none). Its own noises are ignored, and those of other zombies while it is
+## after somebody. Marks everything heard as handled.
 func _strongest_new_noise(context: _Context, zombie: ZombieState) -> NoisePerception:
 	if context.noise == null:
 		return null
 	var strongest: NoisePerception = null
+	var pursues: bool = zombie.state == ZombieState.State.CHASE or zombie.state == ZombieState.State.ATTACK
 	for perception: NoisePerception in context.noise.query_audible(zombie.position, _settings.hearing_multiplier, zombie.last_noise_time):
 		zombie.last_noise_time = maxf(zombie.last_noise_time, perception.event.event_time)
-		if strongest == null and perception.event.source_id != zombie.zombie_id:
+		if strongest == null and perception.event.source_id != zombie.zombie_id and not (pursues and _zombies.has(perception.event.source_id)):
 			strongest = perception
 	return strongest
 
@@ -1561,7 +1605,10 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 	speed *= _settings.speed_multiplier_of(zombie.type_id)
 	var offset: Vector3 = Vector3(goal.x - zombie.position.x, 0.0, goal.z - zombie.position.z)
 	var distance: float = offset.length()
-	if distance <= maxf(stop_distance, _settings.arrive_radius_m):
+	if distance <= maxf(stop_distance, _settings.arrive_radius_m) and zombie.state == ZombieState.State.CHASE and navigation != null and _is_way_blocked(world, zombie.position, goal):
+		# So near, with a wall in between: it is not there yet.
+		stop_distance = 0.0
+	elif distance <= maxf(stop_distance, _settings.arrive_radius_m):
 		_cancel_navigation(zombie.zombie_id)
 		if zombie.state == ZombieState.State.IDLE or zombie.state == ZombieState.State.SEARCH:
 			zombie.has_move_target = false
@@ -1576,13 +1623,16 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 	var needs_replan: bool = false
 	if nav_state != null and nav_state.has_path() and navigation != null:
 		needs_replan = ZombiePerception.flat_distance(nav_state.planned_goal, goal) > navigation.settings.replan_goal_distance_m
+		if nav_state.through and (zombie.state != ZombieState.State.CHASE or nav_state.search_blocking_edge_count != navigation.blocking_edge_count()):
+			# Something opened or closed: there may be a way around now.
+			needs_replan = true
 		if not needs_replan and _clock.action_time_sec >= nav_state.expires_at:
 			# Keep a still-valid detour instead of oscillating between equal wall
 			# ends. If structure removal opened the direct route, drop it now.
 			needs_replan = not _is_way_blocked(world, zombie.position, goal)
 			if not needs_replan:
 				nav_state.expires_at = _clock.action_time_sec + navigation.settings.replan_timeout_sec
-		needs_replan = needs_replan or _is_way_blocked(world, zombie.position, nav_state.waypoints[nav_state.waypoint_index])
+		needs_replan = needs_replan or (_is_way_blocked(world, zombie.position, nav_state.waypoints[nav_state.waypoint_index]) and _piece_to_break(world, zombie, nav_state).is_empty())
 		if needs_replan:
 			nav_state.clear_path()
 	var known_blocked: bool = nav_state != null and (nav_state.waiting_for_plan or _clock.action_time_sec < nav_state.next_plan_at)
@@ -1592,6 +1642,9 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 	if navigation != null and ((nav_state == null or not nav_state.has_path()) and direct_blocked or needs_replan):
 		_try_plan(navigation, zombie, goal)
 		nav_state = _navigation_states.get(zombie.zombie_id, null)
+	if nav_state != null and direct_blocked and not nav_state.has_path() and not nav_state.breaking.is_empty():
+		# It goes on striking while it looks for the way again.
+		return
 	if nav_state != null and nav_state.has_path():
 		_advance_navigation_waypoint(nav_state, zombie.position)
 		if nav_state.has_path():
@@ -1601,7 +1654,7 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 	var movement_offset: Vector3 = Vector3(movement_goal.x - zombie.position.x, 0.0, movement_goal.z - zombie.position.z)
 	var movement_distance: float = movement_offset.length()
 	var waypoint_arrive_distance: float = _settings.arrive_radius_m
-	if nav_state != null and nav_state.has_path() and nav_state.waypoint_index < nav_state.waypoints.size() - 1:
+	if nav_state != null and nav_state.has_path() and (nav_state.through or nav_state.waypoint_index < nav_state.waypoints.size() - 1):
 		# Intermediate tile centres preserve the edge-valid path. The wider
 		# gameplay arrival radius is only safe for the final destination.
 		waypoint_arrive_distance = minf(waypoint_arrive_distance, 0.05)
@@ -1611,10 +1664,23 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 		return
 	var direction: Vector3 = movement_offset / movement_distance
 	var travel: float = minf(speed * action_delta, movement_distance - movement_stop_distance)
+	var piece: String = _piece_to_break(world, zombie, nav_state)
+	if not piece.is_empty():
+		var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+		travel = minf(travel, building.grid.distance_to_edge(zombie.position, building.slot_of_structure(piece)) - BREAK_STAND_OFF_M)
+		if travel <= waypoint_arrive_distance:
+			if nav_state.breaking.is_empty():
+				zombie.attack_ready_at = maxf(zombie.attack_ready_at, _clock.action_time_sec + _settings.attack_windup_sec)
+			nav_state.breaking = piece
+			zombie.yaw = ZombiePerception.yaw_towards(direction, zombie.yaw)
+			return
 	var previous: Vector3 = zombie.position
 	var wanted: Vector3 = world.clamp_to_world(zombie.position + direction * travel)
 	zombie.position = world.resolve_movement(ENTITY_KIND_ZOMBIE, previous, wanted)
-	if zombie.position != wanted:
+	if zombie.position == wanted:
+		if nav_state != null:
+			nav_state.breaking = ""
+	else:
 		obstructed_move_count += 1
 		_clear_navigation_path(zombie.zombie_id)
 		if zombie.state == ZombieState.State.IDLE or zombie.state == ZombieState.State.SEARCH:
@@ -1629,6 +1695,14 @@ func _move(world: ServerWorld, zombie: ZombieState, action_delta: float, navigat
 ## a blocked line: it sees through a window it cannot climb (F-12).
 func _is_way_blocked(world: ServerWorld, from: Vector3, to: Vector3) -> bool:
 	return world.resolve_movement(ENTITY_KIND_ZOMBIE, from, to) != to
+
+
+## What a zombie whose path goes through has to break down before it can take
+## its next step ("" = nothing it could).
+func _piece_to_break(world: ServerWorld, zombie: ZombieState, nav_state: _NavigationState) -> String:
+	if nav_state == null or not nav_state.through or not nav_state.has_path():
+		return ""
+	return (world.get_system(BuildingService.SYSTEM_ID) as BuildingService).breakable_between(zombie.position, nav_state.waypoints[nav_state.waypoint_index])
 
 
 func _try_plan(navigation: NavigationService, zombie: ZombieState, goal: Vector3) -> void:
@@ -1684,6 +1758,10 @@ func _drain_navigation_plans(world: ServerWorld, navigation: NavigationService) 
 		if state.search == null:
 			state.clear_path()
 			state.search = navigation.begin_search(zombie.position, goal)
+			state.through = state.search != null and zombie.state == ZombieState.State.CHASE and _settings.structure_damage > 0.0 and (state.no_way or navigation.is_shut_off(zombie.position, goal))
+			if state.through:
+				var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+				state.search.set_door_query(func(slot: Vector3i) -> bool: return not building.breakable_at(slot).is_empty())
 			state.search_goal = goal
 			state.search_blocking_edge_count = edge_count
 			total_plan_count += 1
@@ -1706,8 +1784,12 @@ func _drain_navigation_plans(world: ServerWorld, navigation: NavigationService) 
 		_navigation_plan_goals.erase(zombie_id)
 		_search_completion_counts_by_zombie[zombie_id] = _search_completion_counts_by_zombie.get(zombie_id, 0) + 1
 		_last_completed_search_nodes_by_zombie[zombie_id] = result.expanded_nodes
+		# (A search that gave up at its bounds proves nothing.)
+		state.no_way = not result.found and not result.bound_hit and not state.through and zombie.state == ZombieState.State.CHASE
 		if not result.found:
 			continue
+		if not state.through:
+			state.breaking = ""
 		state.waypoints = result.waypoints
 		state.planned_goal = state.search_goal
 		state.expires_at = _clock.action_time_sec + navigation.settings.replan_timeout_sec
@@ -1745,7 +1827,7 @@ func navigation_search_expanded_nodes_of(zombie_id: String) -> int:
 
 func _advance_navigation_waypoint(state: _NavigationState, position: Vector3) -> void:
 	while state.has_path():
-		var arrive_distance: float = _settings.arrive_radius_m if state.waypoint_index == state.waypoints.size() - 1 else minf(_settings.arrive_radius_m, 0.05)
+		var arrive_distance: float = _settings.arrive_radius_m if state.waypoint_index == state.waypoints.size() - 1 and not state.through else minf(_settings.arrive_radius_m, 0.05)
 		if ZombiePerception.flat_distance(position, state.waypoints[state.waypoint_index]) > arrive_distance:
 			break
 		state.waypoint_index += 1
@@ -1763,6 +1845,7 @@ func _cancel_navigation(zombie_id: String) -> void:
 		state.clear_path()
 		state.search = null
 		state.waiting_for_plan = false
+		state.breaking = ""
 	_navigation_plan_goals.erase(zombie_id)
 
 

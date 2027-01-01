@@ -130,6 +130,15 @@ enum PlayerDeathZombieRule { NEVER = 0, INFECTION_DEATH = 1, INFECTED_AT_DEATH =
 ## Body parts a hit can land on (BodyPart.NAMES), chosen uniformly.
 @export var attack_body_parts: PackedStringArray = ["torso", "left_arm", "right_arm", "left_hand", "right_hand"]
 
+## What one blow takes from the wall or door in the way of a zombie that has no
+## other way to its prey (docs/09 §15.4.2); a blow comes every
+## attack_cooldown_sec. 0 = zombies break nothing. PROVISIONAL (docs/15 §61).
+@export_range(0.0, 100000.0) var structure_damage: float = 5.0
+## NoiseService loudness of such a blow: about how many metres away other
+## zombies hear it. PROVISIONAL (docs/15 §61).
+@export_range(0.0, 100.0) var structure_hit_loudness: float = 15.0
+@export var structure_hit_frequency_profile: String = "low"
+
 @export_group("Scheduling")
 ## Every living zombie makes one AI decision per period (BucketScheduler).
 @export_range(0.01, 1000.0) var ai_period_sec: float = 0.5
@@ -160,7 +169,7 @@ func validate() -> PackedStringArray:
 		errors.append("zombie dev spawn radii must satisfy 0 <= min <= max")
 	if max_health <= 0.0:
 		errors.append("zombie max_health must be > 0")
-	for value: float in [player_rise_delay_sec, rise_duration_sec, corpse_remove_delay_sec, sight_range_m, light_sight_multiplier, pursuit_break_distance_m, hearing_multiplier, wander_speed_mps, investigate_speed_mps, chase_speed_mps, search_speed_mps, chase_stop_distance_m, wander_radius_m, wander_pause_min_sec, investigate_timeout_sec, search_duration_sec, search_radius_m, attack_range_m, attack_windup_sec, attack_cooldown_sec]:
+	for value: float in [player_rise_delay_sec, rise_duration_sec, corpse_remove_delay_sec, sight_range_m, light_sight_multiplier, pursuit_break_distance_m, hearing_multiplier, wander_speed_mps, investigate_speed_mps, chase_speed_mps, search_speed_mps, chase_stop_distance_m, wander_radius_m, wander_pause_min_sec, investigate_timeout_sec, search_duration_sec, search_radius_m, attack_range_m, attack_windup_sec, attack_cooldown_sec, structure_damage, structure_hit_loudness]:
 		if not is_finite(value) or value < 0.0:
 			errors.append("zombie distances, speeds and durations must be finite and >= 0")
 			break

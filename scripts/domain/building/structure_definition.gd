@@ -26,6 +26,9 @@ const PLACEMENT_NAMES: PackedStringArray = ["tile", "edge", "furniture"]
 const MAX_COST_KINDS: int = 8
 const MAX_COST_QUANTITY: int = 10000
 const FULL_PERCENT: int = 100
+## A piece mended from nothing costs this share of building it. PROVISIONAL
+## (docs/15 §61).
+const REPAIR_COST_SHARE: float = 0.5
 
 @export var definition_id: String = ""
 @export var display_name: String = ""
@@ -57,7 +60,7 @@ const FULL_PERCENT: int = 100
 ## ContainerDefinition created when this piece completes. Empty means the
 ## structure never becomes a container.
 @export var container_definition_id: String = ""
-## Health of the completed piece. Nothing damages structures yet (P3-4a).
+## Health of the completed piece: what zombies break down (docs/09 §15.4.2).
 @export_range(1.0, 1000000.0) var max_health: float = 100.0
 ## What building one piece costs (docs/04 §5: a blueprint defines the
 ## material requirement): item definition id -> quantity. Recorded on the
@@ -147,6 +150,16 @@ func validate() -> PackedStringArray:
 	if burns() != (fuel_capacity > 0) or fuel_unit_sec < 1:
 		errors.append("%s: a piece that burns, and only such a piece, needs fuel_capacity > 0; fuel_unit_sec must be >= 1" % definition_id)
 	return errors
+
+
+## What mending a piece that lost `share` (0..1) of its health costs, before the
+## construction skill: that share of half the build costs, each kind rounded up.
+func repair_costs(share: float) -> Dictionary[String, int]:
+	var costs: Dictionary[String, int] = {}
+	for item_id: String in build_costs:
+		# (The slack: a third and two thirds are one whole.)
+		costs[item_id] = maxi(ceili(float(build_costs[item_id]) * share * REPAIR_COST_SHARE - 0.0001), 1)
+	return costs
 
 
 ## What comes back of `delivered` (item definition id -> units) at `percent`:

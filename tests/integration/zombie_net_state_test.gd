@@ -472,7 +472,7 @@ func test_events_are_whitelisted_and_private_fields_are_owner_only() -> void:
 	incomplete.erase("target_id")
 	assert_eq(ZombieNetProtocol.encode_event(incomplete), {})
 	# Every event type the domain can emit has a wire format.
-	for event_type: String in [ZombieService.EVENT_SPAWNED, ZombieService.EVENT_DETECTED, ZombieService.EVENT_STATE_CHANGED, ZombieService.EVENT_ATTACKED, ZombieService.EVENT_DAMAGED, ZombieService.EVENT_DIED, ZombieService.EVENT_REMOVED]:
+	for event_type: String in [ZombieService.EVENT_SPAWNED, ZombieService.EVENT_DETECTED, ZombieService.EVENT_STATE_CHANGED, ZombieService.EVENT_ATTACKED, ZombieService.EVENT_HIT_STRUCTURE, ZombieService.EVENT_DAMAGED, ZombieService.EVENT_DIED, ZombieService.EVENT_REMOVED]:
 		assert_true(ZombieNetProtocol.EVENT_FIELDS.has(event_type), event_type)
 
 

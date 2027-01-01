@@ -36,7 +36,8 @@ var _rotation_steps: int = 0
 var _candidate: Dictionary = BuildModePolicy.NO_HIT
 var _candidate_valid: bool = false
 var _target_id: String = ""
-## False when the target is only the fire the player stands at (_nearest_fire).
+## False when the target is only what the player stands at (_nearest_fire,
+## _nearest_damaged).
 var _aimed: bool = false
 var _result_text: String = ""
 var _ghost_key: String = ""
@@ -87,6 +88,14 @@ func shown_costs(definition: StructureDefinition) -> Dictionary[String, int]:
 	return SkillRules.reduced_costs(definition.build_costs, _skill_state.level_of(SkillService.SKILL_CONSTRUCTION), _skill_settings)
 
 
+## The same for mending a piece with this share of its health left.
+func shown_repair_costs(definition: StructureDefinition, health_fraction: float) -> Dictionary[String, int]:
+	var costs: Dictionary[String, int] = definition.repair_costs(1.0 - health_fraction)
+	if _skill_state == null or _skill_settings == null:
+		return costs
+	return SkillRules.reduced_costs(costs, _skill_state.level_of(SkillService.SKILL_CONSTRUCTION), _skill_settings)
+
+
 ## Returns whether this frame's attack and pickup actions were consumed.
 func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 	_visuals.update_focus(_local_position())
@@ -132,16 +141,35 @@ func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 		_module.request_work(_target_id, _mirror.work_of(me) != _target_id)
 	if Input.is_action_just_pressed(ClientInputActions.BUILD_REMOVE) and _aimed and _target_in_range(_settings.structure_remove_target_range_m):
 		var entry: Dictionary = _mirror.get_structure(_target_id)
-		if str(entry.get(ClientStructureState.KEY_STATE, "")) == "completed":
+		if str(entry.get(ClientStructureState.KEY_STATE, "")) in ["completed", "damaged"]:
 			_module.request_demolish(_target_id)
 		else:
 			_module.request_cancel(_target_id)
-	if Input.is_action_just_pressed(ClientInputActions.PICKUP) and _target_is_usable_door():
+	if Input.is_action_just_pressed(ClientInputActions.PICKUP) and _is_usable_door(_target_id):
 		used_pickup = true
-		var door: Dictionary = _mirror.get_structure(_target_id)
-		_module.request_door(_target_id, not bool(door[ClientStructureState.KEY_DOOR_OPEN]))
+		_turn_door(_target_id)
+	_visuals.show_damage = _build_mode
 	_refresh_hud()
 	return {"attack": used_attack, "pickup": used_pickup}
+
+
+## Opens or closes the door closest to the player, aimed at or not; false = none
+## in reach. For the pickup key when nothing lies there to pick up: who stands
+## right at a door looks past it.
+func use_near_door() -> bool:
+	var door_id: String = _near_door()
+	if door_id.is_empty():
+		return false
+	_turn_door(door_id)
+	return true
+
+
+func _near_door() -> String:
+	return _nearest(_settings.structure_door_target_range_m, [StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z], _is_usable_door)
+
+
+func _turn_door(structure_id: String) -> void:
+	_module.request_door(structure_id, not bool(_mirror.get_structure(structure_id)[ClientStructureState.KEY_DOOR_OPEN]))
 
 
 func visuals() -> StructureVisuals:
@@ -183,20 +211,26 @@ func _update_target(camera: Camera3D) -> void:
 	var maximum_reach: float = maxf(maxf(_settings.structure_deliver_target_range_m, _settings.structure_work_target_range_m), maxf(_settings.structure_remove_target_range_m, _settings.structure_door_target_range_m))
 	_target_id = BuildModePolicy.target_structure(GroundHeight.flattened(camera.global_position, _local_position()), -camera.global_basis.z, _local_position(), _mirror, _grid, _settings.build_ray_length_m, maximum_reach, _settings.structure_target_radius_m)
 	_aimed = not _target_id.is_empty()
-	if not _aimed and not _build_mode:
-		_target_id = _nearest_fire(minf(_settings.structure_deliver_target_range_m, _settings.structure_work_target_range_m))
+	if not _aimed:
+		_target_id = _nearest_damaged(_settings.structure_work_target_range_m) if _build_mode else _nearest_fire(minf(_settings.structure_deliver_target_range_m, _settings.structure_work_target_range_m))
+
+
+## The damaged piece closest to the player within `reach_m`, "" = none. Who
+## holds a door against zombies stands right at it and looks past it.
+func _nearest_damaged(reach_m: float) -> String:
+	return _nearest(reach_m, [StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z], func(structure_id: String) -> bool: return str(_mirror.get_structure(structure_id)[ClientStructureState.KEY_STATE]) == "damaged")
 
 
 ## The finished fire closest to the player within `reach_m`, "" = none.
 ## Whoever stands at a fire can feed it and cook without aiming at the ground
 ## under it; taking it down still needs the aim.
 func _nearest_fire(reach_m: float, only_burning: bool = false) -> String:
-	return _nearest(reach_m, StructureGrid.Layer.TILE, func(structure_id: String) -> bool: return _fire_definition(structure_id) != null and not (only_burning and int(_mirror.get_structure(structure_id)[ClientStructureState.KEY_FUEL]) == 0))
+	return _nearest(reach_m, [StructureGrid.Layer.TILE], func(structure_id: String) -> bool: return _fire_definition(structure_id) != null and not (only_burning and int(_mirror.get_structure(structure_id)[ClientStructureState.KEY_FUEL]) == 0))
 
 
-## The structure of a layer closest to the player within `reach_m` that
+## The structure of these layers closest to the player within `reach_m` that
 ## `is_wanted` (id) -> bool accepts, "" = none.
-func _nearest(reach_m: float, layer: int, is_wanted: Callable) -> String:
+func _nearest(reach_m: float, layers: Array[int], is_wanted: Callable) -> String:
 	var here: Vector3 = _local_position()
 	var low: Vector2i = _grid.tile_of(here - Vector3(reach_m, 0.0, reach_m)) - Vector2i.ONE
 	var high: Vector2i = _grid.tile_of(here + Vector3(reach_m, 0.0, reach_m)) + Vector2i.ONE
@@ -204,12 +238,15 @@ func _nearest(reach_m: float, layer: int, is_wanted: Callable) -> String:
 	var nearest_m: float = reach_m
 	for tile_z: int in range(low.y, high.y + 1):
 		for tile_x: int in range(low.x, high.x + 1):
-			var slot: Vector3i = Vector3i(tile_x, tile_z, layer)
-			var away_m: float = StructureGrid.flat_distance(here, _grid.slot_anchor(slot))
-			var structure_id: String = _mirror.structure_id_at(slot)
-			if away_m <= nearest_m and not structure_id.is_empty() and is_wanted.call(structure_id):
-				nearest = structure_id
-				nearest_m = away_m
+			for layer: int in layers:
+				var slot: Vector3i = Vector3i(tile_x, tile_z, layer)
+				var structure_id: String = _mirror.structure_id_at(slot)
+				if structure_id.is_empty():
+					continue
+				var away_m: float = StructureGrid.flat_distance(here, _grid.slot_anchor(slot))
+				if away_m <= nearest_m and is_wanted.call(structure_id):
+					nearest = structure_id
+					nearest_m = away_m
 	return nearest
 
 
@@ -222,7 +259,7 @@ func is_burning_fire_near() -> bool:
 ## Whether a workbench stands where the player can work at it, as the server
 ## sees it (BuildingService.nearest_workbench).
 func is_workbench_near() -> bool:
-	return not _nearest(_building.work_range_m, StructureGrid.Layer.FURNITURE, func(structure_id: String) -> bool: return bench_place(structure_id) != null).is_empty()
+	return not _nearest(_building.work_range_m, [StructureGrid.Layer.FURNITURE], func(structure_id: String) -> bool: return bench_place(structure_id) != null).is_empty()
 
 
 func _update_preview(camera: Camera3D, map: ClientWorldMap) -> void:
@@ -278,17 +315,9 @@ func _build_ghost(definition: StructureDefinition, slot: Vector3i, valid: bool) 
 	_ghost.material_override = material
 
 
-func _target_is_usable_door() -> bool:
-	if _target_id.is_empty():
-		return false
-	var entry: Dictionary = _mirror.get_structure(_target_id)
-	var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
-	if definition == null or not definition.is_door:
-		return false
-	var state: String = str(entry.get(ClientStructureState.KEY_STATE, ""))
-	if state != "completed" and state != "damaged":
-		return false
-	return StructureGrid.flat_distance(_local_position(), _mirror.anchor_of(_target_id, _grid)) <= _settings.structure_door_target_range_m
+func _is_usable_door(structure_id: String) -> bool:
+	var definition: StructureDefinition = _finished_definition(structure_id)
+	return definition != null and definition.is_door and StructureGrid.flat_distance(_local_position(), _mirror.anchor_of(structure_id, _grid)) <= _settings.structure_door_target_range_m
 
 
 ## The definition of a piece when it is finished, else null.
@@ -364,18 +393,27 @@ func _refresh_hud() -> void:
 		"비용: %s" % cost,
 		StructurePresentationFormatter.structure_summary(entry, _mirror.workers_of(_target_id).size(), _items) if fire == null else StructurePresentationFormatter.fire_summary(int(entry[ClientStructureState.KEY_FUEL]), fire.fuel_capacity, _mirror.workers_of(_target_id).size()),
 	])
+	var is_damaged: bool = str(entry.get(ClientStructureState.KEY_STATE, "")) == "damaged" and fire == null
+	if is_damaged:
+		var health: float = entry[ClientStructureState.KEY_HEALTH_FRACTION]
+		lines[-1] = StructurePresentationFormatter.damage_summary(health, shown_repair_costs(_finished_definition(_target_id), health), _mirror.workers_of(_target_id).size(), _items)
 	var work_keys: Array = [_key(_settings.build_work_key), _key(_settings.build_deliver_key), _key(_settings.build_remove_key)]
 	var working_on: String = _mirror.work_of(_world.local_player_id) if not _world.local_player_id.is_empty() else ""
 	if fire != null:
 		lines.append(("굽는 중, 멈추기 [%s]" if working_on == _target_id else "굽기 [%s]") % work_keys[0] + " | 장작 넣기 [%s]" % work_keys[1] + (" | 철거 [%s]" % work_keys[2] if _aimed else ""))
 	elif not working_on.is_empty():
 		lines.append("작업 중 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)
+	elif is_damaged:
+		lines.append("수리 [%s]" % work_keys[0] + (" | 철거 [%s]" % work_keys[2] if _aimed else ""))
 	else:
 		lines.append("작업 시작 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)
 	# The pickup key is shared with the item pickup; an aimed door in reach
-	# wins (P3-189), so say so while it does (P3-201).
-	if _target_is_usable_door():
-		lines.append("%s [%s] (줍기보다 먼저)" % ["문 닫기" if bool(entry.get(ClientStructureState.KEY_DOOR_OPEN, false)) else "문 열기", pickup])
+	# wins (P3-189), so say so while it does (P3-201). One that is only near
+	# comes after the items.
+	var aimed_door: bool = _is_usable_door(_target_id)
+	var door_id: String = _target_id if aimed_door else _near_door()
+	if not door_id.is_empty():
+		lines.append("%s [%s] (%s)" % ["문 닫기" if bool(_mirror.get_structure(door_id)[ClientStructureState.KEY_DOOR_OPEN]) else "문 열기", pickup, "줍기보다 먼저" if aimed_door else "주울 것이 없을 때"])
 	var finished: StructureDefinition = _finished_definition(_target_id)
 	if finished != null and finished.is_bed():
 		lines.append("침대 옆에서 눕기 [%s]: 피로가 %s배 빨리 풀립니다" % [_key(_settings.rest_key), String.num(finished.rest_recovery, 1)])

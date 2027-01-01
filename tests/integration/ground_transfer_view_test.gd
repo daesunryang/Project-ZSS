@@ -275,3 +275,30 @@ func test_the_view_shows_ground_items_the_cursor_and_puts_the_selected_stack_dow
 	await _settle()
 	assert_eq(pickups.size(), 0, "no pickup request was sent")
 	assert_eq(_cluster.server.rejected_intent_count(InventoryService.REASON_TOO_FAR), 0, "the server never had to refuse a pickup as too far")
+
+	# --- ... unless a door is there: the same key opens it (docs/11 §2.34).
+	var building: BuildingService = _world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	var placed: ActionResult = building.place_completed_structure(_world, "dev_door", building.grid.tile_of(NOWHERE), 2)
+	assert_true(placed.ok, placed.reason)
+	var door_id: String = str(placed.event.get(BuildingService.KEY_STRUCTURE_ID, ""))
+	assert_true(await _wait(func() -> bool: return view._build_presentation._mirror.has_structure(door_id)))
+	await _press(ClientInputActions.PICKUP)
+	assert_true(await _wait(func() -> bool: return building.get_structure(door_id).door_open), "opened by the server")
+	assert_eq(pickups.size(), 0)
+
+	# --- a zombie at the shut door: everybody sees and hears it strike.
+	assert_true(building.set_door_open(_world, door_id, false).ok)
+	var blows: Array[bool] = []
+	view.child_entered_tree.connect(func(node: Node) -> void:
+		if node is WoodBlow:
+			blows.append((node as WoodBlow).stream in WoodBlow.BREAKS))
+	var zombies: ZombieService = _world.get_system(ZombieService.SYSTEM_ID) as ZombieService
+	var zombie_id: String = str(zombies.spawn_zombie(_world, NOWHERE + Vector3(0.5, 0.0, 2.5), 0.0).event["zombie_id"])
+	# Nobody can walk around it: a piece that stands alone is struck when told.
+	assert_true(await _wait(func() -> bool: return view._zombie_actors.has(zombie_id)))
+	zombies._push_event(ZombieService.EVENT_HIT_STRUCTURE, zombie_id, {"structure_id": door_id, "destroyed": false})
+	assert_true(await _wait(func() -> bool: return blows.size() == 1), str(blows))
+	assert_eq((view._zombie_actors[zombie_id] as StyleAActor)._one_shot, StyleAActor.ATTACK)
+	zombies._push_event(ZombieService.EVENT_HIT_STRUCTURE, zombie_id, {"structure_id": door_id, "destroyed": true})
+	assert_true(await _wait(func() -> bool: return blows.size() == 2), str(blows))
+	assert_eq(blows, [false, true] as Array[bool], "a blow, then the piece going to pieces")

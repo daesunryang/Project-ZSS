@@ -27,6 +27,10 @@ extends ServerSystem
 ##   set_door_open(world, structure_id, open)
 ##   stop_work(player_id, reason)
 ##       the same changes as server rules (no actor, no range)
+##   damage_structure(world, structure_id, amount, source_id)
+##       a blow against a standing piece (ZombieService)
+##   breakable_at(slot), breakable_between(from, to)
+##       what zombies can break down there, "" = nothing
 ##   has_structure, get_structure (read-only), structure_ids,
 ##   structure_count, structure_id_at(slot), is_edge_blocked(slot),
 ##   public_row, rows, rows_in_cell, structure_ids_in_cell,
@@ -130,6 +134,13 @@ extends ServerSystem
 ##     that was not done stays raw.
 ##   - only a standing piece (completed or damaged) blocks movement.
 ##
+## Damage and repair (docs/09 §15.4.2): a blow takes health from a standing
+## piece, which is then `damaged` and works as before; at 0 it leaves the
+## world and nothing of it comes back. try_set_work(.., true) at a damaged
+## piece mends it, whoever built it: build_work_sec of work bring back all its
+## health, paid for as it grows (StructureDefinition.repair_costs) out of what
+## the worker carries. It stops with materials_missing when that runs out.
+##
 ## Movement (ServerSystem.resolve_movement_step): completed walls and
 ## closed doors stop players and zombies; floors and open doors do not. See
 ## StructureGrid.resolve_step. With no blocking edge in memory a step is
@@ -163,9 +174,11 @@ extends ServerSystem
 ##                        every BuildingSettings.progress_event_step, when
 ##                        the last worker stopped and when it is finished but
 ##                        waits for a clear edge); "completed"; "fuel" one
-##                        more unit in a fire is burnt up
-##   structure_removed    {cause: "cancelled" / "demolished" / "" (server
-##                        rule), refund: {item id: units},
+##                        more unit in a fire is burnt up; "damaged" a blow;
+##                        "repaired" it got health back (recorded every
+##                        progress_event_step and when the work on it ends)
+##   structure_removed    {cause: "cancelled" / "demolished" / "destroyed" (its
+##                        health is gone) / "" (server rule), refund: {item id: units},
 ##                        refund_item_instance_ids} the row is its last state
 ## Work events carry structure_id and:
 ##   structure_work_started   {food} the player works on the structure now;
@@ -210,6 +223,9 @@ const CAUSE_MATERIALS: String = "materials"
 const CAUSE_PROGRESS: String = "progress"
 const CAUSE_COMPLETED: String = "completed"
 const CAUSE_FUEL: String = "fuel"
+const CAUSE_DAMAGED: String = "damaged"
+const CAUSE_REPAIRED: String = "repaired"
+const CAUSE_DESTROYED: String = "destroyed"
 const CAUSE_CANCELLED: String = "cancelled"
 const CAUSE_DEMOLISHED: String = "demolished"
 
@@ -254,6 +270,7 @@ const REASON_TOO_MANY_WORKERS: String = "too_many_workers"
 const REASON_FIRE_FULL: String = "fire_full"
 const REASON_FIRE_OUT: String = "fire_out"
 const REASON_NOTHING_TO_COOK: String = "nothing_to_cook"
+const REASON_BAD_DAMAGE: String = "bad_damage_amount"
 ## The materials to return could not be put into the world (nothing changed).
 const REASON_REFUND_FAILED: String = "refund_failed"
 ## Why a worker stopped, besides the refusal reasons above (too_far,
@@ -333,8 +350,9 @@ var _events: Array[Dictionary] = []
 ## the work started, and structure id -> its workers in that order.
 var _work_of: Dictionary[String, String] = {}
 var _crews: Dictionary[String, PackedStringArray] = {}
-## Progress each structure had in the last event recorded for it (or when
-## it came into memory): decides when the next progress event is due.
+## Progress (a damaged piece: health, _work_share) each structure had in the
+## last event recorded for it (or when it came into memory): decides when the
+## next progress event is due.
 var _announced: Dictionary[String, float] = {}
 ## Structures whose work is done but whose edge was not clear: structure id
 ## -> true. Looked at again every completion_retry_interval_sec.
@@ -345,6 +363,10 @@ var _burning: Dictionary[String, int] = {}
 ## raw food, and the seconds it was cooked so far.
 var _cooking_kind: Dictionary[String, String] = {}
 var _cooking_sec: Dictionary[String, float] = {}
+## What each worker at a damaged piece mended since it began (share of the
+## whole health) and paid for it. Not saved.
+var _mended: Dictionary[String, float] = {}
+var _mended_for: Dictionary[String, Dictionary] = {}
 var _retry_elapsed: float = 0.0
 ## Who sleeps in which bed, and where it stood before (not saved).
 var _bed_of: Dictionary[String, String] = {}
@@ -414,13 +436,7 @@ func try_deliver(world: ServerWorld, player_id: String, structure_id: String, it
 	if item_instance_id == ANY_CARRIED_ITEM:
 		if quantity != AS_MUCH_AS_NEEDED:
 			return ActionResult.failure(InventoryService.REASON_BAD_QUANTITY)
-		for carried: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
-			var wanted: int = missing.get(carried.definition_id, 0)
-			if wanted <= 0:
-				continue
-			var units: int = mini(carried.quantity, wanted)
-			takes.append({InventoryService.OFFER_ITEM_ID: carried.item_instance_id, InventoryService.OFFER_QUANTITY: units})
-			missing[carried.definition_id] = wanted - units
+		takes = _takes_for(world, player, missing)
 		if takes.is_empty():
 			return ActionResult.failure(REASON_NO_MATERIALS)
 	else:
@@ -455,8 +471,8 @@ func try_deliver(world: ServerWorld, player_id: String, structure_id: String, it
 	return ActionResult.success(_push_event(EVENT_CHANGED, structure, player_id, {"cause": CAUSE_MATERIALS, "delivered_now": delivered_now}))
 
 
-## A player starts (`working` true) or stops working on an unfinished
-## structure. The request names the state it wants, not a toggle. Starting:
+## A player starts (`working` true) or stops working on an unfinished or a
+## damaged structure. The request names the state it wants, not a toggle. Starting:
 ## see the header for the checks; a player that works elsewhere switches.
 ## Stopping: not_online, not_working (the player does not work on THAT
 ## structure). Success event: structure_work_started /
@@ -475,7 +491,8 @@ func try_set_work(world: ServerWorld, player_id: String, structure_id: String, w
 	if structure == null:
 		return ActionResult.failure(REASON_UNKNOWN_STRUCTURE)
 	var cooks: bool = _is_fire(structure)
-	if not cooks and not structure.is_under_construction():
+	var mends: bool = structure.construction_state == StructureInstance.State.DAMAGED
+	if not cooks and not mends and not structure.is_under_construction():
 		return ActionResult.failure(REASON_NOT_UNDER_CONSTRUCTION)
 	if StructureGrid.flat_distance(world.get_player(player_id).position, _anchor_of(structure)) > _settings.work_range_m:
 		return ActionResult.failure(REASON_TOO_FAR)
@@ -487,6 +504,9 @@ func try_set_work(world: ServerWorld, player_id: String, structure_id: String, w
 			return ActionResult.failure(REASON_FIRE_OUT)
 		if raw == null:
 			return ActionResult.failure(REASON_NOTHING_TO_COOK)
+	elif mends:
+		if not _can_pay(world, player_id, _mending_costs(world, player_id, structure, 0.0)):
+			return ActionResult.failure(REASON_MATERIALS_MISSING)
 	elif structure.construction_progress >= StructureInstance.FULL_PROGRESS:
 		# The work is done: it only waits for whoever stands in its edge.
 		return ActionResult.failure(REASON_BLOCKED_BY_ENTITY)
@@ -644,6 +664,27 @@ func remove_structure(world: ServerWorld, structure_id: String, refund_percent: 
 	return _remove(world, structure, "", refund_percent, "")
 
 
+## A blow of `amount` against a standing structure. Failures: unknown_structure,
+## structure_not_usable (not standing), bad_damage_amount. Success event:
+## structure_changed {cause: "damaged"}, or with its last health
+## structure_removed {cause: "destroyed"}.
+func damage_structure(world: ServerWorld, structure_id: String, amount: float, source_id: String) -> ActionResult:
+	var structure: StructureInstance = _structures.get(structure_id, null)
+	if world == null or structure == null:
+		return ActionResult.failure(REASON_UNKNOWN_STRUCTURE)
+	if not structure.is_standing():
+		return ActionResult.failure(REASON_NOT_USABLE)
+	if not is_finite(amount) or amount <= 0.0:
+		return ActionResult.failure(REASON_BAD_DAMAGE)
+	structure.health = maxf(structure.health - amount, 0.0)
+	structure.last_modified_at = _clock.world_time_sec
+	if structure.health <= 0.0:
+		GameLogger.info("building", "structure broken down", {"entity_id": structure_id, "source_id": source_id})
+		return _remove(world, structure, "", 0, CAUSE_DESTROYED)
+	structure.construction_state = StructureInstance.State.DAMAGED
+	return ActionResult.success(_push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_DAMAGED}))
+
+
 ## Stops a player's work as a server rule ({} when it was not working).
 ## Returns the structure_work_stopped event.
 func stop_work(player_id: String, reason: String) -> Dictionary:
@@ -692,6 +733,26 @@ func structure_id_at(slot: Vector3i) -> String:
 ## True when movement cannot cross this edge slot now.
 func is_edge_blocked(slot: Vector3i) -> bool:
 	return _blocking.has(StructureGrid.slot_key(slot))
+
+
+## Id of what stops movement on this edge and zombies can break down, "" =
+## nothing: whatever a player built, but only the doors of the map's own houses
+## (their roofs rest on the walls).
+func breakable_at(slot: Vector3i) -> String:
+	if not is_edge_blocked(slot):
+		return ""
+	var structure: StructureInstance = _structures.get(structure_id_at(slot), null)
+	if structure == null or not structure.is_standing() or (structure.placed_by.is_empty() and not _catalog.get_definition(structure.definition_id).is_door):
+		return ""
+	return structure.structure_id
+
+
+## The same for the edge between the tiles of two places; "" when those tiles
+## have no edge in common.
+func breakable_between(from: Vector3, to: Vector3) -> String:
+	var tile: Vector2i = grid.tile_of(from)
+	var side: int = StructureGrid.SIDE_DIRECTIONS.find(grid.tile_of(to) - tile)
+	return breakable_at(StructureGrid.slot_of(StructureDefinition.Placement.EDGE, tile, side)) if side >= 0 else ""
 
 
 ## True when an edge that stops sight, shots and blows is between two
@@ -957,8 +1018,6 @@ func _is_way_open(world: ServerWorld, from: Vector3, to: Vector3) -> bool:
 ## A structure and what is in it is something anybody standing there can
 ## see (docs/00 ADR-009). Not in it: who placed it, the shelter.
 func public_row(structure: StructureInstance) -> Dictionary:
-	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
-	var max_health: float = definition.max_health if definition != null else 0.0
 	var delivered: Dictionary = {}
 	for item_id: String in structure.delivered_materials:
 		delivered[item_id] = structure.delivered_materials[item_id]
@@ -973,7 +1032,7 @@ func public_row(structure: StructureInstance) -> Dictionary:
 		KEY_ROTATION: structure.rotation,
 		KEY_STATE: StructureInstance.state_name(structure.construction_state),
 		KEY_DOOR_OPEN: structure.door_open,
-		KEY_HEALTH_FRACTION: clampf(structure.health / max_health, 0.0, 1.0) if max_health > 0.0 else 0.0,
+		KEY_HEALTH_FRACTION: _health_share(structure),
 		KEY_PROGRESS: structure.construction_progress,
 		KEY_DELIVERED: delivered,
 		KEY_REQUIRED: required,
@@ -1394,7 +1453,7 @@ func _adopt_decoded(world: ServerWorld, decoded: Dictionary, accepted: PackedInt
 			_blocking[key] = true
 		elif not _static_edges.has(key):
 			_blocking.erase(key)
-		_announced[structure_id] = structure.construction_progress
+		_announced[structure_id] = _work_share(structure)
 		# Finished before it left memory but not completed: it still waits
 		# for a clear edge.
 		if structure.is_under_construction() and structure.construction_progress >= StructureInstance.FULL_PROGRESS:
@@ -1569,7 +1628,7 @@ func _push_event(event_type: String, structure: StructureInstance, player_id: St
 	event.merge(public_row(structure))
 	event.merge(fields)
 	if event_type != EVENT_REMOVED:
-		_announced[structure.structure_id] = structure.construction_progress
+		_announced[structure.structure_id] = _work_share(structure)
 	_record(event)
 	return event
 
@@ -1613,6 +1672,20 @@ static func _is_construction_consistent(structure: StructureInstance) -> bool:
 	return not structure.is_under_construction() or progress <= structure.material_share() + PROGRESS_TOLERANCE
 
 
+## The carried stacks that hold what is `wanted` (item definition id -> units),
+## in slot order, for InventoryService.take_items. What they do not hold stays
+## in `wanted`.
+func _takes_for(world: ServerWorld, player: PlayerState, wanted: Dictionary[String, int]) -> Array:
+	var takes: Array = []
+	for carried: ItemInstance in world.inventory.items_in_inventory(player.inventory_id):
+		var units: int = mini(carried.quantity, wanted.get(carried.definition_id, 0))
+		if units <= 0:
+			continue
+		takes.append({InventoryService.OFFER_ITEM_ID: carried.item_instance_id, InventoryService.OFFER_QUANTITY: units})
+		wanted[carried.definition_id] -= units
+	return takes
+
+
 ## "" while the player can go on working on `structure`.
 func _work_block_reason(world: ServerWorld, player_id: String, structure: StructureInstance) -> String:
 	var blocked: String = _actor_block_reason(world, player_id)
@@ -1632,7 +1705,8 @@ func _advance_work(world: ServerWorld, action_delta: float) -> void:
 		if structure != null and _is_fire(structure):
 			_advance_cooking(world, structure, action_delta)
 			continue
-		if structure == null or not structure.is_under_construction():
+		var mends: bool = structure != null and structure.construction_state == StructureInstance.State.DAMAGED
+		if structure == null or not (mends or structure.is_under_construction()):
 			_release_crew(structure_id, STOP_REMOVED)
 			continue
 		var work_sec: float = 0.0
@@ -1645,7 +1719,11 @@ func _advance_work(world: ServerWorld, action_delta: float) -> void:
 				continue
 			# Work ability (wounds, fatigue) times the worker's own speed
 			# (PlayerModifier.WORK_SPEED: clumsy hands).
-			work_sec += action_delta * (survival.handling_multiplier(player_id) if survival != null else 1.0) * world.player_modifier(player_id, PlayerModifier.WORK_SPEED)
+			var worked_sec: float = action_delta * (survival.handling_multiplier(player_id) if survival != null else 1.0) * world.player_modifier(player_id, PlayerModifier.WORK_SPEED)
+			if mends:
+				_mend(world, structure, player_id, worked_sec)
+			else:
+				work_sec += worked_sec
 		if work_sec > 0.0 and _crews.has(structure_id):
 			_add_work(world, structure, work_sec)
 
@@ -1761,8 +1839,8 @@ func _retry_completions(world: ServerWorld) -> void:
 
 
 ## Stops the work of one player ({} when it was not working). When the last
-## worker of a structure that is still being built leaves, an event with its
-## exact progress is recorded first, so the clients do not keep a value that
+## worker of a structure that is still being built or mended leaves, an event
+## with its exact progress is recorded first, so the clients do not keep a value that
 ## is up to one progress step old.
 func _stop_work(player_id: String, reason: String) -> Dictionary:
 	var structure_id: String = _work_of.get(player_id, "")
@@ -1771,6 +1849,8 @@ func _stop_work(player_id: String, reason: String) -> Dictionary:
 	_work_of.erase(player_id)
 	_cooking_kind.erase(player_id)
 	_cooking_sec.erase(player_id)
+	_mended.erase(player_id)
+	_mended_for.erase(player_id)
 	var crew: PackedStringArray = _crews.get(structure_id, PackedStringArray())
 	var index: int = crew.find(player_id)
 	if index >= 0:
@@ -1781,10 +1861,76 @@ func _stop_work(player_id: String, reason: String) -> Dictionary:
 		_crews[structure_id] = crew
 	var structure: StructureInstance = _structures.get(structure_id, null)
 	var keeps_going: bool = reason != STOP_REMOVED and reason != STOP_UNLOADED and reason != STOP_FINISHED
-	if structure != null and crew.is_empty() and keeps_going and structure.is_under_construction() and structure.construction_progress != float(_announced.get(structure_id, StructureInstance.NO_PROGRESS)):
-		_push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_PROGRESS})
+	if structure != null and crew.is_empty() and keeps_going and (structure.is_under_construction() or structure.construction_state == StructureInstance.State.DAMAGED) and _work_share(structure) != float(_announced.get(structure_id, StructureInstance.NO_PROGRESS)):
+		_push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_PROGRESS if structure.is_under_construction() else CAUSE_REPAIRED})
 	GameLogger.info("building", "work stopped", {"entity_id": structure_id, "player_id": player_id, "reason": reason})
 	return _push_work_event(EVENT_WORK_STOPPED, player_id, structure_id, structure.cell_id if structure != null else "", reason)
+
+
+# ------------------------------------------------------------ repair (docs/09 §15.4.2)
+
+func _health_share(structure: StructureInstance) -> float:
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	return clampf(structure.health / definition.max_health, 0.0, 1.0) if definition != null and definition.max_health > 0.0 else 0.0
+
+
+## How far what players work on here has come: the building, or the health of a
+## damaged piece.
+func _work_share(structure: StructureInstance) -> float:
+	return _health_share(structure) if structure.construction_state == StructureInstance.State.DAMAGED else structure.construction_progress
+
+
+## What a player still has to pay to have mended `more` (share of the whole
+## health) on top of what it mended since it began.
+func _mending_costs(world: ServerWorld, player_id: String, structure: StructureInstance, more: float) -> Dictionary[String, int]:
+	var costs: Dictionary[String, int] = _catalog.get_definition(structure.definition_id).repair_costs(_mended.get(player_id, 0.0) + more)
+	var skills: SkillService = world.get_system(SkillService.SYSTEM_ID) as SkillService
+	if skills != null:
+		costs = skills.reduced_costs(player_id, SkillService.SKILL_CONSTRUCTION, costs)
+	var paid: Dictionary = _mended_for.get(player_id, {})
+	for item_id: String in costs.keys():
+		costs[item_id] -= int(paid.get(item_id, 0))
+		if costs[item_id] <= 0:
+			costs.erase(item_id)
+	return costs
+
+
+func _can_pay(world: ServerWorld, player_id: String, costs: Dictionary[String, int]) -> bool:
+	var left: Dictionary[String, int] = costs.duplicate()
+	_takes_for(world, world.get_player(player_id), left)
+	return left.values().all(func(units: int) -> bool: return units == 0)
+
+
+## One player's work of this tick on a damaged piece.
+func _mend(world: ServerWorld, structure: StructureInstance, player_id: String, work_sec: float) -> void:
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	if structure.construction_state != StructureInstance.State.DAMAGED:
+		# Somebody else mended the last of it in this tick.
+		return
+	var share: float = minf(work_sec / definition.build_work_sec, 1.0 - _health_share(structure))
+	var costs: Dictionary[String, int] = _mending_costs(world, player_id, structure, share)
+	if not costs.is_empty():
+		if not _can_pay(world, player_id, costs):
+			_stop_work(player_id, REASON_MATERIALS_MISSING)
+			return
+		var paid: Dictionary = _mended_for.get_or_add(player_id, {})
+		for item_id: String in costs:
+			paid[item_id] = int(paid.get(item_id, 0)) + costs[item_id]
+		var player: PlayerState = world.get_player(player_id)
+		world.inventory.take_items(player.inventory_id, _takes_for(world, player, costs))
+	_mended[player_id] = _mended.get(player_id, 0.0) + share
+	structure.health = minf(structure.health + share * definition.max_health, definition.max_health)
+	structure.last_modified_at = _clock.world_time_sec
+	mark_cell_save_dirty(structure.cell_id)
+	# (The slack: a sum of shares may end a few float bits short of the whole.)
+	if _health_share(structure) >= 1.0 - PROGRESS_TOLERANCE:
+		structure.health = definition.max_health
+		structure.construction_state = StructureInstance.State.COMPLETED
+		GameLogger.info("building", "structure mended", {"entity_id": structure.structure_id, "player_id": player_id})
+		_push_event(EVENT_CHANGED, structure, player_id, {"cause": CAUSE_REPAIRED})
+		_release_crew(structure.structure_id, STOP_FINISHED)
+	elif _health_share(structure) - float(_announced.get(structure.structure_id, 0.0)) >= _settings.progress_event_step:
+		_push_event(EVENT_CHANGED, structure, player_id, {"cause": CAUSE_REPAIRED})
 
 
 # ------------------------------------------------------------ fires (docs/09 §15.5.1)

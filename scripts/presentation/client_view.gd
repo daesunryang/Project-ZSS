@@ -906,11 +906,15 @@ func _on_zombie_removed(zombie_id: String) -> void:
 func _on_zombie_event(event: Dictionary) -> void:
 	var local_player_id: String = _state.local_player_id if _state != null else ""
 	_hold_risen_zombie(event)
-	if str(event.get(ZombieNetProtocol.KEY_EVENT_TYPE, "")) == ZombieService.EVENT_ATTACKED:
+	var event_type: String = str(event.get(ZombieNetProtocol.KEY_EVENT_TYPE, ""))
+	if event_type in [ZombieService.EVENT_ATTACKED, ZombieService.EVENT_HIT_STRUCTURE]:
 		var id: String = str(event[ZombieNetProtocol.KEY_ZOMBIE_ID])
+		var zombie: Dictionary = _zombie_state.get_zombie(id)
 		var actor: StyleAActor = _zombie_actors.get(id, null)
 		if actor != null:
-			actor.play_zombie_attack(str(event.get("wound_type", "")), float(_zombie_state.get_zombie(id).get("yaw", 0.0)))
+			actor.play_zombie_attack(str(event.get("wound_type", "scratch")), float(zombie.get("yaw", 0.0)))
+		if event_type == ZombieService.EVENT_HIT_STRUCTURE and not zombie.is_empty():
+			add_child(WoodBlow.new(GroundHeight.lifted(zombie["position"]), bool(event["destroyed"])))
 	_combat_feel.on_zombie_event(event, local_player_id)
 	_append_event_line(ClientPresentationFormatter.format_zombie_event(event, local_player_id))
 
@@ -1962,10 +1966,12 @@ func _mouse_step_rad() -> float:
 
 ## Pickup key: asks the server for the candidate the HUD shows (the nearest
 ## world item in reach, in the mirror). The server checks its own range.
+## Without one it is the key of the nearest door.
 func _request_nearest_pickup() -> void:
 	_update_pickup_candidate()
 	if _pickup_candidate.is_empty():
-		_show_consume_text(ClientPresentationFormatter.nothing_to_pick_up_text())
+		if _build_presentation == null or not _build_presentation.use_near_door():
+			_show_consume_text(ClientPresentationFormatter.nothing_to_pick_up_text())
 		return
 	_network.request_pickup(_pickup_candidate)
 

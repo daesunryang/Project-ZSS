@@ -54,8 +54,9 @@ const NO_WINDOW_CUSTOM: Color = Color(0.0, 0.0, 0.0, 0.0)
 ## What is drawn of the structures of one region.
 class RegionLook:
 	extends RefCounted
-	## Ids of the mirror's structures of the region.
-	var ids: Dictionary[String, bool] = {}
+	## Ids of the mirror's structures of the region, each with what its look
+	## was made of when it last came (_look_of).
+	var ids: Dictionary[String, int] = {}
 	var batches: Dictionary[String, MultiMeshInstance3D] = {}
 	## Ids that were given a pose or a door node at the last rebuild.
 	var drawn: PackedStringArray = []
@@ -91,6 +92,13 @@ var full_rebuild_total: int = 0
 var region_rebuild_total: int = 0
 var _doors: Dictionary[String, Node3D] = {}
 var _labels: Dictionary[String, Node3D] = {}
+## The standing pieces that lost health, and whether labels say how much
+## (while the local player builds).
+var _damaged: Dictionary[String, bool] = {}
+var show_damage: bool = false:
+	set(value):
+		_stale = _stale or value != show_damage
+		show_damage = value
 var _transforms: Dictionary[String, Transform3D] = {}
 var _completed_storage: Dictionary[Vector3, bool] = {}
 var _focus: Vector3 = Vector3.ZERO
@@ -145,6 +153,7 @@ func _on_row(structure_id: String) -> void:
 	_stale = true
 	var region: Vector2i = _region_of_slot(_mirror.slot_of(structure_id))
 	var entry: Dictionary = _mirror.get_structure(structure_id)
+	_note_damage(structure_id, entry)
 	if _regions.has(region) and _regions[region].fires.has(structure_id) and _is_complete(entry):
 		# Only its wood changed: the fire grows or dies down, nothing is rebuilt.
 		_regions[region].fires[structure_id].fuel = int(entry[ClientStructureState.KEY_FUEL])
@@ -154,13 +163,34 @@ func _on_row(structure_id: String) -> void:
 	_region_of_id[structure_id] = region
 	if not _regions.has(region):
 		_regions[region] = RegionLook.new()
-	_regions[region].ids[structure_id] = true
+	# A blow or a repair (several a second while zombies are at a door) changes
+	# the health alone, which nobody sees: nothing is rebuilt.
+	var look: int = _look_of(entry)
+	if look != 0 and _regions[region].ids.get(structure_id, 0) == look:
+		return
+	_regions[region].ids[structure_id] = look
 	_dirty[region] = true
+
+
+## What the picture of a standing piece is made of, 0 for an unfinished one
+## (its picture and label follow every change).
+static func _look_of(entry: Dictionary) -> int:
+	if not _is_complete(entry):
+		return 0
+	return [entry[ClientStructureState.KEY_DEFINITION_ID], entry[ClientStructureState.KEY_TILE], entry[ClientStructureState.KEY_ROTATION], entry[ClientStructureState.KEY_DOOR_OPEN]].hash()
+
+
+func _note_damage(structure_id: String, entry: Dictionary) -> void:
+	if str(entry.get(ClientStructureState.KEY_STATE, "")) == "damaged":
+		_damaged[structure_id] = true
+	else:
+		_damaged.erase(structure_id)
 
 
 func _on_removed(structure_id: String) -> void:
 	_rows_seen = true
 	_stale = true
+	_damaged.erase(structure_id)
 	_forget(structure_id)
 
 
@@ -333,12 +363,14 @@ func _rebuild() -> void:
 	_all_dirty = false
 	_transforms.clear()
 	_doors.clear()
+	_damaged.clear()
 	for structure_id: String in _mirror.structure_ids():
+		_note_damage(structure_id, _mirror.get_structure(structure_id))
 		var region: Vector2i = _region_of_slot(_mirror.slot_of(structure_id))
 		_region_of_id[structure_id] = region
 		if not _regions.has(region):
 			_regions[region] = RegionLook.new()
-		_regions[region].ids[structure_id] = true
+		_regions[region].ids[structure_id] = _look_of(_mirror.get_structure(structure_id))
 	for region: Vector2i in _regions.keys():
 		_rebuild_region(region, false)
 	_storage_stale = true
@@ -617,9 +649,14 @@ func _material(complete: bool) -> StandardMaterial3D:
 	return material
 
 
-func _is_complete(entry: Dictionary) -> bool:
+static func _is_complete(entry: Dictionary) -> bool:
 	var state: String = str(entry.get(ClientStructureState.KEY_STATE, ""))
 	return state == "completed" or state == "damaged"
+
+
+## Unfinished pieces say how far they are, damaged ones what is left of them.
+func _is_labelled(structure_id: String, entry: Dictionary) -> bool:
+	return not entry.is_empty() and (show_damage if _damaged.has(structure_id) else not _is_complete(entry))
 
 
 func _update_labels() -> void:
@@ -627,15 +664,15 @@ func _update_labels() -> void:
 	for structure_id: String in _labels.keys():
 		var entry: Dictionary = _mirror.get_structure(structure_id)
 		var position: Vector3 = _mirror.anchor_of(structure_id, _grid) if not entry.is_empty() else Vector3.INF
-		if entry.is_empty() or _is_complete(entry) or position.distance_squared_to(_focus) > max_distance_sq:
+		if not _is_labelled(structure_id, entry) or position.distance_squared_to(_focus) > max_distance_sq:
 			_labels[structure_id].free()
 			_labels.erase(structure_id)
-	var unfinished: PackedStringArray = []
+	var labelled: PackedStringArray = PackedStringArray(_damaged.keys())
 	for region: Vector2i in _regions:
-		unfinished.append_array(_regions[region].unfinished)
-	for structure_id: String in unfinished:
+		labelled.append_array(_regions[region].unfinished)
+	for structure_id: String in labelled:
 		var entry: Dictionary = _mirror.get_structure(structure_id)
-		if entry.is_empty() or _is_complete(entry):
+		if not _is_labelled(structure_id, entry):
 			continue
 		var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
 		if definition == null:
@@ -658,4 +695,4 @@ func _update_labels() -> void:
 			_labels[structure_id] = anchor
 		anchor.position = GroundHeight.lifted(position)
 		(anchor.get_node(LABEL_NAME) as Label3D).position.y = _mesh_size(definition).y + _settings.structure_label_margin_m
-		(anchor.get_node(LABEL_NAME) as Label3D).text = "%s · %d%% · 작업자 %d명" % [StructurePresentationFormatter.material_text(entry[ClientStructureState.KEY_REQUIRED], entry[ClientStructureState.KEY_DELIVERED], _items), roundi(float(entry[ClientStructureState.KEY_PROGRESS]) * 100.0), _mirror.workers_of(structure_id).size()]
+		(anchor.get_node(LABEL_NAME) as Label3D).text = StructurePresentationFormatter.damage_label(entry[ClientStructureState.KEY_HEALTH_FRACTION]) if _damaged.has(structure_id) else "%s · %d%% · 작업자 %d명" % [StructurePresentationFormatter.material_text(entry[ClientStructureState.KEY_REQUIRED], entry[ClientStructureState.KEY_DELIVERED], _items), roundi(float(entry[ClientStructureState.KEY_PROGRESS]) * 100.0), _mirror.workers_of(structure_id).size()]

@@ -10,6 +10,12 @@ const DEFAULT_PATH: String = "res://data/tuning/navigation_settings.tres"
 ## Non-deterministic operator safety valve. Zero disables wall-clock decisions.
 @export_range(0.0, 1000.0) var max_search_msec: float = 0.0
 
+## A place shut off by walls and closed doors all around is known as such when
+## it has at most this many tiles; a larger one counts as open until a search
+## for a way in has failed, which never ends for a zombie out in the open.
+## PROVISIONAL (docs/15 §61).
+@export_range(1, 100000) var closed_room_max_tiles: int = 900
+
 @export_group("Replanning")
 @export_range(0.0, 1000.0) var replan_goal_distance_m: float = 1.0
 @export_range(0.01, 1000.0) var replan_timeout_sec: float = 1.0
@@ -30,6 +36,8 @@ func validate() -> PackedStringArray:
 		errors.append("navigation max_expanded_nodes must be >= 1")
 	if not is_finite(max_search_radius_m) or max_search_radius_m <= 0.0:
 		errors.append("navigation max_search_radius_m must be > 0")
+	if closed_room_max_tiles < 1:
+		errors.append("navigation closed_room_max_tiles must be >= 1")
 	if not is_finite(max_search_msec) or max_search_msec < 0.0:
 		errors.append("navigation max_search_msec must be >= 0")
 	if not is_finite(replan_goal_distance_m) or replan_goal_distance_m < 0.0:

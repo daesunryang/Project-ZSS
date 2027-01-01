@@ -28,7 +28,7 @@ const REASONS: Dictionary[String, String] = {
 	"structure_not_usable": "지금 사용할 수 없는 구조물입니다",
 	"door_already_in_state": "문이 이미 그 상태입니다",
 	"building_unavailable": "건축 시스템을 사용할 수 없습니다",
-	"structure_not_under_construction": "짓는 중인 구조물이 아닙니다",
+	"structure_not_under_construction": "짓는 중이거나 손상된 구조물이 아닙니다",
 	"structure_under_construction": "짓는 중에는 철거할 수 없습니다",
 	"materials_complete": "필요한 자재가 이미 모두 들어갔습니다",
 	"material_not_needed": "그 자재는 필요하지 않습니다",
@@ -89,6 +89,16 @@ static func structure_summary(entry: Dictionary, worker_count: int, items: ItemC
 	var progress: int = roundi(float(entry.get(ClientStructureState.KEY_PROGRESS, 0.0)) * 100.0)
 	var materials: String = material_text(entry.get(ClientStructureState.KEY_REQUIRED, {}), entry.get(ClientStructureState.KEY_DELIVERED, {}), items)
 	return "대상: %s | %s | %d%% | 작업자 %d명" % [state_label(state), materials, progress, worker_count]
+
+
+## The line of a piece that was damaged: what is left of it and what mending takes.
+static func damage_summary(health_fraction: float, costs: Dictionary, worker_count: int, items: ItemCatalog) -> String:
+	return "대상: %s | 수리: %s | 작업자 %d명" % [damage_label(health_fraction), material_text(costs, {}, items), worker_count]
+
+
+## What is left of a damaged piece, never 0 or 100 %.
+static func damage_label(health_fraction: float) -> String:
+	return "손상 · 내구도 %d%%" % clampi(roundi(health_fraction * 100.0), 1, 99)
 
 
 ## The line of a finished campfire: how much wood burns, who cooks.

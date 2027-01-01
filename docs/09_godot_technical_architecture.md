@@ -317,6 +317,7 @@ P2-T10부터(§14.25가 우선) `handling_multiplier`는 팔·손 상처 배율�
 | `zombie_detected` | `sense`(`sight`/`sound`/`damage`), `target_id`(시각·피격은 플레이어 ID, 소리는 소음의 `source_id`), `position` |
 | `zombie_state_changed` | `from`, `to`, `cause`(`sight`, `in_range`, `attacked`, `noise`, `target_lost`, `investigated`, `search_timeout`, `risen`), `target_id` |
 | `zombie_attacked` | `target_id`, `wound_type`(`bite`/`scratch`), `body_part`, `damage`, `target_health_after`, `target_died`, `infection`(`player_infected`/`infection_exposure_resisted`/실패 사유) |
+| `zombie_hit_structure` | `structure_id`, `destroyed`(이 한 번으로 부서졌나). f12-break-repair, §15.4.2 |
 | `zombie_damaged` | `source_id`, `damage`, `health_after`, `died` |
 | `zombie_died` | `source_id` |
 | `zombie_removed` | — |
@@ -2803,6 +2804,26 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 
 테스트: `tests/unit/window_fence_bed_test.gd`(정의, 자리, 선, 걷기·시야·근접 공격 여덟 경우, 좀비가 돌아오기, 배치 거부, 셀 해제와 복구, 침대에서 자기와 깨기), `window_fence_bed_view_test.gd`(미러, 미리보기, 모델, 문짝, 시야, 누운 자세, 안내 문구).
 
+#### 15.4.2 좀비가 부수기와 수리(F-12, f12-break-repair, 2027-01-01)
+
+사용자 결정(`notes/f12-break-repair.md`): 설계 전체와 두 질문의 추천("그러자"). 수치는 임시다(docs/15 §61).
+
+- **언제 부수나.** 누군가를 쫓는 좀비(`CHASE`)가 대상에게 갈 길이 없을 때만이다. 돌아갈 길이 있으면 아무리 멀어도 돌아간다. 배회, 수색, 소리 조사 중에는 부수지 않는다.
+- **길이 없다는 것을 아는 방법.** 좀비 쪽에서 시작한 경로 검색은 주변을 모두 본 뒤에야 길이 없다는 것을 안다(틱 예산으로 13초쯤). 그래서 대상 쪽을 먼저 본다: `NavigationService.is_shut_off(from, to)`가 대상의 타일에서 막는 변을 넘지 않고 퍼져 나가, `closed_room_max_tiles`(900타일, 30m × 30m) 안에서 끝나고 그 안에 좀비가 없으면 막힌 것이다. 결과는 막는 변의 수가 바뀌거나 1초(`replan_timeout_sec`)가 지날 때까지 함께 쓴다. 반대로 갇힌 것이 좀비이면 그 검색이 곧 끝나므로(`bound_hit` 없이 실패) 그 결과를 쓴다.
+- **어디를 부수나.** 부술 수 있는 변을 "지나갈 수 있는 변"으로 본 경로(`GridPathSearch.set_door_query`)를 다시 찾고, 그 경로에 있는 조각을 친다. `BuildingService.breakable_at(slot)`: 서 있고 막고 있는 변 가운데 **플레이어가 지은 것**(`placed_by`가 있음)과 **문**이다. 맵에 있는 집의 벽과 창문, 막아 둔 문, 강기슭, 나무는 부서지지 않는다. 가구와 바닥은 변이 아니라서 치지 않는다.
+- **한 번의 타격.** 조각에서 0.5m(`BREAK_STAND_OFF_M`) 떨어져 서서 `attack_windup_sec` 뒤부터 `attack_cooldown_sec`(1.5초)마다 `structure_damage`(5)를 깎는다. 여러 마리면 그만큼 빨라진다. 한 마리가 부수는 시간은 울타리와 울타리 문 18초, 문 30초, 창문 벽 45초, 벽 60초다.
+- **소리.** 칠 때마다 `NoiseService`에 크기 15(`structure_hit_loudness`)를 낸다. 쫓고 있지 않은 좀비는 그 소리로 모인다. 이미 쫓고 있는 좀비는 다른 좀비가 내는 소리를 듣지 않는다. 이 규칙이 없으면 옆 좀비의 소리에 추격을 놓친다.
+- **`BuildingService.damage_structure(world, structure_id, amount, source_id)`.** 상태가 `damaged`가 되고 이벤트는 `structure_changed {cause: "damaged"}`다. 체력이 0이 되면 `structure_removed {cause: "destroyed", refund: {}}`로 사라지고 재료는 나오지 않는다. 손상된 조각도 온전한 조각과 똑같이 막는다.
+- **수리.** 작업 요청(`try_set_work`)을 `damaged`인 조각에도 받는다. 거리, 사람 수, 멈추는 까닭은 짓기와 같다. 누구나 고칠 수 있다(맵에 있는 집의 문도). 체력 0에서 끝까지 고치는 데 `build_work_sec`만큼 걸리고, 둘이 고치면 두 배 빠르다.
+- **수리 재료.** `StructureDefinition.repair_costs(share)`: 종류마다 지을 때 드는 수 × 되살린 비율 × `REPAIR_COST_SHARE`(0.5)를 올림하고 적어도 1이다. 소지품에서 바로 가져간다(자재 넣기 없음). 작업한 만큼 내므로, 도중에 멈추면 거기까지 고쳐져 있다. 다시 시작하면 종류마다 1부터 다시 낸다. 건축 레벨이 높으면 지을 때처럼 줄고, 수리로 건축 경험치는 오르지 않는다. 재료가 떨어지면 `materials_missing`으로 멈춘다.
+- **저장.** 형식은 그대로다(`damaged`와 체력은 전부터 저장됐다). 맵에 있는 집의 부서진 문은 다시 불러와도 생기지 않는다.
+- **프로토콜 48 → 49.** 좀비 이벤트 `zombie_hit_structure`가 생겼다. RPC와 행의 모양은 그대로다.
+- **비용(2027-01-01, 이 PC, 헤드리스).** 대상 쪽을 살피는 한 번: 5m × 5m 방 0.1ms, 10m × 10m 0.25ms, 20m × 20m 1ms, 30m × 30m 1.8ms(가장 나쁜 값 2.9ms). 함께 쓰는 결과를 읽는 것은 0.004ms다.
+
+알려진 한계: 900타일보다 넓은 울타리 안은 열린 땅으로 본다. 그 안의 플레이어를 쫓는 좀비는 울타리 앞에 서 있기만 한다(BR-04).
+
+테스트: `tests/unit/break_and_repair_test.gd`(타격, 부술 수 있는 것, 막힌 방, 약속한 시간, 다섯 마리, 돌아가기, 집의 문, 문에 기댄 사람, 갇힌 좀비, 멈추는 때, 소리, 수리의 시간·재료·사람 수·레벨, 저장), `break_and_repair_view_test.gd`(메시지, 소리, 안내, 손상 표시, 가까운 문), `ground_transfer_view_test.gd`의 끝(실제 접속 화면에서 E로 문 열기와 타격).
+
 ### 15.5 건축 흐름: 청사진·자재·작업·완공(P3-5, docs/00 ADR-025, system id `building`, 모듈 `StructureNet`)
 
 서버·네트워크·클라이언트 미러까지다. 청사진을 화면에 그리는 것과 건축 모드 입력은 P3-4b다. 보관 상자는 P3-3으로 옮겼다(docs/13 §15). **프로토콜 변경 있음**: RPC 넷이 새로 생기고 구조물 행과 접속 조각의 형식이 바뀌었다. `BuildInfo.PROTOCOL_VERSION` 13 → **14**(13은 먼저 병합된 P3-2의 셀 기반 복제 범위다, §15.2). 13 이하의 클라이언트는 접속 단계에서 거부된다.
@@ -2823,7 +2844,7 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 | 요청 | 검사 순서(먼저 걸린 것이 사유) | 성공 이벤트 |
 |---|---|---|
 | `try_deliver(world, player_id, structure_id, item_instance_id = "", quantity = 0)` | `not_online` → `player_dead`/`player_resting` → `unknown_structure` → `structure_not_under_construction` → `too_far`(서버 위치, `deliver_range_m`) → `materials_complete`(모자란 자재 없음) → 아이템: `item_not_in_inventory`(없는 ID, 바닥의 아이템, 남의 아이템을 한 사유로: ID를 떠볼 수 없게) → `bad_quantity`(0 미만, 묶음보다 많음) → `material_not_needed`(그 종류는 필요 없거나 이미 다 참). `item_instance_id`가 `""`이면 들고 있는 묶음 가운데 필요한 종류를 칸 순서대로 쓴다(`quantity`는 0이어야 하고, 쓸 것이 없으면 `no_materials_carried`) | `structure_changed` `{cause: "materials", delivered_now: {종류: 가져간 수량}}` |
-| `try_set_work(world, player_id, structure_id, working)` | 시작: `not_online` → 행동 차단 → `unknown_structure` → `structure_not_under_construction` → `too_far`(`work_range_m`) → `already_working` → `blocked_by_entity`(진행률 100%로 자리가 비기를 기다리는 조각) → `materials_missing`(진행률이 이미 자재 비율에 닿음) → `too_many_workers`. 다른 조각에서 일하던 플레이어는 그 작업을 멈추고 옮긴다(`switched`). 중지: `not_online` → `not_working`(**그 조각에서** 일하고 있지 않음). 요청은 토글이 아니라 원하는 상태다 | `structure_work_started` / `structure_work_stopped {reason: "stopped"}` |
+| `try_set_work(world, player_id, structure_id, working)` | 시작: `not_online` → 행동 차단 → `unknown_structure` → `structure_not_under_construction`(손상된 조각은 통과한다: 수리, §15.4.2) → `too_far`(`work_range_m`) → `already_working` → `blocked_by_entity`(진행률 100%로 자리가 비기를 기다리는 조각) → `materials_missing`(진행률이 이미 자재 비율에 닿음) → `too_many_workers`. 다른 조각에서 일하던 플레이어는 그 작업을 멈추고 옮긴다(`switched`). 중지: `not_online` → `not_working`(**그 조각에서** 일하고 있지 않음). 요청은 토글이 아니라 원하는 상태다 | `structure_work_started` / `structure_work_stopped {reason: "stopped"}` |
 | `try_cancel(world, player_id, structure_id)` | `not_online` → 행동 차단 → `unknown_structure` → `structure_not_under_construction` → `not_owner` → `too_far`(`demolish_range_m`) → `refund_failed` | `structure_removed {cause: "cancelled", refund, refund_item_instance_ids}` |
 | `try_demolish`(P3-4a, 바뀜) | `unknown_structure` 다음에 `structure_under_construction`이 들어갔다: 짓는 중인 조각은 철거가 아니라 취소한다. 환급이 붙었다 | `structure_removed {cause: "demolished", refund, ...}` |
 

@@ -105,6 +105,7 @@ const EVENT_FIELDS: Dictionary = {
 		"target_id": Kind.ID, "wound_type": Kind.TEXT, "body_part": Kind.TEXT, "damage": Kind.NUMBER,
 		"target_died": Kind.FLAG,
 	},
+	ZombieService.EVENT_HIT_STRUCTURE: {"structure_id": Kind.ID, "destroyed": Kind.FLAG},
 	ZombieService.EVENT_DAMAGED: {"source_id": Kind.TEXT, "damage": Kind.NUMBER, "health_after": Kind.NUMBER, "died": Kind.FLAG},
 	ZombieService.EVENT_DIED: {"source_id": Kind.TEXT},
 	ZombieService.EVENT_REMOVED: {},

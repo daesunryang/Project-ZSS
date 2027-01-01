@@ -7,6 +7,7 @@ script = ExtResource("1_navigation")
 max_expanded_nodes = 2048
 max_search_radius_m = 60.0
 max_search_msec = 0.0
+closed_room_max_tiles = 900
 replan_goal_distance_m = 1.0
 replan_timeout_sec = 1.0
 min_plan_interval_sec = 0.25

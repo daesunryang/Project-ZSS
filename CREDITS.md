@@ -61,6 +61,17 @@
 - "Hunting Rifle" by Kohnn, https://freesound.org/people/Kohnn/sounds/701049/ (`hands_down`, `hands_up`)
 - "223 SnapCaps into Metal Mag Handling" by loganzsound, https://freesound.org/people/loganzsound/sounds/870997/ (`hands_pouch`, `hands_shells`)
 
+## Blows on wood (freesound.org)
+
+- `assets/audio/structure/` is mixed by `tools/audio/wood_blows.mjs` out of the recordings below. Every page said CC0 1.0 (public domain) on 2027-01-01. No credit is required; this list is the record. The recordings themselves are not in this repository (the public preview files were used).
+- "Door pounding - increasing intensity" by jhumbucker, https://freesound.org/s/250539/ (`blow_*`, `break_1`)
+- "Body Hitting Wooden Door" by FlatHill, https://freesound.org/s/211450/ (`blow_4`, `break_2`)
+- "Door bangs, wood, 2011.wav" by TRP, https://freesound.org/s/577276/ (`blow_3`)
+- "DCA Wood Block Break and Fall.wav" by darcyadam, https://freesound.org/s/651473/ (`blow_1`, `blow_2`)
+- "Wooden Door breaks" by Saladsounds, https://freesound.org/s/723974/ (`break_*`)
+- "WOODBrk_Layered Cracking Thin Plywood Board Splinters x 7" by harrisonlace, https://freesound.org/s/873248/ (`break_*`)
+- "wood destruction" by ssierra1202, https://freesound.org/s/391961/ (`break_2`)
+
 ## Muzzle flames (Kenney Particle Pack)
 
 - "Particle Pack" 1.1 by Kenney, https://kenney.nl/assets/particle-pack, CC0 1.0 (public domain). No credit is required; this line is the record.
