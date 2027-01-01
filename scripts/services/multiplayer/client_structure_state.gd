@@ -15,7 +15,9 @@ extends RefCounted
 ##     health_fraction: float 0..1, progress: float 0..1 (share of the work
 ##     done), delivered: {item definition id: units put into it},
 ##     required: {item definition id: units it needs}, fuel: units of fuel
-##     that still burn (a campfire; 0 = out)}, in the order they arrived
+##     that still burn (a campfire; 0 = out)}, in the order they arrived. A
+##     garden bed or a rain barrel also has crop: crop id ("" = nothing
+##     grows), growth: 0..100 and water: units in it
 ##   slot_of(id), slots_of(id), structure_id_at(slot): the building-grid slot
 ##     a structure takes (a bed: two), and what stands in a slot
 ##   anchor_of(id, grid): the middle of a structure (StructureGrid.anchor_of)
@@ -34,15 +36,16 @@ extends RefCounted
 ## so is a "stopped working" for a player the mirror does not have at that
 ## structure. A structure that is removed takes its workers with it.
 ##
-## Wire format. One structure is a row, an Array of ROW_SIZE values:
+## Wire format. One structure is a row, an Array of ROW_SIZE values (a piece
+## that holds water: GARDEN_ROW_SIZE):
 ##   [structure_id: String, definition_id: String, x: int, z: int,
 ##    rotation: int, state: String, door_open: bool, health_fraction: float,
 ##    progress: float, delivered: Dictionary, required: Dictionary,
-##    fuel: int]
+##    fuel: int] + [crop: String, growth: int, water: int]
 ## `required` maps item definition ids to units (1..StructureDefinition.
 ## MAX_COST_QUANTITY, at most MAX_COST_KINDS kinds); `delivered` is a part
 ## of it (the same kinds or fewer, never more units). `fuel` is 0..the
-## definition's fuel_capacity.
+## definition's fuel_capacity, `water` 0..its water_capacity.
 ## Join fragment: {schema_version: 4, structures: [row, ...],
 ## workers: [[player_id, structure_id, food], ...]}; {} = the server has no
 ## building system. `food` is the item definition id of what a cook has
@@ -77,8 +80,12 @@ const KEY_PROGRESS: String = "progress"
 const KEY_DELIVERED: String = "delivered"
 const KEY_REQUIRED: String = "required"
 const KEY_FUEL: String = "fuel"
+const KEY_CROP: String = "crop"
+const KEY_GROWTH: String = "growth"
+const KEY_WATER: String = "water"
 ## Row layout.
 const ROW_SIZE: int = 12
+const GARDEN_ROW_SIZE: int = 15
 const ROW_ID: int = 0
 const ROW_DEFINITION: int = 1
 const ROW_X: int = 2
@@ -91,6 +98,9 @@ const ROW_PROGRESS: int = 8
 const ROW_DELIVERED: int = 9
 const ROW_REQUIRED: int = 10
 const ROW_FUEL: int = 11
+const ROW_CROP: int = 12
+const ROW_GROWTH: int = 13
+const ROW_WATER: int = 14
 ## A worker entry of the join fragment: [player_id, structure_id, food].
 const WORKER_ROW_SIZE: int = 3
 ## Workers a join fragment may list.
@@ -348,6 +358,9 @@ static func encode_row(row: Dictionary) -> Array:
 			return []
 	if typeof(row[BuildingService.KEY_DELIVERED]) != TYPE_DICTIONARY or typeof(row[BuildingService.KEY_REQUIRED]) != TYPE_DICTIONARY:
 		return []
+	var garden: Array = []
+	if row.has(BuildingService.KEY_CROP):
+		garden = [str(row[BuildingService.KEY_CROP]), int(row[BuildingService.KEY_GROWTH]), int(row[BuildingService.KEY_WATER])]
 	return [
 		str(row[BuildingService.KEY_STRUCTURE_ID]),
 		str(row[BuildingService.KEY_DEFINITION_ID]),
@@ -361,13 +374,13 @@ static func encode_row(row: Dictionary) -> Array:
 		(row[BuildingService.KEY_DELIVERED] as Dictionary).duplicate(),
 		(row[BuildingService.KEY_REQUIRED] as Dictionary).duplicate(),
 		int(row[BuildingService.KEY_FUEL]),
-	]
+	] + garden
 
 
 ## True when `value` is a structure row as the server sends it (see the
 ## header) for a definition this client has.
 func is_valid_row(value: Variant) -> bool:
-	if typeof(value) != TYPE_ARRAY or (value as Array).size() != ROW_SIZE:
+	if typeof(value) != TYPE_ARRAY or (value as Array).size() < ROW_SIZE:
 		return false
 	var row: Array = value
 	if typeof(row[ROW_ID]) != TYPE_STRING or typeof(row[ROW_DEFINITION]) != TYPE_STRING or typeof(row[ROW_STATE]) != TYPE_STRING:
@@ -379,7 +392,9 @@ func is_valid_row(value: Variant) -> bool:
 	if not _is_valid_id(str(row[ROW_ID])):
 		return false
 	var definition: StructureDefinition = _catalog.get_definition(str(row[ROW_DEFINITION]))
-	if definition == null:
+	if definition == null or row.size() != (GARDEN_ROW_SIZE if definition.holds_water() else ROW_SIZE):
+		return false
+	if definition.holds_water() and not _is_valid_garden(definition, row[ROW_CROP], row[ROW_GROWTH], row[ROW_WATER]):
 		return false
 	if not StructureGrid.is_valid_tile(Vector2i(int(row[ROW_X]), int(row[ROW_Z]))) or not StructureGrid.is_valid_rotation(int(row[ROW_ROTATION])):
 		return false
@@ -411,6 +426,15 @@ func is_valid_row(value: Variant) -> bool:
 	return true
 
 
+## Something grows in a bed only, and nothing has not grown.
+static func _is_valid_garden(definition: StructureDefinition, crop: Variant, growth: Variant, water: Variant) -> bool:
+	if not is_valid_food(crop) or typeof(growth) != TYPE_INT or typeof(water) != TYPE_INT:
+		return false
+	if str(crop).is_empty() and int(growth) != 0 or not str(crop).is_empty() and not definition.grows_crops:
+		return false
+	return int(growth) >= 0 and int(growth) <= FarmRules.RIPE_PERCENT and int(water) >= 0 and int(water) <= definition.water_capacity
+
+
 ## True when `item_id` -> `units` is one material entry of a row: an item
 ## definition id of bounded length and 1..`most` units.
 static func _is_valid_material(item_id: Variant, units: Variant, most: int) -> bool:
@@ -435,7 +459,7 @@ static func _is_valid_player_id(value: Variant) -> bool:
 
 
 func _entry_of(row: Array) -> Dictionary:
-	return {
+	var entry: Dictionary = {
 		KEY_DEFINITION_ID: str(row[ROW_DEFINITION]),
 		KEY_TILE: Vector2i(int(row[ROW_X]), int(row[ROW_Z])),
 		KEY_ROTATION: int(row[ROW_ROTATION]),
@@ -447,6 +471,9 @@ func _entry_of(row: Array) -> Dictionary:
 		KEY_REQUIRED: (row[ROW_REQUIRED] as Dictionary).duplicate(),
 		KEY_FUEL: int(row[ROW_FUEL]),
 	}
+	if row.size() == GARDEN_ROW_SIZE:
+		entry.merge({KEY_CROP: str(row[ROW_CROP]), KEY_GROWTH: int(row[ROW_GROWTH]), KEY_WATER: int(row[ROW_WATER])})
+	return entry
 
 
 func _slot_of_entry(entry: Dictionary) -> Vector3i:

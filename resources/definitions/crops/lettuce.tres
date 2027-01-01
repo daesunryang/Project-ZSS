@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CropDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/farming/crop_definition.gd" id="1_crop"]
+
+[resource]
+script = ExtResource("1_crop")
+crop_id = "lettuce"
+display_name = "상추"
+seed_id = "lettuce_seeds"
+grow_sec = 86400
+produce_id = "lettuce"
+produce_quantity = 1
+seeds_min = 1
+seeds_max = 2

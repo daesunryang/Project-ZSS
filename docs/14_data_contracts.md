@@ -93,6 +93,8 @@ P3-3b의 `container_id`는 기존 스키마 2 문서와 호환되는 선택 필�
 
 campfire-cook의 `burns_until_sec`(정수, 월드 시각 초, 0보다 클 때만 저장)도 스키마 2와 호환되는 선택 필드다. 장작이 다 타는 때다. 없으면 0(꺼짐)으로 읽으므로, 이 필드가 생기기 전에 지은 모닥불은 꺼진 채로 불러오고 목재를 넣으면 붙는다. 정수가 아니거나 음수면 깨진 구조물로 본다. 전선에는 이 값 대신 남은 장작 수(`fuel`)를 보낸다.
 
+f7-farming의 `crop_id`(작물 정의 ID), `crop_sec`, `ripe_at_sec`, `dry_at_sec`(정수, 달력 초)도 스키마 2와 호환되는 선택 필드다. 앞의 셋은 무언가 자랄 때만, `dry_at_sec`은 0이 아닐 때만 저장한다. 없으면 빈 상자와 마른 흙으로 읽는다. `crop_id`와 `crop_sec`은 함께 있거나 함께 없어야 하고, 아니면 깨진 구조물로 본다. 전선에는 시각 대신 `crop`, `growth`(0~100), `water`를 보낸다(docs/09 §15.5.2).
+
 ### ContainerInstance (보관함, P3-3 임시안)
 docs/00 ADR-026, docs/09 §15.3. 보관함 하나(셀 문서와 world_state의 `systems.containers.containers[]` 항목):
 
@@ -139,6 +141,8 @@ P3-1 임시안: `location_type`이 `world`인 아이템의 `location_id`는 그 
 
 ### CropInstance
 `crop_instance_id`, `crop_definition_id`, `plot_id`, `growth_progress`, `water_level`, `health`, `planted_at`, `harvest_state`.
+
+구현(f7-farming): 따로 된 엔티티가 아니라 텃밭 상자(`StructureInstance`)의 선택 필드 네 개다. 상자 하나에 작물 하나이고, 자란 정도와 물은 저장된 시각에서 계산한다. 건강과 심은 사람은 저장하지 않는다.
 
 ### AnimalState
 `animal_id`, `species_id`, `age`, `health`, `needs`, `stress`, `infection`, `relationship_scores`, `pen_id`, `production_state`, `rng_state`.

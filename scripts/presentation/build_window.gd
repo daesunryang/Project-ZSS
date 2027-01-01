@@ -10,7 +10,7 @@ extends ListWindow
 const ROW_PREFIX: String = "Piece_"
 const NODE_PICK: String = "PickButton"
 const WALLS_TITLE: String = "바닥·벽"
-const FURNITURE_TITLE: String = "가구·불"
+const FURNITURE_TITLE: String = "가구·불·텃밭"
 const PREVIEW_HEIGHT_PX: float = 250.0
 
 var _build: BuildPresentation = null

@@ -214,6 +214,10 @@
 - 간판 띠는 `enamel_aged` 층(가구 3차 표의 CC BY 4.0 텍스처)을 건물 조각에도 쓴다. 표기 의무는 위 표 그대로다.
 - 길 바닥의 차선·횡단보도·정지선·주차선·맨홀·빗물받이는 그림 파일이 아니라 `assets/shaders/busan_ground_real.gdshader` 가 계산해 그린다. 보도는 이미 있던 `sidewalk` 층, 마당은 `dirty_conc`·`gravel`, 공터는 `gravel`·`dirt` 층이다. 새 층은 없다(불투명 53 + 오려내기 3 = 56 그대로).
 
+## 텃밭 상자와 빗물통 (2027-01-02, 브랜치 `f7-farming`)
+
+- `garden_bed.glb`, `rain_barrel.glb`: `tools/blender/garden.py`(Blender 5.3 `-b --factory-startup`)가 도형으로 직접 만들었다(558, 1124 삼각형, GLB 안에 텍스처 없음). 재질은 위 표들에 있는 공유 텍스처 층을 쓴다. 새로 받은 파일은 없다. 같은 스크립트가 작물(`style_a/crops/` 15개)과 씨앗·채소 아이템(`style_a/items/` 8개)도 만든다. 그 그림은 스크립트가 직접 그려 구운 것이다.
+
 ## 모닥불 받침 (2026-12-27, 브랜치 `campfire`)
 
 - `campfire.glb`: `tools/blender/campfire.py`(Blender 5.3 `-b --factory-startup`)가 도형으로 직접 만들었다(624 삼각형, GLB 안에 텍스처 없음). 받은 파일은 없다. 불꽃과 연기 그림의 출처는 `CREDITS.md`의 Eteru 절에 있다.

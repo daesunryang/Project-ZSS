@@ -31,6 +31,14 @@ extends NetModule
 ##   server -> clients _rpc_work_changed(player_id:String, structure_id:String,
 ##                                       working:bool, reason:String,
 ##                                       food:String)                        reliable, ch0
+## F-7:
+##   client -> server  _rpc_request_tend(request_id:int, structure_id:String,
+##                                       item_instance_id:String)            reliable, ch0
+##       plant, water, harvest or take water (FarmingService decides which);
+##       the item is the seeds or the water, "" for the other two. It shares
+##       the request rate of the deliveries, and like them it is not saved on
+##       its own. Planting and harvesting take time: CraftingNetModule tells
+##       who kneels and how it ends.
 ## Every request is answered with _rpc_structure_result.
 ## Initial state: join fragment {schema_version, structures: [row, ...],
 ## workers: [[player_id, structure_id, food], ...]} with the structures of
@@ -135,6 +143,7 @@ const INTENT_DOOR: String = "structure_door"
 const INTENT_DELIVER: String = "structure_deliver"
 const INTENT_WORK: String = "structure_work"
 const INTENT_CANCEL: String = "structure_cancel"
+const INTENT_TEND: String = "structure_tend"
 const REASON_BAD_DEFINITION_ID: String = "bad_definition_id"
 const REASON_BAD_STRUCTURE_ID: String = "bad_structure_id"
 const SAVE_REASON_PLACED: String = "structure_placed"
@@ -184,6 +193,7 @@ var _settings: StructureNetSettings
 # --- server state ---
 var _world: ServerWorld = null
 var _building: BuildingService = null
+var _farming: FarmingService = null
 ## The session's cell interest (docs/09 §15.2), or null without the module.
 var _interest: CellInterest = null
 var _place_limiter: RateLimiter = null
@@ -285,6 +295,7 @@ func on_server_started(world: ServerWorld) -> void:
 		GameLogger.info("net", "world has no building system, structure replication is off", {"world_id": world.world_id, "module": MODULE_NAME})
 		return
 	_world = world
+	_farming = world.get_system(FarmingService.SYSTEM_ID) as FarmingService
 	_place_limiter = RateLimiter.new(_settings.place_intent_rate_per_sec, _settings.place_intent_burst)
 	_demolish_limiter = RateLimiter.new(_settings.demolish_intent_rate_per_sec, _settings.demolish_intent_burst)
 	_door_limiter = RateLimiter.new(_settings.door_intent_rate_per_sec, _settings.door_intent_burst)
@@ -463,6 +474,20 @@ func _rpc_request_cancel(request_id: Variant, structure_id: Variant) -> void:
 		return
 	var result: ActionResult = _building.try_cancel(_world, player_id, _id_for_rule(peer_id, str(structure_id)))
 	_finish_request(peer_id, player_id, INTENT_CANCEL, int(request_id), result, _settings.persist_on_place_and_demolish, SAVE_REASON_CANCELLED)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _rpc_request_tend(request_id: Variant, structure_id: Variant, item_instance_id: Variant) -> void:
+	if network == null or not network.is_server():
+		return
+	var peer_id: int = multiplayer.get_remote_sender_id()
+	var player_id: String = network.sender_player_id()
+	if not _accept_request(peer_id, player_id, INTENT_TEND, request_id, validate_deliver_request(request_id, structure_id, item_instance_id, BuildingService.AS_MUCH_AS_NEEDED), _deliver_limiter):
+		return
+	var result: ActionResult = ActionResult.failure(BuildingService.REASON_UNAVAILABLE)
+	if _farming != null:
+		result = _farming.try_tend(_world, player_id, _id_for_rule(peer_id, str(structure_id)), str(item_instance_id))
+	_finish_request(peer_id, player_id, INTENT_TEND, int(request_id), result, false, "")
 
 
 ## The checks every building intent shares, before the rule: joined, the
@@ -753,6 +778,16 @@ func request_deliver(structure_id: String, item_instance_id: String = BuildingSe
 	return _last_request_id
 
 
+## Asks the server to tend a garden bed or a rain barrel with the carried stack
+## `item_instance_id` ("" = with nothing).
+func request_tend(structure_id: String, item_instance_id: String) -> int:
+	if not _can_request():
+		return NO_REQUEST
+	_last_request_id += 1
+	send_raw_tend_request(_last_request_id, structure_id, item_instance_id)
+	return _last_request_id
+
+
 ## Asks the server to let the player work on an unfinished structure
 ## (`working` true) or to stop working on it.
 func request_work(structure_id: String, working: bool) -> int:
@@ -792,6 +827,11 @@ func send_raw_door_request(request_id: Variant, structure_id: Variant, open: Var
 func send_raw_deliver_request(request_id: Variant, structure_id: Variant, item_instance_id: Variant, quantity: Variant) -> void:
 	if network != null and network.is_client():
 		_rpc_request_deliver.rpc_id(NetworkService.SERVER_PEER_ID, request_id, structure_id, item_instance_id, quantity)
+
+
+func send_raw_tend_request(request_id: Variant, structure_id: Variant, item_instance_id: Variant) -> void:
+	if network != null and network.is_client():
+		_rpc_request_tend.rpc_id(NetworkService.SERVER_PEER_ID, request_id, structure_id, item_instance_id)
 
 
 func send_raw_work_request(request_id: Variant, structure_id: Variant, working: Variant) -> void:

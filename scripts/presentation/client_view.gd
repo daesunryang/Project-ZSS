@@ -447,7 +447,7 @@ func _tend_fires() -> void:
 				# kneel shoulder to shoulder still touch.
 				var side: Vector3 = _player_actors[player_id].global_position - (fire as Vector3)
 				fire = (fire as Vector3) + Vector3(side.x, 0.0, side.z).limit_length(SHARED_FIRE_M)
-		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null, _build_presentation.bench_place(place_id))
+		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null, _build_presentation.bench_place(place_id), _build_presentation.garden_place(place_id))
 	_build_presentation.visuals().show_pots(pots)
 
 
@@ -697,6 +697,7 @@ func _bind_network() -> void:
 		var building: BuildingSettings = BuildingSettings.load_or_default()
 		var structure_catalog: StructureCatalog = StructureCatalog.load_directory()
 		_build_presentation = BuildPresentation.new(_structures_root, _build_label, _presentation, building, structure_catalog, _item_catalog, structure_module, _state)
+		_build_presentation.set_garden(CropCatalog.load_directory(), func() -> Array[Dictionary]: return _state.inventory, func() -> String: return _selected_item_id)
 		_setup_build_window()
 		_vision.bind(structure_module.client_state, structure_catalog, _ground_terrain, building.grid_module_m, MapContentDefinition.load_or_null())
 		if _vision.field() != null:
@@ -1970,11 +1971,11 @@ func _mouse_step_rad() -> float:
 
 ## Pickup key: asks the server for the candidate the HUD shows (the nearest
 ## world item in reach, in the mirror). The server checks its own range.
-## Without one it is the key of the nearest door.
+## Without one it is the key of the nearest door, garden bed or rain barrel.
 func _request_nearest_pickup() -> void:
 	_update_pickup_candidate()
 	if _pickup_candidate.is_empty():
-		if _build_presentation == null or not _build_presentation.use_near_door():
+		if _build_presentation == null or not _build_presentation.use_near():
 			_show_consume_text(ClientPresentationFormatter.nothing_to_pick_up_text())
 		return
 	_network.request_pickup(_pickup_candidate)

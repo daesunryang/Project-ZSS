@@ -5,7 +5,8 @@ extends BodyPose
 ## recipe needs (F-8) stands on the fire instead: an open pan is stirred with
 ## the stick, to a pot with a lid the open hand is held out. Who makes something
 ## away from a fire kneels too, and works with both hands in front of the chest;
-## at a workbench it stands, turned to the bench, with both hands over its top.
+## at a workbench it stands, turned to the bench, with both hands over its top;
+## at a garden bed it kneels, bent over it, one hand on the thigh, one in the soil.
 ## Presentation only (docs/11 §2.23); StyleAActor.tend() makes and ends it.
 ##
 ## Whoever walks leaves the pose too. All numbers PROVISIONAL.
@@ -65,6 +66,12 @@ const WORK_STROKE_SEC: float = 1.1
 ## joints (x, z) and how high over the ground (y); its top is at 0.92 m.
 const BENCH_RIGHT_M: Vector3 = Vector3(-0.12, 1.04, 0.32)
 const BENCH_LEFT_M: Vector3 = Vector3(0.13, 1.02, 0.30)
+## At a garden bed: the right wrist in front of the middle between the shoulder
+## joints (x, z) and over the ground (y; the soil is at 0.24 m), how it digs,
+## and how many times LEAN_RAD the back (not the neck) is bent.
+const GARDEN_RIGHT_M: Vector3 = Vector3(-0.10, 0.42, 0.34)
+const GARDEN_STROKE_M: Vector3 = Vector3(0.03, 0.04, 0.05)
+const GARDEN_LEAN: float = 4.5
 const TURN_EVERY_SEC: float = 2.6
 const TURN_SEC: float = 0.7
 
@@ -74,6 +81,8 @@ var fire: Variant = null
 var by_hand: bool = false
 ## The workbench (world place) the work without a fire is done at; null = none.
 var bench: Variant = null
+## The garden bed (world place) the work without a fire is done at; null = none.
+var garden: Variant = null
 
 var _clock_sec: float = 0.0
 var _stick: MeshInstance3D = MeshInstance3D.new()
@@ -86,6 +95,7 @@ var _place: Vector3 = Vector3.ZERO
 ## The work the pose was last laid for; it keeps that while it ends.
 var _at_fire: bool = true
 var _at_bench: bool = false
+var _at_garden: bool = false
 
 
 func _init(actor: StyleAActor) -> void:
@@ -127,7 +137,8 @@ func _process(delta: float) -> void:
 	if works:
 		_at_fire = fire != null
 		_at_bench = not _at_fire and bench != null
-		_place = fire if _at_fire else bench if _at_bench else _actor.global_position
+		_at_garden = not _at_fire and not _at_bench and garden != null
+		_place = fire if _at_fire else bench if _at_bench else garden if _at_garden else _actor.global_position
 	_move(works, KNEEL_SEC, RISE_SEC, delta)
 	_clock_sec += delta
 	if _actor._firearm_pivot != null:
@@ -152,7 +163,7 @@ func _lay_over() -> void:
 	if not _at_bench:
 		_kneel(share)
 	for part: String in LEAN_RAD:
-		_turn_to(part, Basis(Vector3.RIGHT, LEAN_RAD[part] * share) * _pose(part).basis)
+		_turn_to(part, Basis(Vector3.RIGHT, LEAN_RAD[part] * (GARDEN_LEAN if _at_garden and part != "Neck" else 1.0) * share) * _pose(part).basis)
 	if _at_fire:
 		_lay_arms(share)
 	else:
@@ -198,7 +209,10 @@ func _work_by_hand(share: float) -> void:
 		middle.y = 0.0
 		right_to = middle + BENCH_RIGHT_M
 		left_to = middle + BENCH_LEFT_M
-	var stroke: Vector3 = WORK_STROKE_M * sin(_clock_sec * TAU / WORK_STROKE_SEC)
+	elif _at_garden:
+		right_to = Vector3(middle.x, 0.0, middle.z) + GARDEN_RIGHT_M
+		left_to = _hand_on_thigh()
+	var stroke: Vector3 = (GARDEN_STROKE_M if _at_garden else WORK_STROKE_M) * sin(_clock_sec * TAU / WORK_STROKE_SEC)
 	_bend("RightArm", "RightForeArm", "RightHand", _pose("RightHand").origin.lerp(right_to + stroke, share), _pose("RightForeArm").origin.lerp(right + RIGHT_ELBOW_M, share))
 	_bend("LeftArm", "LeftForeArm", "LeftHand", _pose("LeftHand").origin.lerp(left_to, share), _pose("LeftForeArm").origin.lerp(left + LEFT_ELBOW_M, share))
 	_close_hand(share)
@@ -208,8 +222,7 @@ func _lay_arms(share: float) -> void:
 	var wrist: Vector3 = _pose("LeftHand").origin
 	var elbow: Vector3 = _pose("LeftForeArm").origin
 	var shoulder: Vector3 = _pose("LeftArm").origin
-	var rest: Vector3 = _pose("LeftUpLeg").origin.lerp(_pose("LeftLeg").origin, HAND_ON_THIGH) + Vector3.UP * HAND_OVER_THIGH_M
-	_bend("LeftArm", "LeftForeArm", "LeftHand", wrist.lerp(rest, share), elbow.lerp(shoulder + LEFT_ELBOW_M, share))
+	_bend("LeftArm", "LeftForeArm", "LeftHand", wrist.lerp(_hand_on_thigh(), share), elbow.lerp(shoulder + LEFT_ELBOW_M, share))
 	wrist = _pose("RightHand").origin
 	elbow = _pose("RightForeArm").origin
 	shoulder = _pose("RightArm").origin
@@ -237,6 +250,10 @@ func _lay_arms(share: float) -> void:
 	var bend: Quaternion = Quaternion(handle, along)
 	_turn_to("RightHand", Basis(Quaternion.IDENTITY.slerp(bend, share)) * hand.basis)
 	_hold(_grip(), food)
+
+
+func _hand_on_thigh() -> Vector3:
+	return _pose("LeftUpLeg").origin.lerp(_pose("LeftLeg").origin, HAND_ON_THIGH) + Vector3.UP * HAND_OVER_THIGH_M
 
 
 ## The middle of the closed fingers: where every held thing hangs.

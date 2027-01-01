@@ -971,12 +971,13 @@ static func format_crafting_refusal(reason: String) -> String:
 
 ## How the player's own work ended ("" for a dead character: the death
 ## message says enough). `thing`: the name of what it makes, repairs or takes
-## apart; `work`: WORK_*.
+## apart ("" = nothing of the kind: planting); `work`: WORK_* or the name of a
+## work without one.
 static func format_crafting_end(thing: String, reason: String, work: String = WORK_MAKING) -> String:
 	var stopped: String = "%s%s 멈췄습니다" % [work, "이" if work == WORK_MAKING else "가"]
 	match reason:
 		CraftingService.STOP_FINISHED:
-			return "%s %s" % [thing, "완성" if work == WORK_MAKING else work + " 완료"]
+			return ("%s %s" % [thing, "완성" if work == WORK_MAKING else work + " 완료"]).strip_edges()
 		CraftingService.STOP_STOPPED:
 			return "%s%s 그만뒀습니다" % [work, "을" if work == WORK_MAKING else "를"]
 		CraftingService.STOP_MOVED:
@@ -993,6 +994,8 @@ static func format_crafting_end(thing: String, reason: String, work: String = WO
 			return "재료나 도구가 없어져 " + stopped
 		CraftingRules.REASON_ITEM_MISSING:
 			return "그 물건이 없어져 " + stopped
+		FarmingService.REASON_GARDEN_CHANGED:
+			return "그사이 텃밭이 바뀌어 " + stopped
 		"player_resting", PostureService.REASON_PLAYER_PRONE:
 			return "누워서 " + stopped
 		"player_dead":

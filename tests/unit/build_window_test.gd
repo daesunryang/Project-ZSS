@@ -3,7 +3,7 @@ extends TestCase
 ## gets into the hand. In a client session: tests/integration/build_menu_view_test.gd.
 
 const SELF: String = "player_000001"
-const LISTED: PackedStringArray = ["dev_floor 1", "dev_wall 2", "dev_door 3", "window_wall 7", "fence 8", "fence_gate 9", "barricade ", "dev_storage_box 4", "campfire 5", "workbench 6", "bed 0"]
+const LISTED: PackedStringArray = ["dev_floor 1", "dev_wall 2", "dev_door 3", "window_wall 7", "fence 8", "fence_gate 9", "barricade ", "dev_storage_box 4", "campfire 5", "workbench 6", "bed 0", "garden_bed ", "rain_barrel "]
 
 var _stage: Node3D = null
 var _canvas: Control = null
@@ -116,7 +116,7 @@ func test_every_piece_a_player_can_build_is_listed_with_its_key() -> void:
 	_window.close()
 	ClientInputActions.rebind_key(ClientInputActions.BUILD_BED, KEY_J, 0.5)
 	_window.open()
-	assert_eq(_rows()[-1], "bed J")
+	assert_true(_rows().has("bed J"), str(_rows()))
 
 
 func test_every_piece_says_what_it_is_for_and_has_a_model() -> void:

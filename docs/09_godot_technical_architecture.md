@@ -2323,6 +2323,8 @@ row = {
 
 **저장.** 형식은 바뀌지 않았다. 만들던 것은 저장하지 않는다: 서버가 꺼지거나 접속이 끊기면 재료가 남고 처음부터 한다.
 
+**다른 시스템의 일(F-7, 2027-01-02).** `start_work(world, player_id, recipe, place_id, finish)`는 요리법 목록에 없는 일을 같은 규칙으로 시킨다(시작 검사, 속도, 멈추는 까닭, 모두에게 가는 행). 끝나면 만든 것을 주는 대신 `finish`를 부르고, 그것이 돌려준 까닭으로 끝난다. 지금은 텃밭의 심기와 거두기가 쓴다(§15.5.2). 클라이언트가 이름으로 시작할 수 있는 것은 여전히 요리법뿐이다.
+
 **프로토콜 42 → 43**(f8-cookware): 메시지는 그대로다. 새 아이템과 요리법을 모르고 볶음밥에 냄비를 보여 줄 이전 클라이언트를 막는다.
 
 **아이템과 루팅.** 새 아이템 12개(스튜, 볶음밥, 잼, 샐러드, 끓인 라면, 고기 채소 구이, 철사, 도구 다섯: 냄비, 프라이팬, 양은 냄비, 주전자, 석쇠). 도구는 집·가게·대형마트, 더러운 물은 창고와 집, 철사는 자재 창고·공장·창고에 넣었다. 생고기와 달걀은 집에서 더 자주 나오고 대형마트에도 나온다(docs/15 CR-05).
@@ -2343,7 +2345,7 @@ row = {
 
 - **요리법 43개.** 탄 7가지(망치), 총 35정(렌치), 분해 하나(`dismantle_gun`, 렌치). 재료 수는 docs/15 GC-01~GC-03. `RecipeDefinition.group`이 있으면 제작 창의 "총·탄약"에 그 이름의 제목 아래로 들어간다. 만든 총은 새것이고 비어 있다.
 - **분해.** `RecipeDefinition.dismantles`(분해할 수 있는 물건들)가 있으면 재료 대신 고른 물건 하나를 없앤다. 수리처럼 요청에 인스턴스 ID가 있어야 한다(`needs_item()`). 거부 순서도 수리와 같고 `not_worn`만 없다: 새것도 부서진 것도 분해된다. 분해 중에 그 총이 손을 떠나면 `item_missing`, 쏘거나 장전하면 `switched`로 멈춘다.
-- **돌아오는 것.** 총 부품 2개, 총에 남은 탄, 붙어 있던 부착물. 무엇이 들어 있는지는 `FirearmService.contents_of`가, 돌려주는 것은 총이 부서질 때와 같은 `give_back`이 정한다. 칸이 없으면 발밑에 놓인다.
+- **돌아오는 것.** 총 부품 2개, 총에 남은 탄, 붙어 있던 부착물. 무엇이 들어 있는지는 `FirearmService.contents_of`가, 돌려주는 것은 `ServerWorld.give_items`가 한다(F-7에서 `FirearmService.give_back`을 옮겼다. 수확물도 이 함수로 준다). 칸이 없으면 발밑에 놓인다.
 - **늘어나지 않는다.** 가장 싼 총도 부품 4개가 들고 분해하면 2개다(`crafting_rules_test.gd`가 35정 모두 확인한다).
 - **프로토콜 45 → 46.** 메시지는 그대로다. 새 아이템과 요리법을 모르는 이전 클라이언트를 막는다.
 - **루팅.** 새 아이템 셋(`gunpowder` 10개씩, `bullet_casings` 50개씩, `firearm_parts` 10개씩 쌓임)을 총포상, 무기고, 경찰서에, 화약과 총 부품은 공장에도 넣었다. "없음"과 하위 표의 가중치를 함께 바꿔 총과 탄이 나오는 양은 전과 같다(계산, docs/15 GC-04).
@@ -2973,6 +2975,34 @@ RPC 서명·채널·순서·저장 시점은 바뀌지 않았다. 플레이어�
 **클라이언트.** 미러 항목에 `fuel`(0..`fuel_capacity`, 벗어나면 행을 버린다)이 있다. `CampfireView.fuel`이 불의 크기를 정한다(docs/11 §2.23). 건축 모드가 아니고 겨눈 조각이 없으면 2.5m 안에서 가장 가까운 불이 대상이 되어, 바닥을 겨누지 않아도 장작 넣기와 굽기가 된다. 철거는 겨눠야 한다.
 
 테스트: `campfire_fuel_cooking_test.gd`(규칙·저장), `construction_net_test.gd`(서버와 클라이언트 셋), `structure_interest_net_test.gd`(불 있는 셀로 걸어 들어갈 때), `build_presentation_test.gd`(HUD·대상·불 크기), `structure_net_state_test.gd`(행 검사), `structure_construction_state_test.gd`(미러의 음식).
+
+#### 15.5.2 텃밭 상자와 빗물통(F-7, 2027-01-02)
+
+물을 담는 가구 둘을 위한 규칙이고, 모닥불처럼 정의 데이터로 켠다. 임시 수치는 docs/15 §63, 놀이 규칙은 docs/07 §13. **프로토콜 변경 있음: `BuildInfo.PROTOCOL_VERSION` 50 → 51.**
+
+**정의와 상태**
+
+| 구성 요소 | 계약 |
+|---|---|
+| `StructureDefinition` | `grows_crops`(심을 수 있다), `water_capacity`(담는 물, 0 = 없음), `water_unit_sec`(텃밭: 물 하나가 가는 시간, 그 밖: 하나가 모이는 시간. 달력 초). `holds_water()`. 가구만 된다 |
+| `CropDefinition`, `CropCatalog` | `resources/definitions/crops/*.tres`. `crop_id`, 심는 아이템 `seed_id`, `grow_sec`, `produce_id`·`produce_quantity`, `seeds_min`·`seeds_max`. 씨앗 하나에 작물 하나다 |
+| `StructureInstance` | `crop_id`, `crop_sec`(심을 때의 전체 시간), `ripe_at_sec`(흙이 계속 젖어 있을 때 다 자라는 시각), `dry_at_sec`(흙이 마르는 시각, 빗물통은 비어 있었을 시각). 모두 정수 달력 시각이고 쓸 때만 저장한다(docs/14) |
+| `FarmRules` | 위 네 필드에 대한 순수 함수: 자란 정도(0~100), 물의 수, 심기, 물 주기, 뜨기, 수확량. 서버와 클라이언트가 같은 `action_of`·`pick`으로 E가 하는 일을 정한다 |
+
+시각으로 저장하므로 셀이 내려가 있는 동안에도, 서버를 껐다 켜도 달력 시계만큼 정확히 자란다. 남은 시간은 `ripe_at - min(지금, dry_at)`이다. 마른 뒤에 물을 주면 말라 있던 만큼 `ripe_at`을 미룬다. 흙에 남은 물은 다음 작물이 쓴다.
+
+**`FarmingService`**(system id `farming`, 상태와 스텝 없음). 요청은 `try_tend(world, player_id, structure_id, item_instance_id)` 하나다. 조각의 상태가 할 일을 정한다: 다 자람 → 거두기, 비어 있음 → 심기, 자라는 중 → 물 주기, 빗물통 → 뜨기. 거부 사유는 `BuildingService.garden_block_reason`(살아 있는지, `unknown_structure`, `structure_not_usable`, `too_far` 2.5m) 다음에 `seeds_missing`, `water_missing`, `soil_wet`, `barrel_empty`, `inventory_full`이다. 구조물의 네 필드는 이 시스템만 `FarmRules`로 바꾸고, 바로 `BuildingService.garden_changed()`를 부른다.
+
+- 심기와 거두기는 시간이 드는 일이라 `CraftingService.start_work(world, player_id, recipe, place_id, finish)`에 맡긴다. 멈추는 조건(0.5m 움직임, 다침, 다른 일), 속도, 모두에게 알리는 행이 제작과 같다. 행의 `recipe_id`는 `plant`·`harvest`, `place_id`는 상자다. 끝나면 `finish`가 실제로 심거나 거두고, 그사이 상자가 바뀌었으면 `garden_changed`로 끝난다(씨앗은 남는다).
+- 수확량은 상자 ID와 다 자란 시각으로 씨를 정한 난수에서 나온다. 거두기를 멈췄다 다시 해도 결과가 같다.
+
+**알림.** `BuildingService`가 1초마다 메모리에 있는 상자와 통만 본다(`_gardens`). 자란 정도가 5% 단위를 넘거나 물의 수가 바뀔 때만 `structure_changed`(`cause: "garden"`)를 낸다.
+
+**전선.** 물을 담는 조각의 구조물 행에만 값 셋(`crop`, `growth`, `water`)이 더 붙는다(12개 → 15개). 다른 조각의 행은 그대로다. 클라이언트는 달력 시각을 모르므로 시각이 아니라 상태를 보낸다. 정의와 길이가 맞지 않거나, 범위를 벗어나거나, 아무것도 없는데 자랐다고 하는 행은 버린다. 새 의도 `_rpc_request_tend(request_id, structure_id, item_instance_id)`는 자재 넣기와 요청 한도를 함께 쓰고, 혼자서는 저장을 일으키지 않는다. 보이지 않는 셀의 상자는 없는 구조물로 답한다.
+
+**재료의 종류.** `CraftingRules.KIND_OF`가 기른 것을 종류로 센다(상추·무·토마토 → `vegetable`, 딸기 → `fruit`). 조리법 파일은 그대로다. 한 조리법이 종류와 그 종류에 드는 물건을 함께 쓰면 두 번 세므로, 그런 조리법을 넣을 때 고쳐야 한다.
+
+테스트: `farming_rules_test.gd`(승인된 작물, 시간 규칙, 수확량), `farming_service_test.gd`(서버 규칙·저장), `farming_net_test.gd`(서버와 클라이언트 셋, 위조 요청), `garden_view_test.gd`(안내·모델·행 검사), `garden_session_test.gd`(실제 접속 화면에서 E).
 
 ### 15.6 구조물 주위 좀비 내비게이션과 선 차단(P3-6, docs/00 ADR-027, system id `navigation`)
 

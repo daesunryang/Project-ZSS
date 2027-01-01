@@ -648,6 +648,21 @@ func remove_player_item(player_id: String, item_instance_id: String, quantity: i
 	return inventory.remove_item(state.inventory_id, item_instance_id, quantity)
 
 
+## Server rule entry (F-18, F-7: what comes off a gun, a harvest): new units for
+## a player. What finds no room in the inventory lies at its feet.
+func give_items(player: PlayerState, quantities: Dictionary[String, int]) -> void:
+	if quantities.is_empty():
+		return
+	var added: ActionResult = inventory.add_items(player.inventory_id, quantities)
+	var left: Dictionary = added.event["left"] if added.ok else quantities
+	if left.is_empty():
+		return
+	var at: Vector3 = clamp_to_world(player.position)
+	var placed: ActionResult = inventory.place_world_items(left, cell_id_at(at), at)
+	if not placed.ok:
+		GameLogger.error("world", "given items are lost", {"player_id": player.player_id, "items": str(left), "reason": placed.reason, "operation": "give_items"})
+
+
 ## True when a system knows the player's current character to be dead
 ## (ServerSystem.player_is_dead; P2-T14). False for a player nobody knows.
 func is_player_dead(player_id: String) -> bool:

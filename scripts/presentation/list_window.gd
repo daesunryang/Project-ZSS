@@ -117,7 +117,8 @@ func _add_materials(costs: Dictionary[String, int], carried: Dictionary[String, 
 	for item_id: String in costs:
 		var has: int = int(carried.get(item_id, 0))
 		var wanted: int = costs[item_id]
-		_add_need(title, "%s %d/%d" % [_name_of(item_id), has, wanted] + ("" if has >= wanted else "  모자람"), has >= wanted)
+		var kind_note: String = "(아무거나)" if CraftingRules.KIND_OF.values().has(item_id) else ""
+		_add_need(title, "%s%s %d/%d" % [_name_of(item_id), kind_note, has, wanted] + ("" if has >= wanted else "  모자람"), has >= wanted)
 		title = ""
 
 

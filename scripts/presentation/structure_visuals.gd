@@ -26,6 +26,9 @@ const BODY_NAME: String = "Body"
 const LEAVES: Dictionary[String, Array] = {"dev_door": ["door_leaf", -0.37], "fence_gate": ["fence_gate_leaf", -0.4]}
 ## Pieces drawn with a model of another name: the bed of the houses.
 const MODELS: Dictionary[String, String] = {"bed": "buildings/bed"}
+## Where the soil of a garden bed is, over the ground it stands on: the crops
+## are modelled from there (crops/<crop id>_<stage>, FarmRules.stage_of).
+const SOIL_M: float = 0.24
 ## Batch bounds allow frustum and shadow culling in dense towns.
 const BATCH_TILES: int = 32
 const LABEL_NAME: String = "ProgressLabel"
@@ -177,7 +180,13 @@ func _on_row(structure_id: String) -> void:
 static func _look_of(entry: Dictionary) -> int:
 	if not _is_complete(entry):
 		return 0
-	return [entry[ClientStructureState.KEY_DEFINITION_ID], entry[ClientStructureState.KEY_TILE], entry[ClientStructureState.KEY_ROTATION], entry[ClientStructureState.KEY_DOOR_OPEN]].hash()
+	return [entry[ClientStructureState.KEY_DEFINITION_ID], entry[ClientStructureState.KEY_TILE], entry[ClientStructureState.KEY_ROTATION], entry[ClientStructureState.KEY_DOOR_OPEN], _crop_model(entry)].hash()
+
+
+## The model of what grows in a bed, "" = nothing.
+static func _crop_model(entry: Dictionary) -> String:
+	var crop_id: String = str(entry.get(ClientStructureState.KEY_CROP, ""))
+	return "crops/%s_%d" % [crop_id, FarmRules.stage_of(int(entry[ClientStructureState.KEY_GROWTH]))] if not crop_id.is_empty() else ""
 
 
 func _note_damage(structure_id: String, entry: Dictionary) -> void:
@@ -452,6 +461,7 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 	var region_id: String = "" if region == Vector2i.ZERO else "|" + WorldCellGrid.id_of(region)
 	var ids_by_batch: Dictionary[String, PackedStringArray] = {}
 	var dressing: Dictionary[String, Array] = {}
+	var crops: Dictionary[String, Array] = {}
 	for structure_id: String in look.ids:
 		var entry: Dictionary = _mirror.get_structure(structure_id)
 		var definition: StructureDefinition = _catalog.get_definition(str(entry.get(ClientStructureState.KEY_DEFINITION_ID, "")))
@@ -470,6 +480,11 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 			_root.add_child(fire)
 			look.fires[structure_id] = fire
 		look.drawn.append(structure_id)
+		var crop: String = _crop_model(entry) if complete else ""
+		if not crop.is_empty() and StyleAModels.mesh_for(crop) != null:
+			if not crops.has(crop):
+				crops[crop] = []
+			crops[crop].append(Transform3D(Basis(Vector3.UP, furniture_yaw(int(entry[ClientStructureState.KEY_ROTATION]))), _stand_at(structure_id) + Vector3.UP * SOIL_M))
 		if definition.is_door:
 			look.door_total += 1
 			if not complete or model_of(definition.definition_id) == null or _leaf_of(definition.definition_id) == null:
@@ -506,6 +521,11 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 		var poses: Array[Transform3D] = []
 		poses.assign(dressing[key])
 		_add_batch(look, key, StructureDressing.mesh_for(key.get_slice("|", 1)), poses, null)
+	for crop: String in crops:
+		var poses: Array[Transform3D] = []
+		poses.assign(crops[crop])
+		# (A part of its bed, like the leaf of a door: batch_instance_count.)
+		_add_batch(look, crop.replace("/", "|") + region_id + "|leaf", StyleAModels.mesh_for(crop), poses, null)
 
 
 ## Adds the parts of one dressed structure to the batches of their models.

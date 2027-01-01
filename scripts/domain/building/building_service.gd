@@ -132,6 +132,10 @@ extends ServerSystem
 ##     The cook stops for the reasons a worker does, when the fire goes out
 ##     (fire_out) and when nothing raw is left (cooking_finished); a unit
 ##     that was not done stays raw.
+##   - what grows in a garden bed and the water of a rain barrel change with
+##     calendar time (FarmRules; docs/09 §15.5.2). Players tend them through
+##     FarmingService, which changes the fields of the piece and then calls
+##     garden_changed().
 ##   - only a standing piece (completed or damaged) blocks movement.
 ##
 ## Damage and repair (docs/09 §15.4.2): a blow takes health from a standing
@@ -174,7 +178,9 @@ extends ServerSystem
 ##                        every BuildingSettings.progress_event_step, when
 ##                        the last worker stopped and when it is finished but
 ##                        waits for a clear edge); "completed"; "fuel" one
-##                        more unit in a fire is burnt up; "damaged" a blow;
+##                        more unit in a fire is burnt up; "garden" a crop
+##                        grew (GROWTH_STEP_PERCENT), water dried up or came,
+##                        or a player tended it; "damaged" a blow;
 ##                        "repaired" it got health back (recorded every
 ##                        progress_event_step and when the work on it ends)
 ##   structure_removed    {cause: "cancelled" / "demolished" / "destroyed" (its
@@ -223,6 +229,7 @@ const CAUSE_MATERIALS: String = "materials"
 const CAUSE_PROGRESS: String = "progress"
 const CAUSE_COMPLETED: String = "completed"
 const CAUSE_FUEL: String = "fuel"
+const CAUSE_GARDEN: String = "garden"
 const CAUSE_DAMAGED: String = "damaged"
 const CAUSE_REPAIRED: String = "repaired"
 const CAUSE_DESTROYED: String = "destroyed"
@@ -307,6 +314,14 @@ const KEY_DELIVERED: String = "delivered"
 const KEY_REQUIRED: String = "required"
 ## Units of fuel that still burn (0 = out, or a piece that does not burn).
 const KEY_FUEL: String = "fuel"
+## What grows in a garden bed ("" = nothing), how far (0..100) and the waters
+## in a bed or a barrel.
+const KEY_CROP: String = "crop"
+const KEY_GROWTH: String = "growth"
+const KEY_WATER: String = "water"
+## A crop that grew less is not told, and gardens are looked at this often.
+const GROWTH_STEP_PERCENT: int = 5
+const GARDEN_CHECK_SEC: float = 1.0
 
 ## The building grid of this world (module size from the settings).
 var grid: StructureGrid
@@ -359,6 +374,10 @@ var _announced: Dictionary[String, float] = {}
 var _awaiting: Dictionary[String, bool] = {}
 ## The fires that burn: structure id -> units of fuel in the last event.
 var _burning: Dictionary[String, int] = {}
+## The standing beds and barrels: structure id -> growth steps and waters in
+## the last event.
+var _gardens: Dictionary[String, Vector2i] = {}
+var _garden_elapsed: float = 0.0
 ## What each cook has over the fire (not saved): player id -> the kind of
 ## raw food, and the seconds it was cooked so far.
 var _cooking_kind: Dictionary[String, String] = {}
@@ -716,6 +735,10 @@ func get_structure(structure_id: String) -> StructureInstance:
 	return _structures.get(structure_id, null)
 
 
+func definition_of(structure: StructureInstance) -> StructureDefinition:
+	return _catalog.get_definition(structure.definition_id)
+
+
 ## Ids of the structures in memory, in the order they came into memory.
 func structure_ids() -> PackedStringArray:
 	return PackedStringArray(_structures.keys())
@@ -915,6 +938,22 @@ func fuel_units(structure: StructureInstance) -> int:
 	return clampi(ceili((float(structure.burns_until_sec) - _clock.world_time_sec) / float(definition.fuel_unit_sec)), 0, definition.fuel_capacity)
 
 
+## Why a player cannot tend the bed or the barrel `structure_id`, "" = it can.
+func garden_block_reason(world: ServerWorld, player_id: String, structure_id: String) -> String:
+	var blocked: String = _actor_block_reason(world, player_id)
+	if not blocked.is_empty():
+		return blocked
+	if not has_structure(structure_id):
+		return REASON_UNKNOWN_STRUCTURE
+	return _work_block_reason(world, player_id, get_structure(structure_id)) if _gardens.has(structure_id) else REASON_NOT_USABLE
+
+
+## Somebody changed what is in a bed or a barrel (FarmingService).
+func garden_changed(structure: StructureInstance, player_id: String) -> Dictionary:
+	structure.last_modified_at = _clock.world_time_sec
+	return _tell_garden(structure, player_id)
+
+
 ## True while this structure is a fire that burns (F-8 asks every tick).
 func is_burning(structure_id: String) -> bool:
 	return _burning.has(structure_id)
@@ -1015,6 +1054,7 @@ func _is_way_open(world: ServerWorld, from: Vector3, to: Vector3) -> bool:
 ##   {structure_id, definition_id, x, z, rotation, state, door_open,
 ##    health_fraction (0..1), progress (0..1), delivered: {item definition
 ##    id: units}, required: {item definition id: units}, fuel: units}
+## and, a bed or a barrel only, {crop: crop id, growth: 0..100, water: units}.
 ## A structure and what is in it is something anybody standing there can
 ## see (docs/00 ADR-009). Not in it: who placed it, the shelter.
 func public_row(structure: StructureInstance) -> Dictionary:
@@ -1024,7 +1064,7 @@ func public_row(structure: StructureInstance) -> Dictionary:
 	var required: Dictionary = {}
 	for item_id: String in structure.inventory_costs:
 		required[item_id] = structure.inventory_costs[item_id]
-	return {
+	var row: Dictionary = {
 		KEY_STRUCTURE_ID: structure.structure_id,
 		KEY_DEFINITION_ID: structure.definition_id,
 		KEY_X: structure.tile.x,
@@ -1038,6 +1078,11 @@ func public_row(structure: StructureInstance) -> Dictionary:
 		KEY_REQUIRED: required,
 		KEY_FUEL: fuel_units(structure),
 	}
+	var definition: StructureDefinition = definition_of(structure)
+	if definition != null and definition.holds_water():
+		var garden: Vector2i = garden_state(structure)
+		row.merge({KEY_CROP: structure.crop_id, KEY_GROWTH: garden.x, KEY_WATER: garden.y})
+	return row
 
 
 ## Public rows of every structure in memory, in structure_ids() order.
@@ -1084,6 +1129,10 @@ func step(world: ServerWorld, action_delta: float, _world_delta: float) -> void:
 		return
 	if not _burning.is_empty():
 		_advance_fires()
+	_garden_elapsed += action_delta
+	if _garden_elapsed >= GARDEN_CHECK_SEC:
+		_garden_elapsed = 0.0
+		_advance_gardens()
 	if not _crews.is_empty():
 		_advance_work(world, action_delta)
 	if _awaiting.is_empty():
@@ -1317,6 +1366,7 @@ func _place(world: ServerWorld, definition: StructureDefinition, tile: Vector2i,
 			_registry.remove(structure_id)
 			return ActionResult.failure(linked.reason)
 		_light(structure, definition)
+		_start_garden(structure, definition)
 	# (A map cell places hundreds of completed pieces: their line is at debug
 	# level, and its context is only put together when that level is written.)
 	if not completed or GameLogger.get_min_level() <= GameLogger.Level.DEBUG:
@@ -1409,6 +1459,7 @@ func _forget(structure: StructureInstance) -> void:
 	_announced.erase(structure.structure_id)
 	_awaiting.erase(structure.structure_id)
 	_burning.erase(structure.structure_id)
+	_gardens.erase(structure.structure_id)
 
 
 ## Registers restored structures and brings them into memory: those of
@@ -1460,6 +1511,8 @@ func _adopt_decoded(world: ServerWorld, decoded: Dictionary, accepted: PackedInt
 			_awaiting[structure_id] = true
 		if structure.burns_until_sec > 0 and fuel_units(structure) > 0:
 			_burning[structure_id] = fuel_units(structure)
+		if definition.holds_water() and structure.is_standing():
+			_gardens[structure_id] = _garden_steps(garden_state(structure))
 	if not in_last_cell.is_empty():
 		cell_index.put_new_in_cell(in_last_cell, ENTITY_KIND_STRUCTURE, last_cell_id)
 
@@ -1824,6 +1877,7 @@ func _complete(structure: StructureInstance, definition: StructureDefinition) ->
 	structure.last_modified_at = _clock.world_time_sec
 	_refresh_blocking(structure, definition)
 	_light(structure, definition)
+	_start_garden(structure, definition)
 	GameLogger.info("building", "structure completed", {"entity_id": structure.structure_id, "definition_id": structure.definition_id, "cell_id": structure.cell_id})
 	return _push_event(EVENT_CHANGED, structure, "", {"cause": CAUSE_COMPLETED})
 
@@ -1931,6 +1985,42 @@ func _mend(world: ServerWorld, structure: StructureInstance, player_id: String, 
 		_release_crew(structure.structure_id, STOP_FINISHED)
 	elif _health_share(structure) - float(_announced.get(structure.structure_id, 0.0)) >= _settings.progress_event_step:
 		_push_event(EVENT_CHANGED, structure, player_id, {"cause": CAUSE_REPAIRED})
+
+
+# ------------------------------------------------------------ gardens (docs/09 §15.5.2)
+
+## A finished bed is dry, a finished barrel empty.
+func _start_garden(structure: StructureInstance, definition: StructureDefinition) -> void:
+	if definition.holds_water():
+		structure.dry_at_sec = floori(_clock.world_time_sec)
+		_gardens[structure.structure_id] = Vector2i.ZERO
+
+
+## x = growth in percent, y = waters of a standing bed or barrel; zero for every
+## other piece.
+func garden_state(structure: StructureInstance) -> Vector2i:
+	var definition: StructureDefinition = _catalog.get_definition(structure.definition_id)
+	if definition == null or not definition.holds_water() or not structure.is_standing():
+		return Vector2i.ZERO
+	var now: int = floori(_clock.world_time_sec)
+	return Vector2i(FarmRules.growth_percent(structure, now), FarmRules.water_units(definition, structure, now))
+
+
+static func _garden_steps(state: Vector2i) -> Vector2i:
+	return Vector2i(state.x / GROWTH_STEP_PERCENT, state.y)
+
+
+func _tell_garden(structure: StructureInstance, player_id: String) -> Dictionary:
+	_gardens[structure.structure_id] = _garden_steps(garden_state(structure))
+	return _push_event(EVENT_CHANGED, structure, player_id, {"cause": CAUSE_GARDEN})
+
+
+## Tells what grew, dried up or filled since it was last told.
+func _advance_gardens() -> void:
+	for structure_id: String in _gardens:
+		var structure: StructureInstance = _structures[structure_id]
+		if _garden_steps(garden_state(structure)) != _gardens[structure_id]:
+			_tell_garden(structure, "")
 
 
 # ------------------------------------------------------------ fires (docs/09 §15.5.1)

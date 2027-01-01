@@ -20,9 +20,9 @@ func _cook_of(actor: StyleAActor) -> CookPose:
 
 
 ## The game's order: the client asks, the node moves on, the clip is applied.
-func _frames(actor: StyleAActor, count: int, fire: Variant, food: String = "raw_meat", by_hand: bool = false, bench: Variant = null) -> void:
+func _frames(actor: StyleAActor, count: int, fire: Variant, food: String = "raw_meat", by_hand: bool = false, bench: Variant = null, garden: Variant = null) -> void:
 	for _frame: int in count:
-		actor.tend(fire, food, by_hand, bench)
+		actor.tend(fire, food, by_hand, bench, garden)
 		if _cook_of(actor) != null:
 			_cook_of(actor)._process(STEP_SEC)
 		actor._animation.advance(STEP_SEC)
@@ -77,13 +77,13 @@ func test_the_pose_does_not_drift_while_it_is_held() -> void:
 
 
 ## The furthest either hand moves from one frame to the next in `count` frames.
-func _largest_step(actor: StyleAActor, count: int, fire: Variant, by_hand: bool, ware: String = POT, bench: Variant = null) -> float:
+func _largest_step(actor: StyleAActor, count: int, fire: Variant, by_hand: bool, ware: String = POT, bench: Variant = null, garden: Variant = null) -> float:
 	# The clip poses the body for the first time in its first frame.
 	_frames(actor, 1, null)
 	var largest: float = 0.0
 	var before: Array[Vector3] = [_at(actor, "RightHand"), _at(actor, "LeftHand")]
 	for _frame: int in count:
-		_frames(actor, 1, fire, ware, by_hand, bench)
+		_frames(actor, 1, fire, ware, by_hand, bench, garden)
 		var now: Array[Vector3] = [_at(actor, "RightHand"), _at(actor, "LeftHand")]
 		largest = maxf(largest, maxf(now[0].distance_to(before[0]), now[1].distance_to(before[1])))
 		before = now
@@ -215,6 +215,31 @@ func test_work_at_a_bench_is_done_standing() -> void:
 		assert_true(_at(actor, "RightHand").distance_to(before) > 0.004, "the right hand works")
 		_frames(actor, 60, null)
 		assert_true(cook.is_queued_for_deletion(), "nothing is left of it")
+		actor.free()
+
+
+## F-7: at a garden bed one kneels, turned to it, with one hand down to the soil.
+func test_work_at_a_garden_bed_is_done_in_its_soil() -> void:
+	# Right at the frame: the bed begins 0.4 m in front of the body.
+	var bed: Vector3 = Vector3(0.88, 0.0, 0.0)
+	for sex: String in ["male", "female"]:
+		var actor: StyleAActor = _standing(sex).actor
+		var step_m: float = _largest_step(actor, 300, null, true, "", null, bed)
+		assert_true(step_m < 0.05, "%s: no jump, %f m" % [sex, step_m])
+		assert_true((actor.global_basis.z.normalized() - Vector3.RIGHT).length() < 0.01, "looks at the bed")
+		var lowest: float = INF
+		var highest: float = -INF
+		for _frame: int in 60:
+			_frames(actor, 1, null, "", true, null, bed)
+			var wrist: Vector3 = actor._skeleton.global_transform * _at(actor, "RightHand")
+			lowest = minf(lowest, wrist.y)
+			highest = maxf(highest, wrist.y)
+			assert_true(wrist.x > bed.x - 0.60, "%s: the fingers are over the frame, %s" % [sex, wrist])
+		assert_true(lowest > StructureVisuals.SOIL_M + 0.05 and highest < StructureVisuals.SOIL_M + 0.28, "%s: a hand's length over the soil, %f to %f" % [sex, lowest, highest])
+		assert_true(highest - lowest > 0.03, "and it digs")
+		assert_true(_at(actor, "LeftHand").distance_to(_at(actor, "LeftLeg")) < 0.25, "the left one rests on the knee")
+		_frames(actor, 60, null)
+		assert_true(_cook_of(actor).is_queued_for_deletion(), "nothing is left of it")
 		actor.free()
 
 

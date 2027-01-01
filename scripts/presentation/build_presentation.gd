@@ -59,6 +59,12 @@ var _ghost_key: String = ""
 ## ask for (null = full costs).
 var _skill_state: ClientSkillState = null
 var _skill_settings: SkillSettings = null
+## F-7: what grows, what the player carries () -> Array[Dictionary] and which
+## stack it points at () -> String. Without them nothing is planted or watered.
+var _crops: CropCatalog = CropCatalog.new()
+var _bag: Callable = func() -> Array[Dictionary]: return []
+var _pointed_at: Callable = func() -> String: return ""
+var _tend_request_id: int = StructureNetModule.NO_REQUEST
 ## Shown when the camera height or pickup action has no key in the input map.
 var _camera_key_defaults: CameraSettings = CameraSettings.new()
 
@@ -91,6 +97,12 @@ func set_skills(state: ClientSkillState, settings: SkillSettings) -> void:
 	if not _skill_state.changed.is_connected(_refresh_hud):
 		_skill_state.changed.connect(_refresh_hud)
 	_refresh_hud()
+
+
+func set_garden(crops: CropCatalog, bag: Callable, pointed_at: Callable) -> void:
+	_crops = crops
+	_bag = bag
+	_pointed_at = pointed_at
 
 
 ## The costs of one piece for the local player (F-9: building level).
@@ -142,31 +154,51 @@ func tick(camera: Camera3D, map: ClientWorldMap) -> Dictionary:
 			_module.request_demolish(_target_id)
 		else:
 			_module.request_cancel(_target_id)
-	if Input.is_action_just_pressed(ClientInputActions.PICKUP) and _is_usable_door(_target_id):
+	if Input.is_action_just_pressed(ClientInputActions.PICKUP) and _is_usable(_target_id):
 		used_pickup = true
-		_turn_door(_target_id)
+		_use(_target_id)
 	_visuals.show_damage = _build_mode
 	_refresh_hud()
 	return {"attack": used_attack, "pickup": used_pickup}
 
 
-## Opens or closes the door closest to the player, aimed at or not; false = none
-## in reach. For the pickup key when nothing lies there to pick up: who stands
-## right at a door looks past it.
-func use_near_door() -> bool:
-	var door_id: String = _near_door()
-	if door_id.is_empty():
+## Uses the door, garden bed or rain barrel closest to the player, aimed at or
+## not; false = none in reach. For the pickup key when nothing lies there to pick
+## up: who stands right at a door looks past it.
+func use_near() -> bool:
+	var near_id: String = _near_usable()
+	if near_id.is_empty():
 		return false
-	_turn_door(door_id)
+	_use(near_id)
 	return true
 
 
-func _near_door() -> String:
-	return _nearest(_settings.structure_door_target_range_m, [StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z], _is_usable_door)
+func _near_usable() -> String:
+	return _nearest(_settings.structure_door_target_range_m, [StructureGrid.Layer.EDGE_LOW_X, StructureGrid.Layer.EDGE_LOW_Z, StructureGrid.Layer.FURNITURE], _is_usable)
 
 
-func _turn_door(structure_id: String) -> void:
-	_module.request_door(structure_id, not bool(_mirror.get_structure(structure_id)[ClientStructureState.KEY_DOOR_OPEN]))
+func _use(structure_id: String) -> void:
+	if _finished_definition(structure_id).is_door:
+		_module.request_door(structure_id, not bool(_mirror.get_structure(structure_id)[ClientStructureState.KEY_DOOR_OPEN]))
+		return
+	var item: ItemInstance = _garden_item(structure_id)
+	_tend_request_id = _module.request_tend(structure_id, item.item_instance_id if item != null else "")
+
+
+## What tending a bed or a barrel does now (FarmRules.ACTION_*).
+func _garden_action(structure_id: String) -> String:
+	var entry: Dictionary = _mirror.get_structure(structure_id)
+	return FarmRules.action_of(_finished_definition(structure_id).grows_crops, str(entry[ClientStructureState.KEY_CROP]), int(entry[ClientStructureState.KEY_GROWTH]))
+
+
+## The carried seeds or water it is tended with, null = none or not needed.
+func _garden_item(structure_id: String) -> ItemInstance:
+	var items: Array[ItemInstance] = []
+	for row: Dictionary in _bag.call():
+		var item: ItemInstance = ItemInstance.from_dict(row)
+		if item != null:
+			items.append(item)
+	return FarmRules.pick(_garden_action(structure_id), items, _pointed_at.call(), _crops)
 
 
 func visuals() -> StructureVisuals:
@@ -328,9 +360,10 @@ func _build_ghost(definition: StructureDefinition, slot: Vector3i, valid: bool) 
 	_ghost.material_override = material
 
 
-func _is_usable_door(structure_id: String) -> bool:
+## Whether the pickup key does something at a piece: a door, a bed, a barrel.
+func _is_usable(structure_id: String) -> bool:
 	var definition: StructureDefinition = _finished_definition(structure_id)
-	return definition != null and definition.is_door and StructureGrid.flat_distance(_local_position(), _mirror.anchor_of(structure_id, _grid)) <= _settings.structure_door_target_range_m
+	return definition != null and (definition.is_door or definition.holds_water()) and StructureGrid.flat_distance(_local_position(), _mirror.anchor_of(structure_id, _grid)) <= _settings.structure_door_target_range_m
 
 
 ## The definition of a piece when it is finished, else null.
@@ -361,6 +394,12 @@ func fire_place(structure_id: String) -> Variant:
 func bench_place(structure_id: String) -> Variant:
 	var definition: StructureDefinition = _finished_definition(structure_id)
 	return GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id))) if definition != null and definition.is_workbench else null
+
+
+## The same for a garden bed.
+func garden_place(structure_id: String) -> Variant:
+	var definition: StructureDefinition = _finished_definition(structure_id)
+	return GroundHeight.lifted(_grid.slot_anchor(_mirror.slot_of(structure_id))) if definition != null and definition.holds_water() else null
 
 
 ## The bed somebody lies in who sleeps at `position`: its middle on top of the
@@ -422,11 +461,20 @@ func _refresh_hud() -> void:
 		lines.append("작업 시작 [%s] | 자재 넣기 [%s] | 취소/철거 [%s]" % work_keys)
 	# The pickup key is shared with the item pickup; an aimed door in reach
 	# wins (P3-189), so say so while it does (P3-201). One that is only near
-	# comes after the items.
-	var aimed_door: bool = _is_usable_door(_target_id)
-	var door_id: String = _target_id if aimed_door else _near_door()
-	if not door_id.is_empty():
-		lines.append("%s [%s] (%s)" % ["문 닫기" if bool(_mirror.get_structure(door_id)[ClientStructureState.KEY_DOOR_OPEN]) else "문 열기", pickup, "줍기보다 먼저" if aimed_door else "주울 것이 없을 때"])
+	# comes after the items. So it is with a bed and a barrel (F-7).
+	var is_aimed: bool = _is_usable(_target_id)
+	var used_id: String = _target_id if is_aimed else _near_usable()
+	if not used_id.is_empty():
+		var key_text: String = " [%s] (%s)" % [pickup, "줍기보다 먼저" if is_aimed else "주울 것이 없을 때"]
+		var used: Dictionary = _mirror.get_structure(used_id)
+		if _finished_definition(used_id).is_door:
+			lines.append(("문 닫기" if bool(used[ClientStructureState.KEY_DOOR_OPEN]) else "문 열기") + key_text)
+		else:
+			lines.append(StructurePresentationFormatter.garden_summary(used, _finished_definition(used_id), _crops))
+			var item: ItemInstance = _garden_item(used_id)
+			var does: String = StructurePresentationFormatter.tend_text(_garden_action(used_id), used, _finished_definition(used_id), item.definition_id if item != null else "", _crops)
+			if not does.is_empty():
+				lines.append(does + (key_text if item != null or _garden_action(used_id) in [FarmRules.ACTION_HARVEST, FarmRules.ACTION_DRAW] else ""))
 	var finished: StructureDefinition = _finished_definition(_target_id)
 	if finished != null and finished.is_bed():
 		lines.append("침대 옆에서 눕기 [%s]: 피로가 %s배 빨리 풀립니다" % [_key(_settings.rest_key), String.num(finished.rest_recovery, 1)])
@@ -440,8 +488,8 @@ static func _key(key: Key) -> String:
 	return KeyBindingCatalog.key_label(key)
 
 
-func _on_structure_result(_request_id: int, ok: bool, reason: String, _structure_id: String) -> void:
-	_result_text = StructurePresentationFormatter.result_text(ok, reason)
+func _on_structure_result(request_id: int, ok: bool, reason: String, _structure_id: String) -> void:
+	_result_text = StructurePresentationFormatter.result_text(ok, reason) if request_id != _tend_request_id else StructurePresentationFormatter.tend_result_text(ok, reason)
 	_refresh_hud()
 
 

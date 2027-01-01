@@ -2,8 +2,9 @@ class_name CraftingService
 extends ServerSystem
 ## Players make things from what they carry (F-8, docs/09 §14.33), repair
 ## what is worn with it (F-10) and take guns apart (F-18). System id
-## "crafting"; registered LAST by ServerComposition, so its step sees what
-## this tick did to whoever is at work.
+## "crafting"; the last system with a step (ServerComposition), so that it sees
+## what this tick did to whoever is at work. Another system can have such a
+## work done and finish it itself (start_work: FarmingService).
 ##
 ## A request names a recipe, and the item when it is to be repaired or taken apart: which
 ## fire or workbench and which stacks are used is decided here. A repair takes fewer
@@ -62,6 +63,8 @@ class Work extends RefCounted:
 	## Seconds of work a second, as last told.
 	var speed: float = 1.0
 	var hurt: bool = false
+	## start_work(): what it comes to.
+	var finish: Callable = Callable()
 
 
 var _recipes: RecipeCatalog
@@ -99,18 +102,31 @@ func try_start(world: ServerWorld, player_id: String, recipe_id: String, item_id
 	if not item_id.is_empty():
 		work.recipe = recipe.duplicate()
 		work.recipe.ingredients = _skills(world).reduced_costs(player_id, recipe.skill_id, recipe.ingredients)
-	work.from = world.get_player(player_id).position
+	var from: Vector3 = world.get_player(player_id).position
 	if recipe.needs_fire:
-		work.place_id = _building(world).nearest_burning_fire(work.from)
+		work.place_id = _building(world).nearest_burning_fire(from)
 	elif recipe.needs_bench:
-		work.place_id = _building(world).nearest_workbench(work.from)
-	reason = _missing(world, player_id, work)
+		work.place_id = _building(world).nearest_workbench(from)
+	return _begin(world, player_id, work)
+
+
+## A work of another system at `place_id`. `recipe` says what it needs, how long
+## it takes and what is learned; it is in no catalog and has no result.
+## `finish` (world, player id, recipe) -> String does what it comes to and uses
+## up the ingredients; "" = done, else why it came to nothing.
+func start_work(world: ServerWorld, player_id: String, recipe: RecipeDefinition, place_id: String, finish: Callable) -> ActionResult:
+	var reason: String = _block_reason(world, player_id)
+	if reason.is_empty() and _works.has(player_id):
+		reason = REASON_ALREADY_CRAFTING
+	elif reason.is_empty() and _other_work(world, player_id):
+		reason = REASON_BUSY
 	if not reason.is_empty():
 		return ActionResult.failure(reason)
-	work.speed = _speed_of(world, player_id)
-	_works[player_id] = work
-	GameLogger.info("crafting", "started", {"player_id": player_id, "recipe_id": recipe_id, "entity_id": work.place_id, "item_id": item_id})
-	return ActionResult.success(_push_event(_row(player_id, work)))
+	var work: Work = Work.new()
+	work.recipe = recipe
+	work.place_id = place_id
+	work.finish = finish
+	return _begin(world, player_id, work)
 
 
 func try_stop(world: ServerWorld, player_id: String) -> ActionResult:
@@ -182,6 +198,17 @@ func on_character_started(_world: ServerWorld, player_id: String) -> void:
 
 # ------------------------------------------------------------ helpers
 
+func _begin(world: ServerWorld, player_id: String, work: Work) -> ActionResult:
+	var reason: String = _missing(world, player_id, work)
+	if not reason.is_empty():
+		return ActionResult.failure(reason)
+	work.from = world.get_player(player_id).position
+	work.speed = _speed_of(world, player_id)
+	_works[player_id] = work
+	GameLogger.info("crafting", "started", {"player_id": player_id, "recipe_id": work.recipe.recipe_id, "entity_id": work.place_id, "item_id": work.item_id})
+	return ActionResult.success(_push_event(_row(player_id, work)))
+
+
 func _building(world: ServerWorld) -> BuildingService:
 	return world.get_system(BuildingService.SYSTEM_ID) as BuildingService
 
@@ -247,6 +274,12 @@ func _speed_of(world: ServerWorld, player_id: String) -> float:
 
 func _finish(world: ServerWorld, player_id: String, work: Work) -> void:
 	var recipe: RecipeDefinition = work.recipe
+	if work.finish.is_valid():
+		var failure: String = work.finish.call(world, player_id, recipe)
+		if failure.is_empty():
+			_skills(world).record_crafted(player_id, recipe.skill_id, recipe.xp)
+		_end(player_id, STOP_FINISHED if failure.is_empty() else failure)
+		return
 	var is_done: bool
 	if work.item_id.is_empty():
 		is_done = _make(world, player_id, recipe)
@@ -279,7 +312,7 @@ func _dismantle(world: ServerWorld, player_id: String, work: Work) -> bool:
 	back[work.recipe.result_id] = work.recipe.result_quantity
 	if not world.inventory.take_items(player.inventory_id, [{InventoryService.OFFER_ITEM_ID: work.item_id, InventoryService.OFFER_QUANTITY: 1}]).ok:
 		return false
-	guns.give_back(world, player, back)
+	world.give_items(player, back)
 	return true
 
 

@@ -198,7 +198,7 @@ func test_the_details_count_what_the_player_has() -> void:
 	_window.open()
 	_window.choose("stew")
 	_window.refresh(_bag({"raw_meat": 3, "vegetable": 1, "dev_water_bottle": 1}), false, "", 0.0)
-	assert_eq(Array(_needs()), ["재료 생고기 3/1", "감자 0/1  모자람", "채소 1/1", "생수 1/1", "도구 냄비  없음", "곳 타는 모닥불 옆  불 없음", "시간 40초"])
+	assert_eq(Array(_needs()), ["재료 생고기 3/1", "감자 0/1  모자람", "채소(아무거나) 1/1", "생수 1/1", "도구 냄비  없음", "곳 타는 모닥불 옆  불 없음", "시간 40초"])
 	assert_true(_button(CraftingWindow.NODE_MAKE).disabled)
 	_window.refresh(_bag(_all_for("stew")), true, "", 0.0)
 	assert_eq(Array(_needs()).slice(4), ["도구 냄비", "곳 타는 모닥불 옆", "시간 40초"])

@@ -93,6 +93,15 @@ const REPAIR_COST_SHARE: float = 0.5
 ## Recipes that need a bench are made at this piece once it stands
 ## (RecipeDefinition.needs_bench, F-12).
 @export var is_workbench: bool = false
+## Something is planted in this piece once it stands (a garden bed; F-7,
+## docs/09 §15.5.2).
+@export var grows_crops: bool = false
+## How many waters this piece holds, 0 = none. A bed: how many may be poured on
+## it, one lasts water_unit_sec of calendar time. Any other piece collects rain
+## for players to take: one more water every water_unit_sec. PROVISIONAL
+## (docs/15 §63).
+@export_range(0, 1000) var water_capacity: int = 0
+@export_range(1, 10000000) var water_unit_sec: int = 86400
 
 
 func is_edge() -> bool:
@@ -101,6 +110,11 @@ func is_edge() -> bool:
 
 func is_bed() -> bool:
 	return rest_recovery > 0.0
+
+
+## A garden bed or a rain barrel (FarmRules).
+func holds_water() -> bool:
+	return water_capacity > 0
 
 
 func burns() -> bool:
@@ -151,6 +165,10 @@ func validate() -> PackedStringArray:
 		errors.append("%s: fuel_item_id must be snake_case or empty" % definition_id)
 	if burns() != (fuel_capacity > 0) or fuel_unit_sec < 1:
 		errors.append("%s: a piece that burns, and only such a piece, needs fuel_capacity > 0; fuel_unit_sec must be >= 1" % definition_id)
+	if water_capacity < 0 or water_unit_sec < 1 or (grows_crops and not holds_water()):
+		errors.append("%s: water_capacity must be >= 0 (> 0 where crops grow) and water_unit_sec >= 1" % definition_id)
+	if holds_water() and placement != Placement.FURNITURE:
+		errors.append("%s: only furniture holds water" % definition_id)
 	return errors
 
 

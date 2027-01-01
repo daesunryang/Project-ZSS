@@ -26,8 +26,8 @@ func test_clothing_is_found_in_houses_and_stores_and_nothing_else_changed() -> v
 	# and dirty water.
 	var house: LootTable = tables.get_table("dev_house")
 	var store: LootTable = tables.get_table("dev_store")
-	assert_eq(Array(house.subtable_ids), ["melee_household", "wear_household"])
-	assert_eq(Array(house.subtable_weights), [1.0, 1.0])
+	assert_eq(Array(house.subtable_ids), ["melee_household", "wear_household", "seeds"])
+	assert_eq(Array(house.subtable_weights), [1.0, 1.0, 1.5])
 	assert_eq(Array(store.subtable_ids), ["melee_store", "wear_household"])
 	assert_eq(Array(store.subtable_weights), [1.0, 1.0])
 	assert_eq(house.entry_count(), 30)

@@ -4,6 +4,8 @@
 
 [resource]
 script = ExtResource("1_loot")
+subtable_ids = PackedStringArray("seeds")
+subtable_weights = PackedFloat32Array(2)
 table_id = "gen_supermarket"
 rolls_min = 3
 rolls_max = 6

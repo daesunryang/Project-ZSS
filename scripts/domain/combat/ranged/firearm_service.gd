@@ -13,7 +13,7 @@ extends ServerSystem
 ##   add_target_source(source)            what a shot can hit besides zombies
 ##   cooldown_remaining(player_id) / bloom_of(player_id) / is_reloading(player_id)
 ##   is_fitting(player_id)
-##   contents_of(item) / give_back(world, player, quantities)  when a gun is taken apart (F-18)
+##   contents_of(item)                     when a gun is taken apart (F-18)
 ##   request_aim(world, player_id, aiming, item_instance_id) -> ActionResult
 ##   drain_events() -> Array[Dictionary]  (network read surface)
 ##
@@ -601,21 +601,6 @@ func contents_of(item: ItemInstance) -> Dictionary[String, int]:
 	return contents
 
 
-## What came off a gun goes to the player: into the inventory, and what finds no
-## room there to the ground at the feet.
-func give_back(world: ServerWorld, player: PlayerState, quantities: Dictionary[String, int]) -> void:
-	if quantities.is_empty():
-		return
-	var added: ActionResult = world.inventory.add_items(player.inventory_id, quantities)
-	var left: Dictionary = added.event["left"] if added.ok else quantities
-	if left.is_empty():
-		return
-	var at: Vector3 = world.clamp_to_world(player.position)
-	var placed: ActionResult = world.inventory.place_world_items(left, world.cell_id_at(at), at)
-	if not placed.ok:
-		GameLogger.error("firearms", "items of a gun are lost", {"player_id": player.player_id, "items": str(left), "reason": placed.reason, "operation": "give_back"})
-
-
 ## Every shot is heard (FD-9). A missing noise system only loses the noise.
 func _make_noise(world: ServerWorld, player: PlayerState, firearm: FirearmDefinition) -> void:
 	var noise: NoiseService = world.get_system(NoiseService.SYSTEM_ID) as NoiseService
@@ -725,7 +710,7 @@ func _refit(world: ServerWorld, player: PlayerState, gun: ItemInstance, kept: Pa
 		back[fitted.ammo_item_id] = surplus
 		world.inventory.set_item_firearm_state(player.inventory_id, gun.item_instance_id, gun.loaded_rounds - surplus, gun.condition)
 	world.inventory.set_item_attachments(player.inventory_id, gun.item_instance_id, kept)
-	give_back(world, player, back)
+	world.give_items(player, back)
 
 
 ## The trigger was pulled during a reload: one that goes round by round ends, if

@@ -16,15 +16,27 @@ const REASON_NOT_WORN: String = "not_worn"
 ## How much of its durability one repair gives back. PROVISIONAL (docs/15 §56).
 const REPAIR_SHARE: float = 0.5
 
+## What is grown, and the kind a recipe may name instead (F-7): salad takes any
+## vegetable.
+const KIND_OF: Dictionary[String, String] = {
+	"lettuce": "vegetable", "radish": "vegetable", "tomato": "vegetable",
+	"strawberry": "fruit",
+}
 
-## Item definition id -> units, of a set of carried stacks. What is broken
-## (F-10) is neither a tool nor a material.
+
+## Item definition id -> units, of a set of carried stacks; what KIND_OF names
+## counts as its kind too. What is broken (F-10) is neither a tool nor a
+## material.
+## shortcut: a recipe with both a kind and one of its items would count that
+## item twice; take it off one of them when such a recipe comes.
 static func carried_of(items: Array[ItemInstance]) -> Dictionary[String, int]:
 	var carried: Dictionary[String, int] = {}
 	for item: ItemInstance in items:
 		if item.is_broken():
 			continue
-		carried[item.definition_id] = int(carried.get(item.definition_id, 0)) + item.quantity
+		for id: String in [item.definition_id, KIND_OF.get(item.definition_id, "")]:
+			if not id.is_empty():
+				carried[id] = int(carried.get(id, 0)) + item.quantity
 	return carried
 
 
@@ -84,7 +96,7 @@ static func materials_of(recipe: RecipeDefinition, items: Array[ItemInstance]) -
 		for stack: ItemInstance in stacks:
 			if left == 0:
 				break
-			if stack.definition_id != item_id:
+			if stack.definition_id != item_id and KIND_OF.get(stack.definition_id, "") != item_id:
 				continue
 			var units: int = mini(left, stack.quantity)
 			gives.append({InventoryService.OFFER_ITEM_ID: stack.item_instance_id, InventoryService.OFFER_QUANTITY: units})

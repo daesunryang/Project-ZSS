@@ -164,7 +164,7 @@ Phase 2 시나리오 파일은 `tests/scenarios/phase2_acceptance_test.gd`이다
 | docs/13 §5 "저장/복구가 된다" | P3 재시작 | 아래 docs/04 §12 셋째 줄 |
 | docs/13 §5 "두 플레이어가 같은 구조물을 본다" | P3 구조물 | 아래 §7.2 |
 | docs/03 §9 셀 경계를 넘을 때 로딩 화면 없이 이동할 수 있다 | P3 셀 | 네트워크 쪽만: 셀을 넘는 동안 접속(세션)은 하나이고 다시 접속하지 않으며, 미러가 셀을 얻고 잃는 메시지만으로 바뀐다. 이동 의도로 걷는 걸음은 경계에서 멈추지 않는다. 화면(로딩 화면이 없다는 것, 끊김)은 확인하지 않았다(docs/15 §15.9) |
-| docs/03 §9 셀 unload/load 후 NPC·아이템·건축·작물 상태가 유지된다 | P3 셀, P3 재시작 | 먼 셀이 서버 규칙대로 `active → preloaded → saving → unloading → unloaded`를 거쳐 셀 파일로 내려가고(좀비·청사진·아이템이 서버 메모리에서 빠짐), 다시 다가가면 `unloaded → loading → preloaded → active`로 돌아온다. 내려가던 순간과 다시 올라온 순간의 셀 내용(좀비의 저장 상태 전체, 아이템 ID·수량·위치, 청사진)이 같다. NPC는 좀비만, 작물은 아직 없다 |
+| docs/03 §9 셀 unload/load 후 NPC·아이템·건축·작물 상태가 유지된다(작물은 `farming_service_test`, f7-farming) | P3 셀, P3 재시작 | 먼 셀이 서버 규칙대로 `active → preloaded → saving → unloading → unloaded`를 거쳐 셀 파일로 내려가고(좀비·청사진·아이템이 서버 메모리에서 빠짐), 다시 다가가면 `unloaded → loading → preloaded → active`로 돌아온다. 내려가던 순간과 다시 올라온 순간의 셀 내용(좀비의 저장 상태 전체, 아이템 ID·수량·위치, 청사진)이 같다. NPC는 좀비만, 작물은 아직 없다 |
 | docs/03 §9 모든 플레이어가 같은 월드 시간/날씨를 경험한다 | 없음 | Phase 3 시나리오 범위 밖. 날씨는 미구현 |
 | docs/03 §9 원거리 시뮬레이션의 주요 사건이 기록된다 | 없음 | 원거리 요약 시뮬레이션이 아직 없다(docs/03 §3.3, ACTIVE가 아닌 셀은 멈춘다) |
 

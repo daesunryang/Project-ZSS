@@ -330,6 +330,9 @@ static func create_world(world_id: String, config: CompositionConfig) -> ServerW
 		return null
 	survival.player_damaged.connect(crafting.on_player_damaged)
 	world.inventory.transaction_committed.connect(crafting.on_inventory_transaction)
+	# F-7 (docs/09 §15.5.2): gardens. Asks the building and the crafting system.
+	if world.register_system(FarmingService.new(config.crops)) != OK:
+		return null
 	return world
 
 

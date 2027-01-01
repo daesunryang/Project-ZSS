@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="StructureDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/building/structure_definition.gd" id="1_structure"]
+
+[resource]
+script = ExtResource("1_structure")
+definition_id = "garden_bed"
+display_name = "텃밭 상자"
+description = "씨앗을 심고 물을 주면 먹을거리가 자랍니다."
+placement = 2
+blocks_movement = false
+is_door = false
+visual_size_m = Vector3(0.96, 0.32, 0.96)
+max_health = 60.0
+build_costs = Dictionary[String, int]({
+"dev_nails": 4,
+"dev_wood": 6
+})
+build_work_sec = 10.0
+cancel_refund_percent = 100
+demolish_refund_percent = 50
+grows_crops = true
+water_capacity = 2
+water_unit_sec = 86400

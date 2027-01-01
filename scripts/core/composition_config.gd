@@ -84,6 +84,9 @@ var traits: TraitCatalog
 ## F-8 (docs/09 §14.33): what players can make (servers; clients for the
 ## crafting window).
 var recipes: RecipeCatalog
+## F-7 (docs/09 §15.5.2): what grows in a garden bed (servers; clients for the
+## key hints).
+var crops: CropCatalog
 ## P3-3 (containers, docs/09 §15.3): the container rules, the container
 ## definitions (servers and client mirrors) and the loot tables (servers).
 var containers: ContainerSettings
@@ -214,6 +217,7 @@ static func from_defaults() -> CompositionConfig:
 	config.trait_settings = TraitSettings.load_or_default()
 	config.traits = TraitCatalog.load_directory()
 	config.recipes = RecipeCatalog.load_directory()
+	config.crops = CropCatalog.load_directory()
 	config.containers = ContainerSettings.load_or_default()
 	config.container_definitions = ContainerCatalog.load_directory()
 	config.loot_tables = LootTableCatalog.load_directory()
@@ -350,10 +354,11 @@ func validate() -> PackedStringArray:
 		return errors
 	errors.append_array(trait_settings.validate())
 	errors.append_array(traits.validate())
-	if recipes == null:
-		errors.append("composition config is incomplete (recipes)")
+	if recipes == null or crops == null:
+		errors.append("composition config is incomplete (recipes, crops)")
 		return errors
 	errors.append_array(recipes.validate_against(catalog))
+	errors.append_array(crops.validate_against(catalog))
 	errors.append_array(building.validate())
 	errors.append_array(structures.validate_against(catalog))
 	errors.append_array(structure_net.validate())

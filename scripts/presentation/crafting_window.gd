@@ -48,6 +48,12 @@ const THING_PAGES: Dictionary[Page, Array] = {
 	Page.DISMANTLE: [DISMANTLE_ROW_PREFIX, "가진 총", NODE_NO_GUNS, "분해할 총이 없습니다"],
 }
 
+## The works of FarmingService, which are on no page -> ["... 중", what it is called].
+const GARDEN_WORKS: Dictionary[String, Array] = {
+	FarmRules.ACTION_PLANT: ["심는", "심기"],
+	FarmRules.ACTION_HARVEST: ["거두는", "거두기"],
+}
+
 const PREVIEW_HEIGHT_PX: float = 190.0
 const HUD_WIDTH_PX: float = 260.0
 ## Above the lines that tell the results of what the player did.
@@ -177,6 +183,8 @@ func result_name(recipe_id: String) -> String:
 
 ## What the work on a recipe is called (ClientPresentationFormatter.WORK_*).
 func work_name(recipe_id: String) -> String:
+	if GARDEN_WORKS.has(recipe_id):
+		return GARDEN_WORKS[recipe_id][1]
 	return PAGES[_page_of(_catalog.get_recipe(recipe_id))][4]
 
 
@@ -197,7 +205,7 @@ func _on_open_changed() -> void:
 func _show_all() -> void:
 	var busy: bool = not _working.is_empty()
 	_hud.visible = busy and not _open
-	_hud_name.text = "%s %s 중" % [result_name(_working), PAGES[_page_of(_catalog.get_recipe(_working))][3]]
+	_hud_name.text = "%s 중" % GARDEN_WORKS[_working][0] if GARDEN_WORKS.has(_working) else "%s %s 중" % [result_name(_working), PAGES[_page_of(_catalog.get_recipe(_working))][3]]
 	if not _open:
 		return
 	for page: Page in PAGES:

@@ -195,25 +195,25 @@ func test_the_pickup_key_turns_a_door_one_stands_close_to() -> void:
 	# Right at the door the view goes past it.
 	_look(middle + Vector3(0.0, 0.0, 0.4), middle + Vector3(0.0, 0.0, -30.0))
 	assert_eq(_view.target_id(), "")
-	assert_eq(_view._near_door(), PIECE)
+	assert_eq(_view._near_usable(), PIECE)
 	assert_true(_hud.text.contains("문 열기 [E] (주울 것이 없을 때)"), _hud.text)
-	assert_true(_view.use_near_door())
+	assert_true(_view.use_near())
 	# The nearer one counts, and it says what the key will do.
 	_look(Vector3(5.4, 0.0, 4.5), Vector3(5.4, 0.0, -30.0))
-	assert_eq(_view._near_door(), OTHER)
+	assert_eq(_view._near_usable(), OTHER)
 	assert_true(_hud.text.contains("문 닫기 [E] (주울 것이 없을 때)"), _hud.text)
 	# Aimed at, it still comes before the items.
 	_look(middle + Vector3(0.0, 0.0, 2.2), middle)
 	assert_true(_hud.text.contains("문 열기 [E] (줍기보다 먼저)"), _hud.text)
 	# Out of reach, unfinished or no door: nothing.
 	_look(middle + Vector3(0.0, 0.0, _settings.structure_door_target_range_m + 0.5), middle + Vector3(0.0, 0.0, 30.0))
-	assert_false(_hud.text.contains("[E]") or _view.use_near_door(), _hud.text)
+	assert_false(_hud.text.contains("[E]") or _view.use_near(), _hud.text)
 	assert_eq(_mirror.apply_removed([OTHER]), 1)
 	_put(PIECE, "dev_door", Vector2i(3, 4), 0.01, "blueprint")
 	_put(OTHER, "dev_wall", Vector2i(4, 4))
 	_look(middle + Vector3(0.0, 0.0, 0.4), middle + Vector3(0.0, 0.0, -30.0))
-	assert_false(_hud.text.contains("[E]") or _view.use_near_door(), _hud.text)
+	assert_false(_hud.text.contains("[E]") or _view.use_near(), _hud.text)
 	# A door in a wall that runs the other way.
 	_put(OTHER, "dev_door", Vector2i(4, 4), 0.4, "", false, 3)
 	_look(Vector3(4.3, 0.0, 4.5), Vector3(-30.0, 0.0, 4.5))
-	assert_eq(_view._near_door(), OTHER)
+	assert_eq(_view._near_usable(), OTHER)
