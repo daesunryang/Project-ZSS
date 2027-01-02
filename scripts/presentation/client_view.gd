@@ -483,7 +483,10 @@ func _physics_process(delta: float) -> void:
 		_update_camera()
 	# P3-3: the container keys. The cursor is local; the others ask the server.
 	if Input.is_action_just_pressed(ClientInputActions.CONTAINER_OPEN):
-		_press_container_open()
+		if Input.is_action_pressed(ClientInputActions.TREAT_OTHER):
+			_press_container_lock()
+		else:
+			_press_container_open()
 	if Input.is_action_just_pressed(ClientInputActions.CONTAINER_PREVIOUS):
 		move_container_selection(-1)
 	if Input.is_action_just_pressed(ClientInputActions.CONTAINER_NEXT):
@@ -2240,7 +2243,7 @@ func _sync_container_markers() -> void:
 	if _container_state == null:
 		return
 	var signature: int = _container_state.containers.hash()
-	var storage: Dictionary[Vector3, bool] = {}
+	var storage: Dictionary[Vector3, Transform3D] = {}
 	if _build_presentation != null:
 		storage = _build_presentation.visuals().completed_storage()
 	var storage_signature: int = storage.hash()
@@ -2305,7 +2308,9 @@ func _refresh_container_hud() -> void:
 	# The open container decides, else the candidate (an open body has no put key).
 	var shown: Dictionary = candidate if _container_state.open_container_id().is_empty() else _container_state.get_container(_container_state.open_container_id())
 	var is_body: bool = not (shown.get(ClientContainerState.KEY_BODY, {}) as Dictionary).is_empty()
-	var lines: PackedStringArray = ClientPresentationFormatter.build_container_lines(_container_state.phase(), open_label, _container_state.search_sec(), contents, _item_catalog, _container_selected_id, candidate_label, alive, _presentation, is_body)
+	var is_mine: bool = shown.get(ClientContainerState.KEY_OWNER_ID, "") == _state.local_player_id
+	var locked: bool = shown.get(ClientContainerState.KEY_LOCKED, false) == true
+	var lines: PackedStringArray = ClientPresentationFormatter.build_container_lines(_container_state.phase(), open_label, _container_state.search_sec(), contents, _item_catalog, _container_selected_id, candidate_label, alive, _presentation, is_body, is_mine, locked)
 	var key: String = "\n".join(lines)
 	if key == _container_hud_key and _container_label.visible == not lines.is_empty():
 		return
@@ -2342,6 +2347,20 @@ func _press_container_open() -> void:
 			_container_module.request_open(_container_candidate)
 		_:
 			_show_consume_text(ClientPresentationFormatter.nothing_to_open_text())
+
+
+## Container open key with the modifier: asks the server to lock the container
+## that is open, else the nearest one, or to unlock it. Whose it is, the server
+## knows.
+func _press_container_lock() -> void:
+	if not _container_key_allowed():
+		return
+	_update_container_candidate()
+	var container_id: String = _container_state.open_container_id() if not _container_state.open_container_id().is_empty() else _container_candidate
+	if container_id.is_empty():
+		_show_consume_text(ClientPresentationFormatter.nothing_to_open_text())
+		return
+	_container_module.request_set_lock(container_id, _container_state.get_container(container_id).get(ClientContainerState.KEY_LOCKED, false) != true)
 
 
 ## Container take key: asks for units of the stack under the container

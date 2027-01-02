@@ -27,8 +27,8 @@ func after_each() -> void:
 	GameLogger.set_capture(false)
 
 
-func _row(container_id: String, definition_id: String = CRATE, position: Vector3 = Vector3(1.0, 0.0, 2.0), searched: bool = false, body: Dictionary = {}) -> Array:
-	return [container_id, definition_id, position.x, position.y, position.z, searched, body]
+func _row(container_id: String, definition_id: String = CRATE, position: Vector3 = Vector3(1.0, 0.0, 2.0), searched: bool = false, body: Dictionary = {}, owner_id: String = "", locked: bool = false) -> Array:
+	return [container_id, definition_id, position.x, position.y, position.z, searched, body, owner_id, locked]
 
 
 func _item(item_id: String, quantity: int, slot: int, definition_id: String = FOOD) -> Array:
@@ -61,11 +61,15 @@ func test_rows_add_change_and_remove_containers() -> void:
 	assert_eq(first[ClientContainerState.KEY_POSITION], Vector3(1.0, 0.0, 2.0))
 	assert_eq(first[ClientContainerState.KEY_SEARCHED], false)
 	assert_eq(first[ClientContainerState.KEY_BODY], {}, "an ordinary container: no body")
-	assert_eq(first.size(), 4, "definition, position, searched, body: nothing about what is inside")
+	assert_eq([first[ClientContainerState.KEY_OWNER_ID], first[ClientContainerState.KEY_LOCKED]], ["", false])
+	assert_eq(first.size(), 6, "definition, position, searched, body, owner, locked: nothing about what is inside")
 	# The same id again is a change (it was searched).
 	assert_eq(_state.apply_rows([_row(FIRST, CRATE, Vector3(1.0, 0.0, 2.0), true)]), 1)
 	assert_eq(changed, [FIRST])
 	assert_true(_state.get_container(FIRST)[ClientContainerState.KEY_SEARCHED])
+	# A box somebody built, locked now.
+	assert_eq(_state.apply_rows([_row(SECOND, CABINET, Vector3(-3.0, 0.0, 4.5), true, {}, "player_000001", true)]), 1)
+	assert_eq([_state.get_container(SECOND)[ClientContainerState.KEY_OWNER_ID], _state.get_container(SECOND)[ClientContainerState.KEY_LOCKED]], ["player_000001", true])
 	assert_eq(_state.apply_removed([SECOND, "container_000099"]), 1)
 	assert_eq(removed, [SECOND])
 	assert_eq(_state.unknown_removal_count, 1, "an id the mirror does not have is no error")
@@ -77,15 +81,19 @@ func test_bad_rows_are_counted_and_left_out() -> void:
 	var bad_rows: Array = [
 		"row",
 		[FIRST, CRATE, 1.0, 0.0, 2.0],
-		[FIRST, CRATE, 1.0, 0.0, 2.0, false, "extra"],
-		[7, CRATE, 1.0, 0.0, 2.0, false],
-		["", CRATE, 1.0, 0.0, 2.0, false],
-		["x".repeat(ClientContainerState.MAX_ID_LENGTH + 1), CRATE, 1.0, 0.0, 2.0, false],
-		[FIRST, "no_such_definition", 1.0, 0.0, 2.0, false],
-		[FIRST, CRATE, "1", 0.0, 2.0, false],
-		[FIRST, CRATE, NAN, 0.0, 2.0, false],
-		[FIRST, CRATE, 1.0, INF, 2.0, false],
-		[FIRST, CRATE, 1.0, 0.0, 2.0, 1],
+		[FIRST, CRATE, 1.0, 0.0, 2.0, false, {}],
+		[FIRST, CRATE, 1.0, 0.0, 2.0, false, {}, "", false, "extra"],
+		[7, CRATE, 1.0, 0.0, 2.0, false, {}, "", false],
+		["", CRATE, 1.0, 0.0, 2.0, false, {}, "", false],
+		["x".repeat(ClientContainerState.MAX_ID_LENGTH + 1), CRATE, 1.0, 0.0, 2.0, false, {}, "", false],
+		[FIRST, "no_such_definition", 1.0, 0.0, 2.0, false, {}, "", false],
+		[FIRST, CRATE, "1", 0.0, 2.0, false, {}, "", false],
+		[FIRST, CRATE, NAN, 0.0, 2.0, false, {}, "", false],
+		[FIRST, CRATE, 1.0, INF, 2.0, false, {}, "", false],
+		[FIRST, CRATE, 1.0, 0.0, 2.0, 1, {}, "", false],
+		[FIRST, CRATE, 1.0, 0.0, 2.0, false, {}, 7, false],
+		[FIRST, CRATE, 1.0, 0.0, 2.0, false, {}, "x".repeat(ClientContainerState.MAX_ID_LENGTH + 1), false],
+		[FIRST, CRATE, 1.0, 0.0, 2.0, false, {}, "", 1],
 	]
 	for row: Variant in bad_rows:
 		assert_false(_state.is_valid_row(row), str(row))
@@ -241,16 +249,17 @@ func test_request_validation_and_what_a_refusal_tells() -> void:
 	# A refusal about a container the requester is not told about says only
 	# "unknown", whatever the rule said; a refusal about the requester itself
 	# is told as it is.
-	for reason: String in [ContainerService.REASON_TOO_FAR, ContainerService.REASON_NOT_OPEN, ContainerService.REASON_ALREADY_OPEN, ContainerService.REASON_SEARCHING, ContainerService.REASON_ITEM_NOT_INSIDE, ContainerService.REASON_CONTAINER_FULL, ContainerService.REASON_UNKNOWN_CONTAINER]:
+	for reason: String in [ContainerService.REASON_LOCKED, ContainerService.REASON_NOT_OWNER, ContainerService.REASON_TOO_FAR, ContainerService.REASON_NOT_OPEN, ContainerService.REASON_ALREADY_OPEN, ContainerService.REASON_SEARCHING, ContainerService.REASON_ITEM_NOT_INSIDE, ContainerService.REASON_CONTAINER_FULL, ContainerService.REASON_UNKNOWN_CONTAINER]:
 		assert_eq(ContainerNetModule.public_reason(reason, false, true), ContainerService.REASON_UNKNOWN_CONTAINER, reason)
 		assert_eq(ContainerNetModule.public_reason(reason, true, true), reason, "a container the requester is told about: the rule's reason")
 	for reason: String in ["player_dead", "player_resting", ServerWorld.REASON_NOT_ONLINE]:
 		assert_eq(ContainerNetModule.public_reason(reason, false, false), reason)
 	# The wire rows.
-	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true}), [FIRST, CRATE, 1.0, 0.0, 2.5, true, {}])
+	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true}), [FIRST, CRATE, 1.0, 0.0, 2.5, true, {}, "", false])
+	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true, "owner_id": "player_000001", "locked": true}), [FIRST, CRATE, 1.0, 0.0, 2.5, true, {}, "player_000001", true])
 	assert_true(_state.is_valid_row(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": CRATE, "position": [1, 0, 2.5], "searched": true})))
 	var body: Dictionary = {"kind": "zombie", "owner_id": "zombie_000001", "yaw": 0.5}
-	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": BODY, "position": [1, 0, 2.5], "searched": false, "body": body}), [FIRST, BODY, 1.0, 0.0, 2.5, false, body], "a body row carries its public body")
+	assert_eq(ContainerNetModule.encode_row({"container_id": FIRST, "definition_id": BODY, "position": [1, 0, 2.5], "searched": false, "body": body}), [FIRST, BODY, 1.0, 0.0, 2.5, false, body, "", false], "a body row carries its public body")
 	var rows: Array = ContainerNetModule.encode_items([{"item_instance_id": "item_1", "definition_id": FOOD, "quantity": 2, "slot": 3}, "junk"])
 	assert_eq(rows, [["item_1", FOOD, 2, 3]])
 	assert_true(ClientContainerState.is_valid_item_row(rows[0]))

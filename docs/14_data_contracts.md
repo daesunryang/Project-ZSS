@@ -105,6 +105,7 @@ docs/00 ADR-026, docs/09 §15.3. 보관함 하나(셀 문서와 world_state의 `
 | `cell_id` | 문자열 | 저장할 때의 월드 셀. 읽을 때는 참고만 하고 위치로 다시 정한다 |
 | `position` | `[x, y, z]` 유한한 숫자 | 월드 좌표(미터) |
 | `inventory_id` | 문자열 `inventory_<번호>` | 내용물이 든 보관함 전용 인벤토리의 ID(플레이어 인벤토리 목록에는 없다) |
+| `locked` | bool, 없으면 `false` | 지은 사람이 잠갔는지(F-4, docs/09 §15.8). 주인은 여기 적지 않는다: 연결된 구조물의 `placed_by`다 |
 | `slot_count` | 1 이상의 정수 | 묶음 칸 수(만들 때의 정의 값) |
 | `loot_table_id` | 문자열 | 첫 수색 때 굴릴 `LootTable`의 ID, `""` = 없음 |
 | `searched` | bool | 한 번 루팅이 굴려졌으면(또는 테이블이 없으면) true. 다시 false가 되지 않는다 |

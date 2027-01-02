@@ -241,7 +241,10 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ##    a row of CraftingNet may say "plant" or "harvest".
 ## 52: eight more crops, flour and bread (the messages are the same). An older
 ##    client knows neither the items nor the recipes nor what grows there.
-const PROTOCOL_VERSION: int = 52
+## 53: box lock. A container row has two values more (who built it, locked), the
+##    "ContainerNet" join fragment is schema 3; new intent
+##    _rpc_request_container_lock.
+const PROTOCOL_VERSION: int = 53
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

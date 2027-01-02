@@ -192,6 +192,13 @@ func test_the_hud_block_follows_the_session() -> void:
 	assert_false(open_body[0].contains("넣기"), "no put key on an open body: " + open_body[0])
 	for key_text: String in ["시체 (3)", "[J/K]", "꺼내기 [U] 묶음째", "닫기 [H]", "Ctrl"]:
 		assert_contains(open_body[0], key_text)
+	# A box this player built says how to lock it; one that somebody else locked names no key at all (F-4).
+	var near := func(mine: bool, locked: bool) -> PackedStringArray: return ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_NONE, "", 0.0, none, _items, "", "상자", true, _settings, false, mine, locked)
+	assert_eq(near.call(true, false), PackedStringArray(["보관함 열기 [H]: 상자 | 잠그기 [Alt+H]"]))
+	assert_eq(near.call(true, true), PackedStringArray(["보관함 열기 [H]: 상자 | 잠금 풀기 [Alt+H]"]))
+	assert_eq(near.call(false, true), PackedStringArray(["열 수 없음: 상자"]))
+	for locked: bool in [false, true]:
+		assert_true(ClientPresentationFormatter.build_container_lines(ClientContainerState.PHASE_OPEN, "상자", 0.0, _contents(), _items, "item_20", "", true, _settings, false, true, locked)[0].ends_with("닫기 [H] %s [Alt+H]" % ("잠금 풀기" if locked else "잠그기")))
 	var food_name: String = ClientPresentationFormatter.item_display_name(FOOD, _items)
 	var water_name: String = ClientPresentationFormatter.item_display_name(WATER, _items)
 	assert_eq(open[1], "  %s x3" % food_name)
@@ -227,6 +234,9 @@ func test_results_and_closures_are_told_in_sentences() -> void:
 		ContainerService.REASON_ITEM_NOT_CARRIED: "가지고 있지 않은",
 		ContainerService.REASON_CONTAINER_FULL: "보관함이 가득",
 		ContainerService.REASON_BODY_NO_PUT: "시체에는 넣을 수 없습니다",
+		ContainerService.REASON_LOCKED: "잠긴 상자입니다",
+		ContainerService.REASON_NOT_OWNER: "내가 지은 상자만",
+		ContainerService.REASON_LOCK_ALREADY_IN_STATE: "이미 그렇게",
 		InventoryService.REASON_INVENTORY_FULL: "소지품이 가득",
 		InventoryService.REASON_BAD_QUANTITY: "수량",
 		NetworkService.RATE_LIMITED: "너무 잦습니다",
@@ -242,6 +252,7 @@ func test_results_and_closures_are_told_in_sentences() -> void:
 	assert_contains(ClientPresentationFormatter.format_container_closed(ContainerService.REASON_TOO_FAR), "멀어져")
 	assert_contains(ClientPresentationFormatter.format_container_closed(ContainerService.REASON_INTERRUPTED), "수색이 중단")
 	assert_contains(ClientPresentationFormatter.format_container_closed(ContainerService.REASON_CONTAINER_GONE), "범위")
+	assert_contains(ClientPresentationFormatter.format_container_closed(ContainerService.REASON_LOCKED), "주인이 상자를 잠가서")
 	assert_contains(ClientPresentationFormatter.format_container_closed("player_resting"), "누워서")
 	assert_contains(ClientPresentationFormatter.format_container_closed("other"), "other")
 	for text: String in [ClientPresentationFormatter.nothing_to_open_text(), ClientPresentationFormatter.container_not_open_text(), ClientPresentationFormatter.nothing_to_take_text(), ClientPresentationFormatter.nothing_to_put_text()]:
@@ -257,6 +268,9 @@ func test_labels_and_markers_follow_the_mirror() -> void:
 	assert_eq(ClientPresentationFormatter.container_label(_container(CRATE, Vector3.ZERO, true), _containers), crate_name)
 	assert_eq(ClientPresentationFormatter.container_label(_container("unknown_thing", Vector3.ZERO, true), _containers), "unknown_thing", "without a definition: the id")
 	assert_eq(ClientPresentationFormatter.container_label({}, _containers), "")
+	var locked_entry: Dictionary = _container(CRATE, Vector3.ZERO, true)
+	locked_entry[ClientContainerState.KEY_LOCKED] = true
+	assert_eq(ClientPresentationFormatter.container_label(locked_entry, _containers), "%s (잠김)" % crate_name)
 	var root: Node3D = Node3D.new()
 	var markers: ContainerMarkers = ContainerMarkers.new(root, _containers, _settings)
 	var mirror: Dictionary = {NEAR_ID: _container(CRATE, Vector3(3.0, 0.0, 4.0)), FAR_ID: _container(CABINET, Vector3(-2.0, 0.0, 1.0), true), "broken": {"position": 3}}
@@ -311,7 +325,7 @@ func test_container_labels_use_their_own_distance_setting() -> void:
 func test_built_storage_uses_one_body_and_an_unknown_model_keeps_its_box() -> void:
 	var root: Node3D = Node3D.new()
 	var markers: ContainerMarkers = ContainerMarkers.new(root, _containers, _settings)
-	var storage: Dictionary[Vector3, bool] = {Vector3.ZERO: true}
+	var storage: Dictionary[Vector3, Transform3D] = {Vector3.ZERO: Transform3D.IDENTITY}
 	markers.sync({NEAR_ID: _container("dev_storage_box_container", Vector3.ZERO),
 		FAR_ID: _container("unknown_thing", Vector3.RIGHT)}, Vector3.ZERO, storage)
 	assert_eq(markers.marker_count(), 2)
@@ -322,6 +336,72 @@ func test_built_storage_uses_one_body_and_an_unknown_model_keeps_its_box() -> vo
 	assert_eq((fallback.multimesh.mesh as BoxMesh).size, Vector3.ONE * _settings.container_marker_size_m)
 	assert_eq((fallback.material_override as StandardMaterial3D).albedo_color, _settings.container_marker_color)
 	root.free()
+
+
+## F-4: a locked box has a padlock where the box stands and turned with it; the lock
+## is heard once when it changes, and not for a box that only came into sight.
+func test_a_locked_box_has_a_padlock_and_the_lock_is_heard() -> void:
+	UserSettingsApplier.ensure_bus(PlayedOnce.SOUND_BUS)
+	var around: Node3D = Node3D.new()
+	around.position = Vector3(40.0, 2.0, 7.0)
+	tree.root.add_child(around)
+	var root: Node3D = Node3D.new()
+	around.add_child(root)
+	var markers: ContainerMarkers = ContainerMarkers.new(root, _containers, _settings)
+	var at: Vector3 = Vector3(3.5, 0.0, -2.5)
+	var stands: Transform3D = Transform3D(Basis(Vector3.UP, -PI * 0.5), at + Vector3.UP * 0.1)
+	var storage: Dictionary[Vector3, Transform3D] = {at: stands}
+	var box: Dictionary = _container("dev_storage_box_container", at, true)
+	var padlocks := func() -> Array: return root.get_children().filter(func(child: Node) -> bool: return child.name == "Padlocks" and not child.is_queued_for_deletion())
+	var heard := func() -> Array: return root.get_children().filter(func(child: Node) -> bool: return child is PlayedOnce)
+	var show := func(locked: bool, built: Dictionary[Vector3, Transform3D]) -> void:
+		var entry: Dictionary = box.duplicate()
+		entry[ClientContainerState.KEY_LOCKED] = locked
+		markers.sync({NEAR_ID: entry, FAR_ID: _container(CRATE, Vector3(1.0, 0.0, 1.0))}, at, built)
+	show.call(true, storage)
+	assert_eq(padlocks.call().size(), 1)
+	assert_eq(heard.call().size(), 0, "it was locked before this player came")
+	var hung: MultiMesh = (padlocks.call()[0] as MultiMeshInstance3D).multimesh
+	assert_eq([hung.instance_count, hung.mesh], [1, StyleAModels.mesh_for(ContainerMarkers.PADLOCK_ASSET)])
+	# Headless keeps no instance transforms: only a real renderer can read them back.
+	if DisplayServer.get_name() != "headless":
+		assert_true(hung.get_instance_transform(0).is_equal_approx(stands), "on the front of the box: %s" % hung.get_instance_transform(0))
+	show.call(false, storage)
+	assert_eq(padlocks.call().size(), 0)
+	assert_eq(heard.call().size(), 1)
+	var opened: PlayedOnce = heard.call()[0]
+	assert_true(opened.stream in ContainerMarkers.UNLOCK_SOUNDS)
+	assert_true(opened.global_position.distance_to(at) < 0.5, "at the box, wherever the markers hang in the tree: %s" % opened.global_position)
+	opened.free()
+	show.call(false, storage)
+	assert_eq(heard.call().size(), 0, "nothing changed")
+	show.call(true, storage)
+	assert_true(heard.call().size() == 1 and (heard.call()[0] as PlayedOnce).stream in ContainerMarkers.LOCK_SOUNDS)
+	assert_eq(markers.label_of(NEAR_ID).text, "%s (잠김)" % _containers.get_definition("dev_storage_box_container").display_name)
+	# The box itself is not drawn (yet): no padlock in the air.
+	var nowhere: Dictionary[Vector3, Transform3D] = {}
+	show.call(true, nowhere)
+	assert_eq(padlocks.call().size(), 0)
+	around.free()
+
+
+## The padlock hangs in front of the box, in both environment sets, and the box
+## without it has none.
+func test_the_padlock_is_made_for_the_front_of_the_box() -> void:
+	for model_set: String in [ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A, ClientPresentationSettings.ENVIRONMENT_MODEL_SET_REALPILOT]:
+		StyleAModels.use_environment_model_set(model_set)
+		var box: AABB = StyleAModels.mesh_for("dev_storage_box").get_aabb()
+		var padlock: Mesh = StyleAModels.mesh_for(ContainerMarkers.PADLOCK_ASSET)
+		assert_not_null(padlock, model_set)
+		var hangs: AABB = padlock.get_aabb()
+		assert_eq(padlock.get_surface_count(), 1)
+		assert_true(absf(hangs.get_center().x) < 0.01 and hangs.position.z > box.end.z - 0.03 and hangs.end.z < box.end.z + 0.06, "%s: box %s, padlock %s" % [model_set, box, hangs])
+		assert_true(hangs.position.y > 0.25 and hangs.end.y < box.end.y, "%s: %s" % [model_set, hangs])
+		assert_true(hangs.size.x > 0.08, "large enough to be seen")
+	StyleAModels.use_environment_model_set(ClientPresentationSettings.ENVIRONMENT_MODEL_SET_STYLE_A)
+	for streams: Array[AudioStream] in [ContainerMarkers.LOCK_SOUNDS, ContainerMarkers.UNLOCK_SOUNDS]:
+		for stream: AudioStream in streams:
+			assert_true(stream.get_length() > 0.3 and stream.get_length() < 1.2 and not (stream as AudioStreamOggVorbis).loop, stream.resource_path)
 
 
 func _body_entry(body: Dictionary, position: Vector3 = Vector3(2.0, 0.0, 3.0)) -> Dictionary:

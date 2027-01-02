@@ -866,12 +866,14 @@ static func container_display_name(definition_id: String, catalog: ContainerCata
 
 ## Label of a container standing in the world (a mirror row of
 ## ClientContainerState.containers): its name, with "(수색 전)" until somebody
-## searched it. "" for a row that is no container.
+## searched it and "(잠김)" while it is locked. "" for a row that is no container.
 static func container_label(entry: Dictionary, catalog: ContainerCatalog) -> String:
 	var definition_id: Variant = entry.get(ClientContainerState.KEY_DEFINITION_ID, null)
 	if typeof(definition_id) != TYPE_STRING or str(definition_id).is_empty():
 		return ""
 	var container_name: String = container_display_name(str(definition_id), catalog)
+	if entry.get(ClientContainerState.KEY_LOCKED, false) == true:
+		container_name += " (잠김)"
 	return container_name if entry.get(ClientContainerState.KEY_SEARCHED, false) == true else "%s (수색 전)" % container_name
 
 
@@ -892,27 +894,34 @@ static func container_label(entry: Dictionary, catalog: ContainerCatalog) -> Str
 ## shown for a dead character. `is_body` (corpse-loot): the open container,
 ## or the candidate when none is open, is a body. The prompt then says the key
 ## searches the body, and an open body has no put key (nothing goes in, the
-## server refuses it with body_no_put).
-static func build_container_lines(phase: String, open_label: String, search_sec: float, contents: Array[Dictionary], item_catalog: ItemCatalog, selected_id: String, candidate_label: String, alive: bool, settings: ClientPresentationSettings, is_body: bool = false) -> PackedStringArray:
+## server refuses it with body_no_put). `is_mine`, `locked`: that container was
+## built by this player (who is told the key of the lock), and it is locked
+## (nobody else is told a key that would open it).
+static func build_container_lines(phase: String, open_label: String, search_sec: float, contents: Array[Dictionary], item_catalog: ItemCatalog, selected_id: String, candidate_label: String, alive: bool, settings: ClientPresentationSettings, is_body: bool = false, is_mine: bool = false, locked: bool = false) -> PackedStringArray:
 	var lines: PackedStringArray = []
 	if not alive:
 		return lines
 	var open_key: String = key_label(settings.container_open_key)
+	var lock: String = " %s [%s+%s]" % ["잠금 풀기" if locked else "잠그기", key_label(settings.treat_other_modifier_key), open_key] if is_mine else ""
 	if phase == ClientContainerState.PHASE_SEARCHING:
 		lines.append("%s 수색 중 (%.1f초) | 그만두기 [%s]" % [open_label, search_sec, open_key])
 		return lines
 	if phase != ClientContainerState.PHASE_OPEN:
-		if not candidate_label.is_empty():
-			lines.append(("시체 조사 [%s]: %s" if is_body else "보관함 열기 [%s]: %s") % [open_key, candidate_label])
+		if candidate_label.is_empty():
+			return lines
+		if locked and not is_mine:
+			lines.append("열 수 없음: %s" % candidate_label)
+		else:
+			lines.append(("시체 조사 [%s]: %s" if is_body else "보관함 열기 [%s]: %s") % [open_key, candidate_label] + (" |" + lock if is_mine else ""))
 		return lines
 	var ids: PackedStringArray = ContainerIntentPolicy.ordered_item_ids(contents)
 	var modifier: String = key_label(settings.drop_stack_modifier_key)
 	var put: String = "" if is_body else " 넣기 [%s]" % key_label(settings.container_put_key)
-	lines.append("%s (%d) | 선택 [%s/%s] 꺼내기 [%s]%s 묶음째 [%s+키] 닫기 [%s]" % [
+	lines.append("%s (%d) | 선택 [%s/%s] 꺼내기 [%s]%s 묶음째 [%s+키] 닫기 [%s]%s" % [
 		open_label, ids.size(),
 		key_label(settings.container_previous_key), key_label(settings.container_next_key),
 		key_label(settings.container_take_key), put,
-		modifier, open_key,
+		modifier, open_key, lock,
 	])
 	if ids.is_empty():
 		lines.append("  비어 있음")
@@ -1027,6 +1036,12 @@ static func format_container_result(ok: bool, reason: String) -> String:
 			return "넣기 거부: 가지고 있지 않은 아이템입니다"
 		ContainerService.REASON_CONTAINER_FULL:
 			return "넣기 거부: 보관함이 가득 찼습니다"
+		ContainerService.REASON_LOCKED:
+			return "잠긴 상자입니다. 지은 사람만 열 수 있습니다"
+		ContainerService.REASON_NOT_OWNER:
+			return "내가 지은 상자만 잠글 수 있습니다"
+		ContainerService.REASON_LOCK_ALREADY_IN_STATE:
+			return "보관함 거부: 이미 그렇게 되어 있습니다"
 		ContainerService.REASON_BODY_NO_PUT:
 			return "넣기 거부: 시체에는 넣을 수 없습니다"
 		InventoryService.REASON_INVENTORY_FULL:
@@ -1051,6 +1066,8 @@ static func format_container_closed(reason: String) -> String:
 			return "공격을 받아 수색이 중단됐습니다"
 		ContainerService.REASON_CONTAINER_GONE:
 			return "보관함이 범위를 벗어나 닫혔습니다"
+		ContainerService.REASON_LOCKED:
+			return "주인이 상자를 잠가서 닫혔습니다"
 		"player_resting":
 			return "누워서 보관함이 닫혔습니다"
 	return "보관함이 닫혔습니다: %s" % reason

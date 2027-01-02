@@ -6,6 +6,15 @@ const UNSEARCHED_BATCH_NODE: String = "UnsearchedContainerBodies"
 const SEARCHED_BATCH_NODE: String = "SearchedContainerBodies"
 const MARKER_PREFIX: String = "Container_"
 const LABEL_NODE: String = "Label"
+## The lock on the front of a locked box (F-4): its model is made in the place it
+## has on the box. What is heard when a lock closes and opens: CC0 (CREDITS.md),
+## loudness and reach PROVISIONAL (docs/15 §64).
+const PADLOCK_ASSET: String = "padlock"
+const LOCK_SOUNDS: Array[AudioStream] = [preload("res://assets/audio/padlock/lock_1.ogg"), preload("res://assets/audio/padlock/lock_2.ogg")]
+const UNLOCK_SOUNDS: Array[AudioStream] = [preload("res://assets/audio/padlock/unlock_1.ogg"), preload("res://assets/audio/padlock/unlock_2.ogg")]
+const LOCK_HEIGHT_M: float = 0.4
+const LOCK_SOUND_UNIT_M: float = 2.5
+const LOCK_SOUND_REACH_M: float = 15.0
 
 var _root: Node3D
 var _catalog: ContainerCatalog
@@ -32,9 +41,13 @@ func _init(root: Node3D, catalog: ContainerCatalog, settings: ClientPresentation
 	_mesh.size = Vector3.ONE * settings.container_marker_size_m
 
 
-func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: Dictionary[Vector3, bool] = {}) -> void:
+## `built_storage`: StructureVisuals.completed_storage(). A lock is heard only when
+## a container that was here before changed.
+func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: Dictionary[Vector3, Transform3D] = {}) -> void:
 	_focus = focus
-	_entries.clear()
+	var before: Dictionary[String, Dictionary] = _entries
+	_entries = {}
+	var padlocks: Array[Transform3D] = []
 	_transforms.clear()
 	_heights.clear()
 	for batch: MultiMeshInstance3D in _batches.values():
@@ -51,6 +64,11 @@ func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: 
 		# The logical marker remains at its established anchor for HUD/tests.
 		_transforms[container_id] = StyleAModels.body_transform(_mesh, position)
 		_heights[container_id] = _settings.container_marker_size_m
+		var locked: bool = entry.get(ClientContainerState.KEY_LOCKED, false) == true
+		if before.has(container_id) and locked != (before[container_id].get(ClientContainerState.KEY_LOCKED, false) == true):
+			_root.add_child(PlayedOnce.new(GroundHeight.lifted(position) + Vector3.UP * LOCK_HEIGHT_M, LOCK_SOUNDS if locked else UNLOCK_SOUNDS, LOCK_SOUND_UNIT_M, LOCK_SOUND_REACH_M))
+		if locked and built_storage.has(position):
+			padlocks.append(built_storage[position])
 		if definition_id == "dev_storage_box_container" and built_storage.has(position):
 			continue
 		var searched: bool = entry.get(ClientContainerState.KEY_SEARCHED, false) == true
@@ -87,6 +105,12 @@ func sync(containers: Dictionary, focus: Vector3 = Vector3.ZERO, built_storage: 
 		batch.material_override = material
 		_root.add_child(batch)
 		_batches[key] = batch
+	if not padlocks.is_empty():
+		var hung: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		hung.name = "Padlocks"
+		hung.multimesh = StyleAModels.make_batch(StyleAModels.mesh_for(PADLOCK_ASSET), padlocks)
+		_root.add_child(hung)
+		_batches[PADLOCK_ASSET] = hung
 	_update_labels()
 
 

@@ -971,6 +971,58 @@ func test_built_storage_box_supports_put_take_interest_and_safe_demolition() -> 
 	_clean([a, b, c])
 
 
+## F-4: the builder's lock over the network: who is told what, who is shut out,
+## and that it is on disk before anybody is told.
+func test_only_the_builder_opens_a_locked_box_and_the_lock_is_saved_at_once() -> void:
+	_save_root = "user://test_saves/construction_net_%d" % Time.get_ticks_usec()
+	var persistence: WorldPersistence = WorldPersistence.new(SaveService.new(_save_root), _config)
+	_world = persistence.load_or_create(WORLD)
+	assert_not_null(_world)
+	assert_eq(_cluster.start_server(_world, persistence), OK)
+	var clients: Array[NetworkService] = await _join_two()
+	if clients.is_empty():
+		return
+	var a: NetworkService = clients[0]
+	var b: NetworkService = clients[1]
+	var placed: ActionResult = _building().place_structure(_world, STORAGE_BOX, SPAWN_TILE, NORTH, _id(a))
+	assert_true(placed.ok, placed.reason)
+	var structure_id: String = str(placed.event["structure_id"])
+	assert_true(_building().complete_structure(_world, structure_id).ok)
+	var container_id: String = _building().get_structure(structure_id).container_id
+	var seen := func(client: NetworkService) -> Array:
+		var entry: Dictionary = _container_net(client).client_state.get_container(container_id)
+		return [entry.get(ClientContainerState.KEY_OWNER_ID, "?"), entry.get(ClientContainerState.KEY_LOCKED, "?")]
+	for client: NetworkService in clients:
+		assert_true(await _eventually(func() -> bool: return seen.call(client) == [_id(a), false]), "everybody near knows whose box it is: %s" % str(seen.call(client)))
+	assert_eq(await _container_answer(b, func() -> int: return _container_net(b).request_open(container_id)), [true, ""])
+	assert_eq(await _container_answer(b, func() -> int: return _container_net(b).request_set_lock(container_id, true)), [false, ContainerService.REASON_NOT_OWNER])
+	var closed: Array[Array] = []
+	_container_net(b).client_state.session_closed.connect(func(id: String, reason: String) -> void: closed.append([id, reason]))
+	var save: SaveService = SaveService.new(_save_root)
+	var generation: int = save.current_generation(WORLD)
+	assert_eq(await _container_answer(a, func() -> int: return _container_net(a).request_set_lock(container_id, true)), [true, ""])
+	assert_eq(save.current_generation(WORLD), generation + 1, "saved at once, once")
+	assert_eq(seen.call(a), [_id(a), true], "the row comes before the answer")
+	assert_true(await _eventually(func() -> bool: return seen.call(b) == [_id(a), true] and closed == [[container_id, ContainerService.REASON_LOCKED]]), "bob's window closed: %s" % str(closed))
+	assert_eq(await _container_answer(b, func() -> int: return _container_net(b).request_open(container_id)), [false, ContainerService.REASON_LOCKED])
+	assert_eq(await _container_answer(b, func() -> int: return _container_net(b).request_set_lock(container_id, false)), [false, ContainerService.REASON_NOT_OWNER])
+	assert_eq(await _container_answer(a, func() -> int: return _container_net(a).request_set_lock(container_id, true)), [false, ContainerService.REASON_LOCK_ALREADY_IN_STATE])
+	# What a crash right now would leave, and who comes later.
+	var restarted: ServerWorld = WorldPersistence.new(SaveService.new(_save_root), _config).load_or_create(WORLD)
+	assert_eq((restarted.get_system(WorldCellService.SYSTEM_ID) as WorldCellService).load_all_saved_cells(restarted).size(), 0)
+	assert_true((restarted.get_system(ContainerService.SYSTEM_ID) as ContainerService).get_container(container_id).locked)
+	restarted = null
+	var c: NetworkService = await _cluster.join_client("carol")
+	assert_not_null(c)
+	assert_eq(seen.call(c), [_id(a), true], "the join fragment carries the lock")
+	# The owner opens it as it is, and unlocks it for the others.
+	assert_eq(await _container_answer(a, func() -> int: return _container_net(a).request_open(container_id)), [true, ""])
+	assert_eq(await _container_answer(a, func() -> int: return _container_net(a).request_set_lock(container_id, false)), [true, ""])
+	assert_eq(await _container_answer(c, func() -> int: return _container_net(c).request_open(container_id)), [true, ""])
+	assert_eq(_container_net(a).client_state.phase(), ClientContainerState.PHASE_OPEN)
+	_clean([a, b, c])
+
+
 # ------------------------------------------------------------ the campfire (docs/09 §15.5.1)
 
 func test_firewood_and_cooking_at_a_campfire_reach_every_client() -> void:

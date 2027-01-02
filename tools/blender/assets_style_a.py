@@ -152,7 +152,7 @@ class MeshParts:
 
 
 def make_storage_box(mesh):
-    """Build a timber chest with a raised lid, battens, hinges and latch."""
+    """Build a timber chest with a raised lid, battens, hinges and hasp (its lock: padlock.py)."""
     for x in (-0.40, 0.40):
         mesh.box((x, 0, 0.045), (0.14, 0.68, 0.09), "box_trim")
     mesh.box((0, 0, 0.31), (0.99, 0.63, 0.48), "box_trim")
@@ -170,8 +170,6 @@ def make_storage_box(mesh):
                 mesh.oval((x, y * 1.09, z), (0.025, 0.013, 0.025), "iron", 6)
         mesh.box((x, 0.367, 0.525), (0.123, 0.031, 0.100), "iron")
     mesh.box((0, -0.391, 0.526), (0.144, 0.040, 0.175), "iron")
-    mesh.box((0, -0.423, 0.499), (0.088, 0.024, 0.072), "brass")
-    mesh.box((0, -0.439, 0.497), (0.019, 0.010, 0.027), "iron")
 
 
 def point_at(obj, target):

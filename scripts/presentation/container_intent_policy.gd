@@ -13,6 +13,8 @@ extends RefCounted
 ##   take key      units of the stack under that cursor into the inventory
 ##   put key       units of the stack under the INVENTORY cursor
 ##                 (InventorySelectionPolicy) into the open container
+## The open key with the "use on others" modifier held locks or unlocks the
+## container that is open, else the nearest one (F-4).
 
 ## What the open key means in the current state.
 enum OpenAction { NONE, OPEN, CLOSE }

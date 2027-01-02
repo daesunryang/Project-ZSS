@@ -49,7 +49,7 @@ const ENTRIES: Array[Array] = [
 	["drink_key", Source.PRESENTATION, ClientInputActions.DRINK, GROUP_ACTION, "물 마시기"],
 	["bandage_key", Source.PRESENTATION, ClientInputActions.USE_BANDAGE, GROUP_ACTION, "붕대 감기"],
 	["cure_key", Source.PRESENTATION, ClientInputActions.USE_CURE, GROUP_ACTION, "치료제 쓰기"],
-	["treat_other_modifier_key", Source.PRESENTATION, ClientInputActions.TREAT_OTHER, GROUP_ACTION, "다른 사람에게 쓰기 (함께 누르기)"],
+	["treat_other_modifier_key", Source.PRESENTATION, ClientInputActions.TREAT_OTHER, GROUP_ACTION, "다른 사람에게 쓰기·상자 잠그기 (함께 누르기)"],
 	["rest_key", Source.PRESENTATION, ClientInputActions.REST, GROUP_ACTION, "눕기·일어나기"],
 	["prone_key", Source.PRESENTATION, ClientInputActions.PRONE, GROUP_ACTION, "엎드리기·일어서기"],
 	["select_previous_key", Source.PRESENTATION, ClientInputActions.SELECT_PREVIOUS, GROUP_ITEMS, "이전 물건 고르기"],

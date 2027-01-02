@@ -18,6 +18,7 @@ extends ServerSystem
 ##   try_close(world, player_id, container_id)
 ##   try_take(world, player_id, container_id, item_instance_id, quantity)
 ##   try_put(world, player_id, container_id, item_instance_id, quantity)
+##   try_set_lock(world, player_id, container_id, locked)   box-lock, below
 ##       requests of a player, checked against the player's server state.
 ##       `quantity` is 1..the stack, or InventoryService.WHOLE_STACK.
 ##   create_container(world, definition_id, position, loot_table_id = "",
@@ -31,7 +32,7 @@ extends ServerSystem
 ##               generation), public_body(container)   bodies (see below)
 ##   has_container, get_container (read-only), container_ids,
 ##   container_count, container_ids_in_cell, public_row, rows_in_cell,
-##   contents_of, session_phase, session_container_id, viewers_of,
+##   owner_of, contents_of, session_phase, session_container_id, viewers_of,
 ##   session_count, has_source
 ##   drain_events() -> Array[Dictionary]          (network read surface)
 ##
@@ -41,8 +42,12 @@ extends ServerSystem
 ##   2. the player can act                      player_dead, player_resting
 ##   3. the container is in memory              unknown_container
 ##   open:   4. within reach of the SERVER position   too_far
-##           5. not open by this player already       container_already_open,
+##           5. not locked by somebody else           container_locked
+##           6. not open by this player already       container_already_open,
 ##                                                    container_searching
+##   lock:   4. within reach                          too_far
+##           5. the player built it                   container_not_owner
+##           6. it changes something                  lock_already_in_state
 ##   close:  4. open (or being searched) by this player  container_not_open
 ##   take / put:
 ##           4. open by this player             container_not_open,
@@ -76,6 +81,12 @@ extends ServerSystem
 ## session ends by request, when the player is out of reach or cannot act
 ## any more (step() looks every tick), and when the container leaves memory.
 ##
+## Locks (F-4, docs/09 §15.8): a container that belongs to a structure a player
+## placed has that player as its owner (owner_of; StructureInstance.placed_by,
+## the same who may demolish it). The owner locks and unlocks it; while it is
+## locked nobody else opens it, and whoever had it open or was searching it is
+## told that it was closed. Everything else has no owner and no lock.
+##
 ## World cells (docs/09 §15.1): every container in memory is in
 ## ServerWorld.cell_index (kind "container") under the cell of its position.
 ## A cell's containers leave memory and come back unchanged, content
@@ -85,7 +96,7 @@ extends ServerSystem
 ## Events (drain_events; JSON-safe; every event has event_type, world_time
 ## and cell_id):
 ##   container_added     + the public row: the container exists now
-##   container_changed   + the public row: it was searched
+##   container_changed   + the public row: it was searched, locked or unlocked
 ##   container_session   {player_id, container_id, phase, reason, search_sec,
 ##                        items}: the player's session on that container is
 ##                        now "searching" (search_sec: how long), "open"
@@ -133,6 +144,9 @@ const BODY_DEFINITION_ID: String = "body"
 const MAX_BODY_SLOTS: int = 64
 ## Public row key: the body ({} for an ordinary container).
 const KEY_BODY: String = ContainerInstance.KEY_BODY
+## Public row keys: the player who may lock it ("" = nobody), and whether it is.
+const KEY_OWNER_ID: String = "owner_id"
+const KEY_LOCKED: String = ContainerInstance.KEY_LOCKED
 const REASON_BODY_NO_PUT: String = "body_no_put"
 const REASON_NOT_A_BODY: String = "not_a_body"
 const ENTITY_KIND_CONTAINER: String = ContainerInstance.ENTITY_KIND
@@ -149,6 +163,7 @@ const EVENT_CONTENTS: String = "container_contents"
 ## Success events of take and put (returned, not queued).
 const EVENT_ITEM_TAKEN: String = "container_item_taken"
 const EVENT_ITEM_PUT: String = "container_item_put"
+const EVENT_LOCK_SET: String = "container_lock_set"
 
 ## Phases of a session ("" = the player has none).
 const PHASE_NONE: String = ""
@@ -172,6 +187,10 @@ const REASON_ITEM_NOT_INSIDE: String = "item_not_in_container"
 const REASON_ITEM_NOT_CARRIED: String = InventoryService.REASON_NOT_IN_INVENTORY
 const REASON_CONTAINER_FULL: String = "container_full"
 const REASON_CONTAINER_NOT_EMPTY: String = "container_not_empty"
+## Also why a session was closed: its owner locked the box.
+const REASON_LOCKED: String = "container_locked"
+const REASON_NOT_OWNER: String = "container_not_owner"
+const REASON_LOCK_ALREADY_IN_STATE: String = "lock_already_in_state"
 ## The world has no container system (ContainerNetModule answers with it).
 const REASON_UNAVAILABLE: String = "containers_unavailable"
 ## Why a session was closed, besides too_far and what blocks the player's
@@ -417,6 +436,8 @@ func try_open(world: ServerWorld, player_id: String, container_id: String) -> Ac
 		return ActionResult.failure(REASON_UNKNOWN_CONTAINER)
 	if not _is_within_reach(world, player_id, container):
 		return ActionResult.failure(REASON_TOO_FAR)
+	if container.locked and owner_of(container) != player_id:
+		return ActionResult.failure(REASON_LOCKED)
 	var session: Session = _sessions.get(player_id, null)
 	if session != null:
 		if session.container_id == container_id:
@@ -513,6 +534,33 @@ func try_put(world: ServerWorld, player_id: String, container_id: String, item_i
 	return ActionResult.success({"event_type": EVENT_ITEM_PUT, "player_id": player_id, KEY_CONTAINER_ID: container_id, ENTRY_ITEM_ID: item_instance_id, ENTRY_DEFINITION_ID: definition_id, ENTRY_QUANTITY: units})
 
 
+## The player who built a box locks it (`locked`) or unlocks it (see the
+## header). It names the state it wants, so a request that comes late never
+## turns the lock the wrong way. Success event:
+##   {event_type: "container_lock_set", player_id, container_id, locked}
+func try_set_lock(world: ServerWorld, player_id: String, container_id: String, locked: bool) -> ActionResult:
+	var blocked: String = _actor_block_reason(world, player_id)
+	if not blocked.is_empty():
+		return ActionResult.failure(blocked)
+	var container: ContainerInstance = _containers.get(container_id, null)
+	if container == null:
+		return ActionResult.failure(REASON_UNKNOWN_CONTAINER)
+	if not _is_within_reach(world, player_id, container):
+		return ActionResult.failure(REASON_TOO_FAR)
+	if owner_of(container) != player_id:
+		return ActionResult.failure(REASON_NOT_OWNER)
+	if container.locked == locked:
+		return ActionResult.failure(REASON_LOCK_ALREADY_IN_STATE)
+	container.locked = locked
+	if locked:
+		for other_id: String in _sessions.keys():
+			if other_id != player_id and _sessions[other_id].container_id == container_id:
+				_close(_sessions[other_id], REASON_LOCKED)
+	_push_row_event(EVENT_CHANGED, container)
+	GameLogger.info("containers", "lock changed", {"entity_id": container_id, "player_id": player_id, "locked": locked})
+	return ActionResult.success({"event_type": EVENT_LOCK_SET, "player_id": player_id, KEY_CONTAINER_ID: container_id, KEY_LOCKED: locked})
+
+
 ## A player was hit (SurvivalService.player_damaged, connected by
 ## ServerComposition): a running search is interrupted. An open container
 ## stays open.
@@ -532,6 +580,15 @@ func has_container(container_id: String) -> bool:
 ## mutate.
 func get_container(container_id: String) -> ContainerInstance:
 	return _containers.get(container_id, null)
+
+
+## The player who may lock this container: who placed the structure it belongs
+## to ("" = nobody: map content, bodies, pieces a server rule placed).
+func owner_of(container: ContainerInstance) -> String:
+	var world: ServerWorld = _world()
+	var building: BuildingService = world.get_system(BuildingService.SYSTEM_ID) as BuildingService if world != null else null
+	var structure: StructureInstance = building.get_structure(container.structure_id) if building != null else null
+	return structure.placed_by if structure != null else ""
 
 
 ## Ids of the containers in memory, in the order they came into memory.
@@ -580,7 +637,8 @@ func container_ids_in_cell(world: ServerWorld, cell_id: String) -> PackedStringA
 
 
 ## What everybody near may know about a container (replication row):
-##   {container_id, definition_id, position: [x, y, z], searched, body}
+##   {container_id, definition_id, position: [x, y, z], searched, body,
+##    owner_id, locked}
 ## `body` is {} for an ordinary container, else public_body(). Not in it:
 ## what is inside, the loot table, who has it open.
 func public_row(container: ContainerInstance) -> Dictionary:
@@ -590,6 +648,8 @@ func public_row(container: ContainerInstance) -> Dictionary:
 		KEY_POSITION: [container.position.x, container.position.y, container.position.z],
 		KEY_SEARCHED: container.searched,
 		KEY_BODY: public_body(container),
+		KEY_OWNER_ID: owner_of(container),
+		KEY_LOCKED: container.locked,
 	}
 
 

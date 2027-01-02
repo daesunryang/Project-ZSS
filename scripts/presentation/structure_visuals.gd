@@ -63,7 +63,8 @@ class RegionLook:
 	var batches: Dictionary[String, MultiMeshInstance3D] = {}
 	## Ids that were given a pose or a door node at the last rebuild.
 	var drawn: PackedStringArray = []
-	var storage: Array[Vector3] = []
+	## The completed storage boxes: where their container is -> how they stand.
+	var storage: Dictionary[Vector3, Transform3D] = {}
 	## The flames, smoke and light of the completed campfires, by id.
 	var fires: Dictionary[String, CampfireView] = {}
 	var unfinished: PackedStringArray = []
@@ -105,7 +106,7 @@ var show_damage: bool = false:
 		_stale = _stale or value != show_damage
 		show_damage = value
 var _transforms: Dictionary[String, Transform3D] = {}
-var _completed_storage: Dictionary[Vector3, bool] = {}
+var _completed_storage: Dictionary[Vector3, Transform3D] = {}
 var _focus: Vector3 = Vector3.ZERO
 ## The mirror changed since the batches were built.
 var _stale: bool = false
@@ -330,14 +331,14 @@ func door_count() -> int:
 	return total
 
 
-func completed_storage() -> Dictionary[Vector3, bool]:
+## The completed storage boxes: where their container is -> how the model stands.
+func completed_storage() -> Dictionary[Vector3, Transform3D]:
 	flush()
 	if _storage_stale:
 		_storage_stale = false
 		_completed_storage.clear()
 		for region: Vector2i in _regions:
-			for home: Vector3 in _regions[region].storage:
-				_completed_storage[home] = true
+			_completed_storage.merge(_regions[region].storage)
 	return _completed_storage
 
 
@@ -490,7 +491,7 @@ func _rebuild_region(region: Vector2i, counted: bool = true) -> void:
 			look.unfinished.append(structure_id)
 		var slot: Vector3i = _mirror.slot_of(structure_id)
 		if complete and not definition.container_definition_id.is_empty():
-			look.storage.append(_grid.slot_home(slot))
+			look.storage[_grid.slot_home(slot)] = Transform3D(Basis(Vector3.UP, furniture_yaw(int(entry[ClientStructureState.KEY_ROTATION]))), _stand_at(structure_id))
 		if complete and definition.definition_id == CampfireView.DEFINITION_ID:
 			var fire: CampfireView = CampfireView.new(Vector2i(slot.x, slot.y), int(entry[ClientStructureState.KEY_FUEL]))
 			fire.position = GroundHeight.lifted(_grid.slot_anchor(slot))

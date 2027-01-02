@@ -1045,7 +1045,7 @@ func _food_stack(world: ServerWorld, inventory_id: String) -> ItemInstance:
 
 
 ## The container that stands on the tile of a spot and is in memory (the
-## smallest id when there are several), or null.
+## smallest id when there are several), or null. A locked one is not for NPCs.
 func _container_at(world: ServerWorld, spot_id: String) -> ContainerInstance:
 	var containers: ContainerService = world.get_system(ContainerService.SYSTEM_ID) as ContainerService
 	var place: Variant = _executor.spot_position(spot_id)
@@ -1056,7 +1056,7 @@ func _container_at(world: ServerWorld, spot_id: String) -> ContainerInstance:
 	ids.sort()
 	for container_id: String in ids:
 		var container: ContainerInstance = containers.get_container(container_id)
-		if container != null and _grid.tile_of(container.position) == tile:
+		if container != null and not container.locked and _grid.tile_of(container.position) == tile:
 			return container
 	return null
 

@@ -485,7 +485,7 @@ def crate(asset):
 
 def chest(asset):
     """Low timber chest: plank sides, steel corner straps and bands, a thick lid of four boards,
-    a hasp and padlock in front and a rope handle on each end."""
+    a hasp in front (the padlock of a locked one is padlock.py) and a rope handle on each end."""
     p = Piece("dev_storage_box")
     for x in (-0.28, 0.28):
         p.hard.span(x - 0.045, x + 0.045, -0.25, 0.25, 0.0, 0.04, "planks_v", grey(0.7), skip="bt")
@@ -506,9 +506,6 @@ def chest(asset):
     for x in (-0.24, 0.24):
         p.hard.span(x - 0.03, x + 0.03, -0.278, 0.278, 0.51, 0.626, "rust_metal", strap, skip="b")
     p.soft.span(-0.035, 0.035, -0.29, -0.256, 0.40, 0.56, "rust_metal", strap, skip="k")
-    p.round.pipe([(-0.016, -0.292, 0.43), (-0.016, -0.292, 0.395), (0.016, -0.292, 0.395), (0.016, -0.292, 0.43)], 0.005, "plastic",
-                 (0.5, 0.5, 0.5), sides=4)
-    p.soft.span(-0.026, 0.026, -0.305, -0.28, 0.345, 0.395, PAINT, (0.70, 0.60, 0.30))
     for side in (-1, 1):
         x = side * 0.377
         p.round.pipe([(x, -0.08, 0.40), (x + side * 0.018, -0.07, 0.36), (x + side * 0.023, 0.0, 0.32), (x + side * 0.018, 0.07, 0.36),

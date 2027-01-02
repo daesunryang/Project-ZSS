@@ -314,6 +314,14 @@ func test_a_change_rebuilds_only_its_region_and_draws_the_same() -> void:
 	assert_eq(visuals.dressed_count(), fresh.dressed_count())
 	assert_eq(visuals.completed_storage(), fresh.completed_storage())
 	assert_eq(visuals.completed_storage().size(), 3)
+	# How a box stands, for what hangs on its front: turned with the piece.
+	var turned: Array = (rows[4] as Array).duplicate()
+	turned[ClientStructureState.ROW_ROTATION] = 1
+	assert_eq(mirror.apply_rows([turned]), 1)
+	var home: Vector3 = grid.slot_home(mirror.slot_of(str(turned[0])))
+	assert_true(visuals.completed_storage()[home].is_equal_approx(visuals.transform_of(str(turned[0]))), "%s, the box %s" % [visuals.completed_storage()[home], visuals.transform_of(str(turned[0]))])
+	assert_true((visuals.completed_storage()[home].basis * Vector3.BACK).is_equal_approx(Vector3.LEFT), "its front faces -X")
+	assert_eq(mirror.apply_rows([rows[4]]), 1)
 	var names: PackedStringArray = []
 	for child: Node in root.get_children():
 		names.append("%s:%d" % [child.name, (child as MultiMeshInstance3D).multimesh.instance_count if child is MultiMeshInstance3D else -1])

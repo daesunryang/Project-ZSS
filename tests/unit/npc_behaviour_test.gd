@@ -411,6 +411,26 @@ func test_eating_takes_one_unit_from_the_container_and_lowers_hunger() -> void:
 	assert_eq(_json(_stage_document(world)), {"schema_version": 1.0, "stocked": [PANTRY]})
 
 
+## F-4: a box somebody locked is not for NPCs, whatever lies in it.
+func test_an_npc_takes_nothing_out_of_a_locked_box() -> void:
+	var started: Dictionary = _start([_tile_centre(PANTRY_TILE)])
+	var world: ServerWorld = started["world"]
+	var npc_id: String = started["ids"][0]
+	var boxes: Array[ContainerInstance] = [started["pantry"], started["bare"]]
+	for box: ContainerInstance in boxes:
+		box.locked = true
+		assert_false(world.inventory.spawn_detached_item(box.inventory_id, "dev_food_ration", 4).is_empty())
+	_begin(started, npc_id, NpcBehaviours.ACTION_EAT)
+	_run(world, 200)
+	assert_eq([_units(world, boxes[0].inventory_id), _units(world, boxes[1].inventory_id)], [4, 4], str(_events.log))
+	assert_true(_events.log.has("failed %s eat no_resource" % npc_id), str(_events.log))
+	for box: ContainerInstance in boxes:
+		box.locked = false
+	assert_eq(_begin(started, npc_id, NpcBehaviours.ACTION_EAT), "")
+	_run(world, 200)
+	assert_true(_events.log.has("finished %s eat" % npc_id), "the same box without the lock: %s" % str(_events.log))
+
+
 func test_eating_fails_without_food_and_an_npc_that_carries_food_eats_it() -> void:
 	var started: Dictionary = _start([Vector3(13.5, 0.0, 3.5), Vector3(3.5, 0.0, 5.5)])
 	var world: ServerWorld = started["world"]

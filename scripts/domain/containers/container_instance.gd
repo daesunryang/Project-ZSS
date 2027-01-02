@@ -25,6 +25,8 @@ const KEY_STRUCTURE_ID: String = "structure_id"
 ## written before them has neither (an ordinary container).
 const KEY_BODY: String = "body"
 const KEY_REMOVE_AT: String = "remove_at"
+## Optional key too: a save written before the lock has it not (unlocked).
+const KEY_LOCKED: String = "locked"
 ## Keys of `body`.
 const BODY_KIND: String = "kind"
 const BODY_OWNER_ID: String = "owner_id"
@@ -86,6 +88,8 @@ var body: Dictionary = {}
 ## inside; NO_REMOVE_TIME = only its owner removes it (a zombie corpse, an
 ## NPC body) or nothing does.
 var remove_at: float = NO_REMOVE_TIME
+## Only the player who built the box opens it (ContainerService.try_set_lock).
+var locked: bool = false
 
 
 func is_body() -> bool:
@@ -108,6 +112,7 @@ func to_dict() -> Dictionary:
 		KEY_STRUCTURE_ID: structure_id,
 		KEY_BODY: body.duplicate(true),
 		KEY_REMOVE_AT: remove_at,
+		KEY_LOCKED: locked,
 	}
 
 
@@ -145,6 +150,8 @@ static func from_dict(data: Dictionary) -> ContainerInstance:
 	var saved_remove_at: Variant = data.get(KEY_REMOVE_AT, NO_REMOVE_TIME)
 	if not _is_number(saved_remove_at) or not is_finite(float(saved_remove_at)):
 		return null
+	if typeof(data.get(KEY_LOCKED, false)) != TYPE_BOOL:
+		return null
 	var container: ContainerInstance = ContainerInstance.new()
 	container.container_id = str(data[KEY_CONTAINER_ID])
 	container.definition_id = str(data[KEY_DEFINITION_ID])
@@ -160,6 +167,7 @@ static func from_dict(data: Dictionary) -> ContainerInstance:
 	container.structure_id = str(linked_structure)
 	container.body = (saved_body as Dictionary).duplicate(true)
 	container.remove_at = float(saved_remove_at)
+	container.locked = bool(data.get(KEY_LOCKED, false))
 	return container
 
 

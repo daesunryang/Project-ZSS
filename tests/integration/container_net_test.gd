@@ -47,6 +47,7 @@ const CONTAINER_RPCS: Dictionary[String, int] = {
 	"_rpc_request_container_close": MultiplayerAPI.RPC_MODE_ANY_PEER,
 	"_rpc_request_container_take": MultiplayerAPI.RPC_MODE_ANY_PEER,
 	"_rpc_request_container_put": MultiplayerAPI.RPC_MODE_ANY_PEER,
+	"_rpc_request_container_lock": MultiplayerAPI.RPC_MODE_ANY_PEER,
 	"_rpc_container_result": MultiplayerAPI.RPC_MODE_AUTHORITY,
 	"_rpc_container_rows": MultiplayerAPI.RPC_MODE_AUTHORITY,
 	"_rpc_containers_removed": MultiplayerAPI.RPC_MODE_AUTHORITY,
@@ -564,6 +565,10 @@ func test_forged_and_malformed_requests_are_refused_and_reveal_nothing() -> void
 		assert_eq(await _take(a, container_id, bob_items[0], 1), [false, ContainerService.REASON_UNKNOWN_CONTAINER], container_id)
 		assert_eq(await _put(a, container_id, alice_items[0], 1), [false, ContainerService.REASON_UNKNOWN_CONTAINER], container_id)
 		assert_eq(await _close(a, container_id), [false, ContainerService.REASON_UNKNOWN_CONTAINER], container_id)
+		assert_eq(await _answer(a, func() -> int: return module.request_set_lock(container_id, true)), [false, ContainerService.REASON_UNKNOWN_CONTAINER], container_id)
+	# A container nobody built cannot be locked.
+	assert_eq(await _answer(a, func() -> int: return module.request_set_lock(box_id, true)), [false, ContainerService.REASON_NOT_OWNER])
+	assert_false(_containers().get_container(box_id).locked)
 	# Not opened: nothing can be taken or put, and nothing is learnt about
 	# what is inside (an item that is inside and one that is not answer alike).
 	assert_eq(await _take(a, box_id, bob_items[0], 1), [false, ContainerService.REASON_NOT_OPEN])
@@ -595,7 +600,9 @@ func test_forged_and_malformed_requests_are_refused_and_reveal_nothing() -> void
 	module.send_raw_put_request(1007, box_id, "", 1)
 	module.send_raw_put_request(1008, box_id, alice_items[0], "all")
 	module.send_raw_put_request(1009, Vector3.ZERO, alice_items[0], 1)
-	const MALFORMED: int = 11
+	module.send_raw_lock_request(1010, box_id, 1)
+	module.send_raw_lock_request(1011, "", true)
+	const MALFORMED: int = 13
 	assert_true(await _wait(func() -> bool: return server.rejected_intent_count() - rejected_before == MALFORMED), "every malformed request was rejected (%d)" % (server.rejected_intent_count() - rejected_before))
 	await _settle()
 	assert_eq(results, [
@@ -608,6 +615,8 @@ func test_forged_and_malformed_requests_are_refused_and_reveal_nothing() -> void
 		[1007, false, IntentValidator.REASON_BAD_ITEM_ID],
 		[1008, false, IntentValidator.REASON_BAD_TYPE],
 		[1009, false, IntentValidator.REASON_BAD_TYPE],
+		[1010, false, IntentValidator.REASON_BAD_TYPE],
+		[1011, false, ContainerNetModule.REASON_BAD_CONTAINER_ID],
 	], "a request without a usable request id gets no answer")
 	# A request cannot carry more than its arguments (no "for player X", no
 	# position, no target inventory): the engine refuses a call with more
@@ -746,7 +755,7 @@ func test_a_search_takes_time_and_tells_nothing_until_it_is_over() -> void:
 # ------------------------------------------------------------ rules (no network)
 
 func test_rpc_table_settings_and_composition() -> void:
-	assert_eq(BuildInfo.PROTOCOL_VERSION, 52, "the container RPCs are a protocol change (15, P3-3; 14 was P3-5)")
+	assert_eq(BuildInfo.PROTOCOL_VERSION, 53, "the container RPCs are a protocol change (15, P3-3; 14 was P3-5)")
 	var shipped: ContainerNetSettings = ContainerNetSettings.load_or_default()
 	assert_eq(shipped.validate().size(), 0)
 	var config: CompositionConfig = CompositionConfig.from_defaults()

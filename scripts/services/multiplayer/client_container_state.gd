@@ -6,7 +6,8 @@ extends RefCounted
 ## what does not fit is counted (rejected_payload_count) and left out.
 ##
 ## The containers: `containers` = container_id -> {definition_id, position:
-## Vector3, searched: bool}. Only the containers of the cells around the
+## Vector3, searched: bool, body, owner_id ("" = nobody may lock it), locked:
+## bool}. Only the containers of the cells around the
 ## local player are in it (the server takes the others away again).
 ##
 ## The session of the local player: which container is being searched or is
@@ -19,9 +20,10 @@ extends RefCounted
 ## under KEY_BODY ({} for an ordinary container).
 ##
 ## Wire formats:
-##   container row   [container_id, definition_id, x, y, z, searched, body]
+##   container row   [container_id, definition_id, x, y, z, searched, body,
+##                    owner_id, locked]
 ##   item row        [item_instance_id, definition_id, quantity, slot]
-##   join fragment   {schema_version: 2, containers: [container row, ...]}
+##   join fragment   {schema_version: 3, containers: [container row, ...]}
 
 ## A container appeared in / changed in / left the mirror.
 signal container_added(container_id: String)
@@ -37,8 +39,8 @@ signal contents_changed
 ## server gives (ContainerService.REASON_*).
 signal session_closed(container_id: String, reason: String)
 
-## 2: rows carry the public body (corpse-loot).
-const SCHEMA_VERSION: int = 2
+## 2: rows carry the public body (corpse-loot). 3: who built it and the lock.
+const SCHEMA_VERSION: int = 3
 const KEY_SCHEMA_VERSION: String = "schema_version"
 const KEY_CONTAINERS: String = "containers"
 ## Mirror entry keys.
@@ -46,12 +48,14 @@ const KEY_DEFINITION_ID: String = "definition_id"
 const KEY_POSITION: String = "position"
 const KEY_SEARCHED: String = "searched"
 const KEY_BODY: String = ContainerInstance.KEY_BODY
+const KEY_OWNER_ID: String = ContainerService.KEY_OWNER_ID
+const KEY_LOCKED: String = ContainerService.KEY_LOCKED
 ## Keys of one entry of contents().
 const KEY_ITEM_ID: String = "item_instance_id"
 const KEY_QUANTITY: String = "quantity"
 const KEY_SLOT: String = "slot"
 ## Container row layout.
-const ROW_SIZE: int = 7
+const ROW_SIZE: int = 9
 const ROW_ID: int = 0
 const ROW_DEFINITION: int = 1
 const ROW_X: int = 2
@@ -59,6 +63,8 @@ const ROW_Y: int = 3
 const ROW_Z: int = 4
 const ROW_SEARCHED: int = 5
 const ROW_BODY: int = 6
+const ROW_OWNER: int = 7
+const ROW_LOCKED: int = 8
 ## Item row layout.
 const ITEM_ROW_SIZE: int = 4
 const ITEM_ID: int = 0
@@ -325,6 +331,8 @@ func is_valid_row(value: Variant) -> bool:
 		return false
 	if not _is_valid_id(str(row[ROW_ID])) or not _catalog.has(str(row[ROW_DEFINITION])):
 		return false
+	if typeof(row[ROW_OWNER]) != TYPE_STRING or str(row[ROW_OWNER]).length() > MAX_ID_LENGTH or typeof(row[ROW_LOCKED]) != TYPE_BOOL:
+		return false
 	for index: int in [ROW_X, ROW_Y, ROW_Z]:
 		if typeof(row[index]) != TYPE_FLOAT and typeof(row[index]) != TYPE_INT:
 			return false
@@ -420,6 +428,8 @@ func _entry_of(row: Array) -> Dictionary:
 		KEY_POSITION: Vector3(float(row[ROW_X]), float(row[ROW_Y]), float(row[ROW_Z])),
 		KEY_SEARCHED: bool(row[ROW_SEARCHED]),
 		KEY_BODY: (row[ROW_BODY] as Dictionary).duplicate(true),
+		KEY_OWNER_ID: str(row[ROW_OWNER]),
+		KEY_LOCKED: bool(row[ROW_LOCKED]),
 	}
 
 

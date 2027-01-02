@@ -395,3 +395,60 @@ func test_an_open_body_has_no_put_key_and_an_open_crate_has() -> void:
 	await _press(ClientInputActions.CONTAINER_OPEN)
 	assert_true(await _wait(func() -> bool: return mirror.phase() == ClientContainerState.PHASE_OPEN and mirror.open_container_id() == crate_id), "the crate is open")
 	assert_true(await _wait(func() -> bool: return _hud(view).contains("넣기 [I]")), "an open crate has the put key (%s)" % _hud(view))
+
+
+## F-4: the open key with the "use on others" key held locks the box this player
+## built; the label, the padlock and the HUD follow. Somebody else's stays shut.
+func test_the_lock_key_locks_an_own_box_and_a_locked_one_says_so() -> void:
+	assert_true(_start_server(), "server started")
+	var viewer: PlayerState = _world.join("viewer")
+	var building: BuildingService = _world.get_system(BuildingService.SYSTEM_ID) as BuildingService
+	var ids: Array[String] = []
+	for owner: Array in [[viewer.player_id, Vector2i(1, 0)], ["player_somebody", Vector2i(8, 0)]]:
+		var placed: ActionResult = building.place_structure(_world, "dev_storage_box", owner[1], 1, str(owner[0]))
+		assert_true(placed.ok and building.complete_structure(_world, str(placed.event["structure_id"])).ok, placed.reason)
+		ids.append(building.get_structure(str(placed.event["structure_id"])).container_id)
+	_containers().get_container(ids[1]).locked = true
+	_world.leave(viewer.player_id)
+	var bootstrap: GameBootstrap = _start_session("viewer")
+	if bootstrap == null:
+		return
+	var view: ClientView = bootstrap.get_client_view() as ClientView
+	var mirror: ClientContainerState = (bootstrap.get_network().get_module(ContainerNetModule.MODULE_NAME) as ContainerNetModule).client_state
+	var guard: float = ClientPresentationSettings.load_or_default().container_min_interval_sec + 0.1
+	var box: String = ContainerCatalog.load_directory().get_definition("dev_storage_box_container").display_name
+	var padlocks := func() -> int:
+		var found: Array[Node] = _markers(view).find_children("Padlocks", "MultiMeshInstance3D", false, false).filter(func(node: Node) -> bool: return not node.is_queued_for_deletion())
+		return (found[0] as MultiMeshInstance3D).multimesh.instance_count if not found.is_empty() else 0
+	assert_true(await _wait(func() -> bool: return view.container_candidate_id() == ids[0] and padlocks.call() == 1), "his box is near, the other one is locked")
+	assert_eq(_hud(view), "보관함 열기 [H]: %s | 잠그기 [Alt+H]" % box)
+	_hold(ClientInputActions.TREAT_OTHER)
+	await _press(ClientInputActions.CONTAINER_OPEN)
+	_release(ClientInputActions.TREAT_OTHER)
+	assert_true(await _wait(func() -> bool: return _hud(view) == "보관함 열기 [H]: %s (잠김) | 잠금 풀기 [Alt+H]" % box), _hud(view))
+	assert_true(_containers().get_container(ids[0]).locked, "the server locked it")
+	assert_eq(mirror.phase(), ClientContainerState.PHASE_NONE, "and did not open it")
+	assert_true(await _wait(func() -> bool: return padlocks.call() == 2 and _marker_text(view, ids[0]) == "%s (잠김)" % box), _marker_text(view, ids[0]))
+	# Its owner opens it all the same and unlocks it while it is open.
+	await _pause(guard)
+	await _press(ClientInputActions.CONTAINER_OPEN)
+	assert_true(await _wait(func() -> bool: return mirror.phase() == ClientContainerState.PHASE_OPEN and _hud(view).contains("잠금 풀기 [Alt+H]")), _hud(view))
+	await _pause(guard)
+	_hold(ClientInputActions.TREAT_OTHER)
+	await _press(ClientInputActions.CONTAINER_OPEN)
+	_release(ClientInputActions.TREAT_OTHER)
+	assert_true(await _wait(func() -> bool: return not _containers().get_container(ids[0]).locked and _hud(view).contains("잠그기 [Alt+H]") and padlocks.call() == 1), _hud(view))
+	assert_eq(mirror.phase(), ClientContainerState.PHASE_OPEN, "it stays open")
+	# Somebody else's locked box.
+	_world.get_player(bootstrap.get_network().client_state.local_player_id).position = Vector3(8.0, 0.0, 1.0)
+	assert_true(await _wait(func() -> bool: return mirror.phase() == ClientContainerState.PHASE_NONE and _hud(view) == "열 수 없음: %s (잠김)" % box), _hud(view))
+	for modifier: bool in [false, true]:
+		await _pause(guard)
+		if modifier:
+			_hold(ClientInputActions.TREAT_OTHER)
+		await _press(ClientInputActions.CONTAINER_OPEN)
+		if modifier:
+			_release(ClientInputActions.TREAT_OTHER)
+		var said: String = ClientPresentationFormatter.format_container_result(false, ContainerService.REASON_NOT_OWNER if modifier else ContainerService.REASON_LOCKED)
+		assert_true(await _wait(func() -> bool: return _notice(view) == said), _notice(view))
+	assert_true(_containers().get_container(ids[1]).locked)

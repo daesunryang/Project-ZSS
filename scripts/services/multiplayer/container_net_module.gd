@@ -16,6 +16,8 @@ extends NetModule
 ##   client -> server  _rpc_request_container_put(request_id:int,
 ##                         container_id:String, item_instance_id:String,
 ##                         quantity:int)                             reliable, ch0
+##   client -> server  _rpc_request_container_lock(request_id:int,
+##                         container_id:String, locked:bool)         reliable, ch0
 ##   server -> client  _rpc_container_result(request_id:int, ok:bool,
 ##                         reason:String)                            reliable, ch0
 ##   server -> near    _rpc_container_rows(rows:Array)               reliable, ch0
@@ -33,7 +35,7 @@ extends NetModule
 ## inventory or a result. Server checks, in order: joined (`not_joined`),
 ## argument types (`bad_type`), request id >= 0 (`bad_sequence`), the other
 ## arguments (`bad_container_id`, `bad_item_id`, `bad_quantity`), request
-## rate (`rate_limited`, one bucket for all four intents), then the rule
+## rate (`rate_limited`, one bucket for all five intents), then the rule
 ## (ContainerService: `too_far`, `container_not_open`, `container_full`,
 ## ...). Every refusal is counted (NetworkService.rejected_intent_count) and
 ## changes nothing. The result goes to the requester only; `reason` is ""
@@ -41,10 +43,10 @@ extends NetModule
 ##
 ## Who is told what (docs/00 ADR-009, ADR-026):
 ##   - That a container exists (id, definition, position, whether it was
-##     searched) goes to the peers that are told about its cell
+##     searched, who built it and whether it is locked) goes to the peers that are told about its cell
 ##     (NetworkService.cell_interest, docs/09 §15.2), and only to them: in
 ##     the join fragment, when a peer gains or loses the cell, and when a
-##     container is created or searched.
+##     container is created, searched, locked or unlocked.
 ##   - What is INSIDE goes only to the peers whose player has that container
 ##     open: everything when it opens (_rpc_container_session "open"), then
 ##     every change while it stays open (_rpc_container_items). A player who
@@ -60,13 +62,13 @@ extends NetModule
 ##   - What changed is sent before the result of the request that caused it
 ##     (same ordered channel).
 ##
-## Saving: an accepted take or put is saved before anything about it is
+## Saving: an accepted take, put or lock is saved before anything about it is
 ## sent (like a pickup and a drop). Opening, searching and closing are not
 ## saved at once: a search is repeatable (the loot is decided by the seed)
 ## and is saved with the next save.
 ##
 ## Client surface (presentation): request_open(), request_close(),
-## request_take(), request_put(), the `container_result` signal and the
+## request_take(), request_put(), request_set_lock(), the `container_result` signal and the
 ## mirror `client_state`. The mirror has no authority.
 
 ## Client: answer to one of this client's own container requests.
@@ -78,13 +80,15 @@ const INTENT_OPEN: String = "container_open"
 const INTENT_CLOSE: String = "container_close"
 const INTENT_TAKE: String = "container_take"
 const INTENT_PUT: String = "container_put"
+const INTENT_LOCK: String = "container_lock"
 ## Returned by the request_*() functions when nothing was sent.
 const NO_REQUEST: int = 0
 ## Longest reason code a client accepts in a result.
 const REASON_MAX_LENGTH: int = 64
 const REASON_BAD_CONTAINER_ID: String = "bad_container_id"
-## Save reason (logs only).
+## Save reasons (logs only).
 const SAVE_REASON_TRANSFER: String = "container_transfer"
+const SAVE_REASON_LOCK: String = "container_lock"
 
 var client_state: ClientContainerState = null
 ## Client: results from the server that failed validation.
@@ -178,6 +182,8 @@ static func encode_row(public_row: Dictionary) -> Array:
 		float(position[2]),
 		public_row.get(ContainerService.KEY_SEARCHED, false) == true,
 		(public_row.get(ContainerService.KEY_BODY, {}) as Dictionary).duplicate(true),
+		str(public_row.get(ContainerService.KEY_OWNER_ID, "")),
+		public_row.get(ContainerService.KEY_LOCKED, false) == true,
 	]
 
 
@@ -295,6 +301,21 @@ func _rpc_request_container_put(request_id: Variant, container_id: Variant, item
 	var player_id: String = _begin(INTENT_PUT, request_id, validate_item_request(request_id, container_id, item_instance_id, quantity))
 	if not player_id.is_empty():
 		_finish(player_id, int(request_id), str(container_id), _containers.try_put(_world, player_id, str(container_id), str(item_instance_id), int(quantity)), true)
+
+
+@rpc("any_peer", "call_remote", "reliable", 0)
+func _rpc_request_container_lock(request_id: Variant, container_id: Variant, locked: Variant) -> void:
+	if network == null or not network.is_server():
+		return
+	var invalid: String = validate_container_request(request_id, container_id) if typeof(locked) == TYPE_BOOL else IntentValidator.REASON_BAD_TYPE
+	var player_id: String = _begin(INTENT_LOCK, request_id, invalid)
+	if player_id.is_empty():
+		return
+	# Whose box it is is never an argument: the server knows who built it.
+	var result: ActionResult = _containers.try_set_lock(_world, player_id, str(container_id), bool(locked))
+	if result.ok:
+		network.persist(SAVE_REASON_LOCK)
+	_finish(player_id, int(request_id), str(container_id), result, false)
 
 
 ## The checks every container intent starts with (see the header). Returns
@@ -504,7 +525,7 @@ func _send_result(peer_id: int, request_id: int, ok: bool, reason: String) -> vo
 ## Asks the server to open (search) a container. Returns the request id the
 ## `container_result` signal will carry, or NO_REQUEST when nothing was sent
 ## (not a joined client). Nothing is decided here; the same goes for the
-## three functions below.
+## four functions below.
 func request_open(container_id: String) -> int:
 	if not _can_request():
 		return NO_REQUEST
@@ -542,6 +563,15 @@ func request_put(container_id: String, item_instance_id: String, quantity: int) 
 	return _last_request_id
 
 
+## Asks the server to lock (or unlock) a box this player built.
+func request_set_lock(container_id: String, locked: bool) -> int:
+	if not _can_request():
+		return NO_REQUEST
+	_last_request_id += 1
+	send_raw_lock_request(_last_request_id, container_id, locked)
+	return _last_request_id
+
+
 ## The send_raw_* functions send an arbitrary request without any
 ## client-side check (tests: malformed or forged input through the real RPC
 ## path).
@@ -563,6 +593,11 @@ func send_raw_take_request(request_id: Variant, container_id: Variant, item_inst
 func send_raw_put_request(request_id: Variant, container_id: Variant, item_instance_id: Variant, quantity: Variant) -> void:
 	if network != null and network.is_client():
 		_rpc_request_container_put.rpc_id(NetworkService.SERVER_PEER_ID, request_id, container_id, item_instance_id, quantity)
+
+
+func send_raw_lock_request(request_id: Variant, container_id: Variant, locked: Variant) -> void:
+	if network != null and network.is_client():
+		_rpc_request_container_lock.rpc_id(NetworkService.SERVER_PEER_ID, request_id, container_id, locked)
 
 
 @rpc("authority", "call_remote", "reliable", 0)

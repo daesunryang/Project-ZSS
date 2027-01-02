@@ -84,6 +84,14 @@
 - "Filling up a water bottle.wav" by asagatov, https://freesound.org/s/323003/ (`draw_1`)
 - "Water pouring into bottle" by GreenHill08, https://freesound.org/s/871007/ (`draw_2`)
 
+## Padlock (freesound.org)
+
+- `assets/audio/padlock/` is mixed by `tools/audio/padlock_sounds.mjs` out of the recordings below. Every page said CC0 1.0 (public domain) on 2027-01-03. No credit is required; this list is the record. The recordings themselves are not in this repository (the public preview files were used).
+- "Lock 1 - Close Lock 3.wav" by SpaceJoe, https://freesound.org/s/342618/ (`lock_1`)
+- "Lock 1 - Close Lock 2.wav" by SpaceJoe, https://freesound.org/s/342619/ (`lock_2`)
+- "Turning the key in a steel padlock" by ani_music, https://freesound.org/s/632480/ (`unlock_*`)
+- "Lock 1 - Remove Key 2.wav" by SpaceJoe, https://freesound.org/s/342631/ (`unlock_2`)
+
 ## Muzzle flames (Kenney Particle Pack)
 
 - "Particle Pack" 1.1 by Kenney, https://kenney.nl/assets/particle-pack, CC0 1.0 (public domain). No credit is required; this line is the record.
