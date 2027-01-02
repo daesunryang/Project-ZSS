@@ -447,7 +447,8 @@ func _tend_fires() -> void:
 				# kneel shoulder to shoulder still touch.
 				var side: Vector3 = _player_actors[player_id].global_position - (fire as Vector3)
 				fire = (fire as Vector3) + Vector3(side.x, 0.0, side.z).limit_length(SHARED_FIRE_M)
-		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null, _build_presentation.bench_place(place_id), _build_presentation.garden_place(place_id))
+		_player_actors[player_id].tend(fire, recipe.any_tool_of[0] if recipe != null and not recipe.any_tool_of.is_empty() else "", fire == null, _build_presentation.bench_place(place_id),
+			_build_presentation.garden_place(place_id), works.recipe_of(player_id) == FarmRules.ACTION_HARVEST)
 	_build_presentation.visuals().show_pots(pots)
 
 

@@ -83,6 +83,8 @@ var by_hand: bool = false
 var bench: Variant = null
 ## The garden bed (world place) the work without a fire is done at; null = none.
 var garden: Variant = null
+## What is done there is a harvest (GardenSound), not planting.
+var harvests: bool = false
 
 var _clock_sec: float = 0.0
 var _stick: MeshInstance3D = MeshInstance3D.new()
@@ -140,7 +142,10 @@ func _process(delta: float) -> void:
 		_at_garden = not _at_fire and not _at_bench and garden != null
 		_place = fire if _at_fire else bench if _at_bench else garden if _at_garden else _actor.global_position
 	_move(works, KNEEL_SEC, RISE_SEC, delta)
+	var strokes: int = _strokes_done()
 	_clock_sec += delta
+	if works and _at_garden and _amount > 0.6 and _strokes_done() > strokes:
+		_actor.get_parent().add_child(GardenSound.new(_place, GardenSound.PICKS if harvests else GardenSound.DIGS))
 	if _actor._firearm_pivot != null:
 		_actor._firearm_pivot.visible = _amount == 0.0
 	if not _is_busy():
@@ -196,6 +201,12 @@ func _kneel(share: float) -> void:
 	ankle = Vector3(joint.x + 0.02, left_foot.origin.y, joint.z + thigh_m * FRONT_FOOT)
 	_bend("LeftUpLeg", "LeftLeg", "LeftFoot", left_foot.origin.lerp(ankle, share), left_knee.lerp(ankle + Vector3(0.03, shin_m, 0.10), share))
 	_turn_to("LeftFoot", left_foot.basis)
+
+
+## How often the right hand has been down, at the lowest point of its stroke
+## (_work_by_hand).
+func _strokes_done() -> int:
+	return floori(_clock_sec / WORK_STROKE_SEC + 0.25)
 
 
 ## The left hand holds still what the right one works on.

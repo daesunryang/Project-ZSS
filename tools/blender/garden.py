@@ -1,5 +1,5 @@
 """What players grow food with (branch f7-farming), with Blender 5.3: the raised bed, the rain
-barrel, five crops in three stages (1 sprouts, 2 half grown, 3 ripe), the vegetables one picks
+barrel, thirteen crops in three stages (1 sprouts, 2 half grown, 3 ripe), the vegetables one picks
 and their seed packets. The side one works at is -Y here, +Z in the game.
 
 Run from the repository root (needs node and magick on PATH):
@@ -40,7 +40,7 @@ from realpilot_env_furniture2 import AGED  # noqa: E402
 from realpilot_env_furniture_kit import Piece, grey, hsh, mix, mul, vnoise, worn  # noqa: E402
 
 TAU = math.tau
-CROPS = ("lettuce", "radish", "potato", "tomato", "strawberry")
+CROPS = ("lettuce", "radish", "potato", "tomato", "strawberry", "spinach", "carrot", "bean", "cabbage", "chili", "wheat", "corn", "pumpkin")
 BED_TRIANGLES, BARREL_TRIANGLES = 600, 1200
 STAGE_TRIANGLES = (1200, 3000, 3000)
 ITEM_TRIANGLES = 3000
@@ -233,7 +233,10 @@ def line(distance, width):
 # dark, middle, light, rib and stalk
 LEAVES = {"lettuce": ("6f9439", "a0bd55", "cbd883", "e6ebc4", "d9e1b0"), "radish": ("3d6528", "5c8738", "83a553", "c3d09b", "b3c584"),
           "potato": ("2f4d24", "44672f", "62863f", "88a465", "6d8a4c"), "tomato": ("3a5c2b", "527a38", "76984f", "99b071", "7d9a58"),
-          "strawberry": ("34582a", "4b7532", "6d9346", "9db573", "a0935f")}
+          "strawberry": ("34582a", "4b7532", "6d9346", "9db573", "a0935f"), "spinach": ("27491f", "3b6a2b", "5a8a3d", "8fae62", "9db874"),
+          "carrot": ("3f6b2c", "5a8c3a", "7dab54", "9dbf72", "8fb163"), "bean": ("46692c", "668a3a", "8fae56", "b3c67e", "8a9c58"),
+          "cabbage": ("638d6c", "8ab083", "b4cf9f", "e6edd4", "d3e0be"), "chili": ("2c5526", "41752f", "62944a", "8fb06a", "6f9450"),
+          "corn": ("35602a", "4f8036", "76a04e", "cfdca0", "86a85c"), "pumpkin": ("35592a", "4d7837", "6f964e", "b7c98f", "7f9c58")}
 
 
 def leaf_paint(look, rng, leaflets, rib=0.0012, veins=6.0, slope=1.1, old=0.0, foot=0.78, quilt=0.0007):
@@ -343,6 +346,113 @@ def tuber_paint(rng):
             color, height = blend(color, srgb("7b5a36"), 0.7 * spot), height - 0.0016 * spot
         dirt = np.clip(2.4 * (cloud(x, y, 0.025, seed + 7) - 0.56), 0, 0.7)
         return blend(color, srgb("5f4934"), dirt), height, np.full(x.shape, 0.8)
+    return paint
+
+
+def carrot_paint(rng, high):
+    """A carrot from its tail up to the green shoulder."""
+    seed = rng.randrange(900)
+
+    def paint(x, y):
+        up = y / high
+        rings = cloud(x * 0.12, y, 0.003, seed)
+        color = blend(srgb("d4601c"), srgb("ee8a34"), cloud(x, y, 0.02, seed) * 1.5 - 0.2)
+        color = blend(color, srgb("a8481a"), 0.55 * (rings > 0.70))
+        color = blend(color, srgb("7d7a35"), (up - 0.93) * 11)
+        dirt = np.clip(1.8 * (cloud(x, y, 0.016, seed + 5) - 0.56), 0, 0.7)
+        return blend(color, srgb("6b4b32"), dirt), -0.0005 * (rings > 0.70), 0.48 + 0.35 * dirt
+    return paint
+
+
+def cabbage_paint(rng, around, high, count=5):
+    """A closed head: leaves that lie over each other, each with its ribs."""
+    seed, turns = rng.randrange(900), [TAU * k / count + rng.uniform(-0.25, 0.25) for k in range(count)]
+    tops = [rng.uniform(0.80, 1.02) for _k in range(count)]
+
+    def paint(x, y):
+        color, height = blend(srgb("c2d3a0"), srgb("e0e9c6"), cloud(x, y, 0.03, seed)), np.zeros(x.shape)
+        s = y / high
+        for index, (turn, top) in enumerate(zip(turns, tops)):
+            a = (x / around * TAU - turn + math.pi) % TAU - math.pi
+            t = a / (1.25 * np.sqrt(np.clip(1 - (s / top) ** 3, 1e-4, 1)) + 1e-6)
+            inside = (np.abs(t) < 1) & (s < top)
+            big = cloud(x, y, 0.035, seed + index)
+            phase = s * 6.0 - np.abs(t) * 2.2 + 0.5 * (big - 0.5)
+            side = line(phase - np.round(phase), 0.09) * np.clip(1.1 - np.abs(t), 0, 1)
+            main = line(a * around / TAU, 0.0030 * (1.5 - np.clip(s, 0, 1)))
+            leaf = blend(srgb("8fb07c"), srgb("c0d49c"), 0.15 + 1.1 * big)
+            leaf = blend(leaf, srgb("edf1da"), 0.45 * side + 0.85 * main + 0.5 * line(1 - np.abs(t), 0.05))
+            color = np.where(inside[..., None], leaf * rng_tone(seed, index), color)
+            height = np.where(inside, 0.0010 * main + 0.0005 * side + 0.0016 * (1 - np.abs(t) ** 8), height)
+        return color, height, 0.42 + 0.15 * cloud(x, y, 0.01, seed)
+    return paint
+
+
+def rng_tone(seed, index):
+    return 0.92 + 0.14 * hsh(seed, index, 3)
+
+
+def chili_paint(rng, high, ripe=1.0):
+    seed, tone = rng.randrange(900), rng.uniform(0.86, 1.10)
+
+    def paint(x, y):
+        color = blend(srgb("9e120e"), srgb("cf2617"), cloud(x, y, 0.02, seed) * 1.5 - 0.2)
+        color = blend(color, srgb("4c7a2b"), (1 - ripe) * 1.0 + 0.0 * y)
+        cap = y < 0.05 * high
+        return blend(color * tone, srgb("5b8036"), cap * 1.0), 0.0005 * cloud(x * 2, y * 0.4, 0.012, seed), np.where(cap, 0.6, 0.22)
+    return paint
+
+
+def pod_paint(rng, high, colors=("7d9648", "a9bd68"), lumps=3):
+    seed = rng.randrange(900)
+
+    def paint(x, y):
+        bulge = 0.5 - 0.5 * np.cos(y / high * TAU * lumps)
+        color = blend(srgb(colors[0]), srgb(colors[1]), 0.55 * bulge + 0.8 * (cloud(x, y, 0.01, seed) - 0.3))
+        return blend(color, srgb("6d5b32"), 0.5 * (cloud(x, y, 0.006, seed + 3) > 0.74)), 0.0004 * bulge + 0.0003 * cloud(x, y, 0.0015, seed), np.full(x.shape, 0.75)
+    return paint
+
+
+def corn_paint(rng, around, high, husk=0.0, rows=14):
+    """Rows of kernels; below `husk` (share of the length) the green leaves are still on."""
+    seed = rng.randrange(900)
+
+    def paint(x, y):
+        a, b = x / around * rows, y / 0.0066
+        da, db = a - np.round(a), b - np.round(b)
+        edge = np.clip(np.maximum(np.abs(da), np.abs(db)) * 2, 0, 1)
+        color = blend(srgb("dc9a22"), srgb("f4c94e"), 1.2 * cloud(np.round(a) * 0.01, np.round(b) * 0.01, 0.013, seed) + 0.25 - 0.3 * db)
+        color = blend(color, srgb("9a6a1c"), (edge - 0.74) * 3.2)
+        height = 0.0014 * (1 - edge ** 4)
+        ribs = 0.5 + 0.5 * np.cos(x / around * TAU * 22 + 2 * cloud(x, y, 0.03, seed))
+        green = blend(srgb("6f9445"), srgb("b9cb86"), 0.5 * ribs + 0.8 * (cloud(x, y * 0.3, 0.02, seed + 1) - 0.35))
+        on = y / high < husk + 0.09 * np.cos(x / around * TAU * 3 + seed)
+        return np.where(on[..., None], green, color), np.where(on, 0.0008 + 0.0004 * ribs, height), np.where(on, 0.7, 0.36)
+    return paint
+
+
+def gourd_paint(rng, around, high, ribs):
+    seed = rng.randrange(900)
+
+    def paint(x, y):
+        up, fold = y / high, 0.5 + 0.5 * np.cos(x / around * TAU * ribs)
+        color = blend(srgb("b8642a"), srgb("df9646"), 0.55 * fold + 0.9 * (cloud(x, y, 0.05, seed) - 0.3))
+        color = blend(color, srgb("ecc48a"), 0.35 * (cloud(x, y, 0.007, seed + 2) > 0.70))
+        color = blend(color, srgb("7f8245"), 0.8 * np.clip((up - 0.82) * 6, 0, 1) * cloud(x, y, 0.03, seed + 4) + 0.35 * np.clip((0.12 - up) * 8, 0, 1))
+        return color * (0.74 + 0.26 * fold)[..., None], 0.0004 * cloud(x, y, 0.004, seed), 0.46 + 0.16 * cloud(x, y, 0.02, seed)
+    return paint
+
+
+def ear_paint(rng, high, colors=("a67c35", "d2ad5d", "ead193"), rows=9):
+    """An ear of wheat: grains that lie like tiles."""
+    dark, middle, light = (srgb(c) for c in colors)
+    seed = rng.randrange(900)
+
+    def paint(x, y):
+        phase = y / high * rows + np.abs(((x / 0.0125) % 1) - 0.5) * 1.1
+        part = phase - np.floor(phase)
+        color = blend(blend(dark, middle, part * 2.2), light, (part - 0.45) * 1.5 + 0.3 * (cloud(x, y, 0.006, seed) - 0.5))
+        return color, 0.0012 * part, np.full(x.shape, 0.7)
     return paint
 
 
@@ -714,6 +824,289 @@ def strawberry(rng, grown):
     return p
 
 
+SPADE = [(0, 0.10), (0.38, 0.09), (0.47, 0.78), (0.60, 1.0), (0.84, 0.80), (1, 0.30)]
+
+
+def spinach(rng, grown):
+    """A rosette of dark spade-shaped leaves on long stalks."""
+    p = Plant()
+    count, length, half = ((4, 0.062, 0.0135), (8, 0.125, 0.027), (11, 0.208, 0.050))[grown]
+    turn = rng.uniform(0, TAU)
+    for k in range(count):
+        inner = k / count
+        long = length * rng.uniform(0.90, 1.08) * (1 - 0.25 * inner)
+        flat, faces, _leaflets = broad(long, half * rng.uniform(0.9, 1.1) * (1 - 0.2 * inner), SPADE, 5, 2, 0.28)
+        wide = half * (1 - 0.2 * inner)
+        p.leaf(bent((0, 0, -0.004), turn + k * 2.4 + rng.uniform(-0.2, 0.2), 0.62 + 0.70 * inner + rng.uniform(-0.06, 0.06), 0.85 - 0.3 * inner, long, rng.uniform(-0.2, 0.2), 2.0), flat, faces,
+               leaf_paint("spinach", rng, [(0, 0.40 * long, 0, 0.60 * long, wide)], (0.0010, 0.0014, 0.0018)[grown], 5.0, 1.0, 0.25 if grown == 2 and k == 0 else 0.0, 0.86, 0.0013))
+    return p
+
+
+def carrot(rng, grown):
+    """Feathery leaves; ripe: the orange shoulder looks out of the soil."""
+    p = Plant()
+    high = -0.008
+    if grown == 2:
+        high, wide = rng.uniform(0.016, 0.024), rng.uniform(0.019, 0.023)
+        p.orb((0, 0, 0), Matrix(), [(wide * 0.97, -0.03), (wide, high * 0.5), (wide * 0.72, high), (0, high + 0.002)], 7, carrot_paint(rng, high + 0.045), 1.3)
+    count, length, pairs, long, half = ((3, 0.070, 1, 0.026, 0.006), (5, 0.205, 3, 0.052, 0.0125), (6, 0.305, 4, 0.068, 0.0155))[grown]
+    turn = rng.uniform(0, TAU)
+    for k in range(count):
+        inner = k / count
+        size = rng.uniform(0.88, 1.06)
+        flat, faces, leaflets = pinnate(rng, length * size, pairs, long * size, half * size, 0.42, 0.72, 0.45, 0.22, 0.0, 0.0016, 1.1)
+        p.leaf(bent((0, 0, high - 0.002), turn + k * 2.4 + rng.uniform(-0.25, 0.25), 1.02 + 0.42 * inner + rng.uniform(-0.06, 0.06), 1.05 - 0.35 * inner, length * size, rng.uniform(-0.3, 0.3), 1.8), flat, faces,
+               leaf_paint("carrot", rng, leaflets, 0.0009, 9.0, 0.5, 0.0, 0.84, 0.0012))
+    return p
+
+
+def pod(p, rng, at, turn, size, sides, colors=("7d9648", "a9bd68")):
+    """Three beans in their shell, flat on two sides."""
+    profile = [(0, 0), (0.0045, 0.005), (0.0078, 0.013), (0.0064, 0.021), (0.0082, 0.029), (0.0064, 0.037), (0.0074, 0.044), (0.0030, 0.055), (0, 0.061)]
+    profile = [(r * size, z * size) for r, z in (profile if sides > 4 else [profile[i] for i in (0, 2, 3, 6, 8)])]
+    p.orb(at, turn @ Matrix.Diagonal((1.0, 0.62, 1.0)), profile, sides, pod_paint(rng, 0.066 * size, colors), 1.2)
+
+
+def hanging(way, out):
+    """Turns an axis that points up so that it hangs, a little towards `way`."""
+    return Vector((0, 0, 1)).rotation_difference(Vector((out * math.cos(way), out * math.sin(way), -1)).normalized()).to_matrix()
+
+
+def bean(rng, grown):
+    """A bush of leaves in threes; ripe: pods along the stems."""
+    p = Plant()
+    stems, leaves, high, spread, length, long, half = ((1, 3, 0.085, 0.0, 0.070, 0.034, 0.0165), (3, 5, 0.25, 0.060, 0.150, 0.060, 0.030), (3, 6, 0.37, 0.095, 0.180, 0.080, 0.044))[grown]
+    turn = rng.uniform(0, TAU)
+    for s in range(stems):
+        lean, tall = turn + TAU * (s + rng.uniform(-0.15, 0.15)) / stems, high * rng.uniform(0.90, 1.06)
+
+        def on_stem(t, lean=lean, tall=tall):
+            r = spread * t ** 1.2
+            return Vector((r * math.cos(lean), r * math.sin(lean), -0.02 + (tall + 0.02) * t))
+        p.stem([on_stem(t) for t in (0, 0.5, 1)], (0.0026, 0.0042, 0.0052)[grown], 3, plain_paint(("6c7c42", "8f9a5c"), rng))
+        for k in range(leaves):
+            t = 0.30 + 0.70 * (k + 1) / leaves
+            size = rng.uniform(0.88, 1.06) * (1.0 - 0.25 * max(0.0, t - 0.7) / 0.3)
+            flat, faces, leaflets = pinnate(rng, length * size, 1, long * size, half * size, 1.0, 1.25, -0.20, 0.10, 0.30, 0.0016, 1.15)
+            p.leaf(bent(on_stem(t), lean + k * 2.3 + rng.uniform(-0.3, 0.3), 0.55 + 0.35 * t, 1.25, length * size, rng.uniform(-0.25, 0.25)), flat, faces,
+                   leaf_paint("bean", rng, leaflets, 0.0010, 5.0, 1.0, (0.55 if k < 2 else 0.18) if grown == 2 else 0.0, 0.84, 0.0008))
+        for k in range(4 if grown == 2 else 0):
+            way = lean + k * 1.9 + rng.uniform(-0.3, 0.3)
+            pod(p, rng, on_stem(0.30 + 0.16 * k) + Vector((0.008 * math.cos(way), 0.008 * math.sin(way), 0)), hanging(way, rng.uniform(0.45, 0.8)) @ Matrix.Rotation(rng.uniform(0, TAU), 3, "Z"), rng.uniform(1.25, 1.45), 4)
+    return p
+
+
+CABBAGE = [(0, 0.34), (0.2, 0.62), (0.45, 0.96), (0.68, 1.0), (0.90, 0.66), (1, 0)]
+HEAD = [(0.30, 0.0), (0.72, 0.16), (0.98, 0.62), (0.97, 1.05), (0.66, 1.50), (0.26, 1.66), (0, 1.69)]
+
+
+def cabbage(rng, grown, fine=1):
+    """Blue-green leaves around a head that closes. fine = 2: the picked one, without the outer leaves."""
+    p = Plant()
+    r = 0.088 if fine == 1 else 0.082
+    # leaves, length, half width, foot, rise, droop
+    rings = (((4, 0.075, 0.026, 0.004, 0.60, 0.5),),
+             ((5, 0.165, 0.066, 0.008, 0.42, 0.45), (4, 0.145, 0.056, 0.006, 0.95, 0.1), (2, 0.11, 0.044, 0.004, 1.25, -0.5)),
+             ((6, 0.215, 0.090, 0.030, 0.34, 0.35), (4, 0.205, 0.092, 0.040, 0.50, -1.05)))[grown]
+    if fine == 2:
+        rings = ((4, 0.185, 0.080, 0.036, 0.35, -1.55),)
+    turn = rng.uniform(0, TAU)
+    for number, (count, length, half, foot, rise, droop) in enumerate(rings):
+        for k in range(count):
+            way = turn + number * 0.7 + TAU * (k + rng.uniform(-0.10, 0.10)) / count
+            long, wide = length * rng.uniform(0.93, 1.06), half * rng.uniform(0.94, 1.06)
+            flat, faces, leaflets = frilled(rng, long, wide, CABBAGE, 0.0085 * (grown + 1) / 3, fine, 0.16) if grown else broad(long, wide, CABBAGE[:-1] + [(1, 0.5)], 3, 2, 0.2)
+            p.leaf(bent((foot * math.cos(way), foot * math.sin(way), 0.002 if grown == 2 else -0.004), way, rise + rng.uniform(-0.06, 0.06), droop, long, rng.uniform(-0.1, 0.1)), flat, faces,
+                   leaf_paint("cabbage", rng, leaflets, (0.0012, 0.0030, 0.0045)[grown], 5.0, 1.2, 0.35 if grown == 2 and fine == 1 and number == 0 and k == 0 else 0.0, 1.05, 0.0012))
+    if grown == 2:
+        profile = HEAD if fine == 1 else smooth(HEAD, 14)
+        run = sum(math.dist(a, b) for a, b in zip(profile, profile[1:])) * r
+        p.orb((0, 0, 0.012 if fine == 1 else 0), Matrix.Rotation(rng.uniform(0, TAU), 3, "Z"), [(a * r, b * r) for a, b in profile], 11 if fine == 1 else 26, cabbage_paint(rng, TAU * r * 0.98, run), 0.9)
+    return p
+
+
+LANCE = [(0, 0.10), (0.16, 0.34), (0.42, 1.0), (0.72, 0.66), (1, 0.02)]
+CHILI = [(0, -0.002), (0.0070, 0.003), (0.0076, 0.034), (0.0048, 0.066), (0, 0.090)]
+
+
+def chili_pod(p, rng, at, turn, size, sides, ripe=1.0, profile=CHILI):
+    p.orb(at, turn, [(r * size, z * size) for r, z in profile], sides, chili_paint(rng, 0.096 * size, ripe), 1.2)
+
+
+def chili(rng, grown):
+    """A small bush that forks; ripe: red pods that hang."""
+    p = Plant()
+    high, spread, branches, leaves, length, half = ((0.085, 0.0, 1, 4, 0.046, 0.013), (0.34, 0.105, 4, 5, 0.088, 0.022), (0.53, 0.150, 4, 6, 0.118, 0.032))[grown]
+    turn, wood = rng.uniform(0, TAU), plain_paint(("4f6d33", "76914e"), rng)
+    fork = Vector((0, 0, high * (0.40 if grown else 0.6)))
+    p.stem([Vector((0, 0, -0.02)), fork], (0.0026, 0.0055, 0.0072)[grown], 4, wood)
+    for b in range(branches):
+        lean, tall = turn + TAU * (b + rng.uniform(-0.15, 0.15)) / branches, high * rng.uniform(0.88, 1.06)
+
+        def on_branch(t, lean=lean, tall=tall):
+            r = spread * t ** 0.8
+            return Vector((r * math.cos(lean), r * math.sin(lean), fork.z + (tall - fork.z) * t))
+        if grown:
+            p.stem([on_branch(t) for t in (0, 0.5, 1)], 0.0042, 3, wood)
+        for k in range(leaves):
+            t = (k + 1) / leaves
+            long = length * rng.uniform(0.85, 1.10) * (1 - 0.22 * max(0.0, t - 0.7) / 0.3)
+            wide = half * rng.uniform(0.9, 1.1)
+            flat, faces, leaflets = broad(long, wide, LANCE, 3, 2, 0.30)
+            p.leaf(bent(on_branch(0.12 + 0.88 * t), lean + k * 2.4 + rng.uniform(-0.3, 0.3), 0.45 + 0.45 * t, 1.25, long, rng.uniform(-0.2, 0.2)), flat, faces,
+                   leaf_paint("chili", rng, leaflets, 0.0010, 6.0, 1.4, 0.0, 0.85, 0.0007))
+        for k in range(3 if grown == 2 else 0):
+            way, t = lean + (k - 1) * 1.5 + rng.uniform(-0.3, 0.3), (0.34, 0.66, 0.95)[k]
+            at = on_branch(t) + Vector((0.016 * math.cos(way), 0.016 * math.sin(way), -0.012))
+            chili_pod(p, rng, at, hanging(way, rng.uniform(0.10, 0.35)) @ Matrix.Rotation(rng.uniform(0, TAU), 3, "Z"), rng.uniform(0.95, 1.2), 5, 0.0 if b == 0 and k == 2 else 1.0)
+    if grown:
+        for k in range(1 + grown):
+            a = turn + 1.1 + k * 2.2
+            flower(p, rng, (0.07 * math.cos(a), 0.07 * math.sin(a), high * 0.86), 0.013, 5, "f2f0e4", "b9b36a", (0.7 * math.cos(a), 0.7 * math.sin(a), 0.6))
+    return p
+
+
+STRAW = (("5f8f3a", "86ad55"), ("6b9440", "98b65c"), ("a98443", "cfae63", "e4cc8c"))
+
+
+def blade(p, rng, at, way, rise, droop, length, half, colors):
+    """A narrow leaf of a grass."""
+    flat, faces, _leaflets = broad(length, half, [(0, 0.8), (0.4, 1.0), (1, 0.05)], 3, 1, 0)
+    p.leaf(bent(at, way, rise, droop, length, rng.uniform(-0.4, 0.4)), flat, faces, plain_paint(colors, rng, 0.012, 8.0, 0.7))
+
+
+def wheat_ear(p, rng, at, turn, size, sides, profile=((0, 0), (0.0082, 0.014), (0.0078, 0.056), (0, 0.090)), awns=4):
+    p.orb(at, turn, [(r * size, z * size) for r, z in profile], sides, ear_paint(rng, 0.096 * size), 1.1)
+    points, faces = [], []
+    for k in range(awns):
+        a, z = TAU * k / awns + 0.4, (0.030 + 0.045 * (k % 2)) * size
+        foot, tip = Vector((0.006 * math.cos(a), 0.006 * math.sin(a), z)), Vector((0.022 * math.cos(a), 0.022 * math.sin(a), z + 0.075 * size))
+        side = Vector((-math.sin(a), math.cos(a), 0)) * 0.0011
+        faces.append((len(points), len(points) + 1, len(points) + 2))
+        points += [foot - side, foot + side, tip]
+    p.add([Vector(at) + turn @ v for v in points], faces, [[(0, 0), (0.0022, 0), (0.0011, 0.08)] for _face in faces], plain_paint(("c9a95c", "ead79c"), rng), 0.5)
+
+
+def wheat(rng, grown):
+    """A tuft of straws; the bed is full of them. Ripe: golden ears that nod."""
+    p = Plant()
+    straws, high = ((6, 0.085), (5, 0.42), (5, 0.72))[grown]
+    turn = rng.uniform(0, TAU)
+    for k in range(straws):
+        way, r = turn + TAU * k / straws + rng.uniform(-0.3, 0.3), rng.uniform(0.015, 0.060) if grown else rng.uniform(0.003, 0.012)
+        foot = Vector((r * math.cos(way), r * math.sin(way), -0.01))
+        if grown == 0:
+            blade(p, rng, foot, way, 1.15 + rng.uniform(-0.2, 0.2), 0.7, high * rng.uniform(0.8, 1.15), 0.0032, STRAW[0])
+            continue
+        tall = high * rng.uniform(0.90, 1.08)
+        top = foot + Vector((0.05 * math.cos(way), 0.05 * math.sin(way), tall))
+        p.stem([foot, top], 0.0024, 3, plain_paint(STRAW[grown], rng, 0.01, 10.0), 0.5)
+        for t in (0.30, 0.58) if grown == 1 else (0.45,):
+            blade(p, rng, foot.lerp(top, t), way + rng.uniform(-1.5, 1.5), 1.05, 1.7, rng.uniform(0.15, 0.21), 0.0048, STRAW[grown])
+        if grown == 1:
+            blade(p, rng, top, way + rng.uniform(-1, 1), 1.3, 1.2, rng.uniform(0.12, 0.17), 0.0044, STRAW[1])
+        else:
+            nod = Vector((0, 0, 1)).rotation_difference(Vector((math.cos(way) * rng.uniform(0.3, 0.9), math.sin(way) * rng.uniform(0.3, 0.9), 1)).normalized()).to_matrix()
+            wheat_ear(p, rng, top, nod, rng.uniform(0.95, 1.15), 4)
+    return p
+
+
+BLADE = [(0, 0.62), (0.10, 0.90), (0.38, 1.0), (0.74, 0.68), (1, 0.02)]
+COB = [(0, 0), (0.025, 0.010), (0.0340, 0.055), (0.0340, 0.130), (0.0245, 0.196), (0, 0.225)]
+
+
+def corn(rng, grown):
+    """Taller than a fence: long leaves on two sides, ripe with two cobs and a tassel."""
+    p = Plant()
+    high, leaves, length, half = ((0.11, 4, 0.115, 0.0095), (0.70, 8, 0.40, 0.027), (1.38, 10, 0.50, 0.035))[grown]
+    turn, lean = rng.uniform(0, TAU), rng.uniform(0.01, 0.03) * grown
+
+    def on_stem(t):
+        return Vector((lean * t * math.cos(turn), lean * t * math.sin(turn), -0.03 + (high + 0.03) * t))
+    p.stem([on_stem(t) for t in (0, 0.35, 0.7, 1)], (0.0040, 0.0115, 0.0155)[grown], 5, plain_paint(("5d8038", "86a658", "a8bd78"), rng, 0.05, 2.0, 0.55))
+    for k in range(leaves):
+        t = 0.08 + 0.84 * k / (leaves - 1)
+        long = length * (0.72 + 0.34 * math.sin(math.pi * min(t + 0.12, 1.0))) * rng.uniform(0.93, 1.05)
+        flat, faces, leaflets = broad(long, half * rng.uniform(0.92, 1.08), BLADE, 6, 2, 0.45)
+        p.leaf(bent(on_stem(t), turn + math.pi * k + rng.uniform(-0.5, 0.5), 1.12 + 0.20 * t + rng.uniform(-0.06, 0.06), 2.25 - 0.5 * t, long, rng.uniform(-0.25, 0.25), 1.3), flat, faces,
+               leaf_paint("corn", rng, leaflets, (0.0009, 0.0024, 0.0030)[grown], 2.0, 3.5, 0.45 if grown == 2 and k == 0 else 0.0, 0.92, 0.0006), 0.8)
+    if grown == 2:
+        for k in range(7):  # the tassel
+            flat, faces, _leaflets = broad(0.17, 0.0042, [(0, 0.5), (0.3, 1), (1, 0.4)], 2, 1, 0)
+            p.leaf(bent(on_stem(0.985), turn + k * 2.4, 1.50 if k == 0 else rng.uniform(0.85, 1.2), 0.55, 0.17 * rng.uniform(0.85, 1.1)), flat, faces, plain_paint(("a98b48", "d6bf7b"), rng, 0.006))
+        for k, t in enumerate((0.44, 0.56)):
+            way = turn + math.pi * k + 1.2 + rng.uniform(-0.3, 0.3)
+            at = on_stem(t) + Vector((0.014 * math.cos(way), 0.014 * math.sin(way), 0))
+            stand = Vector((0, 0, 1)).rotation_difference(Vector((0.42 * math.cos(way), 0.42 * math.sin(way), 1)).normalized()).to_matrix()
+            p.orb(at, stand, COB, 8, corn_paint(rng, TAU * 0.034, 0.26, 0.50), 1.1)
+            for a in (way - 1.3, way, way + 1.3):  # husks that have come open
+                flat, faces, leaflets = broad(0.170, 0.027, [(0, 0.5), (0.35, 1.0), (1, 0.06)], 3, 2, 0.5)
+                p.leaf(bent(at + Vector((0.016 * math.cos(a), 0.016 * math.sin(a), 0.02)), a, 1.30, 0.75, 0.170), flat, faces, leaf_paint("corn", rng, leaflets, 0.0012, 2.0, 3.5, 0.25, 1.1, 0.0005))
+            for a in (way, way + 2.1, way + 4.2):  # silk
+                flat, faces, _leaflets = broad(0.045, 0.0030, [(0, 1), (1, 0.3)], 2, 1, 0)
+                p.leaf(bent(at + stand @ Vector((0, 0, 0.216)), a, 1.0, 1.9, 0.045), flat, faces, plain_paint(("5d3a20", "9c6a38"), rng, 0.004))
+    return p
+
+
+def round_leaf(rng, length, half, lift=0.18):
+    """A big leaf with five blunt lobes, hollow towards its stalk: (points, faces, leaflets)."""
+    rim = ((-0.30, -0.10), (-0.78, 0.08), (-0.94, 0.38), (-0.74, 0.58), (-0.62, 0.84), (-0.22, 0.86), (0, 1.0), (0.22, 0.86), (0.62, 0.84), (0.74, 0.58), (0.94, 0.38), (0.78, 0.08), (0.30, -0.10))
+    points = [(0, 0, 0), (0, 0.48 * length, 0)]
+    for x, y in rim:
+        points.append((x * half * rng.uniform(0.94, 1.06), y * length, lift * half * (abs(x) + abs(y - 0.4)) + rng.uniform(-0.006, 0.006) * half / 0.1))
+    count = len(rim)
+    faces = [(1, 2 + k, 3 + k) for k in range(count - 1)] + [(1, 0, 2), (1, 1 + count, 0)]
+    return points, [face[::-1] for face in faces], [(0, -0.1 * length, 0, 1.1 * length, half)]
+
+
+def pumpkin(rng, grown):
+    """Broad leaves on hollow stalks; the fruit lies between them (gourd)."""
+    p = Plant()
+    count, reach, high, length, half = ((1, 0.02, 0.05, 0.050, 0.026), (5, 0.11, 0.13, 0.125, 0.072), (6, 0.15, 0.22, 0.165, 0.098))[grown]
+    turn, green = rng.uniform(0, TAU), plain_paint(("5f7f3e", "8ca862"), rng, 0.02, 4.0)
+    for k in range(count):
+        way = turn + TAU * (k + rng.uniform(-0.2, 0.2)) / count
+        r, tall = reach * (rng.uniform(0.75, 1.05) if k else 0.15), high * rng.uniform(0.82, 1.12)
+        foot, top = Vector((0.25 * r * math.cos(way), 0.25 * r * math.sin(way), -0.01)), Vector((r * math.cos(way), r * math.sin(way), tall))
+        p.stem([foot, foot.lerp(top, 0.55) + Vector((0, 0, 0.12 * tall)), top], (0.0022, 0.0042, 0.0052)[grown], 3, green)
+        size = rng.uniform(0.88, 1.08)
+        flat, faces, leaflets = round_leaf(rng, length * size, half * size)
+        # The stalk ends in the hollow of the leaf.
+        p.leaf(bent(top - Vector((0.05 * length * math.cos(way), 0.05 * length * math.sin(way), 0)), way, 0.28 + rng.uniform(-0.12, 0.12), 0.75, length * size, rng.uniform(-0.2, 0.2)), flat, faces,
+               leaf_paint("pumpkin", rng, leaflets, (0.0010, 0.0022, 0.0030)[grown], 4.0, 1.6, 0.30 if grown == 2 and k == 1 else 0.0, 0.95, 0.0014))
+    if grown == 0:
+        for side in (0, math.pi):
+            flat, faces, leaflets = broad(0.040, 0.014, [(0, 0.3), (0.5, 1.0), (1, 0.45)], 3, 2, 0.25)
+            p.leaf(bent((0, 0, 0.012), turn + 1.5 + side, 0.55, 0.6, 0.040), flat, faces, leaf_paint("pumpkin", rng, leaflets, 0.001, 3.0))
+    else:
+        a = turn + 0.5 * TAU / count
+        at = Vector((0.9 * reach * math.cos(a), 0.9 * reach * math.sin(a), 0.75 * high))
+        p.stem([Vector((0, 0, 0)), at], 0.0030, 3, green)
+        flower(p, rng, at, 0.046, 5, "eaa41f", "c9791a", (0.6 * math.cos(a), 0.6 * math.sin(a), 1))
+    return p
+
+
+GOURD = [(0.10, 0.10), (0.56, 0.0), (0.92, 0.26), (1.0, 0.62), (0.86, 1.00), (0.46, 1.22), (0.16, 1.15), (0, 1.13)]
+
+
+def gourd(rng, r, fine=1):
+    """A flat ribbed pumpkin with its dry stalk."""
+    p, ribs = Plant(), 10
+    profile = GOURD if fine == 1 else smooth(GOURD, 16)
+    run = sum(math.dist(a, b) for a, b in zip(profile, profile[1:])) * r
+    first = len(p.pieces)
+    p.orb((0, 0, 0), Matrix(), [(a * r, b * r) for a, b in profile], ribs * 2 * fine, gourd_paint(rng, TAU * r, run, ribs), 0.8)
+    for v in p.pieces[first].points:  # the ribs
+        a = math.atan2(v.y, v.x)
+        k = 1 - 0.085 * (0.5 - 0.5 * math.cos(a * ribs)) * min(1.0, math.hypot(v.x, v.y) / (0.5 * r))
+        v.x, v.y = v.x * k, v.y * k
+    top = 1.10 * r
+    stalk, wood = [Vector((0, 0, top)), Vector((0.05 * r, 0.02 * r, top + 0.16 * r)), Vector((0.20 * r, 0.08 * r, top + 0.30 * r))], plain_paint(("6c6236", "a0905a"), rng, 0.01, 4.0)
+    p.stem(stalk, 0.105 * r, 5 * fine, wood)
+    p.orb(stalk[2], Vector((0, 0, 1)).rotation_difference((stalk[2] - stalk[1]).normalized()).to_matrix(), [(0.066 * r, -0.012 * r), (0, 0.010 * r)], 5 * fine, wood)
+    return p
+
+
 def grid(rng, count, pitch, kinds, sway=0.012, sizes=(0.90, 1.07)):
     """Rows of plants: (which, x, y, turn, scale)."""
     middle = (count - 1) / 2
@@ -721,17 +1114,22 @@ def grid(rng, count, pitch, kinds, sway=0.012, sizes=(0.90, 1.07)):
             for j in range(count) for i in range(count)]
 
 
-PITCH = {"lettuce": 0.256, "radish": 0.206, "potato": 0.405, "tomato": 0.44, "strawberry": 0.275}
+PITCH = {"lettuce": 0.256, "radish": 0.206, "potato": 0.405, "tomato": 0.44, "strawberry": 0.275, "spinach": 0.255, "carrot": 0.250, "bean": 0.405, "cabbage": 0.440,
+         "chili": 0.420, "wheat": 0.205, "corn": 0.420, "pumpkin": 0.420}
+ROWS = {"potato": 2, "tomato": 2, "bean": 2, "cabbage": 2, "chili": 2, "corn": 2, "pumpkin": 2, "wheat": 4}  # else 3
 
 
 def crop(name, grown):
     rng = random.Random("%s %d" % (name, grown))  # the same plants every time
-    make, few = globals()[name], name in ("potato", "tomato")
+    make, few = globals()[name], ROWS.get(name, 3) == 2
     plants = [make(rng, grown) for _i in range(2 if few else 3)]
-    spots = grid(rng, 2 if few else 3, PITCH[name], len(plants), 0.008 if few else 0.012, (0.95, 1.03) if few else (0.90, 1.07))
+    spots = grid(rng, ROWS.get(name, 3), PITCH[name], len(plants), 0.008 if few else 0.012, (0.95, 1.03) if few else (0.90, 1.07))
     if name == "potato" and grown == 2:
         plants += [tuber(rng, s) for s in (1.0, 0.86)]
         spots += [(2, -0.03, -0.395, 0.25, 1.08), (3, 0.395, 0.02, 1.9, 1.0), (2, -0.385, 0.03, 1.2, 0.95)]
+    if name == "pumpkin" and grown == 2:
+        plants += [gourd(rng, r) for r in (0.118, 0.102)]
+        spots += [(2, -0.02, -0.300, 0.3, 1.0), (3, 0.315, 0.02, 2.0, 1.0), (3, -0.300, 0.06, 4.1, 1.06)]
     return plants, spots
 
 
@@ -798,6 +1196,120 @@ def strawberry_item(rng):
         berry(p, rng, Vector(at) - turn @ Vector((0, 0, 1.05 * r)), turn, r, 12, shape)
         sepals(p, rng, Vector(at) + turn @ Vector((0, 0, 0.93 * r)), turn, 6, 0.0125, 0.0030, "strawberry", 0.15, 0.7)
     return p
+
+
+def low_leaf(place):
+    """A leaf that lies on the ground instead of in it."""
+    def where(x, y, z):
+        v = place(x, y, z)
+        return Vector((v.x, v.y, max(v.z, 0.002)))
+    return where
+
+
+def lying(way, tilt=0.0):
+    """Turns an axis that points up so that it lies towards `way`."""
+    return Matrix.Rotation(way, 3, "Z") @ Matrix.Rotation(math.pi / 2 - tilt, 3, "Y")
+
+
+def spinach_item(rng):
+    """A bunch, held together at its pink roots."""
+    p = Plant()
+    for k in range(15):
+        side, long = (k % 5 - 2) / 2, rng.uniform(0.165, 0.205)
+        flat, faces, _leaflets = broad(long, rng.uniform(0.034, 0.042), SPADE, 8, 4, 0.25)
+        rise = 0.10 + 0.20 * (k // 5) + rng.uniform(-0.05, 0.05)
+        foot = (-0.10, 0.006 * side, 0.006 + 0.005 * (k // 5))
+        p.leaf(low_leaf(bent(foot, 0.36 * side + rng.uniform(-0.08, 0.08), rise, rise + 0.25, long, rng.uniform(-0.5, 0.5), 1.6)), flat, faces,
+               leaf_paint("spinach", rng, [(0, 0.40 * long, 0, 0.60 * long, 0.038)], 0.0018, 5.0, 1.0, 0.12 if k == 0 else 0.0, 0.86, 0.0013))
+    p.orb((-0.122, 0, 0.011), lying(0), [(0, 0), (0.0035, 0.008), (0.008, 0.020), (0.010, 0.032), (0, 0.036)], 8, plain_paint(("b2707a", "d9a69c", "b9c48a"), rng, 0.01))
+    return p
+
+
+CARROT = [(0, 0), (0.0022, 0.004), (0.0055, 0.030), (0.0110, 0.075), (0.0165, 0.120), (0.0190, 0.148), (0.0165, 0.160), (0.0070, 0.165), (0, 0.164)]
+
+
+def carrot_item(rng):
+    """Three of them, their leaves cut short."""
+    p = Plant()
+    shape = smooth(CARROT, 11)
+    for x, y, z, way, size in ((-0.075, -0.026, 0.0190, 0.10, 1.0), (-0.080, 0.022, 0.0175, -0.08, 0.92), (-0.070, -0.001, 0.0440, 0.02, 0.88)):
+        turn = lying(way)
+        p.orb((x, y, z), turn, [(r * size, h * size) for r, h in shape], 12, carrot_paint(rng, 0.172 * size))
+        for k in range(5):
+            a = TAU * k / 5
+            foot = Vector((x, y, z)) + turn @ Vector((0.005 * math.cos(a), 0.005 * math.sin(a), 0.160 * size))
+            end = foot + turn @ Vector((0.014 * math.cos(a), 0.014 * math.sin(a), rng.uniform(0.028, 0.050)))
+            p.stem([foot, foot.lerp(end, 0.5), end], 0.0022, 4, plain_paint(("5f8a38", "8fb25a"), rng), 1.0)
+    return p
+
+
+def bean_item(rng):
+    """Pods, and the beans that fell out of them."""
+    p = Plant()
+    for k in range(6):
+        way = TAU * k / 6 + rng.uniform(-0.3, 0.3)
+        pod(p, rng, (-0.035 * math.cos(way) + 0.012 * math.cos(k * 2.1), -0.035 * math.sin(way) + 0.012 * math.sin(k * 2.1), 0.0075 + 0.0085 * (k // 2)), lying(way), 1.25, 7, ("a08a4e", "cbb878") if k % 2 else ("93974f", "bdbb74"))
+    for k in range(16):
+        a, r = k * 2.4, 0.020 + 0.0085 * math.sqrt(k) + rng.uniform(0, 0.008)
+        size = rng.uniform(0.0050, 0.0058)
+        p.orb((r * math.cos(a), r * math.sin(a), size * 0.92), Matrix.Rotation(rng.uniform(0, TAU), 3, "Z") @ Matrix.Rotation(rng.uniform(-0.6, 0.6), 3, "X"),
+              [(0, -0.92 * size), (0.72 * size, -0.62 * size), (size, 0), (0.72 * size, 0.62 * size), (0, 0.92 * size)], 8, plain_paint(("cfae62", "ead59a"), rng, 0.008, 1.0, 0.4, 0.0002), 1.4)
+    return p
+
+
+def cabbage_item(rng):
+    return cabbage(rng, 2, 2)
+
+
+def chili_item(rng):
+    p = Plant()
+    shape = smooth([(0, -0.001), (0.0058, 0.0), (0.0080, 0.010), (0.0078, 0.034), (0.0060, 0.060), (0.0026, 0.084), (0, 0.092)], 9)
+    for k in range(6):
+        way, size = 0.16 * (k - 2.5) + rng.uniform(-0.08, 0.08), rng.uniform(1.10, 1.28)
+        at = Vector((-0.055 + rng.uniform(-0.008, 0.008), 0.0145 * (k % 3 - 1) + 0.006 * (k // 3), 0.0095 + 0.0135 * (k // 3)))
+        turn = lying(way)
+        chili_pod(p, rng, at, turn, size, 9, 1.0, shape)
+        p.stem([at, at - turn @ Vector((0, 0, 0.012)), at - turn @ Vector((-0.004, 0, 0.026))], 0.0024, 5, plain_paint(("4f7430", "86a556"), rng), 1.0)
+    return p
+
+
+def wheat_item(rng):
+    """A sheaf tied with a straw."""
+    p = Plant()
+    ear = ((0, 0), (0.0060, 0.008), (0.0085, 0.024), (0.0085, 0.054), (0.0055, 0.078), (0, 0.090))
+    for k in range(22):
+        a, r = k * 2.4, 0.0042 * math.sqrt(k)
+        flare = Vector((0, math.cos(a), math.sin(a)))
+        middle = Vector((0, 0, 0.026)) + flare * r
+        foot, top = Vector((-0.20, 0, 0.026)) + flare * r * 1.7, Vector((rng.uniform(0.085, 0.125), 0, 0.026)) + flare * r * 2.1
+        for v in (foot, top):
+            v.z = max(v.z, 0.004)
+        p.stem([foot, middle, top], 0.0021, 4, plain_paint(STRAW[2], rng, 0.01, 10.0), 0.5)
+        out = (top - middle).normalized()
+        out.z = max(out.z, -0.02)
+        wheat_ear(p, rng, top, Vector((0, 0, 1)).rotation_difference(out).to_matrix(), rng.uniform(0.95, 1.12), 6, ear, 5)
+    p.orb((-0.010, 0, 0.026), lying(0), [(0.0215, 0), (0.0228, 0.006), (0.0215, 0.012)], 12, plain_paint(("8f7238", "c6a65e"), rng, 0.004))
+    return p
+
+
+def corn_item(rng):
+    """A cob with its husk pulled back."""
+    p = Plant()
+    shape = smooth([(0, 0), (0.014, 0.003), (0.0225, 0.020), (0.0250, 0.055), (0.0245, 0.110), (0.0185, 0.155), (0.0080, 0.180), (0, 0.185)], 14)
+    turn, at = lying(0.0), Vector((-0.075, 0, 0.0262))
+    p.orb(at, turn, shape, 22, corn_paint(rng, TAU * 0.025, 0.205))
+    for k in range(7):
+        a, long = TAU * k / 7 + 0.2, rng.uniform(0.105, 0.145)
+        flat, faces, leaflets = broad(long, 0.024, [(0, 0.55), (0.35, 1.0), (1, 0.05)], 6, 4, 0.5)
+        up = math.sin(a)
+        foot = at + Vector((0.006, 0.013 * math.cos(a), 0.013 * up))
+        p.leaf(low_leaf(bent(foot, math.pi - 0.62 * math.cos(a), 0.75 * up, 0.9 if up > 0 else -0.5, long, 0.5 * math.cos(a))), flat, faces, leaf_paint("corn", rng, leaflets, 0.0012, 2.0, 3.5, 0.15, 1.15, 0.0006))
+    p.stem([at + Vector((0.004, 0, 0)), at - Vector((0.018, 0, 0.002)), at - Vector((0.036, 0, 0.006))], 0.0085, 8, plain_paint(("8fa463", "c5cc96"), rng, 0.01), 1.0)
+    return p
+
+
+def pumpkin_item(rng):
+    return gourd(rng, 0.118, 2)
 
 
 # ------------------------------------------------------------ seed packets
@@ -885,8 +1397,86 @@ def print_strawberry(p):
     p.lay(np.minimum(1.0 - np.abs(p.x - 0.12 * (p.y - 11)), np.minimum(p.y - 11, 19 - p.y)), "4b7f31")
 
 
+def print_spinach(p):
+    for turn, long in ((-0.95, 24), (0.95, 24), (-0.50, 29), (0.50, 29), (0, 31)):
+        p.lay(np.minimum(p.petal(0, -20, turn, long * 0.7, 1.3, 0.5), 1.2), "a9c07a")
+        cx, cy = long * 0.42 * math.sin(turn), -20 + long * 0.42 * math.cos(turn)
+        leaf = p.petal(cx, cy, turn, long * 0.72, 6.0, 0.7)
+        p.lay(leaf + 0.7, "1f3d1b")
+        p.lay(leaf, "3f7a33")
+        p.lay(p.petal(cx, cy, turn, long * 0.62, 0.6), "b6cf8c")
+    p.lay(p.around(0, -20, 2.6, 3.4), "c9838a")
+
+
+def print_carrot(p):
+    for turn, long in ((-0.7, 17), (0.7, 17), (-0.35, 21), (0.35, 21), (0, 23)):
+        leaf = p.petal(0, 6, turn, long, 2.8, 1.4)
+        p.lay(leaf + 0.5, "2c5323")
+        p.lay(leaf, "5f9a3e")
+    body = p.body([(-27, 0.0), (-22, 1.8), (-10, 5.0), (2, 7.6), (6, 7.4), (8.5, 3.5)])
+    p.lay(body + 0.8, "8a3d12")
+    p.lay(body, "ec7a26")
+    p.lay(np.minimum(body, 1.1 - np.abs(p.x + 3.0)), "f8ac66", 0.8)
+    for y, side in ((-14, 1), (-6, -1), (0, 1)):
+        p.lay(np.minimum(np.minimum(body, 0.45 - np.abs(p.y - y)), side * p.x), "a8480f")
+
+
+def print_cabbage(p):
+    for cx, cy, size, code in ((-10, -4, 15, "4f7f63"), (10, -4, 15, "4f7f63"), (0, 0, 17, "7fa982")):
+        edge = p.around(cx, cy, size, size * 0.92, 9, 0.06, cx)
+        p.lay(edge + 0.8, "2d5140")
+        p.lay(edge, code)
+    head = p.around(0, -3, 13.5, 13)
+    p.lay(head + 0.7, "5b8a5e")
+    p.lay(head, "cbdcab")
+    for turn in (-0.75, -0.35, 0, 0.35, 0.75):
+        p.lay(p.petal(0, -15, turn, 22, 0.7), "f1f5df")
+
+
+def print_chili(p):
+    for cx, turn, code in ((-7, 2.75, "b51a13"), (7, 3.50, "b51a13"), (0, 3.14, "d92a1c")):
+        body = p.petal(cx, 13, turn, 35, 5.0, 0.62)
+        p.lay(body + 0.8, "5f0d0a")
+        p.lay(body, code)
+        p.lay(p.petal(cx - 1.4, 9, turn, 22, 0.8), "f59a84", 0.9)
+        cap = p.around(cx, 12, 3.6, 2.6)
+        p.lay(cap + 0.5, "264a1c")
+        p.lay(cap, "5f9a3c")
+        p.lay(np.minimum(0.9 - np.abs(p.x - cx), np.minimum(p.y - 13, 20 - p.y)), "4b7f31")
+
+
+def print_corn(p):
+    for turn in (-0.55, 0.55):
+        leaf = p.petal(0, -24, turn, 40, 6.5, 0.8)
+        p.lay(leaf + 0.7, "2f5724")
+        p.lay(leaf, "6fa348")
+    body = p.body([(-22, 2.0), (-17, 6.5), (-4, 8.6), (8, 7.6), (16, 4.6), (20, 0.6)])
+    p.lay(body + 0.8, "8f6410")
+    p.lay(body, "f3c43a")
+    for row in range(-7, 7):
+        p.lay(np.minimum(body, 0.32 - np.abs(p.y - row * 2.9)), "c78f1e")
+    for column in range(-3, 3):
+        p.lay(np.minimum(body, 0.32 - np.abs(p.x - (column + 0.5) * 2.9)), "c78f1e")
+    for turn in (-0.22, 0.22):
+        leaf = np.minimum(p.petal(turn * 16, -25, turn, 27, 5.0, 0.8), 9)
+        p.lay(leaf + 0.6, "2f5724")
+        p.lay(leaf, "86b558")
+
+
+def print_pumpkin(p):
+    p.lay(np.minimum(2.0 - np.abs(p.x - 0.15 * (p.y - 8)), np.minimum(p.y - 6, 17 - p.y)) + 0.6, "3f4a1f")
+    p.lay(np.minimum(2.0 - np.abs(p.x - 0.15 * (p.y - 8)), np.minimum(p.y - 6, 17 - p.y)), "7f8a3f")
+    outline = np.max([p.around(cx, -5, w, 14.5) for cx, w in ((-11, 9.5), (11, 9.5), (-5, 9), (5, 9), (0, 8))], axis=0)
+    p.lay(outline + 0.9, "7a3a10")
+    for cx, w, code in ((-11, 9.5, "cf6f22"), (11, 9.5, "cf6f22"), (-5.5, 8.5, "e07f2a"), (5.5, 8.5, "e07f2a"), (0, 6.0, "f0933a")):
+        lobe = p.around(cx, -5, w, 14.5)
+        p.lay(lobe + 0.5, "9c4d15", 0.8)
+        p.lay(lobe, code)
+
+
 # ground, darker band
-PACKETS = {"lettuce": ("3f6e4e", "28493a"), "radish": ("5582ab", "35597f"), "tomato": ("e0b04a", "b27a2c"), "strawberry": ("e2aeb0", "b0616d")}
+PACKETS = {"lettuce": ("3f6e4e", "28493a"), "radish": ("5582ab", "35597f"), "tomato": ("e0b04a", "b27a2c"), "strawberry": ("e2aeb0", "b0616d"), "spinach": ("a9bf8a", "5f7f55"),
+           "carrot": ("7fb0a8", "3f7772"), "cabbage": ("c9b7d6", "7d6494"), "chili": ("e6d3a0", "a8823f"), "corn": ("6d93b8", "3d5f85"), "pumpkin": ("8f9a5a", "5a6534")}
 
 
 def packet(name, rng):
@@ -1037,8 +1627,9 @@ def check(path, limit, textured=True, on_soil=False):
     if textured:
         assert not mesh.materials[0].use_backface_culling and len([n for n in mesh.materials[0].node_tree.nodes if n.type == "TEX_IMAGE"]) >= 3, path
     if on_soil:
-        reach = 0.47 if path.stem in ("tomato_3", "strawberry_3", "potato_3") else 0.42
-        assert np.abs(points[:, :2]).max() <= reach and low[2] > -0.08, (path, low, high)
+        reach = {"corn_2": 0.62, "corn_3": 0.64, "pumpkin_2": 0.50, "pumpkin_3": 0.56, "spinach_3": 0.48, "carrot_3": 0.50, "cabbage_3": 0.50, "bean_3": 0.50, "chili_3": 0.50, "wheat_2": 0.54, "wheat_3": 0.50,
+                 "tomato_3": 0.47, "strawberry_3": 0.47, "potato_3": 0.47}.get(path.stem, 0.42)
+        assert np.abs(points[:, :2]).max() <= reach and -0.08 < low[2] <= 0.0, (path, low, high)
     else:
         assert abs(low[2]) < 0.002, (path, low)
         assert not textured or np.abs((low + high)[:2]).max() < 0.01, (path, low, high)

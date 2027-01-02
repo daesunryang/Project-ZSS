@@ -118,11 +118,11 @@ func _key(key: Key, pressed: bool = true) -> void:
 func test_every_recipe_is_listed_and_says_what_is_missing_first() -> void:
 	_window.open()
 	assert_eq(_reasons(), {
-		"stew": "불 없음", "fried_rice": "불 없음", "cooked_ramen": "불 없음", "mixed_grill": "불 없음", "jam": "불 없음", "boiled_water": "불 없음", "salad": "채소 없음",
+		"stew": "불 없음", "fried_rice": "불 없음", "cooked_ramen": "불 없음", "mixed_grill": "불 없음", "jam": "불 없음", "boiled_water": "불 없음", "salad": "채소 없음", "bread": "불 없음", "flour": "밀 없음",
 		"melee_spear": "도구 없음", "melee_nail_bat": "망치 없음", "melee_barbed_wire_bat": "망치 없음"})
 	_window.refresh(_bag({"vegetable": 1, "melee_hammer": 1, "melee_machete": 1, "dev_wood": 1, "melee_wooden_bat": 1, "dev_nails": 9}), true, "", 0.0)
 	assert_eq(_reasons(), {
-		"stew": "냄비 없음", "fried_rice": "프라이팬 없음", "cooked_ramen": "양은 냄비 없음", "mixed_grill": "석쇠 없음", "jam": "냄비 없음", "boiled_water": "주전자 없음", "salad": "채소 모자람",
+		"stew": "냄비 없음", "fried_rice": "프라이팬 없음", "cooked_ramen": "양은 냄비 없음", "mixed_grill": "석쇠 없음", "jam": "냄비 없음", "boiled_water": "주전자 없음", "salad": "채소 모자람", "bread": "냄비 없음", "flour": "밀 없음",
 		"melee_spear": "목재 모자람", "melee_nail_bat": "못 모자람", "melee_barbed_wire_bat": "철사 없음"})
 	await tree.process_frame
 	for row_name: String in ["stew", "melee_spear"]:
@@ -203,7 +203,11 @@ func test_the_details_count_what_the_player_has() -> void:
 	_window.refresh(_bag(_all_for("stew")), true, "", 0.0)
 	assert_eq(Array(_needs()).slice(4), ["도구 냄비", "곳 타는 모닥불 옆", "시간 40초"])
 	assert_false(_button(CraftingWindow.NODE_MAKE).disabled)
+	_window.choose("bread")
+	_window.refresh(_bag({"dev_water_bottle": 1, "flour": 2}), true, "", 0.0)
+	assert_eq(Array(_needs()).slice(0, 2), ["재료 밀가루 2/2", "끓인 물(생수도) 1/1"])
 	_window.choose("melee_spear")
+	_window.refresh(_bag(_all_for("stew")), true, "", 0.0)
 	assert_eq(Array(_needs()), ["재료 목재 0/2  모자람", "도구 부엌칼 또는 사냥칼 또는 마체테  없음", "곳 아무 데서나", "시간 20초"])
 	_window.refresh(_bag({"dev_wood": 2, "melee_machete": 1}), false, "", 0.0)
 	assert_eq(_needs()[1], "도구 마체테", "any of the knives will do")

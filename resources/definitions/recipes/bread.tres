@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="RecipeDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/crafting/recipe_definition.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+recipe_id = "bread"
+order = 8
+result_id = "bread"
+result_quantity = 2
+ingredients = Dictionary[String, int]({
+"flour": 2,
+"boiled_water": 1
+})
+any_tool_of = PackedStringArray("cooking_pot")
+needs_fire = true
+work_sec = 40.0
+skill_id = "cooking"
+xp = 10

@@ -17,10 +17,13 @@ const REASON_NOT_WORN: String = "not_worn"
 const REPAIR_SHARE: float = 0.5
 
 ## What is grown, and the kind a recipe may name instead (F-7): salad takes any
-## vegetable.
+## vegetable, and what asks for boiled water takes bottled water too. In the
+## order in which they are used up: what fills the stomach least comes first.
 const KIND_OF: Dictionary[String, String] = {
-	"lettuce": "vegetable", "radish": "vegetable", "tomato": "vegetable",
+	"chili": "vegetable", "bean": "vegetable", "lettuce": "vegetable", "spinach": "vegetable", "tomato": "vegetable",
+	"carrot": "vegetable", "radish": "vegetable", "cabbage": "vegetable", "corn": "vegetable", "pumpkin": "vegetable",
 	"strawberry": "fruit",
+	"dev_water_bottle": "boiled_water",
 }
 
 
@@ -79,14 +82,15 @@ static func repaired(condition: float) -> float:
 
 
 ## The stacks `recipe` is made of, as an offer of
-## InventoryService.exchange_items; [] when the items are not enough. The
-## first slots are used first; of the ingredient the result wears like, the
-## least worn one.
+## InventoryService.exchange_items; [] when the items are not enough. What the
+## recipe names comes before what only is of its kind (KIND_OF), the first slots
+## before the others; of the ingredient the result wears like, the least worn one.
 static func materials_of(recipe: RecipeDefinition, items: Array[ItemInstance]) -> Array:
 	var stacks: Array[ItemInstance] = items.filter(func(item: ItemInstance) -> bool: return not item.is_broken())
+	var ranks: Array = KIND_OF.keys()
 	stacks.sort_custom(func(a: ItemInstance, b: ItemInstance) -> bool:
 		if a.definition_id != b.definition_id:
-			return a.definition_id < b.definition_id
+			return [ranks.find(a.definition_id), a.definition_id] < [ranks.find(b.definition_id), b.definition_id]
 		if a.definition_id == recipe.wear_from and a.condition != b.condition:
 			return a.condition > b.condition
 		return InventoryService.slot_index_of(a.slot_id) < InventoryService.slot_index_of(b.slot_id))

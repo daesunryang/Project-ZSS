@@ -243,6 +243,34 @@ func test_work_at_a_garden_bed_is_done_in_its_soil() -> void:
 		actor.free()
 
 
+## Every stroke is heard: soil while one plants, leaves while one picks.
+func test_the_hand_in_a_garden_bed_is_heard() -> void:
+	for harvests: bool in [false, true]:
+		# In the game a node that stands where the player is carries the model.
+		var around: Node3D = Node3D.new()
+		tree.root.add_child(around)
+		var actor: StyleAActor = _standing("female").actor
+		actor.reparent(around)
+		around.position = Vector3(4.5, 0.0, -3.3)
+		var bed: Vector3 = around.position + Vector3(0.9, 0.0, 0.0)
+		# (Up to just before the fourth.)
+		for _frame: int in roundi(3.7 * CookPose.WORK_STROKE_SEC / STEP_SEC):
+			actor.tend(null, "", true, null, bed, harvests)
+			_cook_of(actor)._process(STEP_SEC)
+			actor._animation.advance(STEP_SEC)
+		var heard: Array = around.get_children().filter(func(child: Node) -> bool: return child is GardenSound)
+		assert_eq(heard.size(), 3, "one for every stroke")
+		for sound: GardenSound in heard:
+			assert_true(sound.stream in (GardenSound.PICKS if harvests else GardenSound.DIGS) and sound.global_position.distance_to(bed) < 0.5, str(sound.global_position))
+		# Getting up, or at work somewhere else, it is quiet.
+		_frames(actor, 60, null)
+		await tree.process_frame
+		_frames(actor, 120, null, "", true)
+		assert_eq(_cook_of(actor).amount(), 1.0)
+		assert_eq(around.get_children().filter(func(child: Node) -> bool: return child is GardenSound).size(), 3)
+		around.free()
+
+
 func test_a_cook_who_strikes_or_walks_leaves_the_pose_for_it() -> void:
 	var actor: StyleAActor = _standing("female").actor
 	_frames(actor, 60, FIRE)

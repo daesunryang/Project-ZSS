@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CropDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/farming/crop_definition.gd" id="1_crop"]
+
+[resource]
+script = ExtResource("1_crop")
+crop_id = "carrot"
+display_name = "당근"
+seed_id = "carrot_seeds"
+grow_sec = 259200
+produce_id = "carrot"
+produce_quantity = 4
+seeds_min = 1
+seeds_max = 2

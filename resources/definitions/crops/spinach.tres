@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CropDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/farming/crop_definition.gd" id="1_crop"]
+
+[resource]
+script = ExtResource("1_crop")
+crop_id = "spinach"
+display_name = "시금치"
+seed_id = "spinach_seeds"
+grow_sec = 172800
+produce_id = "spinach"
+produce_quantity = 3
+seeds_min = 1
+seeds_max = 2

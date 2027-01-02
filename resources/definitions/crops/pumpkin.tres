@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CropDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/farming/crop_definition.gd" id="1_crop"]
+
+[resource]
+script = ExtResource("1_crop")
+crop_id = "pumpkin"
+display_name = "호박"
+seed_id = "pumpkin_seeds"
+grow_sec = 604800
+produce_id = "pumpkin"
+produce_quantity = 3
+seeds_min = 1
+seeds_max = 2

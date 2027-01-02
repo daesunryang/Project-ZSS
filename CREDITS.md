@@ -72,6 +72,18 @@
 - "WOODBrk_Layered Cracking Thin Plywood Board Splinters x 7" by harrisonlace, https://freesound.org/s/873248/ (`break_*`)
 - "wood destruction" by ssierra1202, https://freesound.org/s/391961/ (`break_2`)
 
+## Garden (freesound.org)
+
+- `assets/audio/garden/` is mixed by `tools/audio/garden_sounds.mjs` out of the recordings below. Every page said CC0 1.0 (public domain) on 2027-01-02. No credit is required; this list is the record. The recordings themselves are not in this repository (the public preview files were used).
+- "Hand digging dirt, leaves crunch.wav" by SpliceSound, https://freesound.org/s/260130/ (`dig_*`)
+- "Shovel_dirt.wav" by dr19, https://freesound.org/s/353907/ (`dig_*`)
+- "Plant Growing" by IENBA, https://freesound.org/s/648958/ (`pick_*`)
+- "Pull Plant" by Jofae, https://freesound.org/s/387083/ (`pick_*`)
+- "13-1 Watering, kettle" by 16GPanskaKomarkova_Marina, https://freesound.org/s/496739/ (`pour_*`)
+- "Watering Plants" by Ultra-Edward, https://freesound.org/s/839096/ (`pour_*`)
+- "Filling up a water bottle.wav" by asagatov, https://freesound.org/s/323003/ (`draw_1`)
+- "Water pouring into bottle" by GreenHill08, https://freesound.org/s/871007/ (`draw_2`)
+
 ## Muzzle flames (Kenney Particle Pack)
 
 - "Particle Pack" 1.1 by Kenney, https://kenney.nl/assets/particle-pack, CC0 1.0 (public domain). No credit is required; this line is the record.

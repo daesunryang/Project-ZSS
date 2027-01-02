@@ -90,6 +90,10 @@ func _start() -> bool:
 	return not _player_id.is_empty()
 
 
+func _hears(streams: Array[AudioStream]) -> bool:
+	return _session_root.find_children("*", "AudioStreamPlayer3D", true, false).any(func(player: Node) -> bool: return player is GardenSound and (player as GardenSound).stream in streams)
+
+
 func _crop(bed: StructureInstance) -> String:
 	return bed.crop_id
 
@@ -112,12 +116,15 @@ func test_the_pickup_key_plants_waters_and_harvests() -> void:
 	var actor: StyleAActor = _view._player_actors[_player_id]
 	assert_true(await _wait(func() -> bool: return is_instance_valid(actor._cook) and actor._cook.by_hand))
 	assert_eq(actor._cook.garden, GroundHeight.lifted(Vector3(5.5, 0.0, 4.5)))
+	assert_true(await _wait(func() -> bool: return _hears(GardenSound.DIGS)), "the hand in the soil")
 	assert_true(await _wait(func() -> bool: return _crop(bed) == "lettuce"), "planted")
 	assert_true(await _wait(func() -> bool: return hud.text.contains("물 주기 [E]")), hud.text)
 	await _tap(KEY_E)
 	assert_true(await _wait(func() -> bool: return hud.text.contains("상추 0% · 1.0일 남음 · 물 1/2")), hud.text)
+	assert_true(await _wait(func() -> bool: return _hears(GardenSound.POURS)), "the water")
 	_world.clock.world_time_sec += float(FarmingService.DAY_SEC)
 	assert_true(await _wait(func() -> bool: return hud.text.contains("거두기 [E]")), hud.text)
 	await _tap(KEY_E)
+	assert_true(await _wait(func() -> bool: return _hears(GardenSound.PICKS)), "the leaves")
 	assert_true(await _wait(func() -> bool: return ConstructionTestKit.carried(_world, _world.get_player(_player_id), "lettuce") == 1), "harvested")
 	assert_true(await _wait(func() -> bool: return hud.text.contains("텃밭 상자: 비어 있음")), hud.text)

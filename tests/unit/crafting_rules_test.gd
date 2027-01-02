@@ -6,7 +6,7 @@ extends TestCase
 const BATS: String = "melee_wooden_bat"
 const KNIVES: Array = ["melee_kitchen_knife", "melee_hunting_knife", "melee_machete"]
 ## The approved tables (notes/f8-crafting-design-2026-12-31.md §4 and
-## notes/f8-cookware.md), in the order of the window: [recipe and result, how many, ingredients, tools (one
+## notes/f8-cookware.md, notes/f7-farming-2.md), in the order of the window: [recipe and result, how many, ingredients, tools (one
 ## of them), at a fire, seconds, skill, experience, wears like].
 const APPROVED: Array[Array] = [
 	["stew", 2, {"raw_meat": 1, "raw_potato": 1, "vegetable": 1, "dev_water_bottle": 1}, ["cooking_pot"], true, 40.0, "cooking", 10, ""],
@@ -16,6 +16,8 @@ const APPROVED: Array[Array] = [
 	["jam", 2, {"fruit": 3}, ["cooking_pot"], true, 30.0, "cooking", 10, ""],
 	["boiled_water", 3, {"dirty_water": 3}, ["kettle"], true, 15.0, "cooking", 6, ""],
 	["salad", 1, {"vegetable": 2, "fruit": 1}, [], false, 10.0, "cooking", 5, ""],
+	["bread", 2, {"flour": 2, "boiled_water": 1}, ["cooking_pot"], true, 40.0, "cooking", 10, ""],
+	["flour", 1, {"wheat": 2}, [], false, 10.0, "cooking", 5, ""],
 	["melee_spear", 1, {"dev_wood": 2}, KNIVES, false, 20.0, "crafting", 10, ""],
 	["melee_nail_bat", 1, {BATS: 1, "dev_nails": 10}, ["melee_hammer"], false, 25.0, "crafting", 10, BATS],
 	["melee_barbed_wire_bat", 1, {BATS: 1, "wire": 2}, ["melee_hammer"], false, 30.0, "crafting", 10, BATS],

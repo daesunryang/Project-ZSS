@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CropDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/domain/farming/crop_definition.gd" id="1_crop"]
+
+[resource]
+script = ExtResource("1_crop")
+crop_id = "cabbage"
+display_name = "양배추"
+seed_id = "cabbage_seeds"
+grow_sec = 432000
+produce_id = "cabbage"
+produce_quantity = 4
+seeds_min = 1
+seeds_max = 2

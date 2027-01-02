@@ -4,14 +4,23 @@ extends TestCase
 
 const DAY: int = 86400
 const START: int = 1000
-## The user, 2027-01-02 ("추천대로 하자"): crop -> [name, seed, days, produce,
-## units, fewest and most seeds that come back].
+## The user, 2027-01-02 ("추천대로 하자"; the days of the last eight are those of
+## notes/feature-plan-2026-11-20.md): crop -> [name, seed, days, produce, units,
+## fewest and most seeds that come back].
 const APPROVED: Dictionary = {
 	"lettuce": ["상추", "lettuce_seeds", 1, "lettuce", 1, 1, 2],
 	"radish": ["무", "radish_seeds", 2, "radish", 2, 1, 2],
 	"potato": ["감자", "raw_potato", 3, "raw_potato", 4, 0, 0],
 	"tomato": ["토마토", "tomato_seeds", 4, "tomato", 5, 1, 2],
 	"strawberry": ["딸기", "strawberry_seeds", 5, "strawberry", 6, 1, 2],
+	"spinach": ["시금치", "spinach_seeds", 2, "spinach", 3, 1, 2],
+	"carrot": ["당근", "carrot_seeds", 3, "carrot", 4, 1, 2],
+	"bean": ["콩", "bean", 4, "bean", 8, 0, 0],
+	"cabbage": ["양배추", "cabbage_seeds", 5, "cabbage", 4, 1, 2],
+	"chili": ["고추", "chili_seeds", 5, "chili", 8, 1, 2],
+	"wheat": ["밀", "wheat", 6, "wheat", 8, 0, 0],
+	"corn": ["옥수수", "corn_seeds", 7, "corn", 5, 1, 2],
+	"pumpkin": ["호박", "pumpkin_seeds", 7, "pumpkin", 3, 1, 2],
 }
 
 var _crops: CropCatalog = CropCatalog.load_directory()
@@ -181,3 +190,42 @@ func test_what_was_grown_stands_for_its_kind_in_a_recipe() -> void:
 	var catalog: ItemCatalog = ItemCatalog.load_directory()
 	for item_id: String in CraftingRules.KIND_OF:
 		assert_true(catalog.has(item_id) and catalog.has(CraftingRules.KIND_OF[item_id]), item_id)
+	for crop: CropDefinition in _crops.all():
+		assert_eq(CraftingRules.KIND_OF.has(crop.produce_id), not crop.produce_id in ["raw_potato", "wheat"], crop.produce_id)
+
+
+func test_what_fills_the_least_goes_into_the_pot_first() -> void:
+	var catalog: ItemCatalog = ItemCatalog.load_directory()
+	var fills: float = 0.0
+	for item_id: String in CraftingRules.KIND_OF:
+		if CraftingRules.KIND_OF[item_id] == "vegetable":
+			assert_true(catalog.get_definition(item_id).consume_hunger_reduction >= fills, item_id)
+			fills = catalog.get_definition(item_id).consume_hunger_reduction
+	var recipes: RecipeCatalog = RecipeCatalog.load_directory()
+	# [recipe, carried in this order, used up]
+	for row: Array in [
+			["salad", ["pumpkin", "cabbage", "strawberry", "chili", "tomato"], ["chili", "strawberry", "tomato"]],
+			["salad", ["pumpkin", "strawberry", "chili", "vegetable"], ["chili", "strawberry", "vegetable"]],
+			["bread", ["dev_water_bottle", "flour", "boiled_water", "flour"], ["boiled_water", "flour", "flour"]],
+			["bread", ["dev_water_bottle", "flour", "flour"], ["dev_water_bottle", "flour", "flour"]],
+			["bread", ["dirty_water", "flour", "flour"], []]]:
+		var items: Array[ItemInstance] = []
+		for item_id: String in row[1]:
+			items.append(_stack(item_id, "%s_%d" % [item_id, items.size()]))
+		var used: Array = CraftingRules.materials_of(recipes.get_recipe(row[0]), items).map(func(give: Dictionary) -> String: return str(give[InventoryService.OFFER_ITEM_ID]).left(-2))
+		used.sort()
+		assert_eq(used, row[2], str(row))
+
+
+func test_a_bed_of_wheat_is_four_loaves() -> void:
+	var recipes: RecipeCatalog = RecipeCatalog.load_directory()
+	var flour: RecipeDefinition = recipes.get_recipe("flour")
+	var bread: RecipeDefinition = recipes.get_recipe("bread")
+	assert_eq(APPROVED["wheat"][4] / flour.ingredients["wheat"] * flour.result_quantity / bread.ingredients["flour"] * bread.result_quantity, 4)
+
+
+func test_every_seed_can_be_found() -> void:
+	var seeds: LootTable = LootTableCatalog.load_directory().get_table("seeds")
+	for crop: CropDefinition in _crops.all():
+		assert_eq(seeds.item_definition_ids.has(crop.seed_id), crop.crop_id != "potato", "%s (potatoes lie in the kitchens)" % crop.seed_id)
+	assert_eq(seeds.item_definition_ids.size(), _crops.all().size() - 1)

@@ -366,7 +366,7 @@ func test_the_window_says_what_the_server_answers() -> void:
 				if answer.ok:
 					_crafting().try_stop(_world, _player_id)
 				checked += 1
-	assert_eq(checked, 2 * (10 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3) + 7 * 6 + 26 * 5 + 9 * 6 + 35 * 2, "every case was looked at")
+	assert_eq(checked, 2 * (12 * 2 + 5 + 4 + 4 + 3 + 2 + 2 + 2 + 2 + 3 + 3 + 3 + 1) + 7 * 6 + 26 * 5 + 9 * 6 + 35 * 2, "every case was looked at")
 	# The wood burns up: the campfire is still there, but nothing cooks on it.
 	var definition: StructureDefinition = _config.structures.get_definition("campfire")
 	_world.clock.world_time_sec += float(definition.fuel_unit_sec) * float(definition.fuel_capacity)

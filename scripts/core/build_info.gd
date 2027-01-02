@@ -239,7 +239,9 @@ const REQUIRED_ENGINE_STATUS: String = "stable"
 ## 51: gardens. A structure row may name "garden_bed" or "rain_barrel" and then
 ##    has three values more; new intent _rpc_request_tend of StructureNet, and
 ##    a row of CraftingNet may say "plant" or "harvest".
-const PROTOCOL_VERSION: int = 51
+## 52: eight more crops, flour and bread (the messages are the same). An older
+##    client knows neither the items nor the recipes nor what grows there.
+const PROTOCOL_VERSION: int = 52
 
 const _VERSION_SETTING: String = "application/config/version"
 const _NAME_SETTING: String = "application/config/name"

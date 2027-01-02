@@ -134,7 +134,6 @@ func _skills() -> SkillService:
 func test_every_crop_comes_out_as_approved_and_a_master_gets_half_as_much_more() -> void:
 	var bed: StructureInstance = _put("garden_bed")
 	for master: bool in [false, true]:
-		var level: int = _skills().level_of(_alice.player_id, SkillCatalog.FARMING)
 		if master:
 			assert_true(_skills().add_xp(_alice.player_id, SkillCatalog.FARMING, 100000).ok)
 		for crop: CropDefinition in _config.crops.all():
@@ -146,16 +145,16 @@ func test_every_crop_comes_out_as_approved_and_a_master_gets_half_as_much_more()
 				_pass(DAY)
 				left -= DAY
 			var before: int = _carried(crop.produce_id)
+			var level: int = _skills().level_of(_alice.player_id, SkillCatalog.FARMING)
 			assert_eq(_tend(bed), "", crop.crop_id)
 			_run(FarmingService.WORK_SEC + 0.2)
 			var got: int = _carried(crop.produce_id) - before
-			if not master:
-				# (Enough harvests, and a beginner is none any more.)
-				assert_true(got == crop.produce_quantity or level > 1 and got == crop.produce_quantity + 1, "%s: %d" % [crop.crop_id, got])
-				level = _skills().level_of(_alice.player_id, SkillCatalog.FARMING)
-			else:
-				assert_true(got in [floori(crop.produce_quantity * 1.5), ceili(crop.produce_quantity * 1.5)], "%s: %d" % [crop.crop_id, got])
+			# (Enough harvests, and a beginner is none any more.)
+			var exact: float = crop.produce_quantity * (1.5 if master else 1.0 + 0.5 * (level - 1) / (_skills().settings().max_level - 1))
+			assert_true(got in [floori(exact), ceili(exact)], "%s at level %d: %d" % [crop.crop_id, level, got])
 			_endings()
+			# Thirteen harvests are more than anybody carries.
+			assert_true(_world.inventory.drop_all_items(_alice.inventory_id, _world.cell_id_at(SPAWN), SPAWN).ok)
 
 
 func test_what_a_bed_refuses() -> void:

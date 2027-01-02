@@ -216,7 +216,7 @@
 
 ## 텃밭 상자와 빗물통 (2027-01-02, 브랜치 `f7-farming`)
 
-- `garden_bed.glb`, `rain_barrel.glb`: `tools/blender/garden.py`(Blender 5.3 `-b --factory-startup`)가 도형으로 직접 만들었다(558, 1124 삼각형, GLB 안에 텍스처 없음). 재질은 위 표들에 있는 공유 텍스처 층을 쓴다. 새로 받은 파일은 없다. 같은 스크립트가 작물(`style_a/crops/` 15개)과 씨앗·채소 아이템(`style_a/items/` 8개)도 만든다. 그 그림은 스크립트가 직접 그려 구운 것이다.
+- `garden_bed.glb`, `rain_barrel.glb`: `tools/blender/garden.py`(Blender 5.3 `-b --factory-startup`)가 도형으로 직접 만들었다(558, 1124 삼각형, GLB 안에 텍스처 없음). 재질은 위 표들에 있는 공유 텍스처 층을 쓴다. 새로 받은 파일은 없다. 같은 스크립트가 작물(`style_a/crops/` 39개)과 씨앗·채소 아이템(`style_a/items/` 22개)도 만든다(작물 24개와 아이템 14개는 브랜치 `f7-farming-2`). 그 그림은 스크립트가 직접 그려 구운 것이다.
 
 ## 모닥불 받침 (2026-12-27, 브랜치 `campfire`)
 

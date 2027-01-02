@@ -165,6 +165,51 @@ func test_the_picture_changes_with_the_look_only() -> void:
 	assert_eq(_crop_batches(), PackedStringArray())
 
 
+func _heard() -> Array:
+	var streams: Array = []
+	for child: Node in _root.get_children():
+		if child is GardenSound:
+			streams.append((child as GardenSound).stream)
+			child.free()
+	return streams
+
+
+func test_water_is_heard_when_somebody_pours_or_draws_it() -> void:
+	_put("radish", 10, 1)
+	assert_eq(_mirror.apply_rows([_row(BARREL, "rain_barrel", TILE + Vector2i(2, 0), ["", 0, 7])]), 1)
+	assert_eq(_heard(), [], "nobody did anything when a piece comes into view")
+	# [growth, water of the bed, water of the barrel, what is heard]
+	for row: Array in [
+			[10, 2, 7, GardenSound.POURS], [15, 2, 7, []], [50, 1, 7, []], [50, 1, 8, []], [50, 1, 3, GardenSound.DRAWS], [100, 0, 3, []], [100, 1, 3, GardenSound.POURS]]:
+		assert_eq(_mirror.apply_rows([_row(BED, "garden_bed", TILE, ["radish", row[0], row[1]]), _row(BARREL, "rain_barrel", TILE + Vector2i(2, 0), ["", 0, row[2]])]), 2)
+		var heard: Array = _heard()
+		assert_eq(heard.size(), mini((row[3] as Array).size(), 1), str(row))
+		assert_true(heard.is_empty() or heard[0] in row[3], str(row))
+	# A mirror that is told anew (after a lost connection) is silent, and then hears again.
+	var fragment: Dictionary = {"schema_version": ClientStructureState.SCHEMA_VERSION, "structures": [_row(BED, "garden_bed", TILE, ["radish", 100, 2])], "workers": []}
+	assert_true(_mirror.apply_join(fragment))
+	assert_eq(_heard(), [])
+	_put("", 0, 1)
+	_put("", 0, 2)
+	assert_eq(_heard().size(), 1)
+	_put("", 0, 1)
+	assert_eq(_mirror.apply_removed([BED]), 1)
+	_put("radish", 0, 2)
+	assert_eq(_heard(), [], "another bed in its place")
+
+
+func test_the_sounds_play_once_near_the_soil() -> void:
+	UserSettingsApplier.ensure_bus(PlayedOnce.SOUND_BUS)
+	for streams: Array[AudioStream] in [GardenSound.DIGS, GardenSound.PICKS, GardenSound.POURS, GardenSound.DRAWS]:
+		for stream: AudioStream in streams:
+			assert_true(stream.get_length() > 0.4 and stream.get_length() < 3.0 and not (stream as AudioStreamOggVorbis).loop, stream.resource_path)
+		var sound: GardenSound = GardenSound.new(Vector3(3.0, 1.0, 4.0), streams)
+		_root.add_child(sound)
+		assert_eq([sound.position, sound.stream in streams, sound.autoplay, sound.bus], [Vector3(3.0, 1.0 + StructureVisuals.SOIL_M, 4.0), true, true, PlayedOnce.SOUND_BUS])
+		sound.finished.emit()
+		assert_true(sound.is_queued_for_deletion())
+
+
 func _crop_batches() -> PackedStringArray:
 	var names: PackedStringArray = []
 	for child: Node in _root.get_children():

@@ -98,6 +98,8 @@ var _labels: Dictionary[String, Node3D] = {}
 ## The standing pieces that lost health, and whether labels say how much
 ## (while the local player builds).
 var _damaged: Dictionary[String, bool] = {}
+## The water in the garden beds and rain barrels, as it was last told.
+var _waters: Dictionary[String, int] = {}
 var show_damage: bool = false:
 	set(value):
 		_stale = _stale or value != show_damage
@@ -157,6 +159,7 @@ func _on_row(structure_id: String) -> void:
 	var region: Vector2i = _region_of_slot(_mirror.slot_of(structure_id))
 	var entry: Dictionary = _mirror.get_structure(structure_id)
 	_note_damage(structure_id, entry)
+	_hear_water(structure_id, entry)
 	if _regions.has(region) and _regions[region].fires.has(structure_id) and _is_complete(entry):
 		# Only its wood changed: the fire grows or dies down, nothing is rebuilt.
 		_regions[region].fires[structure_id].fuel = int(entry[ClientStructureState.KEY_FUEL])
@@ -196,10 +199,24 @@ func _note_damage(structure_id: String, entry: Dictionary) -> void:
 		_damaged.erase(structure_id)
 
 
+## Soil only gets wetter when somebody waters it, and a barrel only gets emptier
+## when somebody draws water.
+func _hear_water(structure_id: String, entry: Dictionary) -> void:
+	if not entry.has(ClientStructureState.KEY_WATER):
+		return
+	var water: int = int(entry[ClientStructureState.KEY_WATER])
+	var was: int = _waters.get(structure_id, water)
+	_waters[structure_id] = water
+	var is_bed: bool = _catalog.get_definition(str(entry[ClientStructureState.KEY_DEFINITION_ID])).grows_crops
+	if water > was if is_bed else water < was:
+		_root.add_child(GardenSound.new(_stand_at(structure_id), GardenSound.POURS if is_bed else GardenSound.DRAWS))
+
+
 func _on_removed(structure_id: String) -> void:
 	_rows_seen = true
 	_stale = true
 	_damaged.erase(structure_id)
+	_waters.erase(structure_id)
 	_forget(structure_id)
 
 
@@ -232,6 +249,7 @@ func _on_work_changed(_player_id: String, structure_id: String, _working: bool, 
 func _mark_stale() -> void:
 	if not _rows_seen:
 		_all_dirty = true
+		_waters.clear()
 	_rows_seen = false
 	_stale = true
 
